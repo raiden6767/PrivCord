@@ -54,3 +54,7 @@ tempfile = "3"
 [[example]]
 name = "turn_probe"
 required-features = ["turn"]
+
+[[example]]
+name = "turn_bench"
+required-features = ["turn"]

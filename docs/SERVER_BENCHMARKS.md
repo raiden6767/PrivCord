@@ -30,10 +30,38 @@ of single-core speed; it is not a Pi: memory bandwidth and storage differ).
 * The earlier "FAILED" in the pinned run was the benchmark's own settings: the per-address connection cap added with the
   hardening (100 HTTP connections from one address) dropped the load test's 400 connections. The script now lifts it.
 
+## Nostr relays, same load, same machine
+
+`tests/nostr_load.rs` aimed at each server as a separate process (`NOSTR_URL=ws://host:port cargo test -p privcord-server --release
+--test nostr_load -- --ignored --nocapture`): 200 listeners and 200 publishers, 20,000 live events; 20,000 events stored from 20
+connections; 2,000 queries of 50 events; one event at a time. strfry and nostr-rs-relay were built from their current `master`
+(shallow clones, release builds), with their defaults except for lifted rate limits. PrivCord has two default protections that
+the test would trip, so for this run `events_per_minute_per_ip` and `reqs_per_minute_per_conn` are 0 (they are on in a normal
+install, and the second one's default of 600 requests a minute is what ended an earlier run).
+
+| | PrivCord server | strfry | nostr-rs-relay |
+|---|---|---|---|
+| live events delivered | 18,000-42,000/s (varies by run) | 16,500/s | 13,400/s |
+| events stored, accepted | 35,000-41,000/s | 15,200/s | 1,740/s |
+| queries (50 events each) | 7,000-7,400/s | 2,640/s | 20/s |
+| one event at a time, median / 99th | 0.20 ms / 0.43 ms | 101 ms / 103 ms | 0.25 ms / 0.38 ms |
+| memory after the run | 50 MB (6 MB idle) | 123 MB | 55-117 MB |
+| CPU time for the run | 3.9 s | 8.6 s | 31.6 s |
+| program on disk | 8.8 MB, one file | 153 MB (unstripped build) | 28 MB |
+
+Notes: strfry's 100 ms single-event delay is its batching by design, not a fault. With `durable = true` (an event is confirmed
+only after it is on disk, as in the other two) PrivCord stored 35,000 events/s and the rest was unchanged. PrivCord's disk store
+for Nostr events is, in this configuration, an append-only file read into memory at start; the redb store (`[storage]`) is the
+choice for a large relay, and it was **not** the one measured here. One machine, one run each for the other two relays, and the
+load generator shares the CPUs: read these as ratios, not absolutes.
+
 ## Not measured (do not claim)
 
-* Other Nostr relays (strfry, nostr-rs-relay): not built or run here; the sandbox did not allow building third-party code.
-  Run the same load at them with `NOSTR_URL=ws://host:port cargo test -p privcord-server --release --test nostr_load -- --ignored --nocapture`.
-* TURN throughput and latency against coturn: no TURN load generator exists yet; only start-up and idle memory of coturn were looked at.
+* TURN throughput against coturn. `examples/turn_bench.rs` (a load generator for any TURN server) works against this server
+  (20 phones: about 12,600 packets/s relayed, round trip p50 0.17 ms, 0.5% of packets lost on loopback, 0.5 s of CPU) but
+  coturn's answer to the `turn` crate's allocation request was refused as malformed by the client (`ErrAttributeNotFound`), and
+  coturn's own `turnutils_uclient` got "Connection refused" from coturn and `channel bind: error 400` from this server. The
+  channel-bind answer is **not diagnosed**: it may be that tool's request or a real gap in this server, and it needs a look
+  because browsers use channel binds. No TURN comparison is claimed.
 * A real Raspberry Pi, a Chromebook, SD-card or eMMC storage, Wi-Fi, long runs (days), memory growth over time.
 * Behaviour under real attack traffic (`tests/hardening.rs` covers slow-header, silent and many-connection cases only).
