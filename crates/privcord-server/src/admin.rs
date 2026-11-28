@@ -107,6 +107,9 @@ struct Stored {
     /// Name, description and icon set through the management API.
     #[serde(default)]
     relay_info: Option<RelayInfo>,
+    /// One-time codes an admin made for someone to get an access token at `/join` (hashes only).
+    #[serde(default)]
+    join_invites: Vec<JoinInvite>,
     /// One-time setup codes made with `admin-invite`: hashes only, each for one named admin, until it expires.
     #[serde(default)]
     invites: Vec<Invite>,
@@ -117,6 +120,15 @@ struct RelayInfo {
     name: Option<String>,
     description: Option<String>,
     icon: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct JoinInvite {
+    id: String,
+    hash: String,
+    name: String,
+    /// Seconds since 1970.
+    expires: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -625,6 +637,109 @@ impl AdminState {
     }
 
     /// Pushes what is saved into the running server: the access tokens and the Nostr rules.
+    /// Hands out an access token for someone who signed up by themselves (`abuse.join`); at most `cap_total` such tokens exist.
+    pub fn issue_signup_token(&self, label: &str, cap_total: usize) -> Result<String, String> {
+        let mut g = lock(&self.inner);
+        if g.0
+            .access_tokens
+            .iter()
+            .filter(|t| t.name.starts_with("sign-up "))
+            .count()
+            >= cap_total
+        {
+            return Err("sign-ups are full for now".into());
+        }
+        let (secret, hash) = new_secret("pcs_");
+        g.0.access_tokens.push(AccessToken {
+            id: new_id(),
+            name: format!("sign-up {label}"),
+            hash,
+            created: now_ms() / 1000,
+        });
+        self.save(&mut g)?;
+        drop(g);
+        self.apply();
+        Ok(secret)
+    }
+
+    /// A one-time code for someone to get an access token at `/join` (shown once, kept as a hash).
+    pub fn make_join_invite(&self, name: &str, days: i64) -> Result<(String, String), String> {
+        let name = clean_name(Some(&json!(name)))?;
+        let mut g = lock(&self.inner);
+        let now = now_ms() / 1000;
+        g.0.join_invites.retain(|i| i.expires > now);
+        if g.0.join_invites.len() >= 200 {
+            return Err("that is plenty of invites; wait for some to be used or expire".into());
+        }
+        let (code, hash) = new_secret("pci_");
+        let id = new_id();
+        g.0.join_invites.push(JoinInvite {
+            id: id.clone(),
+            hash,
+            name,
+            expires: now + days.clamp(1, 30) * 86_400,
+        });
+        self.save(&mut g)?;
+        Ok((id, code))
+    }
+
+    /// Uses an invite up: it works once, and gives an access token.
+    pub fn redeem_join_invite(&self, code: &str, cap_total: usize) -> Result<String, String> {
+        let hash = sha_hex(code.trim());
+        let now = now_ms() / 1000;
+        let mut g = lock(&self.inner);
+        let Some(i) =
+            g.0.join_invites
+                .iter()
+                .position(|i| i.expires > now && ct_eq_hex(&i.hash, &hash))
+        else {
+            return Err("that invite is not valid (it may have been used or expired)".into());
+        };
+        if g.0
+            .access_tokens
+            .iter()
+            .filter(|t| t.name.starts_with("sign-up "))
+            .count()
+            >= cap_total
+        {
+            return Err("sign-ups are full for now".into());
+        }
+        let inv = g.0.join_invites.remove(i);
+        let (secret, thash) = new_secret("pcs_");
+        g.0.access_tokens.push(AccessToken {
+            id: new_id(),
+            name: format!("sign-up {}", inv.name),
+            hash: thash,
+            created: now,
+        });
+        self.save(&mut g)?;
+        drop(g);
+        self.apply();
+        Ok(secret)
+    }
+
+    pub fn list_join_invites(&self) -> Vec<Value> {
+        let now = now_ms() / 1000;
+        lock(&self.inner)
+            .0
+            .join_invites
+            .iter()
+            .filter(|i| i.expires > now)
+            .map(|i| json!({ "id": i.id, "name": i.name, "expires": i.expires }))
+            .collect()
+    }
+
+    pub fn remove_join_invite(&self, id: &str) -> Result<bool, String> {
+        let mut g = lock(&self.inner);
+        let before = g.0.join_invites.len();
+        g.0.join_invites.retain(|i| i.id != id);
+        let removed = g.0.join_invites.len() != before;
+        if removed {
+            self.save(&mut g)?;
+        }
+        Ok(removed)
+    }
+
     fn apply(&self) {
         let g = lock(&self.inner);
         let extra: Vec<[u8; 32]> =
@@ -1735,6 +1850,85 @@ async fn get_edge(
     .into_response()
 }
 
+// ---- keeping bad actors out (see `abuse`) ----
+
+async fn get_abuse(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    let app = &a.state.app;
+    let c = &app.cfg.abuse;
+    let now = now_ms();
+    let signups = lock(&a.state.inner)
+        .0
+        .access_tokens
+        .iter()
+        .filter(|t| t.name.starts_with("sign-up "))
+        .count();
+    let blocks: Vec<Value> = app
+        .guard
+        .blocks(now)
+        .into_iter()
+        .map(|(ip, until, why)| json!({ "address": ip.to_string(), "minutes_left": ((until - now) / 60_000).max(1), "reason": why }))
+        .collect();
+    Json(json!({
+        "settings": { "join": c.join, "pow_bits": c.pow_bits, "join_per_hour": c.join_per_hour, "join_max_total": c.join_max_total,
+                      "auto_block": c.auto_block, "block_strikes": c.block_strikes, "block_minutes": c.block_minutes },
+        "signups": signups,
+        "invites": a.state.list_join_invites(),
+        "blocks": blocks,
+    }))
+    .into_response()
+}
+
+async fn make_invite(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+    let days = body.get("days").and_then(Value::as_i64).unwrap_or(7);
+    match a.state.make_join_invite(name, days) {
+        Ok((id, code)) => Json(
+            json!({ "id": id, "code": code, "note": "this is the only time the code is shown" }),
+        )
+        .into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn del_invite(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    match a.state.remove_join_invite(&id) {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => text(StatusCode::NOT_FOUND, "no such invite"),
+        Err(e) => text(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+async fn del_block(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(ip): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    match ip.parse::<IpAddr>() {
+        Ok(ip) if a.state.app.guard.unblock(ip) => Json(json!({ "ok": true })).into_response(),
+        Ok(_) => text(StatusCode::NOT_FOUND, "that address is not blocked"),
+        Err(_) => text(StatusCode::BAD_REQUEST, "not an address"),
+    }
+}
+
 async fn list_admins(
     State(a): State<AdminApp>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -1904,6 +2098,10 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/admin/api/access-tokens", get(list_tokens).post(add_token))
         .route("/admin/api/access-tokens/{id}", delete(del_token))
         .route("/admin/api/edge", get(get_edge))
+        .route("/admin/api/abuse", get(get_abuse))
+        .route("/admin/api/abuse/invites", post(make_invite))
+        .route("/admin/api/abuse/invites/{id}", delete(del_invite))
+        .route("/admin/api/abuse/blocks/{ip}", delete(del_block))
         .route("/admin/api/trust", get(get_trust))
         .route("/admin/api/trust/check", get(check_trust))
         .route("/admin/api/trust/servers", post(add_trusted))

@@ -426,6 +426,54 @@
     ];
   }
 
+  // ----- Keeping bad actors out: who may sign up by themselves, invites, automatic blocking -----
+  function abuseSection(ab, isOwner, canChange) {
+    const st = ab.settings, msg = el('p', { class: 'msg', role: 'status' });
+    const num = (id, label, hint, value, min, max) => el('div', { class: 'field' }, el('label', { for: id }, label),
+      el('input', { id, type: 'number', inputmode: 'numeric', min: String(min), max: String(max), value: String(value), disabled: !isOwner }), el('p', { class: 'hint' }, hint));
+    const sel = el('select', { id: 'a-join', disabled: !isOwner },
+      [['off', 'Closed: only people you give a token'], ['invite', 'Invite only: one-time codes you make'], ['pow', 'Open with a short check (proof of work)']]
+        .map(([v, t]) => el('option', Object.assign({ value: v }, v === st.join ? { selected: true } : {}), t)));
+    const form = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); msg.className = 'msg'; msg.textContent = '';
+      try {
+        await applyChoices({ join: $('a-join').value, pow_bits: Number($('a-bits').value), join_per_hour: Number($('a-hour').value), join_max_total: Number($('a-total').value),
+          auto_block: $('a-block').getAttribute('aria-checked') === 'true', block_strikes: Number($('a-strikes').value), block_minutes: Number($('a-mins').value) });
+      } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; }
+    } } },
+      el('div', { class: 'field' }, el('label', { for: 'a-join' }, 'How people can get access by themselves'), sel,
+        el('p', { class: 'hint' }, 'Needs the admin panel (it keeps the tokens). People use the page at /join on this server. Opening sign-up makes the server reachable by strangers: keep the limits below.')),
+      num('a-bits', 'Work a visitor must do (bits)', 'Each extra bit doubles it. 20 is a few seconds on a phone; 24 is minutes. Only for the open sign-up.', st.pow_bits, 8, 32),
+      num('a-hour', 'Sign-ups allowed per hour', 'In all, for everyone together.', st.join_per_hour, 1, 100000),
+      num('a-total', 'Sign-up tokens allowed in total', 'You can remove them one by one under People.', st.join_max_total, 1, 100000),
+      switchRow({ id: 'a-block', label: 'Block addresses that keep failing', checked: st.auto_block, disabled: !isOwner, hint: 'A wrong token or wrong sign-up many times in a minute blocks that address for a while.', onChange: async () => {} }),
+      num('a-strikes', 'Failures in a minute that earn a block', '', st.block_strikes, 1, 10000),
+      num('a-mins', 'How long a block lasts (minutes)', '', st.block_minutes, 1, 100000),
+      isOwner ? el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Save and restart'), msg) : null);
+    const inviteMsg = el('div');
+    return el('section', { 'aria-labelledby': 'abuse-h' }, el('h3', { id: 'abuse-h' }, 'Keeping bad actors out'),
+      el('p', { class: 'muted' }, `${plural(ab.signups, 'person has', 'people have')} signed up by themselves. Wrong tokens and failed sign-ups block an address for a while, with the reason shown here.`),
+      ab.blocks.length ? [el('h4', {}, 'Blocked right now'), el('div', { class: 'list' }, ab.blocks.map((b) => el('div', { class: 'item' }, el('span', { class: 'what' }, b.address),
+        el('span', { class: 'detail num' }, `${b.reason} · ${plural(b.minutes_left, 'minute', 'minutes')} left`),
+        canChange ? el('div', { class: 'act' }, el('button', { class: 'btn ghost sm', type: 'button', on: { click: async () => { await api('/abuse/blocks/' + encodeURIComponent(b.address), { method: 'DELETE' }); say('Unblocked'); show('settings'); } } }, 'Unblock')) : null)))] : null,
+      el('h4', {}, 'Invites'),
+      canChange ? el('form', { class: 'row', on: { submit: async (e) => {
+        e.preventDefault();
+        try {
+          const d = await api('/abuse/invites', { method: 'POST', body: { name: $('i-name').value, days: Number($('i-days').value) } });
+          put(inviteMsg, el('div', { class: 'secret' }, el('p', { class: 'label' }, 'Give this code to the person. It works once and is shown only now.'), copyRow(d.code, 'invite code', true)));
+          say('Invite made');
+        } catch (err) { put(inviteMsg, el('p', { class: 'msg bad', role: 'alert' }, err.message)); }
+      } } },
+        el('input', { id: 'i-name', placeholder: 'Who it is for', 'aria-label': 'Who the invite is for', required: true, maxlength: '60' }),
+        el('input', { id: 'i-days', type: 'number', min: '1', max: '30', value: '7', 'aria-label': 'Days it works' }),
+        el('button', { class: 'btn primary', type: 'submit' }, 'Make an invite')) : null,
+      inviteMsg,
+      ab.invites.length ? el('div', { class: 'list' }, ab.invites.map((i) => el('div', { class: 'item' }, el('span', { class: 'what' }, i.name), el('span', { class: 'detail num' }, `works until ${new Date(i.expires * 1000).toLocaleDateString()}`),
+        canChange ? el('div', { class: 'act' }, el('button', { class: 'btn ghost sm', type: 'button', on: { click: async () => { await api('/abuse/invites/' + i.id, { method: 'DELETE' }); say('Invite withdrawn'); show('settings'); } } }, 'Withdraw')) : null))) : el('p', { class: 'muted' }, 'No unused invites.'),
+      el('div', { class: 'adv' }, el('h4', {}, 'Sign-up and blocking settings'), form));
+  }
+
   // ----- Reachability: friends reach this server without a router change, through an edge -----
   function reachSection(ed, isOwner) {
     const t = ed.tunnel, st = t.status, msg = el('p', { class: 'msg', role: 'status' });
@@ -499,7 +547,7 @@
     const s = await api('/settings'); const canChange = me.role !== 'viewer';
     const mine = await api('/me'); const shown = freshToken; freshToken = null;
     const pr = await api('/protocols'); const isOwner = me.role === 'owner';
-    const tr = await api('/trust'); const ed = await api('/edge');
+    const tr = await api('/trust'); const ed = await api('/edge'); const ab = await api('/abuse');
     const r = s.relay, n = s.nostr;
     const clearRow = (what, count, noun, path, after) => el('div', { class: 'item' }, el('span', { class: 'what' }, what),
       el('span', { class: 'detail num' }, count ? `${plural(count, noun[0], noun[1])} stored now` : 'Nothing stored right now'),
@@ -519,6 +567,7 @@
         el('div', { class: 'list' }, r ? clearRow('Stored messages', r.stored_messages, ['message', 'messages'], '/clear/messages', () => show('settings')) : null,
           n ? clearRow('Nostr events', n.stored_events, ['event', 'events'], '/clear/nostr', () => show('settings')) : null)),
       protocolsSection(pr, isOwner),
+      abuseSection(ab, isOwner, canChange),
       reachSection(ed, isOwner),
       trustSection(tr, canChange),
       r ? el('section', {}, el('h3', {}, 'Messages'),

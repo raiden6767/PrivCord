@@ -17,6 +17,40 @@ pub struct Config {
     pub limits: LimitsConfig,
     pub edge: EdgeConfig,
     pub tunnel: TunnelConfig,
+    pub abuse: AbuseConfig,
+}
+
+/// Keeping bad actors out beyond rate limits. Everything here can be changed from the admin panel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AbuseConfig {
+    /// Who may get an access token by themselves at `/join`: `off`, `invite` (with a one-time code from an admin) or `pow`
+    /// (by doing some computing, see `pow_bits`). Needs the admin panel (it keeps the tokens).
+    pub join: String,
+    /// Difficulty of the proof of work, in bits: each extra bit doubles the work (20 takes a phone a few seconds).
+    pub pow_bits: u8,
+    /// Tokens `/join` may hand out in an hour, in all, and in total (the admin can remove them in the panel).
+    pub join_per_hour: u32,
+    pub join_max_total: u32,
+    /// Block an address for a while after it fails authentication or sign-up many times.
+    pub auto_block: bool,
+    /// Failures within a minute that earn a block, and how long the block lasts.
+    pub block_strikes: u32,
+    pub block_minutes: u32,
+}
+
+impl Default for AbuseConfig {
+    fn default() -> Self {
+        Self {
+            join: "off".into(),
+            pow_bits: 20,
+            join_per_hour: 20,
+            join_max_total: 200,
+            auto_block: true,
+            block_strikes: 15,
+            block_minutes: 30,
+        }
+    }
 }
 
 /// The public end of a tunnel: a server on a machine with a public address that forwards ports to home servers dialling in.
@@ -241,6 +275,18 @@ impl Config {
     /// What would stop this from working, in words (empty: fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if !matches!(self.abuse.join.as_str(), "off" | "invite" | "pow") {
+            out.push("abuse.join must be \"off\", \"invite\" or \"pow\"".into());
+        }
+        if self.abuse.join != "off" && !self.admin.enabled {
+            out.push(
+                "abuse.join needs the admin panel on (it keeps the access tokens it hands out)"
+                    .into(),
+            );
+        }
+        if !(8..=32).contains(&self.abuse.pow_bits) {
+            out.push("abuse.pow_bits must be between 8 and 32".into());
+        }
         if self.edge.enabled && self.edge.port_min > self.edge.port_max {
             out.push("edge.port_min must not be above edge.port_max".into());
         }

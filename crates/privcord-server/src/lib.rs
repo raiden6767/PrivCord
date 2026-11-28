@@ -2,6 +2,7 @@
 //!
 //! The server carries sealed messages and cannot read them. Whoever runs it is responsible for it.
 
+pub mod abuse;
 pub mod acme;
 pub mod admin;
 pub mod backup;

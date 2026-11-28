@@ -62,6 +62,10 @@ pub struct App {
     trust: std::sync::RwLock<crate::identity::Trust>,
     /// Tunnel state: the home end's status and the edge's connected home servers (see `tunnel`).
     pub tunnel: crate::tunnel::State,
+    /// Failures per address, temporary blocks, and sign-up proofs already used (see `abuse`).
+    pub guard: crate::abuse::Guard,
+    /// Signs the proof-of-work challenges; made at start, so a restart voids the ones outstanding.
+    pow_secret: [u8; 32],
 }
 
 impl App {
@@ -91,9 +95,13 @@ impl App {
             });
         let trust = crate::identity::Trust::load(&cfg.server.data_dir);
         let tunnel = crate::tunnel::State::load(&cfg.server.data_dir);
+        let mut pow_secret = [0u8; 32];
+        crate::fsutil::random(&mut pow_secret);
         Self {
             identity,
             tunnel,
+            guard: crate::abuse::Guard::default(),
+            pow_secret,
             trust: std::sync::RwLock::new(trust),
             cfg,
             relay,
@@ -161,6 +169,16 @@ impl App {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&ip)
+            || self.guard.is_blocked(ip, now_ms())
+    }
+
+    /// An address failed at something (a wrong token, a wrong proof): enough of those and it is blocked for a while.
+    pub fn strike(&self, ip: std::net::IpAddr, why: &str) {
+        let a = &self.cfg.abuse;
+        if a.auto_block {
+            self.guard
+                .strike(ip, why, a.block_strikes, a.block_minutes, now_ms());
+        }
     }
 
     /// Whether clients must present a token.
@@ -325,6 +343,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/identity/prove", get(identity_prove).options(preflight))
         .route("/trust", get(trust_page).options(preflight))
         .route("/tunnel", get(tunnel_socket))
+        .route("/join", get(join_page).post(join_post))
+        .route("/join.js", get(join_script))
+        .route("/join/info", get(join_info))
+        .route("/join/challenge", get(join_challenge))
         .layer(axum::middleware::map_response(cors));
     Router::new()
         .route("/healthz", get(healthz))
@@ -417,6 +439,139 @@ async fn about(State(app): State<Arc<App>>) -> Json<Value> {
         "turn": app.turn.as_ref().map(|(_, urls)| json!({ "urls": urls, "credentials": "/turn", "ttl_secs": c.turn.ttl_secs })),
         "note": "This server is run by its administrator, who is responsible for it. It carries sealed messages and cannot read them.",
     }))
+}
+
+const JOIN_HTML: &str = include_str!("join/index.html");
+const JOIN_JS: &str = include_str!("join/join.js");
+
+/// The sign-up page and its script: same-origin only, nothing from elsewhere.
+fn page(body: &'static str, content_type: &'static str) -> Response {
+    (
+        [
+            ("content-type", content_type),
+            ("cache-control", "no-store"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+            (
+                "content-security-policy",
+                "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn join_page(State(app): State<Arc<App>>) -> Response {
+    if app.cfg.abuse.join == "off" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    page(JOIN_HTML, "text/html; charset=utf-8")
+}
+
+async fn join_script(State(app): State<Arc<App>>) -> Response {
+    if app.cfg.abuse.join == "off" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    page(JOIN_JS, "text/javascript; charset=utf-8")
+}
+
+async fn join_info(State(app): State<Arc<App>>) -> Json<Value> {
+    Json(json!({ "mode": app.cfg.abuse.join, "pow_bits": app.cfg.abuse.pow_bits }))
+}
+
+async fn join_challenge(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if app.cfg.abuse.join != "pow" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let ip = client_addr(addr, &headers, &app.cfg.server, &app.trusted_proxies);
+    if app.ip_blocked(ip) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let c = crate::abuse::make_challenge(&app.pow_secret, now_ms() / 1000, app.cfg.abuse.pow_bits);
+    Json(json!({ "nonce": c.nonce, "expires": c.expires, "bits": c.bits, "mac": c.mac }))
+        .into_response()
+}
+
+/// Gives an access token: for an invite code, or for a solved challenge. Failures count as strikes against the address.
+async fn join_post(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let reply = |code: StatusCode, msg: &str| (code, Json(json!({ "error": msg }))).into_response();
+    let mode = app.cfg.abuse.join.as_str();
+    if mode == "off" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let ip = client_addr(addr, &headers, &app.cfg.server, &app.trusted_proxies);
+    if app.ip_blocked(ip) {
+        return reply(
+            StatusCode::FORBIDDEN,
+            "too many failed tries: try again later",
+        );
+    }
+    let Some(admin) = app.admin.get().and_then(std::sync::Weak::upgrade) else {
+        return reply(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sign-up is not available right now",
+        );
+    };
+    let cap = app.cfg.abuse.join_max_total as usize;
+    let now = now_ms();
+    let token = if mode == "invite" {
+        let code = body.get("invite").and_then(Value::as_str).unwrap_or("");
+        match admin.redeem_join_invite(code, cap) {
+            Ok(t) => t,
+            Err(e) => {
+                app.strike(ip, "wrong invite codes");
+                return reply(StatusCode::BAD_REQUEST, &e);
+            }
+        }
+    } else {
+        let parsed = body.get("challenge").and_then(|c| {
+            Some(crate::abuse::Challenge {
+                nonce: c.get("nonce")?.as_str()?.to_owned(),
+                expires: c.get("expires")?.as_i64()?,
+                bits: u8::try_from(c.get("bits")?.as_u64()?).ok()?,
+                mac: c.get("mac")?.as_str()?.to_owned(),
+            })
+        });
+        let (Some(c), Some(counter)) = (parsed, body.get("counter").and_then(Value::as_u64)) else {
+            app.strike(ip, "bad sign-up requests");
+            return reply(
+                StatusCode::BAD_REQUEST,
+                "a challenge and its answer are needed",
+            );
+        };
+        if let Err(e) = app.guard.check_proof(
+            &app.pow_secret,
+            &c,
+            counter,
+            app.cfg.abuse.pow_bits,
+            now / 1000,
+        ) {
+            app.strike(ip, "wrong sign-up proofs");
+            return reply(StatusCode::BAD_REQUEST, e);
+        }
+        if !app.guard.may_join(app.cfg.abuse.join_per_hour, now) {
+            return reply(
+                StatusCode::TOO_MANY_REQUESTS,
+                "a lot of people joined in the last hour: try again later",
+            );
+        }
+        let (date, _) = crate::health::civil(u64::try_from(now / 1000).unwrap_or(0));
+        match admin.issue_signup_token(&date, cap) {
+            Ok(t) => t,
+            Err(e) => return reply(StatusCode::SERVICE_UNAVAILABLE, &e),
+        }
+    };
+    Json(json!({ "token": token })).into_response()
 }
 
 /// A home server dialling in (only on an edge).
@@ -681,9 +836,6 @@ async fn socket(
     let (Some(_), Ok(ws)) = (&app.relay, ws) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !app.allowed(&headers, &q) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
     // The address is used in memory for limits only; it is never logged or stored.
     let ip = client_ip(
         addr,
@@ -692,6 +844,14 @@ async fn socket(
         &app.cfg.server.real_ip_header,
         &app.trusted_proxies,
     );
+    if !app.allowed(&headers, &q) {
+        // A wrong or missing token counts against the address; enough of them and it is blocked for a while.
+        app.strike(
+            client_addr(addr, &headers, &app.cfg.server, &app.trusted_proxies),
+            "wrong access tokens",
+        );
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     // An address an administrator blocked (the management API): the peer's own, and the one a proxy reported.
     if app.ip_blocked(addr.ip()) || ip.parse().is_ok_and(|a| app.ip_blocked(a)) {
         return StatusCode::FORBIDDEN.into_response();

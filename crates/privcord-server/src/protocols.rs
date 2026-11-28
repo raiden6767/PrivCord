@@ -29,6 +29,14 @@ pub struct Panel {
     /// Dial out to this edge (`wss://...`); empty clears it. With `tunnel_edge_key`.
     pub tunnel_edge: Option<String>,
     pub tunnel_edge_key: Option<String>,
+    /// Self-service access: "off", "invite" or "pow" (see `AbuseConfig`).
+    pub join: Option<String>,
+    pub pow_bits: Option<u8>,
+    pub join_per_hour: Option<u32>,
+    pub join_max_total: Option<u32>,
+    pub auto_block: Option<bool>,
+    pub block_strikes: Option<u32>,
+    pub block_minutes: Option<u32>,
 }
 
 impl Panel {
@@ -56,6 +64,16 @@ impl Panel {
         if let Some(e) = &p.tunnel_edge {
             if !e.is_empty() && !(e.starts_with("wss://") || e.starts_with("ws://")) {
                 return Err("the edge address must start with wss:// (or ws://)".into());
+            }
+        }
+        if let Some(j) = &p.join {
+            if !matches!(j.as_str(), "off" | "invite" | "pow") {
+                return Err("join must be \"off\", \"invite\" or \"pow\"".into());
+            }
+        }
+        if let Some(b) = p.pow_bits {
+            if !(8..=32).contains(&b) {
+                return Err("pow_bits must be between 8 and 32".into());
             }
         }
         if let Some(k) = &p.tunnel_edge_key {
@@ -93,6 +111,27 @@ impl Panel {
         }
         if let Some(v) = &self.tunnel_edge_key {
             cfg.tunnel.edge_key = v.trim().to_lowercase();
+        }
+        if let Some(v) = &self.join {
+            cfg.abuse.join = v.clone();
+        }
+        if let Some(v) = self.pow_bits {
+            cfg.abuse.pow_bits = v;
+        }
+        if let Some(v) = self.join_per_hour {
+            cfg.abuse.join_per_hour = v;
+        }
+        if let Some(v) = self.join_max_total {
+            cfg.abuse.join_max_total = v;
+        }
+        if let Some(v) = self.auto_block {
+            cfg.abuse.auto_block = v;
+        }
+        if let Some(v) = self.block_strikes {
+            cfg.abuse.block_strikes = v;
+        }
+        if let Some(v) = self.block_minutes {
+            cfg.abuse.block_minutes = v;
         }
         if let Some(v) = self.monthly_traffic_gb {
             cfg.limits.monthly_traffic_gb = v;
@@ -216,6 +255,33 @@ mod tests {
             .unwrap()
             .apply(&mut c);
         assert!(c.tunnel.edge.is_empty());
+    }
+
+    #[test]
+    fn the_abuse_choices_are_checked_and_applied() {
+        let mut c = Config::default();
+        c.admin.enabled = true;
+        let p = Panel::from_json(&json!({"join": "pow", "pow_bits": 18, "join_per_hour": 5, "auto_block": false, "block_minutes": 10})).unwrap();
+        p.apply(&mut c);
+        assert_eq!(
+            (
+                c.abuse.join.as_str(),
+                c.abuse.pow_bits,
+                c.abuse.join_per_hour
+            ),
+            ("pow", 18, 5)
+        );
+        assert!(!c.abuse.auto_block);
+        assert!(c.problems().is_empty(), "{:?}", c.problems());
+        assert!(Panel::from_json(&json!({"join": "anyone"})).is_err());
+        assert!(Panel::from_json(&json!({"pow_bits": 3})).is_err());
+        assert!(Panel::from_json(&json!({"pow_bits": 99})).is_err());
+        // Open sign-up with the admin panel off is refused as a whole: the tokens could not be kept.
+        let mut c = Config::default();
+        Panel::from_json(&json!({"join": "invite"}))
+            .unwrap()
+            .apply(&mut c);
+        assert!(!c.problems().is_empty());
     }
 
     #[test]

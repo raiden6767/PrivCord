@@ -269,6 +269,26 @@ per home server and passes each visitor's connection back down the home server's
 Not done: UDP through the tunnel; the edge does not yet forward ACME challenges, so a certificate for the edge's name is made on
 the edge, and a home server's own `wss://` needs a certificate it can get itself.
 
+## Keeping bad actors out (beyond rate limits)
+
+Everything here is in the panel (Settings, Keeping bad actors out) and in `[abuse]`.
+
+* **Sign-up by themselves**, off by default. `join = "invite"`: an admin makes one-time codes (shown once, kept as hashes, work once,
+  expire in up to 30 days, can be withdrawn). `join = "pow"`: a visitor's browser does some computing (`pow_bits`; 20 is a few seconds
+  on a phone, each bit doubles it) and gets an access token. Either way people use the page `https://YOUR-SERVER/join` and paste the
+  address it shows into the app. A challenge is stateless, signed by the server, works once and for five minutes, so a flood of
+  sign-ups costs the attacker a great deal and the server one hash each. It is capped per hour (`join_per_hour`) and in total
+  (`join_max_total`); sign-up tokens are listed under People and can be removed one by one. Needs the admin panel, which keeps the tokens.
+* **Automatic blocking**: a wrong access token, a wrong sign-up proof or a wrong invite code counts as a strike against the address;
+  `block_strikes` of them within a minute block it for `block_minutes`. The panel lists the blocked addresses, the reason and the time
+  left, with an Unblock button. Blocks and strikes are in memory only (a restart clears them; nothing is logged or stored).
+* `tests/abuse.rs` runs the real endpoints: a token earned by work opens the relay, a proof works once, a made-up or reused one is
+  refused, sign-ups are capped, an invite works once and can be withdrawn, repeated wrong tokens block an address (even for its right
+  token) until the admin lifts it, and blocking can be turned off. `join.js` was checked in a real browser against the server.
+
+Not covered: an attacker with many addresses (a botnet) is slowed by the work and the caps but not stopped (that needs a provider
+or a proxy in front); a block counts the address the server sees, so behind a proxy set `trust_proxy` and `trusted_proxies`.
+
 ## Trust between servers (no fake servers)
 
 Every server has a signing key, made on first start (`data/identity.key`, private to the server's user, included in a backup so a
