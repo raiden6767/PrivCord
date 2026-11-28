@@ -30,6 +30,9 @@ const KV_IN: &str = "media.in";
 /// at most this many times in one run: a file that every device has deleted must not be asked for for ever.
 const ASK_AGAIN_MS: i64 = 6 * 3600 * 1000;
 const ASK_AT_MOST: u32 = 12;
+/// A file that is wanted is first given this long to arrive by itself (its pieces are usually already on their way): asking
+/// at once would make the other device put them up a second time.
+const FIRST_ASK_AFTER_MS: i64 = 5 * 60 * 1000;
 /// How long the pieces wait on the relay (its longest).
 const MEDIA_TTL_SEC: u32 = 7 * 24 * 3600;
 
@@ -274,8 +277,16 @@ impl Core {
             if id.starts_with(super::snapshots::SNAP_PREFIX) {
                 continue;
             }
-            let (last, times) = self.media.asked_relay.get(id).copied().unwrap_or((0, 0));
-            if times >= ASK_AT_MOST || (times > 0 && now.saturating_sub(last) < ASK_AGAIN_MS) {
+            // First seen: start the wait. Then ask once it has passed, and again every few hours.
+            let Some((last, times)) = self.media.asked_relay.get(id).copied() else {
+                self.media.asked_relay.insert(id.clone(), (now, 0));
+                continue;
+            };
+            let waited = now.saturating_sub(last);
+            if times >= ASK_AT_MOST
+                || (times == 0 && waited < FIRST_ASK_AFTER_MS)
+                || (times > 0 && waited < ASK_AGAIN_MS)
+            {
                 continue;
             }
             self.media.asked_relay.insert(id.clone(), (now, times + 1));

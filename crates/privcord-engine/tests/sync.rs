@@ -1775,6 +1775,16 @@ fn a_device_that_was_off_until_the_relay_forgot_the_pieces_still_gets_the_file()
     );
     // A week passes: the relay forgets them.
     relay.boxes.retain(|m, _| !m.starts_with("media-"));
+    for _ in 0..3 {
+        laptop.online(&mut relay);
+        ann.online(&mut relay);
+    }
+    assert!(
+        laptop.core.file(&id).unwrap().is_none(),
+        "nothing to fetch yet"
+    );
+    // The laptop waits a little for the file to arrive by itself, then asks the others to send it again.
+    clock.advance(10 * 60 * 1000);
     for _ in 0..12 {
         laptop.online(&mut relay);
         ann.online(&mut relay);
