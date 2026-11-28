@@ -59,14 +59,48 @@ fn split(url: &str) -> Result<(bool, String, u16, String), String> {
 
 /// GET `url`, answer body if the status is 200.
 pub async fn get(url: &str) -> Result<Vec<u8>, String> {
+    fetch(url, MAX_BODY, TIMEOUT).await
+}
+
+/// GET with a larger body and more time (a program download), following up to five redirects (a release file is served from
+/// another host). A redirect to plain http from https is refused.
+pub async fn fetch(url: &str, max_body: usize, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut url = url.to_owned();
+    for _ in 0..6 {
+        match fetch_once(&url, max_body, timeout).await? {
+            Answer::Body(b) => return Ok(b),
+            Answer::Redirect(to) => {
+                let next = if to.starts_with("http://") || to.starts_with("https://") {
+                    to
+                } else {
+                    let (tls, host, port, _) = split(&url)?;
+                    format!("{}://{host}:{port}{to}", if tls { "https" } else { "http" })
+                };
+                if url.starts_with("https://") && !next.starts_with("https://") {
+                    return Err("refused a redirect from a secure address to an insecure one".into());
+                }
+                url = next;
+            }
+        }
+    }
+    Err("too many redirects".into())
+}
+
+enum Answer {
+    Body(Vec<u8>),
+    Redirect(String),
+}
+
+async fn fetch_once(url: &str, max_body: usize, timeout: Duration) -> Result<Answer, String> {
     let (tls, host, port, path) = split(url)?;
     let work = async {
         let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
             .await
             .map_err(|e| format!("could not connect to {host}:{port}: {e}"))?;
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: privcord-server\r\nAccept: application/json\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: privcord-server\r\nAccept: */*\r\n\r\n"
         );
+        let limit = max_body as u64 + 8192;
         let mut raw = Vec::new();
         if tls {
             let name = rustls::pki_types::ServerName::try_from(host.clone())
@@ -79,23 +113,42 @@ pub async fn get(url: &str) -> Result<Vec<u8>, String> {
             s.write_all(req.as_bytes())
                 .await
                 .map_err(|e| e.to_string())?;
-            let _ = s.take(MAX_BODY as u64 + 8192).read_to_end(&mut raw).await;
+            let _ = s.take(limit).read_to_end(&mut raw).await;
         } else {
             let mut s = tcp;
             s.write_all(req.as_bytes())
                 .await
                 .map_err(|e| e.to_string())?;
-            let _ = s.take(MAX_BODY as u64 + 8192).read_to_end(&mut raw).await;
+            let _ = s.take(limit).read_to_end(&mut raw).await;
         }
         Ok::<_, String>(raw)
     };
-    let raw = tokio::time::timeout(TIMEOUT, work)
+    let raw = tokio::time::timeout(timeout, work)
         .await
         .map_err(|_| format!("{host} did not answer in time"))??;
-    parse_response(&raw)
+    if let Some(to) = redirect_target(&raw) {
+        return Ok(Answer::Redirect(to));
+    }
+    parse_response(&raw, max_body).map(Answer::Body)
 }
 
-fn parse_response(raw: &[u8]) -> Result<Vec<u8>, String> {
+/// The `Location` of a 301, 302, 303, 307 or 308 answer.
+fn redirect_target(raw: &[u8]) -> Option<String> {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(raw.get(..end)?).into_owned();
+    let status = head.split_whitespace().nth(1)?;
+    if !matches!(status, "301" | "302" | "303" | "307" | "308") {
+        return None;
+    }
+    head.lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case("location").then(|| v.trim().to_owned())
+        })
+        .filter(|v| !v.is_empty() && !v.contains(['\r', '\n', ' ']))
+}
+
+fn parse_response(raw: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
     let end = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -107,17 +160,17 @@ fn parse_response(raw: &[u8]) -> Result<Vec<u8>, String> {
         return Err(format!("the server answered {status}"));
     }
     let body = if head.contains("transfer-encoding: chunked") {
-        dechunk(body)?
+        dechunk(body, max_body)?
     } else {
         body.to_vec()
     };
-    if body.len() > MAX_BODY {
+    if body.len() > max_body {
         return Err("the answer is too big".into());
     }
     Ok(body)
 }
 
-fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
+fn dechunk(mut b: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
         let eol = b.windows(2).position(|w| w == b"\r\n").ok_or("bad chunk")?;
@@ -137,7 +190,7 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
         }
         out.extend_from_slice(b.get(..size).ok_or("bad chunk")?);
         b = b.get(size + 2..).ok_or("bad chunk")?;
-        if out.len() > MAX_BODY {
+        if out.len() > max_body {
             return Err("the answer is too big".into());
         }
     }
@@ -269,16 +322,23 @@ mod tests {
     }
 
     #[test]
+    fn redirects_are_read() {
+        assert_eq!(redirect_target(b"HTTP/1.1 302 Found\r\nLocation: https://x.example/f\r\n\r\n").as_deref(), Some("https://x.example/f"));
+        assert_eq!(redirect_target(b"HTTP/1.1 200 OK\r\nLocation: /f\r\n\r\n"), None);
+        assert_eq!(redirect_target(b"HTTP/1.1 302 Found\r\n\r\n"), None);
+    }
+
+    #[test]
     fn answers_are_read_even_when_chunked() {
         assert_eq!(
-            parse_response(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi").unwrap(),
+            parse_response(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi", MAX_BODY).unwrap(),
             b"hi"
         );
         assert_eq!(
-            parse_response(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n2\r\nhi\r\n3\r\nyou\r\n0\r\n\r\n").unwrap(),
+            parse_response(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n2\r\nhi\r\n3\r\nyou\r\n0\r\n\r\n", MAX_BODY).unwrap(),
             b"hiyou"
         );
-        assert!(parse_response(b"HTTP/1.1 404 Not Found\r\n\r\n").is_err());
-        assert!(parse_response(b"nonsense").is_err());
+        assert!(parse_response(b"HTTP/1.1 404 Not Found\r\n\r\n", MAX_BODY).is_err());
+        assert!(parse_response(b"nonsense", MAX_BODY).is_err());
     }
 }
