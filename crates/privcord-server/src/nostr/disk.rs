@@ -89,7 +89,6 @@ fn time_of(index_key: &[u8]) -> Option<i64> {
 pub struct DiskStore {
     /// Taken away by `close`, so the file is released even while connections still hold the store.
     db: std::sync::RwLock<Option<Database>>,
-    path: std::path::PathBuf,
     max_bytes: usize,
     codec: Arc<Codec>,
     count: AtomicUsize,
@@ -351,24 +350,58 @@ impl DiskStore {
         }
     }
 
-    /// A consistent copy of the database file at `dest`, made while the server runs: everything else waits (reads and writes
-    /// alike) while the committed state is flushed and the file is copied, so the copy is never torn. For a relay of a few hundred
-    /// megabytes that is a second or two.
+    /// A consistent copy of the database in a new file at `dest`, made while the server runs and without stopping it: one read
+    /// snapshot of the database is written table by table into a fresh database (in steps, so a big relay does not need its memory),
+    /// so the copy is whole as of one moment and no lock or half-written page is ever copied. (Copying the file itself does not
+    /// work on Windows, where the database holds a mandatory lock on it.)
     pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<(), String> {
-        let guard = self
-            .db
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(db) = guard.as_ref() else {
-            return Err("the event database is closed".into());
-        };
-        let mut t = db.begin_write().map_err(|e| e.to_string())?;
-        t.set_durability(Durability::Immediate)
-            .map_err(|e| e.to_string())?;
-        t.commit().map_err(|e| e.to_string())?;
-        std::fs::copy(&self.path, dest)
-            .map_err(|e| format!("could not copy the event database: {e}"))?;
-        Ok(())
+        const STEP: usize = 20_000;
+        self.with_db(|db| -> R<()> {
+            let read = db.begin_read()?;
+            let out = Database::create(dest).map_err(redb::Error::from)?;
+            for def in [
+                EVENTS,
+                BY_TIME,
+                BY_AUTHOR,
+                BY_KIND,
+                BY_TAG,
+                SLOTS,
+                EXPIRING,
+                DELETED,
+                DELETED_ADDRS,
+                BANNED,
+                VANISHED,
+                META,
+            ] {
+                let table = read.open_table(def)?;
+                let mut rows = table.iter()?;
+                loop {
+                    let txn = out.begin_write()?;
+                    let mut finished = false;
+                    {
+                        let mut t = txn.open_table(def)?;
+                        for _ in 0..STEP {
+                            match rows.next() {
+                                Some(row) => {
+                                    let (k, v) = row?;
+                                    t.insert(k.value(), v.value())?;
+                                }
+                                None => {
+                                    finished = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    txn.commit()?;
+                    if finished {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("could not copy the event database: {e}"))
     }
 
     /// Releases the database file (the server is stopping). Later calls find nothing and do nothing.
@@ -438,7 +471,6 @@ impl DiskStore {
         })?;
         Ok(Self {
             db: std::sync::RwLock::new(Some(db)),
-            path,
             max_bytes,
             codec,
             count: AtomicUsize::new(setup.0),

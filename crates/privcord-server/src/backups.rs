@@ -3,8 +3,9 @@
 //! * Every run makes one **encrypted** archive of the data folder (the same format as `privcord-server backup`, restored with
 //!   `privcord-server restore`). The passphrase is made by the server, shown once, and kept in `backup-plan.json` so unattended runs
 //!   work; that file is never part of a backup, and holds the cloud keys too, so it is private to the server's user.
-//! * It is made while the server runs: the event database is copied with Nostr briefly paused, so the copy is never torn; the other
-//!   files are small, written whole or appended to, and a half-written last line is dropped when the data is read again.
+//! * It is made while the server runs and without stopping it: the event database is written out from one read snapshot into a fresh
+//!   database, so the copy is whole as of one moment (and works on Windows, where the file itself is locked); the other files are
+//!   small, written whole or appended to, and a half-written last line is dropped when the data is read again.
 //! * **Every archive is checked** before it is delivered: it is restored into a scratch folder and the files are counted. A backup
 //!   that would not restore is reported as a failure, not delivered as a success.
 //! * Delivery goes to every destination; each reports for itself. The oldest archives past `keep` are removed from each destination.

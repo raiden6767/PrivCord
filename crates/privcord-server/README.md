@@ -300,8 +300,9 @@ Settings, Backups in the panel (owner only), or `backup-plan.json` in the data f
 * **Always encrypted**: the server makes a long random passphrase when you first turn backups on and shows it **once**; write it down
   somewhere other than this server. It is kept in the plan file so unattended runs work, which protects a cloud copy but not a stolen
   machine. `privcord-server restore --in FILE --passphrase-env NAME` restores.
-* **Made while the server runs**: the event database is copied with Nostr paused for a moment (a second or two for a few hundred
-  megabytes), so the copy is never torn. Other files are small and written whole or appended to.
+* **Made while the server runs, without stopping it**: the event database is written out from one read snapshot into a fresh
+  database (not by copying the file, which is locked on Windows), so the copy is whole as of one moment and Nostr keeps working.
+  Other files are small and written whole or appended to.
 * **Every archive is checked**: before delivery it is restored into a scratch folder and the files are counted; one that would not
   restore is reported as a failure and not delivered.
 * Each destination keeps the newest `keep` archives (default 7); other files in the folder are never touched. A failed run is tried
