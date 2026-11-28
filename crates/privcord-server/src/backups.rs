@@ -113,6 +113,23 @@ pub fn new_id() -> String {
     crate::nostr::event::hex(&b)
 }
 
+/// `p` with symlinks and short names resolved. A path that does not exist yet is resolved through its nearest existing ancestor, and
+/// the rest is appended as it is written.
+fn resolve(p: &Path) -> Option<PathBuf> {
+    let mut rest = Vec::new();
+    let mut cur = p.to_path_buf();
+    loop {
+        if let Ok(mut out) = cur.canonicalize() {
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return Some(out);
+        }
+        rest.push(cur.file_name()?.to_owned());
+        cur = cur.parent()?.to_path_buf();
+    }
+}
+
 /// Checks a folder destination can be written to, by writing and removing a small file. It may not be inside the data folder.
 pub fn check_folder(path: &str, data_dir: &Path) -> Result<(), String> {
     if path.trim().is_empty() || path.contains('\0') {
@@ -122,14 +139,21 @@ pub fn check_folder(path: &str, data_dir: &Path) -> Result<(), String> {
     if !p.is_absolute() {
         return Err("use the full path (it starts with /), so it does not depend on where the server was started".into());
     }
-    if let (Ok(a), Ok(b)) = (
-        p.canonicalize()
-            .or_else(|_| Ok::<_, std::io::Error>(p.to_path_buf())),
-        data_dir.canonicalize(),
-    ) {
-        if a.starts_with(&b) {
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(
+            "leave out the `..` parts of the path: give the folder's real full path".into(),
+        );
+    }
+    // Compared with both paths resolved (symlinks, short names), also when the folder does not exist yet: a new folder inside the
+    // data folder must be recognised as inside it. If either cannot be resolved the answer is no.
+    match (resolve(p), resolve(data_dir)) {
+        (Some(a), Some(b)) if !a.starts_with(&b) => {}
+        (Some(_), Some(_)) => {
             return Err("a backup inside the data folder would be lost with it: choose another disk or folder".into());
         }
+        _ => return Err("could not tell where that folder is".into()),
     }
     std::fs::create_dir_all(p).map_err(|e| format!("could not use that folder: {e}"))?;
     let test = p.join(format!(".privcord-write-test-{}", new_id()));
@@ -453,6 +477,28 @@ mod tests {
         assert!(check_folder("", d.path()).is_err());
         let other = tempfile::tempdir().unwrap();
         assert!(check_folder(other.path().to_str().unwrap(), d.path()).is_ok());
+    }
+
+    #[test]
+    fn a_new_folder_deep_inside_the_data_folder_is_refused_however_it_is_spelled() {
+        let d = tempfile::tempdir().unwrap();
+        let deep = d.path().join("a").join("b").join("c");
+        assert!(check_folder(deep.to_str().unwrap(), d.path()).is_err());
+        assert!(
+            !d.path().join("a").exists(),
+            "nothing was created while checking"
+        );
+        let dotdot = format!("{}/x/../y", d.path().display());
+        assert!(check_folder(&dotdot, d.path()).is_err(), "`..` is refused");
+        // The data folder reached through a link is still the data folder.
+        #[cfg(unix)]
+        {
+            let other = tempfile::tempdir().unwrap();
+            let link = other.path().join("link");
+            std::os::unix::fs::symlink(d.path(), &link).unwrap();
+            assert!(check_folder(link.join("new").to_str().unwrap(), d.path()).is_err());
+            assert!(check_folder(link.to_str().unwrap(), d.path()).is_err());
+        }
     }
 
     #[test]
