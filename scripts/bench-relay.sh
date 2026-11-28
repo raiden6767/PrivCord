@@ -19,6 +19,8 @@ rate_limit = 1000000
 max_conns_per_ip = 100000
 max_per_mailbox_per_ip = 100000
 max_queued = 10000000
+backpressure_bytes = 1073741824
+max_buffered_per_conn = 1073741824
 T
 kv() { awk -v k="$2" '$1==k":"{print $2}' /proc/$1/status; }
 run() {
