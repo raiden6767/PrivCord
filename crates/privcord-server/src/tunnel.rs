@@ -552,11 +552,16 @@ pub async fn edge_session(app: Arc<App>, mut d: Duplex) {
         .unwrap_or("")
         .to_lowercase();
     let proof = auth.get("proof").and_then(Value::as_str).unwrap_or("");
-    let nh = auth.get("nonce").and_then(Value::as_str).unwrap_or("");
-    if nh.len() < 16
-        || nh.len() > 64
-        || !crate::identity::verify_proof_for(&key, "tunnel-home", &ne, proof)
-    {
+    // The home server's own challenge for us: a text it chose, answered below. No default is made up for a missing one.
+    let Some(nh) = auth
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|n| (16..=64).contains(&n.len()))
+    else {
+        let _ = d.tx.send(Frame::Text(refuse("it sent no challenge"))).await;
+        return;
+    };
+    if !crate::identity::verify_proof_for(&key, "tunnel-home", &ne, proof) {
         let _ =
             d.tx.send(Frame::Text(refuse("it did not prove it holds its key")))
                 .await;
@@ -707,10 +712,13 @@ async fn connect_once(app: &Arc<App>) -> Result<(), String> {
             crate::identity::fingerprint(&cfg.edge_key)
         ));
     }
-    let ne = challenge.get("nonce").and_then(Value::as_str).unwrap_or("");
-    if ne.len() < 16 || ne.len() > 64 {
+    let Some(ne) = challenge
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|n| (16..=64).contains(&n.len()))
+    else {
         return Err("the edge sent a bad challenge".into());
-    }
+    };
     let nh = nonce();
     d.tx.send(Frame::Text(
         json!({ "t": "auth", "key": app.identity.public_hex(), "nonce": nh, "proof": app.identity.prove_for("tunnel-home", ne) }).to_string(),
