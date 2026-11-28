@@ -21,7 +21,9 @@ use webrtc_util::Conn;
 
 fn arg(name: &str) -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
-    a.iter().position(|x| x == name).and_then(|i| a.get(i + 1).cloned())
+    a.iter()
+        .position(|x| x == name)
+        .and_then(|i| a.get(i + 1).cloned())
 }
 fn num(name: &str, d: usize) -> usize {
     arg(name).and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -30,7 +32,12 @@ fn num(name: &str, d: usize) -> usize {
 /// (cpu seconds, resident kB) of a process.
 fn proc_stats(pid: u32) -> (f64, u64) {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-    let f: Vec<&str> = stat.rsplit(')').next().unwrap_or("").split_whitespace().collect();
+    let f: Vec<&str> = stat
+        .rsplit(')')
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
     let cpu = (f.get(11).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0)
         + f.get(12).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0))
         / 100.0;
@@ -99,9 +106,8 @@ async fn one_phone(
     let mut payload = vec![7u8; size.max(4)];
     for seq in 0..packets {
         // A lost packet never gives its slot back: after a second, count it lost and go on.
-        match tokio::time::timeout(Duration::from_secs(1), sem.acquire()).await {
-            Ok(p) => p.unwrap().forget(),
-            Err(_) => {}
+        if let Ok(p) = tokio::time::timeout(Duration::from_secs(1), sem.acquire()).await {
+            p.unwrap().forget();
         }
         payload[..4].copy_from_slice(&(seq as u32).to_be_bytes());
         starts.lock().unwrap()[seq] = Some(Instant::now());
@@ -122,7 +128,10 @@ async fn one_phone(
 #[tokio::main]
 async fn main() {
     let server = arg("--server").expect("--server IP:PORT");
-    let (user, pass) = (arg("--user").expect("--user"), arg("--pass").expect("--pass"));
+    let (user, pass) = (
+        arg("--user").expect("--user"),
+        arg("--pass").expect("--pass"),
+    );
     let (clients, packets, size, window) = (
         num("--clients", 20),
         num("--packets", 2000),
@@ -152,7 +161,11 @@ async fn main() {
     }
     let secs = t0.elapsed().as_secs_f64();
     all.sort();
-    let pct = |p: f64| all.get(((all.len() as f64) * p) as usize).copied().unwrap_or_default();
+    let pct = |p: f64| {
+        all.get(((all.len() as f64) * p) as usize)
+            .copied()
+            .unwrap_or_default()
+    };
     let sent = clients * packets;
     // Each packet crosses the relay twice (phone to peer, peer back to phone).
     println!(
