@@ -143,18 +143,33 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
 /** Previews of files up to this size load by themselves; a bigger one waits until it is asked for (it is the whole file). */
 const AUTO_PREVIEW_BYTES = 8 * 1024 * 1024;
 
+/** How many times a file that is not stored yet is looked for again by itself. */
+const MISSING_RETRIES = 8;
+
 /** A received or sent file: a preview for safe image types, a card with Save for everything else. */
 function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadFile }) {
   const meta = message.file;
   const [url, setUrl] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [missing, setMissing] = useState(false);
+  // How many times the file has been looked for again: it may still be on its way from another of the person's devices.
+  const [tries, setTries] = useState(0);
   const [viewing, setViewing] = useState(false);
   const isImage = !!meta && isInlineImage(meta.mime);
   const isVideo = !!meta && isInlineVideo(meta.mime);
   const isAudio = !!meta && isInlineAudio(meta.mime);
   const preview = isImage || isVideo || isAudio;
   const [wanted, setWanted] = useState(!!meta && meta.size <= AUTO_PREVIEW_BYTES);
+
+  // A file that is not here yet is looked for again, a little less often each time (it can arrive from another device).
+  useEffect(() => {
+    if (!missing || tries >= MISSING_RETRIES) return;
+    const timer = window.setTimeout(() => {
+      setMissing(false);
+      setTries((n) => n + 1);
+    }, Math.min(2000 * 2 ** tries, 30_000));
+    return () => window.clearTimeout(timer);
+  }, [missing, tries]);
 
   useEffect(() => {
     if (!preview || !wanted) return;
@@ -174,7 +189,7 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
       revoked = true;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [message.messageId, preview, wanted, loadFile]);
+  }, [message.messageId, preview, wanted, loadFile, tries]);
 
   async function save() {
     const f = await loadFile(message.messageId);
@@ -229,14 +244,18 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
         <span className="file-info">
           <strong className="file-name">{meta.name}</strong>
           <span className="small file-size">
-            {missing ? 'No longer stored on this device' : formatBytes(meta.size)}
+            {missing ? 'Not on this device yet. It arrives when another of your devices sends it.' : formatBytes(meta.size)}
           </span>
         </span>
         {!missing ? (
           <button type="button" className="icon-button subtle" onClick={() => void save()} aria-label={`Save ${meta.name}`} title="Save">
             <DownloadIcon size={17} />
           </button>
-        ) : null}
+        ) : (
+          <button type="button" className="button secondary small" onClick={() => { setMissing(false); setTries(0); }}>
+            Check again
+          </button>
+        )}
       </div>
       {message.progress !== undefined ? (
         <ProgressRing value={message.progress} />
