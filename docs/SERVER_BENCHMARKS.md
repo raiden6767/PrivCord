@@ -64,7 +64,7 @@ replies are not being taken will deadlock on).
 | | PrivCord, `backend = "disk"` (redb) | strfry | nostr-rs-relay |
 |---|---|---|---|
 | 200,000 events stored | 3,200-3,400 events/s sustained; past about 100,000 in one burst the replies stall for the test client (it gave up after 30 s) | 14,900 events/s (13.4 s) | did not finish in 9 minutes (340 s CPU) |
-| 50 and 100 sequential queries of 50 events | 1,300-1,900/s | 2,470/s | n/a |
+| 2,000 queries of 50 events (after storing) | 1,300-1,900/s | 2,470/s | n/a |
 | CPU time for 200,000 events | about 59 s | 39 s | over 340 s |
 | peak memory | 280-440 MB | 835 MB | 228 MB (unfinished) |
 | on disk | 233 MB (for the part stored) | 304 MB | 255 MB (unfinished) |
