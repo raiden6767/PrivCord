@@ -182,16 +182,22 @@ impl Guard {
 mod tests {
     use super::*;
 
-    const SECRET: &[u8] = b"a secret made at start-up";
+    /// A secret as the server makes at start-up: random, never written down.
+    fn fresh_secret() -> [u8; 32] {
+        let mut s = [0u8; 32];
+        crate::fsutil::random(&mut s);
+        s
+    }
 
     #[test]
     fn a_challenge_is_solved_checked_and_works_once() {
         let g = Guard::default();
-        let c = make_challenge(SECRET, 1000, 10);
+        let secret = &fresh_secret()[..];
+        let c = make_challenge(secret, 1000, 10);
         let n = solve(&c);
-        assert_eq!(g.check_proof(SECRET, &c, n, 10, 1001), Ok(()));
+        assert_eq!(g.check_proof(secret, &c, n, 10, 1001), Ok(()));
         assert_eq!(
-            g.check_proof(SECRET, &c, n, 10, 1001),
+            g.check_proof(secret, &c, n, 10, 1001),
             Err("that challenge was already used")
         );
     }
@@ -199,34 +205,35 @@ mod tests {
     #[test]
     fn work_that_was_not_done_a_forged_or_old_challenge_or_an_easier_one_is_refused() {
         let g = Guard::default();
-        let c = make_challenge(SECRET, 1000, 12);
+        let secret = &fresh_secret()[..];
+        let c = make_challenge(secret, 1000, 12);
         // A counter that is plainly not enough work.
         let short = (0u64..)
             .find(|n| leading_zero_bits(&work(&c.nonce, *n)) < 12)
             .unwrap();
         assert_eq!(
-            g.check_proof(SECRET, &c, short, 12, 1001),
+            g.check_proof(secret, &c, short, 12, 1001),
             Err("not enough work was done")
         );
         let n = solve(&c);
         // Expired.
         assert!(g
-            .check_proof(SECRET, &c, n, 12, 1000 + CHALLENGE_SECS + 1)
+            .check_proof(secret, &c, n, 12, 1000 + CHALLENGE_SECS + 1)
             .is_err());
         // Made by someone else.
-        assert!(g.check_proof(b"another server", &c, n, 12, 1001).is_err());
+        assert!(g.check_proof(&fresh_secret(), &c, n, 12, 1001).is_err());
         // Altered difficulty (a visitor asking for easier work).
         let mut easy = c.clone();
         easy.bits = 1;
-        assert!(g.check_proof(SECRET, &easy, solve(&easy), 1, 1001).is_err());
+        assert!(g.check_proof(secret, &easy, solve(&easy), 1, 1001).is_err());
         // The server now wants more than the challenge asked.
-        assert!(g.check_proof(SECRET, &c, n, 16, 1001).is_err());
+        assert!(g.check_proof(secret, &c, n, 16, 1001).is_err());
         // The answer to one challenge is no good for another: a counter that is not enough for the other nonce is refused.
-        let other = make_challenge(SECRET, 1000, 12);
+        let other = make_challenge(secret, 1000, 12);
         let wrong = (0u64..)
             .find(|k| leading_zero_bits(&work(&other.nonce, *k)) < 12)
             .unwrap();
-        assert!(g.check_proof(SECRET, &other, wrong, 12, 1001).is_err());
+        assert!(g.check_proof(secret, &other, wrong, 12, 1001).is_err());
     }
 
     #[test]

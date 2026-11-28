@@ -2051,12 +2051,12 @@ async fn add_backup_target(
 ) -> Response {
     let _ = admin_or_return!(a, headers, addr, Need::Owner);
     let dir = a.state.app.cfg.server.data_dir.clone();
+    // A field that is not there is not made up: it stays `None`, and a destination that needs it is refused.
     let s = |k: &str| {
         body.get(k)
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_owned()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
     };
     let name = match clean_name(body.get("name")) {
         Ok(n) => n,
@@ -2065,13 +2065,16 @@ async fn add_backup_target(
     let mut dest = crate::backups::Dest {
         id: crate::backups::new_id(),
         name,
-        kind: s("kind"),
+        kind: s("kind").unwrap_or_default(),
         path: String::new(),
         s3: None,
     };
     match dest.kind.as_str() {
         "folder" => {
-            dest.path = s("path");
+            let Some(path) = s("path") else {
+                return text(StatusCode::BAD_REQUEST, "give the folder's full path");
+            };
+            dest.path = path;
             let (p, d) = (dest.path.clone(), dir.clone());
             match tokio::task::spawn_blocking(move || crate::backups::check_folder(&p, &d)).await {
                 Ok(Ok(())) => {}
@@ -2080,13 +2083,25 @@ async fn add_backup_target(
             }
         }
         "s3" => {
+            let (Some(endpoint), Some(region), Some(bucket), Some(access_key), Some(secret_key)) = (
+                s("endpoint"),
+                s("region"),
+                s("bucket"),
+                s("access_key"),
+                s("secret_key"),
+            ) else {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "the endpoint, region, bucket, access key and secret key are all needed",
+                );
+            };
             let t = crate::s3::Target {
-                endpoint: s("endpoint"),
-                region: s("region"),
-                bucket: s("bucket"),
-                access_key: s("access_key"),
-                secret_key: s("secret_key"),
-                prefix: s("prefix"),
+                endpoint,
+                region,
+                bucket,
+                access_key,
+                secret_key,
+                prefix: s("prefix").unwrap_or_default(),
             };
             // The storage is tried with a small test object before it is accepted, so a wrong key is found now, not at 3 a.m.
             if let Err(e) = crate::s3::test(&t).await {

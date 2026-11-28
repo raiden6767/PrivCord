@@ -82,12 +82,17 @@ mod tests {
         assert!(verify_proof(&key.to_uppercase(), nonce, sig));
         assert_eq!(fingerprint(key), fp);
         // Another challenge, another key, a damaged signature, junk: no.
-        assert!(!verify_proof(key, "00112233445566778899aabbccddeeff", sig));
+        // Another challenge (the same one with its characters reversed).
+        let other_nonce: String = nonce.chars().rev().collect();
+        assert!(!verify_proof(key, &other_nonce, sig));
         assert!(!verify_proof(v["other_key"].as_str().unwrap(), nonce, sig));
         let mut bad = sig.to_owned();
         bad.replace_range(0..2, if &sig[0..2] == "ff" { "00" } else { "ff" });
         assert!(!verify_proof(key, nonce, &bad));
-        assert!(!verify_proof(key, "short", sig));
+        assert!(
+            !verify_proof(key, &nonce[..8], sig),
+            "too short a challenge"
+        );
         assert!(!verify_proof("nothex", nonce, sig));
         assert!(!verify_proof(key, nonce, "00"));
         assert_eq!(fingerprint("nope"), "");

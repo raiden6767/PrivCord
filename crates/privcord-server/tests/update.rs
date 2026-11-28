@@ -17,10 +17,40 @@ fn field(out: &str, word: &str) -> String {
 
 #[test]
 fn a_release_is_signed_only_when_the_program_would_trust_the_key() {
-    let out = bin().arg("release-key").output().unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    let (secret, public) = (field(&text, "secret"), field(&text, "public"));
+    let keys = tempfile::tempdir().unwrap();
+    let make = |name: &str| {
+        let file = keys.path().join(name);
+        let out = bin()
+            .arg("release-key")
+            .arg("--out")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !text.contains(std::fs::read_to_string(&file).unwrap().trim()),
+            "the secret is never printed"
+        );
+        (
+            std::fs::read_to_string(&file).unwrap().trim().to_owned(),
+            field(&text, "public"),
+        )
+    };
+    let (secret, public) = make("a.key");
     assert_eq!((secret.len(), public.len()), (64, 64));
+    // It will not overwrite an existing key.
+    let again = bin()
+        .arg("release-key")
+        .arg("--out")
+        .arg(keys.path().join("a.key"))
+        .output()
+        .unwrap();
+    assert!(!again.status.success());
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("privcord-server-linux-x86_64"), b"program").unwrap();
     let sign = |trusted: &str| {
@@ -34,10 +64,7 @@ fn a_release_is_signed_only_when_the_program_would_trust_the_key() {
             .unwrap()
     };
     // A key the program does not trust: refused, nothing written.
-    let other = field(
-        &String::from_utf8(bin().arg("release-key").output().unwrap().stdout).unwrap(),
-        "public",
-    );
+    let (_, other) = make("b.key");
     let refused = sign(&other);
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("not valid for any key"));

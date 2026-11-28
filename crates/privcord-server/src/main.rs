@@ -89,8 +89,13 @@ enum Cmd {
     },
     /// Go back to the program that was running before the last `update` (run it again to go forward). Restart afterwards.
     Rollback,
-    /// Make a release signing key pair: the secret goes in the release workflow's secrets, the public key in update_keys.txt.
-    ReleaseKey,
+    /// Make a release signing key pair. The secret is written to a new private file (it is never printed) for you to put in the
+    /// release workflow's secrets and then delete; the public key is printed for update_keys.txt.
+    ReleaseKey {
+        /// The file for the secret key (it must not exist).
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// For the release workflow: write a signed manifest for the privcord-server-* files in a folder.
     ReleaseSign {
         #[arg(long)]
@@ -231,14 +236,7 @@ fn main() -> std::process::ExitCode {
         } => restore(&cli.config, &input, passphrase_env.as_deref(), replace),
         Cmd::Update { base, check, force } => rt.block_on(update_cmd(base, check, force)),
         Cmd::Rollback => rollback_cmd(),
-        Cmd::ReleaseKey => {
-            let (secret, public) = privcord_server::update::make_release_key();
-            println!("secret (keep it private, in the release workflow's secrets): {secret}");
-            println!(
-                "public (add this line to crates/privcord-server/src/update_keys.txt): {public}"
-            );
-            Ok(())
-        }
+        Cmd::ReleaseKey { out } => release_key(&out),
         Cmd::ReleaseSign {
             dir,
             build,
@@ -337,6 +335,24 @@ async fn update_cmd(base: Option<String>, check: bool, force: bool) -> Result<()
     let m = u::apply(&exe, &base, &keys, now, u::platform(), force).await?;
     println!("updated to build {} (was {now}). The earlier program is kept as {}.prev; `privcord-server rollback` goes back.", m.build, exe.display());
     println!("restart the server to use it.");
+    Ok(())
+}
+
+fn release_key(out: &std::path::Path) -> Result<(), String> {
+    let (secret, public) = privcord_server::update::make_release_key();
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(out).map_err(|e| {
+        format!(
+            "cannot create {} (it must not exist yet): {e}",
+            out.display()
+        )
+    })?;
+    std::io::Write::write_all(&mut f, secret.as_bytes()).map_err(|e| e.to_string())?;
+    println!("the secret key is in {} (private to you): put it in the release workflow's secrets as RELEASE_SIGNING_KEY, then delete the file", out.display());
+    println!("public (add this line to crates/privcord-server/src/update_keys.txt): {public}");
     Ok(())
 }
 

@@ -17,7 +17,7 @@ The first install can rely only on HTTPS and that hash; every later update is ch
   program.
 
 ## One-time setup for the maintainer (needed before `update` works)
-1. `privcord-server release-key` prints a secret and a public key.
+1. `privcord-server release-key --out release.key` writes the secret to a new private file (it is never printed) and prints the public key.
 2. Add the **public** line to `crates/privcord-server/src/update_keys.txt` and commit it (it is compiled into every program).
 3. Add the **secret** as the repository secret `RELEASE_SIGNING_KEY`. Keep a copy somewhere safe: lose it and programs already
    installed can never update to a release signed with a new key (a new key must ship in a program they already trust, so keep the
