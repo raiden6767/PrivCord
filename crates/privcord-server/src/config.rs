@@ -15,6 +15,50 @@ pub struct Config {
     pub relay: RelayConfig,
     pub turn: TurnConfig,
     pub limits: LimitsConfig,
+    pub edge: EdgeConfig,
+    pub tunnel: TunnelConfig,
+}
+
+/// The public end of a tunnel: a server on a machine with a public address that forwards ports to home servers dialling in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EdgeConfig {
+    pub enabled: bool,
+    /// The address its public ports listen on.
+    pub public_bind: String,
+    /// Each home server that connects gets one port in this range (kept between runs).
+    pub port_min: u16,
+    pub port_max: u16,
+    /// Connections open at once through one home server's port.
+    pub max_streams_per_home: usize,
+    /// ...and from one visitor address.
+    pub max_conns_per_ip: usize,
+}
+
+impl Default for EdgeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            public_bind: "0.0.0.0".into(),
+            port_min: 20000,
+            port_max: 20099,
+            max_streams_per_home: 400,
+            max_conns_per_ip: 40,
+        }
+    }
+}
+
+/// The home end of a tunnel: this server dials out to an edge, so friends can reach it with no router change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TunnelConfig {
+    /// The edge's tunnel address, `wss://edge.example.org/tunnel` (or `ws://` on a network you trust). Empty: no tunnel.
+    pub edge: String,
+    /// The edge's key (64 hexadecimal characters, from its panel), checked at every connection: a different server answering
+    /// at that address is refused.
+    pub edge_key: String,
+    /// Where visitors are sent on this machine. Empty: this server's own listen address.
+    pub forward: String,
 }
 
 /// What this server may use. Each is 0 (no limit) unless set.
@@ -197,6 +241,21 @@ impl Config {
     /// What would stop this from working, in words (empty: fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.edge.enabled && self.edge.port_min > self.edge.port_max {
+            out.push("edge.port_min must not be above edge.port_max".into());
+        }
+        if !self.tunnel.edge.is_empty() {
+            if !(self.tunnel.edge.starts_with("ws://") || self.tunnel.edge.starts_with("wss://")) {
+                out.push(
+                    "tunnel.edge must start with wss:// (or ws:// on a network you trust)".into(),
+                );
+            }
+            if self.tunnel.edge_key.len() != 64
+                || !self.tunnel.edge_key.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                out.push("tunnel.edge_key must be the edge's key: 64 hexadecimal characters (from its panel). Without it the edge cannot be told from an imposter".into());
+            }
+        }
         if !self.relay.enabled && !self.turn.enabled && !self.nostr.enabled {
             out.push("the relay, Nostr and TURN are all off: there is nothing to run".into());
         }

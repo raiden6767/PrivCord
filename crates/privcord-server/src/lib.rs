@@ -21,6 +21,7 @@ pub mod relay;
 pub mod serve;
 pub mod store;
 pub mod tls;
+pub mod tunnel;
 pub mod turn_role;
 #[cfg(feature = "turn")]
 pub mod turn_stream;
@@ -58,6 +59,11 @@ impl Running {
     pub fn restart_handle(&self) -> impl Fn() + Send + Sync + 'static {
         let app = self.app.clone();
         move || app.restart.notify_one()
+    }
+
+    /// How the tunnel to the edge stands (home end), for tests and the health page.
+    pub fn tunnel_status(&self) -> tunnel::HomeStatus {
+        self.app.tunnel.home()
     }
 
     /// The settings this run started with (the file with the panel's choices laid over it).
@@ -257,6 +263,7 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let router = net::router(app.clone());
     peers::keep_fresh(app.clone(), stopped.clone());
+    tunnel::keep_up(app.clone(), stopped.clone());
     let mut for_server = stopped.clone();
     // HTTPS: the same web side, over TLS, on its own port.
     let (tls_addr, tls_server) = match (&tls, https_listen.is_empty()) {

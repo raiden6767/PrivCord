@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const MAX_BODY: usize = 512 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(8);
 
-fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
+pub(crate) fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
     static CFG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
     CFG.get_or_init(|| {
         let mut roots = rustls::RootCertStore::empty();

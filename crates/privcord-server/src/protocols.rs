@@ -24,6 +24,11 @@ pub struct Panel {
     pub monthly_traffic_gb: Option<u64>,
     pub connection_kbps: Option<u64>,
     pub disk_quota_mb: Option<u64>,
+    /// This server is the public end of tunnels (an "edge").
+    pub edge: Option<bool>,
+    /// Dial out to this edge (`wss://...`); empty clears it. With `tunnel_edge_key`.
+    pub tunnel_edge: Option<String>,
+    pub tunnel_edge_key: Option<String>,
 }
 
 impl Panel {
@@ -48,6 +53,16 @@ impl Panel {
                 return Err("turn must be \"off\", \"stun\" or \"turn\"".into());
             }
         }
+        if let Some(e) = &p.tunnel_edge {
+            if !e.is_empty() && !(e.starts_with("wss://") || e.starts_with("ws://")) {
+                return Err("the edge address must start with wss:// (or ws://)".into());
+            }
+        }
+        if let Some(k) = &p.tunnel_edge_key {
+            if !k.is_empty() && !(k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit())) {
+                return Err("the edge's key is 64 hexadecimal characters".into());
+            }
+        }
         Ok(p)
     }
 
@@ -69,6 +84,15 @@ impl Panel {
                 }
             }
             _ => {}
+        }
+        if let Some(v) = self.edge {
+            cfg.edge.enabled = v;
+        }
+        if let Some(v) = &self.tunnel_edge {
+            cfg.tunnel.edge = v.trim().to_owned();
+        }
+        if let Some(v) = &self.tunnel_edge_key {
+            cfg.tunnel.edge_key = v.trim().to_lowercase();
         }
         if let Some(v) = self.monthly_traffic_gb {
             cfg.limits.monthly_traffic_gb = v;
@@ -168,6 +192,30 @@ mod tests {
         assert_eq!(c.limits.monthly_traffic_gb, 50);
         assert_eq!(c.limits.connection_kbps, 0);
         assert!(c.problems().is_empty(), "{:?}", c.problems());
+    }
+
+    #[test]
+    fn the_tunnel_choices_are_checked_and_applied() {
+        let key = "ab".repeat(32);
+        let mut c = Config::default();
+        let p = Panel::from_json(&json!({"tunnel_edge": "wss://edge.example.org/tunnel", "tunnel_edge_key": key, "edge": true})).unwrap();
+        p.apply(&mut c);
+        assert!(c.edge.enabled);
+        assert_eq!(c.tunnel.edge, "wss://edge.example.org/tunnel");
+        assert!(c.problems().is_empty(), "{:?}", c.problems());
+        assert!(Panel::from_json(&json!({"tunnel_edge": "http://nope"})).is_err());
+        assert!(Panel::from_json(&json!({"tunnel_edge_key": "abc"})).is_err());
+        // An edge address without the key is refused as a whole, so an imposter cannot be talked to by mistake.
+        let mut c = Config::default();
+        Panel::from_json(&json!({"tunnel_edge": "wss://edge.example.org/tunnel"}))
+            .unwrap()
+            .apply(&mut c);
+        assert!(!c.problems().is_empty());
+        // Empty strings clear the tunnel.
+        Panel::from_json(&json!({"tunnel_edge": "", "tunnel_edge_key": ""}))
+            .unwrap()
+            .apply(&mut c);
+        assert!(c.tunnel.edge.is_empty());
     }
 
     #[test]

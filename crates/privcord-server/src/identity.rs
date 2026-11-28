@@ -104,6 +104,14 @@ impl Identity {
         self.sign(&digest("privcord-prove-v1", &[&self.public_hex(), nonce]))
     }
 
+    /// Proof for one purpose only (`context` names it, and is signed): what is signed for a tunnel cannot be reused elsewhere.
+    pub fn prove_for(&self, context: &str, nonce: &str) -> String {
+        self.sign(&digest(
+            "privcord-prove-for-v1",
+            &[&self.public_hex(), context, nonce],
+        ))
+    }
+
     /// A vouch from this server for `subject`.
     pub fn vouch(
         &self,
@@ -184,6 +192,15 @@ fn verify_sig(public: &str, msg: &[u8; 32], sig: &str) -> bool {
 /// Checks the answer to a challenge: the key `public` signed `nonce` just now.
 pub fn verify_proof(public: &str, nonce: &str, sig: &str) -> bool {
     verify_sig(public, &digest("privcord-prove-v1", &[public, nonce]), sig)
+}
+
+/// Checks a proof made with `prove_for`.
+pub fn verify_proof_for(public: &str, context: &str, nonce: &str, sig: &str) -> bool {
+    verify_sig(
+        public,
+        &digest("privcord-prove-for-v1", &[public, context, nonce]),
+        sig,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -456,6 +473,25 @@ mod tests {
         assert!(!verify_proof(&a.public_hex(), "fedcba9876543210", &sig));
         assert!(!verify_proof(&b.public_hex(), "0123456789abcdef", &sig));
         assert!(!verify_proof(&a.public_hex(), "0123456789abcdef", "00"));
+    }
+
+    #[test]
+    fn a_proof_for_one_purpose_is_no_good_for_another() {
+        let a = fresh();
+        let sig = a.prove_for("tunnel-home", "0123456789abcdef");
+        assert!(verify_proof_for(
+            &a.public_hex(),
+            "tunnel-home",
+            "0123456789abcdef",
+            &sig
+        ));
+        assert!(!verify_proof_for(
+            &a.public_hex(),
+            "tunnel-edge",
+            "0123456789abcdef",
+            &sig
+        ));
+        assert!(!verify_proof(&a.public_hex(), "0123456789abcdef", &sig));
     }
 
     #[test]

@@ -459,6 +459,12 @@ async fn doctor(path: &std::path::Path) -> Result<(), String> {
         }
         println!("note: from inside your own network, test with a phone on mobile data, not Wi-Fi (many routers cannot loop back to their own public address).");
     }
+    if !cfg.tunnel.edge.is_empty() {
+        println!("note: a tunnel to {} is set: no router change is needed, friends use the edge's address (the panel shows it once connected).", cfg.tunnel.edge);
+    }
+    if cfg.edge.enabled {
+        println!("note: this server is an edge: open the web port ({}) and TCP {}-{} (one public port per home server) in the firewall.", cfg.server.listen, cfg.edge.port_min, cfg.edge.port_max);
+    }
     let open_to_world = cfg.server.access_tokens.is_empty()
         && !cfg.server.listen.starts_with("127.")
         && !cfg.server.listen.starts_with("[::1]");

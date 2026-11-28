@@ -426,6 +426,37 @@
     ];
   }
 
+  // ----- Reachability: friends reach this server without a router change, through an edge -----
+  function reachSection(ed, isOwner) {
+    const t = ed.tunnel, st = t.status, msg = el('p', { class: 'msg', role: 'status' });
+    const state = !t.configured ? 'This server is not using a tunnel.'
+      : st.state === 'up' ? 'Connected. Friends can reach this server through the edge.'
+      : st.state === 'refused' ? `The edge turned this server away: ${st.detail}`
+      : 'Trying to connect to the edge…';
+    const field = (id, label, hint, value, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label),
+      el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off', value: value || '', disabled: !isOwner }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
+    const form = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); msg.className = 'msg'; msg.textContent = '';
+      const addr = $('r-edge').value.trim(), key = $('r-key').value.trim(), body = { tunnel_edge: addr };
+      if (key || !addr) body.tunnel_edge_key = key; // an empty key box keeps the saved key, unless the tunnel is being removed
+      try { await applyChoices(body); }
+      catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; }
+    } } },
+      field('r-edge', 'The edge\'s tunnel address', 'Like wss://edge.example.org/tunnel . Leave empty to stop using a tunnel.', t.edge),
+      field('r-key', 'The edge\'s key', 'Its operator reads it from their panel. This server checks it every time it connects, so an imposter at that address is refused.', '', { placeholder: t.configured ? 'unchanged (type to replace)' : '' }),
+      isOwner ? el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Save and restart'), msg) : null);
+    return el('section', { 'aria-labelledby': 'reach-h' }, el('h3', { id: 'reach-h' }, 'Reachable from the internet'),
+      el('p', { class: 'muted' }, 'A home connection usually cannot be reached from outside. Instead of opening a port on your router, this server can dial out to an edge: a server on a machine with a public address that passes your friends\' connections back down the tunnel.'),
+      el('p', { class: st.state === 'refused' ? 'msg bad' : 'msg', role: 'status' }, state),
+      t.public_address ? el('div', { class: 'secret' }, el('p', { class: 'label' }, 'Give your friends this address'), copyRow('ws://' + t.public_address, 'the address')) : null,
+      form,
+      el('div', { class: 'adv' }, el('h4', {}, 'This server is an edge'),
+        el('p', { class: 'muted' }, ed.enabled ? 'It accepts home servers that its operator has trusted (Other servers, below). Each gets its own public port.' : 'Turn this on if this server has a public address and you want to host other people\'s home servers. It opens one public port per home server.'),
+        isOwner ? switchRow({ id: 'edge-on', label: 'Act as an edge', checked: ed.enabled, hint: 'Saved, then the server restarts.', onChange: async (v) => { await applyChoices({ edge: v }); } }) : null,
+        ed.enabled ? (ed.homes.length ? el('div', { class: 'list' }, ed.homes.map((h) => el('div', { class: 'item' }, el('span', { class: 'what' }, h.name || h.fingerprint),
+          el('span', { class: 'detail num' }, `${h.online ? `Connected, ${plural(h.streams || 0, 'visitor', 'visitors')}` : 'Not connected'} · port ${h.port}`)))) : el('p', { class: 'muted' }, 'No home server has connected yet.')) : null));
+  }
+
   // ----- Other servers: who this server is, which servers it trusts, and who vouches for whom -----
   function trustSection(t, canChange) {
     const field = (id, label, hint, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label), el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off', disabled: !canChange }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
@@ -468,7 +499,7 @@
     const s = await api('/settings'); const canChange = me.role !== 'viewer';
     const mine = await api('/me'); const shown = freshToken; freshToken = null;
     const pr = await api('/protocols'); const isOwner = me.role === 'owner';
-    const tr = await api('/trust');
+    const tr = await api('/trust'); const ed = await api('/edge');
     const r = s.relay, n = s.nostr;
     const clearRow = (what, count, noun, path, after) => el('div', { class: 'item' }, el('span', { class: 'what' }, what),
       el('span', { class: 'detail num' }, count ? `${plural(count, noun[0], noun[1])} stored now` : 'Nothing stored right now'),
@@ -488,6 +519,7 @@
         el('div', { class: 'list' }, r ? clearRow('Stored messages', r.stored_messages, ['message', 'messages'], '/clear/messages', () => show('settings')) : null,
           n ? clearRow('Nostr events', n.stored_events, ['event', 'events'], '/clear/nostr', () => show('settings')) : null)),
       protocolsSection(pr, isOwner),
+      reachSection(ed, isOwner),
       trustSection(tr, canChange),
       r ? el('section', {}, el('h3', {}, 'Messages'),
         switchRow({ id: 'keep', label: 'Keep messages for people who are offline', checked: r.keep_offline_messages, disabled: !canChange || !r.can_keep_offline_messages,

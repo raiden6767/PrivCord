@@ -247,6 +247,28 @@ stops. It is off by default: opening a port is a decision.
 It cannot help when the provider shares one internet address between customers (carrier-grade NAT); the health report says so in
 words. Then the choices are a small rented server (about $3-5 a month) running this program, or a tunnel to one.
 
+## Reachable without a router change: edge and tunnel
+
+A home connection usually cannot be reached from outside. Instead of a port forward (see below), a **home server dials out** to an
+**edge**: a PrivCord server on a machine with a public address (a cheap VPS, a friend's server). The edge opens one public TCP port
+per home server and passes each visitor's connection back down the home server's one outgoing connection.
+
+* On the edge (panel, Settings, Reachable from the internet, "Act as an edge", or `[edge] enabled = true`): open the web port and
+  the range `port_min`-`port_max` (default 20000-20099, one port per home server). The home server must be trusted on the edge
+  (Settings, Advanced, Other servers: add its key and type its fingerprint). An untrusted server is turned away and told why.
+* On the home server (panel, same section, or `[tunnel] edge = "wss://edge.example.org/tunnel"` and `edge_key = "..."`): the edge's
+  key is checked at every connection, so a different server at that address is refused. Once connected the panel shows the address
+  to give friends (`ws://edge.example.org:20007`).
+* The tunnel carries any TCP service unchanged (the relay, Nostr, and what is added later) and does not look inside; put TLS on the
+  home server for `wss://`. Visitors are capped per address and per home server, a slow connection is cut off without slowing the
+  others, and the edge's traffic counts against its own monthly cap. UDP (TURN relaying) cannot go through a TCP tunnel: the
+  edge can run its own TURN role.
+* `tests/tunnel.rs` runs an edge and a home server and sends relay messages (including a 60 KB one) through a visitor's connection
+  to the edge's public port, and checks an untrusted home server and an imposter edge are both refused.
+
+Not done: UDP through the tunnel; the edge does not yet forward ACME challenges, so a certificate for the edge's name is made on
+the edge, and a home server's own `wss://` needs a certificate it can get itself.
+
 ## Trust between servers (no fake servers)
 
 Every server has a signing key, made on first start (`data/identity.key`, private to the server's user, included in a backup so a

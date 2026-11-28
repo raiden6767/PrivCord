@@ -44,6 +44,7 @@ webrtc-util = { version = "0.17", optional = true }
 async-trait = { version = "0.1", optional = true }
 redb = "5"
 rustls-native-certs = "0.8"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 argon2.workspace = true
 
 [dev-dependencies]

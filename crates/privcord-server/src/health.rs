@@ -426,6 +426,29 @@ pub fn checks(app: &App, data_dir: &Path, self_signed: bool) -> Vec<Check> {
         Some(t) => out.push(check(Level::Good, "Backups", format!("The last backup was {} ago.", span(now_secs().saturating_sub(t))), "")),
     }
 
+    // The tunnel to an edge (home end) and the home servers connected here (edge end).
+    if !app.cfg.tunnel.edge.is_empty() {
+        let st = app.tunnel.home();
+        out.push(match st.state.as_str() {
+            "up" => check(Level::Good, "Tunnel to the edge", format!("Connected. Friends can reach this server through the edge{}.", st.port.map_or(String::new(), |p| format!(" (port {p})"))), ""),
+            "refused" => check(Level::Fix, "Tunnel to the edge", format!("The edge turned this server away: {}", st.detail), "Check the edge's address and key under Settings, Reachable from the internet, and ask its operator to trust this server (they need its fingerprint)."),
+            _ => check(Level::Watch, "Tunnel to the edge", "Trying to connect to the edge.", "If this stays, check the edge's address, and that this machine can reach the internet."),
+        });
+    }
+    if app.cfg.edge.enabled {
+        let homes = app.tunnel.homes(|_| String::new());
+        let online = homes
+            .iter()
+            .filter(|h| h.get("online").and_then(Value::as_bool) == Some(true))
+            .count();
+        out.push(check(
+            Level::Good,
+            "Home servers on this edge",
+            format!("{} of {} home servers are connected.", online, homes.len()),
+            "",
+        ));
+    }
+
     // Refused requests.
     if let Some(r) = &app.relay {
         let h = r.health();

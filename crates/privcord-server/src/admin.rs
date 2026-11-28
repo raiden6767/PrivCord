@@ -1679,6 +1679,62 @@ async fn refresh_trust(
         .into_response()
 }
 
+/// The tunnel, both ends: the home servers connected to this edge (if it is one), and this server's own tunnel to an edge.
+async fn get_edge(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    let app = &a.state.app;
+    let name = |k: &str| {
+        app.trust_view(|t| {
+            t.roots
+                .iter()
+                .find(|r| r.key == k)
+                .map(|r| r.name.clone())
+                .unwrap_or_default()
+        })
+    };
+    let t = &app.cfg.tunnel;
+    let status = app.tunnel.home();
+    // What to give friends: the edge's address with the port it assigned.
+    let host = t
+        .edge
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .rsplit_once(':')
+        .map_or_else(
+            || {
+                t.edge
+                    .split("://")
+                    .nth(1)
+                    .unwrap_or("")
+                    .split('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            },
+            |(h, _)| h.to_owned(),
+        );
+    Json(json!({
+        "enabled": app.cfg.edge.enabled,
+        "homes": app.tunnel.homes(name),
+        "tunnel": {
+            "configured": !t.edge.is_empty(),
+            "edge": t.edge,
+            "edge_fingerprint": crate::identity::fingerprint(&t.edge_key),
+            "status": status,
+            "public_address": status.port.map(|p| format!("{host}:{p}")),
+        },
+    }))
+    .into_response()
+}
+
 async fn list_admins(
     State(a): State<AdminApp>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -1847,6 +1903,7 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/admin/api/nostr/events/{id}", delete(ban_event))
         .route("/admin/api/access-tokens", get(list_tokens).post(add_token))
         .route("/admin/api/access-tokens/{id}", delete(del_token))
+        .route("/admin/api/edge", get(get_edge))
         .route("/admin/api/trust", get(get_trust))
         .route("/admin/api/trust/check", get(check_trust))
         .route("/admin/api/trust/servers", post(add_trusted))

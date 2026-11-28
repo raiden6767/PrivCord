@@ -60,6 +60,8 @@ pub struct App {
     /// This server's signing key: who it is (see `identity`).
     pub identity: crate::identity::Identity,
     trust: std::sync::RwLock<crate::identity::Trust>,
+    /// Tunnel state: the home end's status and the edge's connected home servers (see `tunnel`).
+    pub tunnel: crate::tunnel::State,
 }
 
 impl App {
@@ -88,8 +90,10 @@ impl App {
                 crate::identity::Identity::ephemeral()
             });
         let trust = crate::identity::Trust::load(&cfg.server.data_dir);
+        let tunnel = crate::tunnel::State::load(&cfg.server.data_dir);
         Self {
             identity,
+            tunnel,
             trust: std::sync::RwLock::new(trust),
             cfg,
             relay,
@@ -320,6 +324,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/identity", get(identity_page).options(preflight))
         .route("/identity/prove", get(identity_prove).options(preflight))
         .route("/trust", get(trust_page).options(preflight))
+        .route("/tunnel", get(tunnel_socket))
         .layer(axum::middleware::map_response(cors));
     Router::new()
         .route("/healthz", get(healthz))
@@ -412,6 +417,19 @@ async fn about(State(app): State<Arc<App>>) -> Json<Value> {
         "turn": app.turn.as_ref().map(|(_, urls)| json!({ "urls": urls, "credentials": "/turn", "ttl_secs": c.turn.ttl_secs })),
         "note": "This server is run by its administrator, who is responsible for it. It carries sealed messages and cannot read them.",
     }))
+}
+
+/// A home server dialling in (only on an edge).
+async fn tunnel_socket(
+    State(app): State<Arc<App>>,
+    ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Response {
+    let (true, Ok(ws)) = (app.cfg.edge.enabled, ws) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    ws.max_message_size(64 * 1024).on_upgrade(move |socket| {
+        crate::tunnel::edge_session(app, crate::tunnel::from_axum(socket))
+    })
 }
 
 /// Who this server is: its key and the short form two operators compare.
