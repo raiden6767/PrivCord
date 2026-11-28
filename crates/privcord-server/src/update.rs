@@ -84,8 +84,10 @@ pub fn make_release_key() -> (String, String) {
 
 /// Signs `data` (the exact bytes of a manifest).
 pub fn sign(secret_hex: &str, data: &[u8]) -> Result<String, String> {
-    let secret = unhex::<32>(secret_hex.trim()).ok_or("the release key must be 64 hexadecimal characters")?;
-    let key = SigningKey::from_bytes(&k256::FieldBytes::from(secret)).map_err(|_| "that is not a valid key".to_owned())?;
+    let secret = unhex::<32>(secret_hex.trim())
+        .ok_or("the release key must be 64 hexadecimal characters")?;
+    let key = SigningKey::from_bytes(&k256::FieldBytes::from(secret))
+        .map_err(|_| "that is not a valid key".to_owned())?;
     let mut aux = [0u8; 32];
     crate::fsutil::random(&mut aux);
     key.sign_raw(&digest(data), &aux)
@@ -128,7 +130,11 @@ pub fn make_manifest(dir: &Path, build: u64) -> Result<Manifest, String> {
     for e in std::fs::read_dir(dir).map_err(|e| format!("could not read {}: {e}", dir.display()))? {
         let e = e.map_err(|e| e.to_string())?;
         let name = e.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("privcord-server-") || name.ends_with(".sig") || name.ends_with(".txt") || name.ends_with(".json") {
+        if !name.starts_with("privcord-server-")
+            || name.ends_with(".sig")
+            || name.ends_with(".txt")
+            || name.ends_with(".json")
+        {
             continue;
         }
         let data = std::fs::read(e.path()).map_err(|e| format!("could not read {name}: {e}"))?;
@@ -141,7 +147,10 @@ pub fn make_manifest(dir: &Path, build: u64) -> Result<Manifest, String> {
         );
     }
     if files.is_empty() {
-        return Err(format!("no privcord-server-* program files in {}", dir.display()));
+        return Err(format!(
+            "no privcord-server-* program files in {}",
+            dir.display()
+        ));
     }
     Ok(Manifest {
         build,
@@ -176,7 +185,8 @@ pub async fn check(base: &str, keys: &[String], current_build: u64) -> Result<La
     if !verify(keys, &manifest, &String::from_utf8_lossy(&sig)) {
         return Err("the update's signature is not valid: it was not made with the release key. Nothing was changed".into());
     }
-    let m: Manifest = serde_json::from_slice(&manifest).map_err(|_| "the update's manifest is not understood".to_owned())?;
+    let m: Manifest = serde_json::from_slice(&manifest)
+        .map_err(|_| "the update's manifest is not understood".to_owned())?;
     Ok(Latest {
         newer: m.build > current_build,
         manifest: m,
@@ -218,9 +228,16 @@ pub async fn apply(
         return Err("the program in the release is too big".into());
     }
     let base = base.trim_end_matches('/');
-    let data = crate::peers::fetch(&format!("{base}/{name}"), MAX_PROGRAM, Duration::from_secs(300)).await?;
+    let data = crate::peers::fetch(
+        &format!("{base}/{name}"),
+        MAX_PROGRAM,
+        Duration::from_secs(300),
+    )
+    .await?;
     if data.len() as u64 != info.size || sha256_hex(&data) != info.sha256 {
-        return Err("the downloaded program does not match the signed manifest. Nothing was changed".into());
+        return Err(
+            "the downloaded program does not match the signed manifest. Nothing was changed".into(),
+        );
     }
     install(exe, &data)?;
     Ok(latest.manifest)
@@ -230,11 +247,17 @@ pub async fn apply(
 pub fn install(exe: &Path, data: &[u8]) -> Result<(), String> {
     let new = beside(exe, ".new");
     let prev = beside(exe, ".prev");
-    std::fs::write(&new, data).map_err(|e| format!("could not write {}: {e} (run it as the user that owns the program)", new.display()))?;
+    std::fs::write(&new, data).map_err(|e| {
+        format!(
+            "could not write {}: {e} (run it as the user that owns the program)",
+            new.display()
+        )
+    })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
     }
     let _ = std::fs::remove_file(&prev);
     std::fs::rename(exe, &prev).map_err(|e| {
@@ -245,7 +268,9 @@ pub fn install(exe: &Path, data: &[u8]) -> Result<(), String> {
         // Put the old one back: a failed update must leave a working program.
         let _ = std::fs::rename(&prev, exe);
         let _ = std::fs::remove_file(&new);
-        return Err(format!("could not put the new program in place: {e}; the old one is back"));
+        return Err(format!(
+            "could not put the new program in place: {e}; the old one is back"
+        ));
     }
     Ok(())
 }
@@ -255,13 +280,17 @@ pub fn rollback(exe: &Path) -> Result<(), String> {
     let prev = beside(exe, ".prev");
     let undo = beside(exe, ".undo");
     if !prev.exists() {
-        return Err("there is no earlier program kept beside this one: nothing to go back to".into());
+        return Err(
+            "there is no earlier program kept beside this one: nothing to go back to".into(),
+        );
     }
     let _ = std::fs::remove_file(&undo);
     std::fs::rename(exe, &undo).map_err(|e| format!("could not move the current program: {e}"))?;
     if let Err(e) = std::fs::rename(&prev, exe) {
         let _ = std::fs::rename(&undo, exe);
-        return Err(format!("could not put the earlier program back: {e}; nothing changed"));
+        return Err(format!(
+            "could not put the earlier program back: {e}; nothing changed"
+        ));
     }
     let _ = std::fs::rename(&undo, &prev);
     Ok(())
@@ -278,8 +307,8 @@ mod tests {
         let (secret, public) = make_release_key();
         let (_, other) = make_release_key();
         let sig = sign(&secret, b"manifest").unwrap();
-        assert!(verify(&[public.clone()], b"manifest", &sig));
-        assert!(!verify(&[public.clone()], b"manifest!", &sig));
+        assert!(verify(std::slice::from_ref(&public), b"manifest", &sig));
+        assert!(!verify(std::slice::from_ref(&public), b"manifest!", &sig));
         assert!(!verify(&[other], b"manifest", &sig));
         assert!(!verify(&[], b"manifest", &sig));
         assert!(!verify(&[public], b"manifest", "nothex"));
@@ -295,7 +324,10 @@ mod tests {
         let m = make_manifest(d.path(), 7).unwrap();
         assert_eq!(m.build, 7);
         assert_eq!(m.files.len(), 1);
-        assert_eq!(m.files["privcord-server-linux-x86_64"].sha256, sha256_hex(b"program"));
+        assert_eq!(
+            m.files["privcord-server-linux-x86_64"].sha256,
+            sha256_hex(b"program")
+        );
         assert!(make_manifest(&d.path().join("nowhere"), 1).is_err());
     }
 
@@ -322,13 +354,20 @@ mod tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move {
             loop {
-                let Ok((mut s, _)) = l.accept().await else { return };
+                let Ok((mut s, _)) = l.accept().await else {
+                    return;
+                };
                 let files = files.clone();
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 4096];
                     let n = s.read(&mut buf).await.unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let path = req.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/').to_owned();
+                    let path = req
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .trim_start_matches('/')
+                        .to_owned();
                     let resp = match files.get(&path) {
                         Some(b) => {
                             let mut r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len()).into_bytes();
@@ -344,7 +383,12 @@ mod tests {
         format!("http://{addr}")
     }
 
-    fn release(secret: &str, build: u64, program: &[u8], tamper: bool) -> BTreeMap<String, Vec<u8>> {
+    fn release(
+        secret: &str,
+        build: u64,
+        program: &[u8],
+        tamper: bool,
+    ) -> BTreeMap<String, Vec<u8>> {
         let d = tempfile::tempdir().unwrap();
         let name = name_for("linux-x86_64");
         std::fs::write(d.path().join(&name), program).unwrap();
@@ -353,7 +397,14 @@ mod tests {
         let mut files = BTreeMap::new();
         files.insert(MANIFEST.to_owned(), m);
         files.insert(format!("{MANIFEST}.sig"), sig.into_bytes());
-        files.insert(name, if tamper { b"EVIL".to_vec() } else { program.to_vec() });
+        files.insert(
+            name,
+            if tamper {
+                b"EVIL".to_vec()
+            } else {
+                program.to_vec()
+            },
+        );
         files
     }
 
@@ -367,14 +418,23 @@ mod tests {
         let keys = vec![public];
         let latest = check(&base, &keys, 3).await.unwrap();
         assert!(latest.newer);
-        let m = apply(&exe, &base, &keys, 3, "linux-x86_64", false).await.unwrap();
+        let m = apply(&exe, &base, &keys, 3, "linux-x86_64", false)
+            .await
+            .unwrap();
         assert_eq!(m.build, 5);
         assert_eq!(std::fs::read(&exe).unwrap(), b"NEW PROGRAM");
-        assert_eq!(std::fs::read(beside(&exe, ".prev")).unwrap(), b"OLD PROGRAM");
+        assert_eq!(
+            std::fs::read(beside(&exe, ".prev")).unwrap(),
+            b"OLD PROGRAM"
+        );
         // Already current: not installed again without --force.
-        assert!(apply(&exe, &base, &keys, 5, "linux-x86_64", false).await.is_err());
+        assert!(apply(&exe, &base, &keys, 5, "linux-x86_64", false)
+            .await
+            .is_err());
         // A release older than what is running is refused (a downgrade is a rollback, on purpose).
-        assert!(apply(&exe, &base, &keys, 9, "linux-x86_64", false).await.is_err());
+        assert!(apply(&exe, &base, &keys, 9, "linux-x86_64", false)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -387,11 +447,15 @@ mod tests {
         let keys = vec![public];
         // Signed by someone else.
         let base = serve(release(&attacker_secret, 5, b"EVIL", false)).await;
-        let e = apply(&exe, &base, &keys, 3, "linux-x86_64", false).await.unwrap_err();
+        let e = apply(&exe, &base, &keys, 3, "linux-x86_64", false)
+            .await
+            .unwrap_err();
         assert!(e.contains("signature is not valid"), "{e}");
         // The right signature, but the program file was swapped on the server.
         let base = serve(release(&secret, 5, b"GOOD", true)).await;
-        let e = apply(&exe, &base, &keys, 3, "linux-x86_64", false).await.unwrap_err();
+        let e = apply(&exe, &base, &keys, 3, "linux-x86_64", false)
+            .await
+            .unwrap_err();
         assert!(e.contains("does not match"), "{e}");
         // No key written into this build: no way to tell, so no update.
         let e = check(&base, &[], 3).await.unwrap_err();

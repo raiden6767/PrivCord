@@ -25,6 +25,7 @@ pub mod tunnel;
 pub mod turn_role;
 #[cfg(feature = "turn")]
 pub mod turn_stream;
+pub mod update;
 
 use axum::serve::ListenerExt;
 use config::Config;

@@ -74,6 +74,34 @@ enum Cmd {
         #[arg(long)]
         replace: bool,
     },
+    /// Look for a newer program, check its signature, keep the one running now beside it and put the new one in its place.
+    /// Nothing updates by itself. Restart the server afterwards.
+    Update {
+        /// Where releases are published (a folder URL holding server-manifest.json).
+        #[arg(long, env = "PRIVCORD_UPDATE_BASE")]
+        base: Option<String>,
+        /// Only say whether a newer program exists.
+        #[arg(long)]
+        check: bool,
+        /// Install even if it is not newer.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Go back to the program that was running before the last `update` (run it again to go forward). Restart afterwards.
+    Rollback,
+    /// Make a release signing key pair: the secret goes in the release workflow's secrets, the public key in update_keys.txt.
+    ReleaseKey,
+    /// For the release workflow: write a signed manifest for the privcord-server-* files in a folder.
+    ReleaseSign {
+        #[arg(long)]
+        dir: PathBuf,
+        /// The build number of this release.
+        #[arg(long)]
+        build: u64,
+        /// The environment variable holding the release secret key.
+        #[arg(long, default_value = "RELEASE_SIGNING_KEY")]
+        key_env: String,
+    },
     AdminInvite {
         /// A name for this admin.
         #[arg(long, default_value = "admin")]
@@ -201,6 +229,21 @@ fn main() -> std::process::ExitCode {
             passphrase_env,
             replace,
         } => restore(&cli.config, &input, passphrase_env.as_deref(), replace),
+        Cmd::Update { base, check, force } => rt.block_on(update_cmd(base, check, force)),
+        Cmd::Rollback => rollback_cmd(),
+        Cmd::ReleaseKey => {
+            let (secret, public) = privcord_server::update::make_release_key();
+            println!("secret (keep it private, in the release workflow's secrets): {secret}");
+            println!(
+                "public (add this line to crates/privcord-server/src/update_keys.txt): {public}"
+            );
+            Ok(())
+        }
+        Cmd::ReleaseSign {
+            dir,
+            build,
+            key_env,
+        } => release_sign(&dir, build, &key_env),
         Cmd::AdminInvite { name, role } => admin_invite(&cli.config, &name, &role),
     };
     match result {
@@ -272,6 +315,53 @@ fn restore(
         );
     }
     println!("start the server as usual. If its address changed, tell your people the new one.");
+    Ok(())
+}
+
+async fn update_cmd(base: Option<String>, check: bool, force: bool) -> Result<(), String> {
+    use privcord_server::update as u;
+    let base = base.unwrap_or_else(|| u::DEFAULT_BASE.to_owned());
+    let keys = u::release_keys();
+    let now = u::build_number();
+    if check {
+        let l = u::check(&base, &keys, now).await?;
+        if l.newer {
+            println!("a newer program is available: build {} (this is build {now}). Run `privcord-server update`.", l.manifest.build);
+        } else {
+            println!("this program (build {now}) is the newest.");
+        }
+        return Ok(());
+    }
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot tell where this program is: {e}"))?;
+    let m = u::apply(&exe, &base, &keys, now, u::platform(), force).await?;
+    println!("updated to build {} (was {now}). The earlier program is kept as {}.prev; `privcord-server rollback` goes back.", m.build, exe.display());
+    println!("restart the server to use it.");
+    Ok(())
+}
+
+fn rollback_cmd() -> Result<(), String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot tell where this program is: {e}"))?;
+    privcord_server::update::rollback(&exe)?;
+    println!("went back to the earlier program. Restart the server to use it. Run `rollback` again to go forward.");
+    Ok(())
+}
+
+fn release_sign(dir: &std::path::Path, build: u64, key_env: &str) -> Result<(), String> {
+    use privcord_server::update as u;
+    let secret = std::env::var(key_env).map_err(|_| format!("{key_env} is not set"))?;
+    let m = u::make_manifest(dir, build)?;
+    let bytes = serde_json::to_vec(&m).map_err(|e| e.to_string())?;
+    let sig = u::sign(&secret, &bytes)?;
+    // Refuse to publish something this program's own keys would not accept (a wrong secret, or a key not yet in update_keys.txt).
+    if !u::verify(&u::release_keys(), &bytes, &sig) {
+        return Err("the signature is not valid for any key in update_keys.txt: add the public key that goes with this secret first".into());
+    }
+    std::fs::write(dir.join("server-manifest.json"), &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("server-manifest.json.sig"), sig.as_bytes())
+        .map_err(|e| e.to_string())?;
+    println!("signed {} files for build {build}", m.files.len());
     Ok(())
 }
 
