@@ -43,6 +43,7 @@ turn = { version = "0.17", optional = true }
 webrtc-util = { version = "0.17", optional = true }
 async-trait = { version = "0.1", optional = true }
 redb = "5"
+rustls-native-certs = "0.8"
 argon2.workspace = true
 
 [dev-dependencies]

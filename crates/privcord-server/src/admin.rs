@@ -1442,6 +1442,243 @@ async fn del_token(
     Json(json!({ "ok": true })).into_response()
 }
 
+// ---- trust between servers (see `identity`) ----
+
+fn trust_view(app: &App) -> Value {
+    let me = app.identity.public_hex();
+    let now = now_ms() / 1000;
+    app.trust_view(|t| {
+        let roots: Vec<Value> = t
+            .roots
+            .iter()
+            .map(|r| {
+                json!({ "key": r.key, "fingerprint": crate::identity::fingerprint(&r.key), "name": r.name, "url": r.url, "added": r.added,
+                        "vouches": t.vouches.iter().filter(|v| v.issuer == r.key && v.expires > now).count() })
+            })
+            .collect();
+        let mine: Vec<Value> = t
+            .vouches
+            .iter()
+            .filter(|v| v.issuer == me && v.expires > now)
+            .map(|v| json!({ "subject": v.subject, "fingerprint": crate::identity::fingerprint(&v.subject), "name": v.name, "expires": v.expires }))
+            .collect();
+        let revoked: Vec<Value> = t
+            .revocations
+            .iter()
+            .filter(|r| r.issuer == me)
+            .map(|r| json!({ "subject": r.subject, "fingerprint": crate::identity::fingerprint(&r.subject), "reason": r.reason }))
+            .collect();
+        json!({
+            "key": me,
+            "fingerprint": crate::identity::fingerprint(&me),
+            "trusted": roots,
+            "vouched_by_me": mine,
+            "revoked_by_me": revoked,
+            "statements_known": { "vouches": t.vouches.len(), "revocations": t.revocations.len() },
+        })
+    })
+}
+
+async fn get_trust(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    Json(trust_view(&a.state.app)).into_response()
+}
+
+/// Is this key trusted? (`?key=`)
+async fn check_trust(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    let key = q.get("key").map(String::as_str).unwrap_or("");
+    let me = a.state.app.identity.public_hex();
+    let v = a
+        .state
+        .app
+        .trust_view(|t| t.evaluate(&me, key, now_ms() / 1000));
+    Json(match v {
+        crate::identity::Verdict::Trusted(path) => json!({ "verdict": "trusted", "path": path }),
+        crate::identity::Verdict::Revoked { by, reason } => {
+            json!({ "verdict": "revoked", "by": by, "reason": reason })
+        }
+        crate::identity::Verdict::Unknown => json!({ "verdict": "unknown" }),
+    })
+    .into_response()
+}
+
+/// Trusting a server takes its fingerprint typed in by the operator, who got it from the other operator out loud or on paper:
+/// that is what stops a fake server being added by pasting whatever a web page says.
+async fn add_trusted(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let s = |k: &str| {
+        body.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    let (key, name, url) = (s("key").to_lowercase(), s("name"), s("url"));
+    let typed: String = s("fingerprint")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    if typed.is_empty() || typed != crate::identity::fingerprint(&key).replace(' ', "") {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "type the fingerprint the other operator gave you (the first 20 characters of its key); it does not match this key",
+        );
+    }
+    if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "the address must start with http:// or https://",
+        );
+    }
+    let now = now_ms() / 1000;
+    if key == a.state.app.identity.public_hex() {
+        return text(StatusCode::BAD_REQUEST, "that is this server's own key");
+    }
+    match a
+        .state
+        .app
+        .trust_edit(|t| t.add_root(&key, &name, &url, now))
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn del_trusted(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    match a.state.app.trust_edit(|t| {
+        if t.remove_root(&key) {
+            Ok(())
+        } else {
+            Err("that server is not in the list".into())
+        }
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::NOT_FOUND, &e),
+    }
+}
+
+async fn vouch_for(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let subject = body
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let days = body
+        .get("days")
+        .and_then(Value::as_i64)
+        .unwrap_or(90)
+        .clamp(1, 365);
+    let now = now_ms() / 1000;
+    let app = &a.state.app;
+    match app.trust_edit(|t| {
+        let v = app.identity.vouch(&subject, &name, now, days * 86_400)?;
+        t.accept_vouch(v, now);
+        Ok(())
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn withdraw_vouch(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let me = a.state.app.identity.public_hex();
+    match a.state.app.trust_edit(|t| {
+        if t.withdraw_vouch(&me, &key) {
+            Ok(())
+        } else {
+            Err("you have not vouched for that server".into())
+        }
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::NOT_FOUND, &e),
+    }
+}
+
+async fn revoke_server(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let subject = body
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let now = now_ms() / 1000;
+    let app = &a.state.app;
+    match app.trust_edit(|t| {
+        let r = app.identity.revoke(&subject, &reason, now)?;
+        t.remove_root(&subject);
+        t.withdraw_vouch(&app.identity.public_hex(), &subject);
+        t.accept_revocation(r);
+        Ok(())
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn refresh_trust(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let reports = crate::peers::refresh(&a.state.app).await;
+    Json(json!({ "servers": reports.iter().map(|r| json!({ "key": r.key, "name": r.name, "ok": r.ok, "message": r.message })).collect::<Vec<_>>() }))
+        .into_response()
+}
+
 async fn list_admins(
     State(a): State<AdminApp>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -1610,6 +1847,14 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/admin/api/nostr/events/{id}", delete(ban_event))
         .route("/admin/api/access-tokens", get(list_tokens).post(add_token))
         .route("/admin/api/access-tokens/{id}", delete(del_token))
+        .route("/admin/api/trust", get(get_trust))
+        .route("/admin/api/trust/check", get(check_trust))
+        .route("/admin/api/trust/servers", post(add_trusted))
+        .route("/admin/api/trust/servers/{key}", delete(del_trusted))
+        .route("/admin/api/trust/vouch", post(vouch_for))
+        .route("/admin/api/trust/vouch/{key}", delete(withdraw_vouch))
+        .route("/admin/api/trust/revoke", post(revoke_server))
+        .route("/admin/api/trust/refresh", post(refresh_trust))
         .route("/admin/api/admins", get(list_admins).post(add_admin))
         .route("/admin/api/admins/{id}", delete(del_admin))
         .layer(DefaultBodyLimit::max(64 * 1024))

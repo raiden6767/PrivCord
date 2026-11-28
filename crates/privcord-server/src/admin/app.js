@@ -426,12 +426,49 @@
     ];
   }
 
+  // ----- Other servers: who this server is, which servers it trusts, and who vouches for whom -----
+  function trustSection(t, canChange) {
+    const field = (id, label, hint, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label), el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off', disabled: !canChange }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
+    const addMsg = el('p', { class: 'msg', role: 'status' });
+    const addForm = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); addMsg.className = 'msg'; addMsg.textContent = '';
+      try {
+        await api('/trust/servers', { method: 'POST', body: { name: $('t-name').value, key: $('t-key').value, url: $('t-url').value, fingerprint: $('t-fp').value } });
+        say('Server trusted'); show('settings');
+      } catch (err) { addMsg.className = 'msg bad'; addMsg.textContent = err.message; }
+    } } },
+      field('t-name', 'Name', 'What you call it, for example "Sam\'s server".'),
+      field('t-key', 'Its key', 'The long key from the other server\'s own Servers section (64 characters).'),
+      field('t-url', 'Its address (optional)', 'Like https://sam.example.org . With it, this server asks it for its vouches and revocations every six hours.'),
+      field('t-fp', 'Its fingerprint, as the other operator tells you', 'Ask them to read it out or send it by a different way than the key (a call, on paper). This is what stops a fake server being added.', { placeholder: 'xxxx xxxx xxxx xxxx xxxx' }),
+      canChange ? el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Trust this server'), addMsg) : null);
+    const row = (name, detail, actions) => el('div', { class: 'item' }, el('span', { class: 'what' }, name), el('span', { class: 'detail num' }, detail), actions ? el('div', { class: 'act' }, actions) : null);
+    const refreshMsg = el('p', { class: 'msg', role: 'status' });
+    return el('section', { class: 'adv', 'aria-labelledby': 'trust-h' }, el('h3', { id: 'trust-h' }, 'Other servers'),
+      el('p', { class: 'muted' }, 'This server\'s identity, and the servers it trusts. A server nobody you trust has vouched for is unknown, so a fake one cannot pass for a real one.'),
+      el('div', { class: 'secret' }, el('p', { class: 'label' }, `Fingerprint of this server: ${t.fingerprint}`), el('p', { class: 'hint' }, 'Read this to the other operator. Give them the key below by another way.'), copyRow(t.key, 'this server\'s key')),
+      el('h4', {}, 'Servers you trust'),
+      t.trusted.length ? el('div', { class: 'list' }, t.trusted.map((r) => row(r.name, `${r.fingerprint} · ${plural(r.vouches, 'vouch', 'vouches')}${r.url ? ' · ' + r.url : ''}`,
+        canChange ? confirmAction({ label: 'Stop trusting…', yes: 'Yes, stop', ask: `Everything that was trusted only through ${r.name} stops being trusted.`, onConfirm: async () => { await api('/trust/servers/' + r.key, { method: 'DELETE' }); say('Removed'); show('settings'); } }) : null)))
+        : el('p', { class: 'muted' }, 'None yet.'),
+      t.trusted.some((r) => r.url) && canChange ? el('div', { class: 'field' }, el('button', { class: 'btn ghost', type: 'button', on: { click: async () => {
+        refreshMsg.className = 'msg'; refreshMsg.textContent = 'Asking…';
+        try { const d = await api('/trust/refresh', { method: 'POST', body: {} }); refreshMsg.className = d.servers.every((x) => x.ok) ? 'msg good' : 'msg bad'; refreshMsg.textContent = d.servers.map((x) => `${x.name}: ${x.message}`).join(' · '); }
+        catch (err) { refreshMsg.className = 'msg bad'; refreshMsg.textContent = err.message; }
+      } } }, 'Ask them for news now'), refreshMsg) : null,
+      t.vouched_by_me.length ? [el('h4', {}, 'Servers you vouch for'), el('div', { class: 'list' }, t.vouched_by_me.map((v) => row(v.name, `${v.fingerprint} · until ${new Date(v.expires * 1000).toLocaleDateString()}`,
+        canChange ? el('button', { class: 'btn ghost sm', type: 'button', on: { click: async () => { await api('/trust/vouch/' + v.subject, { method: 'DELETE' }); say('Vouch withdrawn'); show('settings'); } } }, 'Withdraw') : null)))] : null,
+      t.revoked_by_me.length ? [el('h4', {}, 'Servers you have revoked'), el('div', { class: 'list' }, t.revoked_by_me.map((v) => row(v.fingerprint, v.reason)))] : null,
+      canChange ? el('details', {}, el('summary', {}, 'Add a server I trust'), addForm) : null);
+  }
+
   // ----- Settings: clear data first, then the few things beginners need, then Advanced -----
   let freshToken = null; // a replacement token, shown once after the page redraws
   async function settings() {
     const s = await api('/settings'); const canChange = me.role !== 'viewer';
     const mine = await api('/me'); const shown = freshToken; freshToken = null;
     const pr = await api('/protocols'); const isOwner = me.role === 'owner';
+    const tr = await api('/trust');
     const r = s.relay, n = s.nostr;
     const clearRow = (what, count, noun, path, after) => el('div', { class: 'item' }, el('span', { class: 'what' }, what),
       el('span', { class: 'detail num' }, count ? `${plural(count, noun[0], noun[1])} stored now` : 'Nothing stored right now'),
@@ -451,6 +488,7 @@
         el('div', { class: 'list' }, r ? clearRow('Stored messages', r.stored_messages, ['message', 'messages'], '/clear/messages', () => show('settings')) : null,
           n ? clearRow('Nostr events', n.stored_events, ['event', 'events'], '/clear/nostr', () => show('settings')) : null)),
       protocolsSection(pr, isOwner),
+      trustSection(tr, canChange),
       r ? el('section', {}, el('h3', {}, 'Messages'),
         switchRow({ id: 'keep', label: 'Keep messages for people who are offline', checked: r.keep_offline_messages, disabled: !canChange || !r.can_keep_offline_messages,
           hint: r.can_keep_offline_messages ? 'They arrive when the person opens the app (kept for up to 7 days). Turn off and only people online right now receive messages.' : 'Switched off in the settings file (store_and_forward = false).',

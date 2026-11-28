@@ -247,6 +247,29 @@ stops. It is off by default: opening a port is a decision.
 It cannot help when the provider shares one internet address between customers (carrier-grade NAT); the health report says so in
 words. Then the choices are a small rented server (about $3-5 a month) running this program, or a tunnel to one.
 
+## Trust between servers (no fake servers)
+
+Every server has a signing key, made on first start (`data/identity.key`, private to the server's user, included in a backup so a
+moved server keeps its identity). `GET /identity` shows its key and its **fingerprint** (the first 20 characters, in groups of
+four), `GET /identity/prove?nonce=...` signs a challenge (proof it holds the key now), and `GET /trust` lists the vouches and
+revocations it has itself signed.
+
+* To trust another server, an operator adds its key in the panel (Settings, Advanced, Other servers) and must **type the fingerprint
+  the other operator read out** or sent by another route. A pasted key alone is refused, so a fake server cannot be added by
+  showing a web page.
+* A trusted server may **vouch** for others ("this key is a real server, until this date"), and may **revoke** one. Each statement is
+  signed and proves itself, so it does not matter how it arrived. Trust spreads along vouches for at most three steps, only
+  while a vouch has not expired (at most 400 days), and a revocation from any trusted key ends it. A server nobody you trust has
+  vouched for is *unknown*, not trusted.
+* With an address added, this server asks each trusted server for its statements every six hours (and on "Ask them for news
+  now"), but only after that server signs a fresh challenge with the key you verified: an imposter at the same address is
+  refused. Only statements a server signed itself are taken from it.
+* The trust list is in `data/trust.json`. `tests/trust.rs` runs four servers against each other: fingerprint required, vouch,
+  refresh, fake server unknown, revocation, imposter at a trusted address.
+
+Not done yet: the apps do not check a server's key when you add it with "Use my server" (they should pin it and warn if it
+changes), and no traffic between servers uses this yet (the tunnel and federation will).
+
 ## Backup, restore, and moving to another server
 
 One command saves everything the server keeps (people's waiting messages, Nostr events, admins, the TURN secret, the TLS

@@ -57,6 +57,9 @@ pub struct App {
     pub restart: tokio::sync::Notify,
     /// Authorization events of the management API already used (see `nostr::nip98::Seen`).
     pub nip98_seen: crate::nostr::nip98::Seen,
+    /// This server's signing key: who it is (see `identity`).
+    pub identity: crate::identity::Identity,
+    trust: std::sync::RwLock<crate::identity::Trust>,
 }
 
 impl App {
@@ -79,7 +82,15 @@ impl App {
             .iter()
             .map(|t| Sha256::digest(t.as_bytes()).into())
             .collect();
+        let identity = crate::identity::Identity::load_or_make(&cfg.server.data_dir)
+            .unwrap_or_else(|e| {
+                log::warn!("identity: {e}; using a key that lasts until this server stops");
+                crate::identity::Identity::ephemeral()
+            });
+        let trust = crate::identity::Trust::load(&cfg.server.data_dir);
         Self {
+            identity,
+            trust: std::sync::RwLock::new(trust),
             cfg,
             relay,
             turn,
@@ -97,6 +108,30 @@ impl App {
             restart: tokio::sync::Notify::new(),
             nip98_seen: crate::nostr::nip98::Seen::default(),
         }
+    }
+
+    /// Looks at the trust list.
+    pub fn trust_view<R>(&self, f: impl FnOnce(&crate::identity::Trust) -> R) -> R {
+        f(&self
+            .trust
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Changes the trust list and saves it; if saving fails nothing has changed.
+    pub fn trust_edit<R>(
+        &self,
+        f: impl FnOnce(&mut crate::identity::Trust) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let mut g = self
+            .trust
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut next = g.clone();
+        let r = f(&mut next)?;
+        next.save(&self.cfg.server.data_dir)?;
+        *g = next;
+        Ok(r)
     }
 
     /// Replaces the tokens made in the admin panel (the ones from the settings file always stay).
@@ -282,6 +317,9 @@ pub fn router(app: Arc<App>) -> Router {
             get(about).options(preflight),
         )
         .route("/turn", get(turn_credentials).options(preflight))
+        .route("/identity", get(identity_page).options(preflight))
+        .route("/identity/prove", get(identity_prove).options(preflight))
+        .route("/trust", get(trust_page).options(preflight))
         .layer(axum::middleware::map_response(cors));
     Router::new()
         .route("/healthz", get(healthz))
@@ -374,6 +412,52 @@ async fn about(State(app): State<Arc<App>>) -> Json<Value> {
         "turn": app.turn.as_ref().map(|(_, urls)| json!({ "urls": urls, "credentials": "/turn", "ttl_secs": c.turn.ttl_secs })),
         "note": "This server is run by its administrator, who is responsible for it. It carries sealed messages and cannot read them.",
     }))
+}
+
+/// Who this server is: its key and the short form two operators compare.
+async fn identity_page(State(app): State<Arc<App>>) -> Json<Value> {
+    let key = app.identity.public_hex();
+    Json(
+        json!({ "key": key, "fingerprint": crate::identity::fingerprint(&key), "name": app.cfg.nostr.name }),
+    )
+}
+
+/// `?nonce=` (16 to 64 hexadecimal characters): the server signs it, which shows it holds its key now.
+async fn identity_prove(
+    State(app): State<Arc<App>>,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let nonce = q.get("nonce").map(String::as_str).unwrap_or("");
+    if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "nonce: 16 to 64 hexadecimal characters",
+        )
+            .into_response();
+    }
+    let key = app.identity.public_hex();
+    Json(json!({ "key": key, "nonce": nonce, "sig": app.identity.prove(nonce) })).into_response()
+}
+
+/// What this server itself vouches for and has revoked. Each statement proves itself, so a copy is as good as the original.
+async fn trust_page(State(app): State<Arc<App>>) -> Json<Value> {
+    let me = app.identity.public_hex();
+    let now = now_ms() / 1000;
+    let (vouches, revocations) = app.trust_view(|t| {
+        (
+            t.vouches
+                .iter()
+                .filter(|v| v.issuer == me && v.expires > now)
+                .cloned()
+                .collect::<Vec<_>>(),
+            t.revocations
+                .iter()
+                .filter(|r| r.issuer == me)
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    });
+    Json(json!({ "issuer": me, "vouches": vouches, "revocations": revocations }))
 }
 
 async fn turn_credentials(

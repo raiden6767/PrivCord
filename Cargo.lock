@@ -2231,6 +2231,7 @@ dependencies = [
  "rcgen 0.13.2",
  "redb",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2",
