@@ -8,7 +8,7 @@ import org.json.JSONObject
  * from the server itself (GET /.well-known/privcord-server, GET /turn; see crates/privcord-server/src/net.rs). They are laid
  * over the saved network settings when the engine reads them and never written into them.
  */
-data class SavedServer(val base: String, val token: String, val name: String) {
+data class SavedServer(val base: String, val token: String, val name: String, val key: String = "") {
     fun relayUrl(): String {
         val ws = MyServer.wsBase(base)
         return if (token.isEmpty()) ws else "$ws/?token=" + java.net.URLEncoder.encode(token, "UTF-8")
@@ -17,15 +17,36 @@ data class SavedServer(val base: String, val token: String, val name: String) {
 
 data class ServerTurn(val urls: List<String>, val username: String, val credential: String, val expiresAt: Long)
 
+/**
+ * Who the server proved it is. VERIFIED: it holds the key pinned when it was added. NEW: first time, the key is pinned now.
+ * UNVERIFIED: an older server with no identity. CHANGED: it is NOT the server that was added, so nothing is sent to it.
+ */
+data class ServerIdentity(val state: State, val key: String, val fingerprint: String) {
+    enum class State { VERIFIED, NEW, UNVERIFIED, CHANGED }
+}
+
 data class ServerInfo(
     val stun: List<String>,
     val turn: ServerTurn?,
     val checkedAt: Long,
     val error: String? = null,
+    val identity: ServerIdentity? = null,
 )
 
+/** What checks a server's identity: the Rust crypto in the app (`serverVerifyProof`), a fake in tests. */
+interface IdentityChecker {
+    fun verify(key: String, nonce: String, sig: String): Boolean
+    fun fingerprint(key: String): String
+}
+
+/** The Rust implementation (a separate object, so the native library is loaded only when this is used). */
+object RustIdentityChecker : IdentityChecker {
+    override fun verify(key: String, nonce: String, sig: String) = uniffi.privcord_ffi.serverVerifyProof(key, nonce, sig)
+    override fun fingerprint(key: String) = uniffi.privcord_ffi.serverFingerprint(key)
+}
+
 class MyServerException(message: String, val kind: Kind) : Exception(message) {
-    enum class Kind { UNREACHABLE, UNAUTHORIZED, NOT_PRIVCORD, NEEDS_TOKEN, INVALID }
+    enum class Kind { UNREACHABLE, UNAUTHORIZED, NOT_PRIVCORD, NEEDS_TOKEN, INVALID, IDENTITY_CHANGED }
 }
 
 /** (status, body) of a GET with an optional bearer token. Throws on a network failure. */
@@ -35,6 +56,57 @@ object MyServer {
     const val MAX_SERVERS = 4
     const val REFRESH_BEFORE_MS = 15 * 60_000L
     const val RECHECK_MS = 6 * 3_600_000L
+
+    /** Checks who is answering. Set when the app starts; null (nothing is checked) in unit tests that do not need it. */
+    @Volatile
+    var checker: IdentityChecker? = null
+
+    private val keyRegex = Regex("^[0-9a-f]{64}$", RegexOption.IGNORE_CASE)
+
+    private fun randomNonce(): String {
+        val b = ByteArray(16)
+        java.security.SecureRandom().nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun changed(message: String) = MyServerException(message, MyServerException.Kind.IDENTITY_CHANGED)
+
+    /**
+     * Checks who is answering BEFORE a token or login is sent to it: the server shows its key and signs a fresh challenge. A
+     * server added before has its key pinned; a different key, or a server that stops proving anything, is refused.
+     */
+    private fun checkIdentity(fetch: Fetch, base: String, pinned: String): ServerIdentity {
+        val check = checker
+        // A build that cannot check leaves the server unverified rather than locking the person out of their own server: nothing an
+        // attacker does can make a build lack the checker, so refusing here would protect nothing.
+        if (check == null) return ServerIdentity(ServerIdentity.State.UNVERIFIED, pinned, "")
+        val shown = try {
+            get(fetch, "$base/identity", "")
+        } catch (e: MyServerException) {
+            if (e.kind == MyServerException.Kind.UNREACHABLE) throw e
+            null // an older server has no /identity
+        }
+        val key = shown?.optString("key")?.takeIf { keyRegex.matches(it) }?.lowercase().orEmpty()
+        if (key.isEmpty()) {
+            if (pinned.isNotEmpty()) throw changed("This server no longer proves who it is, although it did when you added it. It may not be your server. Nothing was sent to it.")
+            return ServerIdentity(ServerIdentity.State.UNVERIFIED, "", "")
+        }
+        val fingerprint = check.fingerprint(key)
+        if (pinned.isNotEmpty() && key != pinned) {
+            throw changed("This is a different server from the one you added (its fingerprint is $fingerprint, not ${check.fingerprint(pinned)}). It may be an imposter. Nothing was sent to it.")
+        }
+        val nonce = randomNonce()
+        val proof = try {
+            get(fetch, "$base/identity/prove?nonce=$nonce", "")
+        } catch (_: MyServerException) {
+            null
+        }
+        val sig = proof?.optString("sig").orEmpty()
+        if (proof == null || proof.optString("key") != key || proof.optString("nonce") != nonce || !check.verify(key, nonce, sig)) {
+            throw changed("This server showed an identity but could not prove it holds it. It may not be your server. Nothing was sent to it.")
+        }
+        return ServerIdentity(if (pinned.isNotEmpty()) ServerIdentity.State.VERIFIED else ServerIdentity.State.NEW, key, fingerprint)
+    }
 
     fun candidates(input: String): List<String> {
         val text = input.trim()
@@ -92,7 +164,7 @@ object MyServer {
     private fun strings(a: JSONArray?): List<String> =
         if (a == null) emptyList() else (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { s -> s.isNotEmpty() && s.length < 300 } }
 
-    fun discover(input: String, token: String, fetch: Fetch, now: Long = System.currentTimeMillis()): Pair<SavedServer, ServerInfo> {
+    fun discover(input: String, token: String, fetch: Fetch, now: Long = System.currentTimeMillis(), pinned: String = ""): Pair<SavedServer, ServerInfo> {
         // The app does not allow unencrypted traffic at all (usesCleartextTraffic is off), so only https is tried.
         val all = candidates(input)
         val tries = all.filter { it.startsWith("https://") }
@@ -103,10 +175,12 @@ object MyServer {
         var last: MyServerException? = null
         for (base in tries) {
             try {
-                val about = get(fetch, "$base/.well-known/privcord-server", token)
+                // What the server offers is public, so it is read without the token; who is answering is checked before the token goes anywhere.
+                val about = get(fetch, "$base/.well-known/privcord-server", "")
                 if (about.optString("name") != "privcord-server") {
                     throw MyServerException("That address answers, but it is not a PrivCord server.", MyServerException.Kind.NOT_PRIVCORD)
                 }
+                val identity = checkIdentity(fetch, base, pinned)
                 if (about.optBoolean("requires_token", false) && token.isEmpty()) {
                     throw MyServerException("This server needs an access token. Ask the person who runs it.", MyServerException.Kind.NEEDS_TOKEN)
                 }
@@ -123,11 +197,12 @@ object MyServer {
                     val ttl = t.optLong("ttl", 3600L).takeIf { s -> s > 0 } ?: 3600L
                     ServerTurn(urls, user, cred, now + ttl * 1000)
                 }
-                val saved = SavedServer(base, token, base.replaceFirst(Regex("^https?://"), ""))
-                return saved to ServerInfo(turn?.let { stunFromTurn(it.urls) } ?: emptyList(), turn, now)
+                val saved = SavedServer(base, token, base.replaceFirst(Regex("^https?://"), ""), identity.key.ifEmpty { pinned })
+                return saved to ServerInfo(turn?.let { stunFromTurn(it.urls) } ?: emptyList(), turn, now, null, identity)
             } catch (e: MyServerException) {
                 last = e
-                if (e.kind == MyServerException.Kind.UNAUTHORIZED || e.kind == MyServerException.Kind.NEEDS_TOKEN) break
+                // A wrong or missing token, or a server that is not the one that was added, is the answer.
+                if (e.kind == MyServerException.Kind.UNAUTHORIZED || e.kind == MyServerException.Kind.NEEDS_TOKEN || e.kind == MyServerException.Kind.IDENTITY_CHANGED) break
             }
         }
         throw last ?: MyServerException("Could not reach that address.", MyServerException.Kind.UNREACHABLE)
@@ -136,9 +211,14 @@ object MyServer {
     /** Asks again; on a failure the old answer stays usable and carries the reason. */
     fun refresh(saved: SavedServer, previous: ServerInfo?, fetch: Fetch, now: Long = System.currentTimeMillis()): ServerInfo =
         try {
-            discover(saved.base, saved.token, fetch, now).second
+            discover(saved.base, saved.token, fetch, now, saved.key).second
         } catch (e: MyServerException) {
-            previous?.copy(error = e.message) ?: ServerInfo(emptyList(), null, now, e.message)
+            if (e.kind == MyServerException.Kind.IDENTITY_CHANGED) {
+                // A different server at this address: nothing of it is used (no relay, no login) until the person looks at it.
+                ServerInfo(emptyList(), null, now, e.message, ServerIdentity(ServerIdentity.State.CHANGED, saved.key, ""))
+            } else {
+                previous?.copy(error = e.message) ?: ServerInfo(emptyList(), null, now, e.message)
+            }
         }
 
     fun needsRefresh(info: ServerInfo?, now: Long = System.currentTimeMillis()): Boolean {
@@ -154,6 +234,8 @@ object MyServer {
         val turn = net.turn.toMutableList()
         val signaling = net.signaling.toMutableList()
         for ((saved, info) in servers) {
+            // A server that is not the one that was added gets nothing: no relay address (it would carry the token), no login.
+            if (info?.identity?.state == ServerIdentity.State.CHANGED) continue
             val relay = SignalingConfig.Relay(saved.relayUrl())
             if (relay !in signaling) signaling.add(relay)
             if (info == null) continue
@@ -165,7 +247,7 @@ object MyServer {
     }
 
     fun toJson(servers: List<SavedServer>): JSONArray =
-        JSONArray(servers.map { JSONObject().put("base", it.base).put("token", it.token).put("name", it.name) })
+        JSONArray(servers.map { JSONObject().put("base", it.base).put("token", it.token).put("name", it.name).put("key", it.key) })
 
     fun fromJson(a: JSONArray?): List<SavedServer> {
         if (a == null) return emptyList()
@@ -175,7 +257,8 @@ object MyServer {
             val base = candidates(o.optString("base")).firstOrNull() ?: continue
             if (out.any { it.base == base }) continue
             val name = o.optString("name").trim().take(80).ifEmpty { base.replaceFirst(Regex("^https?://"), "") }
-            out.add(SavedServer(base, o.optString("token").take(512), name))
+            val key = o.optString("key").takeIf { keyRegex.matches(it) }?.lowercase().orEmpty()
+            out.add(SavedServer(base, o.optString("token").take(512), name, key))
             if (out.size >= MAX_SERVERS) break
         }
         return out

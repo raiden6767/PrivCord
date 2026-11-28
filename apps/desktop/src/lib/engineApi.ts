@@ -81,6 +81,10 @@ export interface ChatEngineApi {
   diagStatus?(): Promise<{ enabled: boolean; entries: number }>;
   /** The engine's own checks, each with a verdict. */
   selfTest?(): Promise<Array<{ name: string; ok: boolean; detail: string }>>;
+  /** Whether the holder of a server's key signed a challenge (the Rust crypto checks it). Absent on engines that cannot. */
+  serverVerifyProof?(key: string, nonce: string, sig: string): Promise<boolean>;
+  /** The short form of a server's key that two people compare. */
+  serverFingerprint?(key: string): Promise<string>;
   /** Hide the app from screenshots and recording (a preference that follows the account). */
   setSecureScreen?(on: boolean): void;
   togglePin?(conversation: string): void;

@@ -261,3 +261,51 @@ async fn an_imposter_at_a_trusted_address_is_not_believed() {
         r.stop().await;
     }
 }
+
+/// What the apps do: read the server's key over HTTP, send a fresh challenge, and check the answer with the app's own (different)
+/// Rust verifier. An imposter that shows the key but signs with another one fails it.
+#[tokio::test]
+async fn the_apps_verifier_accepts_what_a_real_server_answers_over_http_and_refuses_an_imposter() {
+    use privcord_crypto::server_identity::{fingerprint, verify_proof};
+    let (real, _d1, _) = boot().await;
+    let (imposter, _d2, _) = boot().await;
+    let (key, fp) = identity(&real).await;
+    assert_eq!(
+        fingerprint(&key),
+        fp,
+        "the app computes the same fingerprint the server shows"
+    );
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw).unwrap();
+    let nonce = privcord_server::nostr::event::hex(&raw);
+    let (s, p) = http(
+        real.addr,
+        "GET",
+        &format!("/identity/prove?nonce={nonce}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert_eq!(p["key"], key);
+    assert!(
+        verify_proof(&key, &nonce, p["sig"].as_str().unwrap()),
+        "the app accepts the real server"
+    );
+    // The imposter answers the same challenge with its own key: the app, which pinned the real key, refuses it.
+    let (_, q) = http(
+        imposter.addr,
+        "GET",
+        &format!("/identity/prove?nonce={nonce}"),
+        None,
+        None,
+    )
+    .await;
+    assert!(
+        !verify_proof(&key, &nonce, q["sig"].as_str().unwrap()),
+        "an imposter cannot answer for the real key"
+    );
+    for r in [real, imposter] {
+        r.stop().await;
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "valid": {
+    "key": "8ff50c404d93a789b75dfa457ce35bb51f72eba02ff487e23915dbe474b5a6f8",
+    "nonce": "9f2c41d07b3a58e6c1d4f0a7b2e93c58",
+    "sig": "0d1a75478562280e75724aa6590d6d8efc4f291d3be19acdf9c7a1cfa1e48ff508652eda85a16bc70a7c0c7ef980eb95e55990069527a29451b870481b535b5a",
+    "fingerprint": "8ff5 0c40 4d93 a789 b75d"
+  },
+  "other_key": "3494284464bf5137c2da973c242e6f8be21f666e462103420fe6cac033628c70",
+  "_about": "Made by privcord-server's identity code. The server (crates/privcord-server/tests/identity_vectors.rs) and the shared crypto (crates/privcord-crypto/src/server_identity.rs) both check these, so the two can never drift apart. The Android and desktop apps call the Rust one."
+}

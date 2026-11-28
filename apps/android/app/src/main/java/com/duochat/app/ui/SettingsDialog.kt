@@ -1236,6 +1236,16 @@ private fun MyServerBlock(settings: AppSettings, onUpdateSettings: (AppSettings.
             server.name,
             info?.error ?: if (info == null) "Checking\u2026" else if (info.turn != null) "Connected. Calls can use its relay." else "Connected. Messages only.",
         )
+        info?.identity?.takeIf { it.state != com.duochat.app.data.ServerIdentity.State.CHANGED }?.let { id ->
+            Text(
+                when (id.state) {
+                    com.duochat.app.data.ServerIdentity.State.UNVERIFIED -> "This server does not prove who it is (an older server)."
+                    com.duochat.app.data.ServerIdentity.State.NEW -> "Identity ${id.fingerprint}: remembered now. Check it matches what its owner told you."
+                    else -> "Identity ${id.fingerprint}: checked, same server as when you added it."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         TextButton(onClick = { onUpdateSettings { copy(servers = servers.filter { it.base != server.base }) } }) {
             Text("Remove ${server.name}")
         }

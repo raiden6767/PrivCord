@@ -1152,6 +1152,10 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1480,6 +1484,10 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_func_self_test(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_func_server_fingerprint(`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_func_server_verify_proof(`key`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`sig`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun ffi_privcord_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun ffi_privcord_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1601,6 +1609,10 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_func_import_legacy_desktop(
     ): Short
     fun uniffi_privcord_ffi_checksum_func_self_test(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_func_server_fingerprint(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_func_server_verify_proof(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_legacydecryptor_decrypt_text(
     ): Short
@@ -1888,6 +1900,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_func_self_test() != 39236.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_func_server_fingerprint() != 4302.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_func_server_verify_proof() != 187.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_legacydecryptor_decrypt_text() != 19749.toShort()) {
@@ -11273,6 +11291,31 @@ public object FfiConverterSequenceTypeSocketAction: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_func_self_test(
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * The short form of a server's key that two people compare (`8ff5 0c40 4d93 a789 b75d`); empty if `key` is not a server key.
+         */ fun `serverFingerprint`(`key`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_func_server_fingerprint(
+        FfiConverterString.lower(`key`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether the holder of the server key `key` signed the challenge `nonce` (what `GET /identity/prove?nonce=` answers). An app
+         * pins a server's key when it is added and refuses a server that cannot prove the same key later.
+         */ fun `serverVerifyProof`(`key`: kotlin.String, `nonce`: kotlin.String, `sig`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_func_server_verify_proof(
+        FfiConverterString.lower(`key`),FfiConverterString.lower(`nonce`),FfiConverterString.lower(`sig`),_status)
 }
     )
     }

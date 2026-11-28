@@ -71,6 +71,8 @@ object EngineHost {
         )
         // Every action a person takes is written to the diagnostic log on its way in.
         val created: ChatEngineApi = LoggedEngine(rust)
+        // The Rust crypto checks who a server is (its key is pinned when it is added).
+        com.duochat.app.data.MyServer.checker = com.duochat.app.data.RustIdentityChecker
         engine = created
         if (s.mesh) created.setMeshEnabled(true)
         startJob = newScope.launch { created.start() }
@@ -84,10 +86,13 @@ object EngineHost {
                 for (server in servers) {
                     val before = com.duochat.app.data.MyServerState.get(server.base)
                     if (!com.duochat.app.data.MyServer.needsRefresh(before)) continue
-                    com.duochat.app.data.MyServerState.set(
-                        server.base,
-                        com.duochat.app.data.MyServer.refresh(server, before, com.duochat.app.data.MyServer::httpGet),
-                    )
+                    val after = com.duochat.app.data.MyServer.refresh(server, before, com.duochat.app.data.MyServer::httpGet)
+                    com.duochat.app.data.MyServerState.set(server.base, after)
+                    // A server added before it had an identity (or by an older app) is pinned the first time it proves one.
+                    val id = after.identity
+                    if (id != null && id.state == com.duochat.app.data.ServerIdentity.State.NEW && server.key.isEmpty()) {
+                        settings.update { copy(servers = servers.map { if (it.base == server.base && it.key.isEmpty()) it.copy(key = id.key) else it }) }
+                    }
                     changed = true
                 }
                 if (changed) created.reloadNetwork()

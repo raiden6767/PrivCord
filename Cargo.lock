@@ -2228,6 +2228,7 @@ dependencies = [
  "k256",
  "log",
  "negentropy",
+ "privcord-crypto",
  "rcgen 0.13.2",
  "redb",
  "rustls",

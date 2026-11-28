@@ -19,6 +19,31 @@ export interface SavedServer {
   token: string;
   /** The host, shown to the person. */
   name: string;
+  /** The server's identity key (64 hexadecimal characters) pinned when it was added; empty for a server that has none (an older one). */
+  key?: string;
+}
+
+/**
+ * Who the server proved it is. `verified`: it holds the key pinned when it was added. `new`: first time, key not pinned yet (it
+ * is pinned now). `unverified`: an older server that has no identity, or this build cannot check. `changed`: it is NOT the server
+ * that was added, so nothing is sent to it.
+ */
+export type IdentityState = 'verified' | 'new' | 'unverified' | 'changed';
+export interface ServerIdentity {
+  state: IdentityState;
+  key: string;
+  fingerprint: string;
+}
+
+/** What checks a server's identity. The Rust crypto does the work (`server_verify_proof`); a build that cannot has none. */
+export interface IdentityChecker {
+  verify(key: string, nonce: string, sig: string): Promise<boolean>;
+  fingerprint(key: string): Promise<string>;
+}
+
+let checker: IdentityChecker | null = null;
+export function setIdentityChecker(c: IdentityChecker | null): void {
+  checker = c;
 }
 
 /** What was learned from the server: not saved (the login lasts an hour; it is fetched again at start). */
@@ -29,6 +54,7 @@ export interface ServerInfo {
   requiresToken: boolean;
   checkedAt: number;
   error: string | null;
+  identity?: ServerIdentity;
 }
 
 export const MAX_SERVERS = 4;
@@ -41,7 +67,7 @@ const TIMEOUT_MS = 8_000;
 export class MyServerError extends Error {
   constructor(
     message: string,
-    readonly kind: 'unreachable' | 'unauthorized' | 'not-privcord' | 'needs-token' | 'invalid',
+    readonly kind: 'unreachable' | 'unauthorized' | 'not-privcord' | 'needs-token' | 'invalid' | 'identity-changed',
   ) {
     super(message);
   }
@@ -96,7 +122,8 @@ export function parseSavedServers(raw: unknown): SavedServer[] {
     if (!base || out.some((s) => s.base === base)) continue;
     const token = typeof o.token === 'string' ? o.token.slice(0, 512) : '';
     const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 80) : base.replace(/^https?:\/\//, '');
-    out.push({ base, token, name });
+    const key = typeof o.key === 'string' && /^[0-9a-f]{64}$/i.test(o.key) ? o.key.toLowerCase() : undefined;
+    out.push(key ? { base, token, name, key } : { base, token, name });
     if (out.length >= MAX_SERVERS) break;
   }
   return out;
@@ -157,12 +184,61 @@ async function loadTurn(fetchImpl: FetchLike, base: string, token: string, path:
   return { urls, username, credential, expiresAt: now + ttl * 1000 };
 }
 
+function randomNonce(): string {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Checks who is answering, BEFORE a token or a login is sent to it: the server shows its key and signs a fresh challenge with it.
+ * A server added before has its key pinned, and a different key (or a server that stops proving anything) is refused: an imposter
+ * at the same address cannot answer for a key it does not hold.
+ */
+async function checkIdentity(fetchImpl: FetchLike, base: string, pinned: string | undefined): Promise<ServerIdentity> {
+  const none = (): ServerIdentity => ({ state: 'unverified', key: '', fingerprint: '' });
+  if (!checker) {
+    // An engine that cannot check (the older one) leaves the server unverified rather than locking the person out of their own server:
+    // nothing an attacker does can make a build lack the checker, so refusing here would protect nothing.
+    return { state: 'unverified', key: pinned ?? '', fingerprint: '' };
+  }
+  let id: Record<string, unknown> | null = null;
+  try {
+    id = (await getJson(fetchImpl, `${base}/identity`, '')) as Record<string, unknown>;
+  } catch (e) {
+    if (e instanceof MyServerError && e.kind === 'unreachable') throw e;
+    id = null; // an older server has no /identity
+  }
+  const key = typeof id?.key === 'string' && /^[0-9a-f]{64}$/i.test(id.key) ? id.key.toLowerCase() : '';
+  if (!key) {
+    if (pinned) throw new MyServerError('This server no longer proves who it is, although it did when you added it. It may not be your server. Nothing was sent to it.', 'identity-changed');
+    return none();
+  }
+  const fingerprint = await checker.fingerprint(key);
+  if (pinned && key !== pinned) {
+    throw new MyServerError(`This is a different server from the one you added (its fingerprint is ${fingerprint}, not ${await checker.fingerprint(pinned)}). It may be an imposter. Nothing was sent to it.`, 'identity-changed');
+  }
+  const nonce = randomNonce();
+  let proof: Record<string, unknown> = {};
+  try {
+    proof = (await getJson(fetchImpl, `${base}/identity/prove?nonce=${nonce}`, '')) as Record<string, unknown>;
+  } catch {
+    /* handled below as a failed proof */
+  }
+  const sig = typeof proof.sig === 'string' ? proof.sig : '';
+  if (proof.key !== key || proof.nonce !== nonce || !(await checker.verify(key, nonce, sig))) {
+    throw new MyServerError('This server showed an identity but could not prove it holds it. It may not be your server. Nothing was sent to it.', 'identity-changed');
+  }
+  return { state: pinned ? 'verified' : 'new', key, fingerprint };
+}
+
 /** Looks the server up from what was typed. Throws a [`MyServerError`] in words a person can act on. */
 export async function discover(
   input: string,
   token: string,
   fetchImpl: FetchLike,
   now = Date.now(),
+  pinned?: string,
 ): Promise<{ saved: SavedServer; info: ServerInfo }> {
   const tries = candidates(input);
   if (tries.length === 0) throw new MyServerError('Type the server’s address, for example relay.example.com.', 'invalid');
@@ -172,22 +248,26 @@ export async function discover(
       if (token && base.startsWith('http://') && !isPrivateHost(base)) {
         throw new MyServerError('An access token is only sent over https. Use an https address (or a private network address).', 'invalid');
       }
-      const about = parseAbout(await getJson(fetchImpl, `${base}/.well-known/privcord-server`, token));
+      // What the server offers is public, so it is read without the token; who is answering is checked before the token goes anywhere.
+      const about = parseAbout(await getJson(fetchImpl, `${base}/.well-known/privcord-server`, ''));
       if (!about) throw new MyServerError('That address answers, but it is not a PrivCord server.', 'not-privcord');
+      const identity = await checkIdentity(fetchImpl, base, pinned);
       if (about.requires_token === true && !token) {
         throw new MyServerError('This server needs an access token. Ask the person who runs it.', 'needs-token');
       }
       const turnPath = typeof about.turn?.credentials === 'string' ? about.turn.credentials : '/turn';
       const turn = about.turn ? await loadTurn(fetchImpl, base, token, turnPath, now) : null;
-      const saved: SavedServer = { base, token, name: base.replace(/^https?:\/\//, '') };
+      const key = identity.key || pinned || '';
+      const saved: SavedServer = key ? { base, token, name: base.replace(/^https?:\/\//, ''), key } : { base, token, name: base.replace(/^https?:\/\//, '') };
       return {
         saved,
-        info: { stun: turn ? stunFromTurn(turn.urls) : [], turn, relay: Boolean(about.relay), requiresToken: about.requires_token === true, checkedAt: now, error: null },
+        info: { stun: turn ? stunFromTurn(turn.urls) : [], turn, relay: Boolean(about.relay), requiresToken: about.requires_token === true, checkedAt: now, error: null, identity },
       };
     } catch (e) {
       last = e instanceof MyServerError ? e : new MyServerError('Could not reach that address.', 'unreachable');
       // A wrong token or a missing one is the answer: another scheme would not change it.
-      if (last.kind === 'unauthorized' || last.kind === 'needs-token') break;
+      // A server that is not the one that was added is the answer too: another scheme would not make it the right one.
+      if (last.kind === 'unauthorized' || last.kind === 'needs-token' || last.kind === 'identity-changed') break;
     }
   }
   throw last ?? new MyServerError('Could not reach that address.', 'unreachable');
@@ -196,11 +276,15 @@ export async function discover(
 /** Asks a saved server again (what it offers and a new login). On a failure the old answer stays usable and says why. */
 export async function refresh(saved: SavedServer, previous: ServerInfo | null, fetchImpl: FetchLike, now = Date.now()): Promise<ServerInfo> {
   try {
-    const found = await discover(saved.base, saved.token, fetchImpl, now);
+    const found = await discover(saved.base, saved.token, fetchImpl, now, saved.key);
     return found.info;
   } catch (e) {
     const why = e instanceof Error ? e.message : 'Could not reach the server.';
-    return previous ? { ...previous, error: why } : { stun: [], turn: null, relay: true, requiresToken: false, checkedAt: now, error: why };
+    // A different server at this address: nothing of it is used (no relay, no login) until the person looks at it.
+    const identity: ServerIdentity | undefined =
+      e instanceof MyServerError && e.kind === 'identity-changed' ? { state: 'changed', key: saved.key ?? '', fingerprint: '' } : previous?.identity;
+    const base: ServerInfo = previous ? { ...previous, error: why } : { stun: [], turn: null, relay: true, requiresToken: false, checkedAt: now, error: why };
+    return identity ? { ...base, ...(identity.state === 'changed' ? { turn: null, stun: [] } : {}), identity } : base;
   }
 }
 
@@ -217,6 +301,8 @@ export function overlay(net: NetworkConfig, servers: Known[]): NetworkConfig {
   if (servers.length === 0) return net;
   const out: NetworkConfig = { ...net, stun: [...net.stun], turn: [...net.turn], signaling: [...net.signaling] };
   for (const { saved, info } of servers) {
+    // A server that is not the one that was added gets nothing: no relay address (it would carry the token), no login.
+    if (info?.identity?.state === 'changed') continue;
     const url = relayUrl(saved);
     // The relay is added from the saved address alone: it works before the first answer, and offline-first.
     if (!out.signaling.some((s) => s.kind === 'relay' && s.url === url)) out.signaling.push({ kind: 'relay', url });

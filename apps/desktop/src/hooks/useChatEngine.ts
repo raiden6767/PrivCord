@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { watchMyServers } from '../lib/myServerLoop';
+import { setIdentityChecker } from '../lib/myServer';
 import { pushNativeConfig } from '../lib/network';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { hostedEngineEnabled } from '../lib/hosted/enable';
@@ -28,7 +29,14 @@ export function useChatEngine(): UseChatEngine {
   const [needsIdentity, setNeedsIdentity] = useState(false);
   const [version, setVersion] = useState(0);
 
-  useEffect(() => (engine ? watchMyServers(() => engine.reloadNetwork()) : undefined), [engine]);
+  useEffect(() => {
+    if (!engine) return undefined;
+    // The Rust crypto checks a server's identity; an engine that cannot leaves servers unverified.
+    const verify = engine.serverVerifyProof?.bind(engine);
+    const fingerprint = engine.serverFingerprint?.bind(engine);
+    setIdentityChecker(verify && fingerprint ? { verify, fingerprint } : null);
+    return watchMyServers(() => engine.reloadNetwork());
+  }, [engine]);
 
   useEffect(() => {
     installDiagHooks();

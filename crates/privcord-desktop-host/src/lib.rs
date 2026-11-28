@@ -568,6 +568,14 @@ impl DesktopHost {
                         .to_owned(),
                 ),
             ),
+            "server_verify_proof" => Ok(json!(privcord_crypto::server_identity::verify_proof(
+                &text(args, "key")?,
+                &text(args, "nonce")?,
+                &text(args, "sig")?
+            ))),
+            "server_fingerprint" => Ok(json!(privcord_crypto::server_identity::fingerprint(
+                &text(args, "key")?
+            ))),
             "set_bulk_allowed" => unit(
                 e.set_bulk_allowed(args.get("allowed").and_then(Value::as_bool).unwrap_or(true)),
             ),
