@@ -1542,6 +1542,252 @@ fn a_file_reaches_the_other_devices_whole_and_only_when_bulk_work_is_allowed() {
 }
 
 #[test]
+fn a_file_a_friend_sends_reaches_both_the_phone_and_the_linked_laptop() {
+    use privcord_domain::state::ConnectionPath;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut ben, _storage, mut relay) = chatting_pair(&clock);
+    let ann_uid = ann.core.own_uid().unwrap().clone();
+    let ben_uid = ben.core.own_uid().unwrap().clone();
+    let mut laptop = link_laptop(&mut ann, &mut relay, &clock);
+    // Ben hears of the laptop; from then on he reaches each of Ann's devices by its own address.
+    for _ in 0..4 {
+        ben.online(&mut relay);
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let phone_addr =
+        UserId::new(format!("{ann_uid}.{}", ann.core.this_device_id().unwrap())).unwrap();
+    // A file goes over a live link: Ben and the phone are linked, the laptop is not (it is off, or elsewhere).
+    ann.transport.set_connected(&ben_uid, true);
+    ben.transport.set_connected(&phone_addr, true);
+    ann.core
+        .link_up(&ben_uid, ConnectionPath::DirectLan)
+        .unwrap();
+    ben.core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    pump_link(&mut ann, &phone_addr, &mut ben, &ben_uid);
+    let bytes: Vec<u8> = (0..(2 * 32 * 1024 + 5))
+        .map(|i| (i * 7 % 251) as u8)
+        .collect();
+    let id = ben
+        .core
+        .send_file(
+            &ann_uid,
+            "screenshot.jpg",
+            "image/jpeg",
+            bytes.clone(),
+            None,
+        )
+        .unwrap();
+    for _ in 0..10 {
+        ben.core.tick();
+        ann.core.tick();
+        pump_link(&mut ann, &phone_addr, &mut ben, &ben_uid);
+        ben.online(&mut relay);
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let on_phone = ann.core.file(&id).unwrap();
+    assert!(
+        on_phone.is_some(),
+        "the phone that was sent the file has it"
+    );
+    assert_eq!(on_phone.map(|f| f.bytes), Some(bytes.clone()));
+    for _ in 0..6 {
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let on_laptop = laptop.core.file(&id).unwrap();
+    assert!(on_laptop.is_some(), "the linked laptop has the file too");
+    assert_eq!(on_laptop.map(|f| f.bytes), Some(bytes));
+}
+
+/// Ben and Ann's phone linked over a live link (a file goes over a link, not through the relay).
+fn link_friend_to_phone(
+    ann: &mut Device,
+    ben: &mut Device,
+    by_device: bool,
+) -> (UserId, UserId, UserId) {
+    use privcord_domain::state::ConnectionPath;
+    let ann_uid = ann.core.own_uid().unwrap().clone();
+    let ben_uid = ben.core.own_uid().unwrap().clone();
+    // A friend reaches each device of a many-device account by its own address, and a one-device account by its id.
+    let phone_addr = if by_device {
+        UserId::new(format!("{ann_uid}.{}", ann.core.this_device_id().unwrap())).unwrap()
+    } else {
+        ann_uid.clone()
+    };
+    ann.transport.set_connected(&ben_uid, true);
+    ben.transport.set_connected(&phone_addr, true);
+    ann.core
+        .link_up(&ben_uid, ConnectionPath::DirectLan)
+        .unwrap();
+    ben.core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    pump_link(ann, &phone_addr, ben, &ben_uid);
+    (ann_uid, ben_uid, phone_addr)
+}
+
+fn send_file_over_link(
+    ann: &mut Device,
+    ben: &mut Device,
+    phone_addr: &UserId,
+    ben_uid: &UserId,
+    ann_uid: &UserId,
+    name: &str,
+    bytes: &[u8],
+) -> privcord_domain::MessageId {
+    let id = ben
+        .core
+        .send_file(ann_uid, name, "image/jpeg", bytes.to_vec(), None)
+        .unwrap();
+    for _ in 0..8 {
+        ben.core.tick();
+        ann.core.tick();
+        pump_link(ann, phone_addr, ben, ben_uid);
+    }
+    id
+}
+
+#[test]
+fn every_device_of_the_account_ends_up_with_every_file() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut ben, _storage, mut relay) = chatting_pair(&clock);
+    let mut laptop = link_laptop(&mut ann, &mut relay, &clock);
+    let mut tablet = link_device(&mut ann, &mut relay, &clock, "tablet");
+    for _ in 0..4 {
+        ben.online(&mut relay);
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+        tablet.online(&mut relay);
+    }
+    let (ann_uid, ben_uid, phone_addr) = link_friend_to_phone(&mut ann, &mut ben, true);
+    let bytes: Vec<u8> = (0..70_000).map(|i| (i * 13 % 251) as u8).collect();
+    let id = send_file_over_link(
+        &mut ann,
+        &mut ben,
+        &phone_addr,
+        &ben_uid,
+        &ann_uid,
+        "a.jpg",
+        &bytes,
+    );
+    for _ in 0..12 {
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+        tablet.online(&mut relay);
+    }
+    for (name, d) in [("phone", &ann), ("laptop", &laptop), ("tablet", &tablet)] {
+        let f = d.core.file(&id).unwrap();
+        assert_eq!(
+            f.map(|f| f.bytes),
+            Some(bytes.clone()),
+            "the {name} has the file"
+        );
+    }
+}
+
+#[test]
+fn a_device_linked_after_a_file_arrived_still_gets_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut ben, _storage, mut relay) = chatting_pair(&clock);
+    let (ann_uid, ben_uid, phone_addr) = link_friend_to_phone(&mut ann, &mut ben, false);
+    let bytes: Vec<u8> = (0..70_000).map(|i| (i * 17 % 251) as u8).collect();
+    // The file arrives while the phone is the only device.
+    let id = send_file_over_link(
+        &mut ann,
+        &mut ben,
+        &phone_addr,
+        &ben_uid,
+        &ann_uid,
+        "old.jpg",
+        &bytes,
+    );
+    assert!(ann.core.file(&id).unwrap().is_some());
+    // Later a laptop is linked. The file arrived while the phone was alone, so its message carries no file reference and
+    // nothing was ever put on the relay: the laptop has to ask for it.
+    let mut laptop = link_laptop(&mut ann, &mut relay, &clock);
+    for _ in 0..14 {
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let f = laptop.core.file(&id).unwrap();
+    if f.is_none() {
+        eprintln!("LAPTOP texts: {:?}", laptop.texts());
+        eprintln!(
+            "LAPTOP diag:\n{}",
+            laptop
+                .core
+                .diag_export("x")
+                .lines()
+                .rev()
+                .take(40)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        eprintln!(
+            "PHONE diag:\n{}",
+            ann.core
+                .diag_export("x")
+                .lines()
+                .filter(|l| l.contains("file"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+    assert_eq!(
+        f.map(|f| f.bytes),
+        Some(bytes),
+        "the laptop has the older file"
+    );
+}
+
+#[test]
+fn a_device_that_was_off_until_the_relay_forgot_the_pieces_still_gets_the_file() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut ben, _storage, mut relay) = chatting_pair(&clock);
+    let mut laptop = link_laptop(&mut ann, &mut relay, &clock);
+    for _ in 0..4 {
+        ben.online(&mut relay);
+        ann.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let (ann_uid, ben_uid, phone_addr) = link_friend_to_phone(&mut ann, &mut ben, true);
+    let bytes: Vec<u8> = (0..70_000).map(|i| (i * 19 % 251) as u8).collect();
+    let id = send_file_over_link(
+        &mut ann,
+        &mut ben,
+        &phone_addr,
+        &ben_uid,
+        &ann_uid,
+        "away.jpg",
+        &bytes,
+    );
+    // The phone puts the pieces up; the laptop is off and never sees them.
+    for _ in 0..4 {
+        ann.online(&mut relay);
+    }
+    assert!(
+        relay.boxes.keys().any(|m| m.starts_with("media-")),
+        "the pieces went up"
+    );
+    // A week passes: the relay forgets them.
+    relay.boxes.retain(|m, _| !m.starts_with("media-"));
+    for _ in 0..12 {
+        laptop.online(&mut relay);
+        ann.online(&mut relay);
+    }
+    let f = laptop.core.file(&id).unwrap();
+    assert_eq!(
+        f.map(|f| f.bytes),
+        Some(bytes),
+        "the laptop has the file after asking again"
+    );
+}
+
+#[test]
 fn two_devices_of_one_account_sync_directly_without_any_relay() {
     use privcord_domain::state::ConnectionPath;
     let clock = FakeClock::at(1_700_000_000_000);
