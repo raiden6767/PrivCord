@@ -26,6 +26,13 @@ const KV_SECRET: &str = "media.secret";
 const KV_OUT: &str = "media.out";
 /// Files still to come down: `{ message id: Wanted }`.
 const KV_IN: &str = "media.in";
+/// A file still missing is asked for again from the account's other devices this often (they put its pieces up again), and
+/// at most this many times in one run: a file that every device has deleted must not be asked for for ever.
+const ASK_AGAIN_MS: i64 = 6 * 3600 * 1000;
+const ASK_AT_MOST: u32 = 12;
+/// A file that is wanted is first given this long to arrive by itself (its pieces are usually already on their way): asking
+/// at once would make the other device put them up a second time.
+const FIRST_ASK_AFTER_MS: i64 = 5 * 60 * 1000;
 /// How long the pieces wait on the relay (its longest).
 const MEDIA_TTL_SEC: u32 = 7 * 24 * 3600;
 
@@ -46,6 +53,12 @@ pub(super) struct MediaState {
     asked: std::collections::HashSet<(String, String)>,
     /// Whether bulk work may run now (the background plan; on until a platform says otherwise).
     bulk: bool,
+    /// When (ms) the stored messages were last looked through for files this device lacks.
+    history_checked: i64,
+    /// When (ms) each wanted file was last asked for from the other devices through the relay, and how many times.
+    asked_relay: HashMap<String, (i64, u32)>,
+    /// Messages whose upload trouble was already written to the log (once each, so a relay that keeps refusing does not flood it).
+    upload_trouble: std::collections::HashSet<String>,
 }
 
 impl Default for MediaState {
@@ -55,6 +68,9 @@ impl Default for MediaState {
             subscribed: std::collections::HashSet::new(),
             asked: std::collections::HashSet::new(),
             bulk: true,
+            upload_trouble: std::collections::HashSet::new(),
+            asked_relay: HashMap::new(),
+            history_checked: 0,
         }
     }
 }
@@ -170,6 +186,7 @@ impl Core {
             },
         );
         self.save_json(KV_IN, &wanted);
+        self.diag("file", "a file from another device is wanted", id.as_str());
     }
 
     fn save_json<T: Serialize>(&mut self, key: &str, value: &T) {
@@ -184,6 +201,17 @@ impl Core {
     /// Whether bulk work may run now: what the shared background plan (`privcord_domain::background::plan`) says for
     /// the device, as the platform reports it.
     pub fn set_bulk_allowed(&mut self, allowed: bool) {
+        if self.media.bulk != allowed {
+            self.diag(
+                "file",
+                if allowed {
+                    "file transfer between devices may run"
+                } else {
+                    "file transfer between devices paused (metered network, battery, or data saver)"
+                },
+                "",
+            );
+        }
         self.media.bulk = allowed;
     }
 
@@ -227,8 +255,215 @@ impl Core {
             }
         }
         if relay {
+            self.ask_for_missing(&wanted);
+            self.ask_for_history_files(&wanted);
             self.upload_one();
         }
+    }
+
+    /// A file that is still missing is asked for from the account's other devices through the relay: whichever holds it puts
+    /// its pieces up again (they last a week on the relay, and a device linked or switched on later finds them gone).
+    fn ask_for_missing(&mut self, wanted: &BTreeMap<String, Wanted>) {
+        let now = self.now();
+        let others: Vec<privcord_crypto::devices::DeviceEntry> =
+            match (&self.device_list, &self.device_id) {
+                (Some(l), Some(me)) => l.active().filter(|d| &d.id != me).cloned().collect(),
+                _ => return,
+            };
+        if others.is_empty() {
+            return;
+        }
+        for (id, w) in wanted {
+            if id.starts_with(super::snapshots::SNAP_PREFIX) {
+                continue;
+            }
+            // First seen: start the wait. Then ask once it has passed, and again every few hours.
+            let Some((last, times)) = self.media.asked_relay.get(id).copied() else {
+                self.media.asked_relay.insert(id.clone(), (now, 0));
+                continue;
+            };
+            let waited = now.saturating_sub(last);
+            if times >= ASK_AT_MOST
+                || (times == 0 && waited < FIRST_ASK_AFTER_MS)
+                || (times > 0 && waited < ASK_AGAIN_MS)
+            {
+                continue;
+            }
+            self.media.asked_relay.insert(id.clone(), (now, times + 1));
+            let payload = serde_json::json!({ "t": "media-want", "id": id, "ref": w.reference });
+            for d in &others {
+                self.send_to_device(d, &payload);
+            }
+            self.diag(
+                "file",
+                "asked the other devices to send a file again",
+                id.as_str(),
+            );
+        }
+    }
+
+    /// Something arrived in the sync that may be a file this device lacks: look through the messages again at the next tick.
+    pub(super) fn recheck_history_files(&mut self) {
+        self.media.history_checked = 0;
+    }
+
+    /// A file message this device has no bytes for and knows no reference for (it arrived in the history of a device linked
+    /// before this one, written when that device was alone): the other devices are asked for it by message id. Looked at
+    /// when this device has company, once after a start and then every few hours.
+    fn ask_for_history_files(&mut self, wanted: &BTreeMap<String, Wanted>) {
+        let now = self.now();
+        if self.media.history_checked != 0
+            && now.saturating_sub(self.media.history_checked) < ASK_AGAIN_MS
+        {
+            return;
+        }
+        let others: Vec<privcord_crypto::devices::DeviceEntry> =
+            match (&self.device_list, &self.device_id) {
+                (Some(l), Some(me)) => l.active().filter(|d| &d.id != me).cloned().collect(),
+                _ => return,
+            };
+        if others.is_empty() {
+            return;
+        }
+        self.media.history_checked = now;
+        let Ok(rows) = self.ports.storage.messages() else {
+            return;
+        };
+        let mut asked = 0usize;
+        for row in rows {
+            if row.message.kind != privcord_domain::message::MessageKind::File
+                || wanted.contains_key(row.message.message_id.as_str())
+                || self
+                    .ports
+                    .storage
+                    .file_info(&row.message.message_id)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            {
+                continue;
+            }
+            // A bounded number per round, so a long history is asked for in steps.
+            if asked >= 50 {
+                self.media.history_checked = now - ASK_AGAIN_MS + 60_000;
+                break;
+            }
+            asked += 1;
+            let payload = serde_json::json!({ "t": "media-want", "id": row.message.message_id });
+            for d in &others {
+                self.send_to_device(d, &payload);
+            }
+        }
+        if asked > 0 {
+            self.diag(
+                "file",
+                "asked the other devices for files that arrived before this device was linked",
+                &asked.to_string(),
+            );
+        }
+    }
+
+    /// Another device of ours says (through the relay or a link) that it lacks a file. With a reference: if we hold the file it
+    /// names, its pieces go up again. Without one (it only knows the message): we say what the file is, and put its pieces up.
+    pub(super) fn on_media_want_relay(
+        &mut self,
+        from: &privcord_crypto::devices::DeviceEntry,
+        payload: &Value,
+    ) {
+        let Some(id) = payload
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|i| MessageId::new(i).ok())
+        else {
+            return;
+        };
+        if id.as_str().starts_with(super::snapshots::SNAP_PREFIX) {
+            return;
+        }
+        let Some(sealed) = self.sealed_media(&id) else {
+            return;
+        };
+        match payload
+            .get("ref")
+            .and_then(|r| serde_json::from_value::<MediaRef>(r.clone()).ok())
+        {
+            Some(r) => {
+                // Only the file the reference names.
+                if r.plausible() && sealed.reference.root == r.root {
+                    self.queue_upload(id.as_str());
+                    self.diag(
+                        "file",
+                        "another device asked for a file: sending its pieces again",
+                        id.as_str(),
+                    );
+                }
+            }
+            None => {
+                let Some(file) = self.ports.storage.file(&id).ok().flatten() else {
+                    return;
+                };
+                self.queue_upload(id.as_str());
+                let reply = serde_json::json!({
+                    "t": "media-have", "id": id, "ref": sealed.reference, "name": file.name, "mime": file.mime,
+                });
+                self.send_to_device(from, &reply);
+                self.diag(
+                    "file",
+                    "another device asked which file this is: told it and sending the pieces",
+                    id.as_str(),
+                );
+            }
+        }
+    }
+
+    /// Another device of ours tells us what a file we asked for by message id is, and where to fetch it.
+    pub(super) fn on_media_have(&mut self, payload: &Value) {
+        let (Some(id), Some(reference)) = (
+            payload
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|i| MessageId::new(i).ok()),
+            payload
+                .get("ref")
+                .and_then(|r| serde_json::from_value::<MediaRef>(r.clone()).ok()),
+        ) else {
+            return;
+        };
+        if !reference.plausible() || self.ports.storage.file(&id).ok().flatten().is_some() {
+            return;
+        }
+        // Only for a file message we really have.
+        let is_file_message = self.ports.storage.messages().ok().is_some_and(|rows| {
+            rows.iter().any(|r| {
+                r.message.message_id == id
+                    && r.message.kind == privcord_domain::message::MessageKind::File
+            })
+        });
+        if !is_file_message {
+            return;
+        }
+        let text = |k: &str| {
+            payload
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        wanted.insert(
+            id.to_string(),
+            Wanted {
+                reference,
+                name: privcord_domain::files::sanitize_file_name(&text("name")),
+                mime: privcord_domain::files::sanitize_mime(&text("mime")),
+            },
+        );
+        self.save_json(KV_IN, &wanted);
+        self.diag(
+            "file",
+            "a file from before this device was linked is on its way",
+            id.as_str(),
+        );
     }
 
     fn upload_one(&mut self) {
@@ -276,9 +511,22 @@ impl Core {
                 .is_err()
             {
                 // Tried again on a later tick (the relay keeps one copy of each piece).
+                if self.media.upload_trouble.insert(id.clone()) {
+                    self.diag(
+                        "file",
+                        "the relay did not take a file piece; will try again",
+                        id.as_str(),
+                    );
+                }
                 return;
             }
         }
+        self.media.upload_trouble.remove(&id);
+        self.diag(
+            "file",
+            "the pieces of a file were sent to the relay for your other devices",
+            id.as_str(),
+        );
         done(self, &mut out);
     }
 
@@ -430,10 +678,17 @@ impl Core {
         })]);
         if stored.is_ok() {
             self.save_json(KV_IN, &wanted);
+            self.diag("file", "a file arrived from another device", id.as_str());
             self.hub.publish(EngineEvent::FileProgress {
                 message_id: id.clone(),
                 percent: 100,
             });
+        } else {
+            self.diag(
+                "file",
+                "a file from another device could not be saved",
+                id.as_str(),
+            );
         }
     }
 }

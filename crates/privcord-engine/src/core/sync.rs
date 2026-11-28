@@ -1423,6 +1423,8 @@ impl Core {
                 }
             }
             Some("sync-key") => self.offered_key(payload),
+            Some("media-want") => self.on_media_want_relay(sender, payload),
+            Some("media-have") => self.on_media_have(payload),
             // The account removed this device: everything on it is erased (the tick does it once the list says so; the
             // list came with this message and was learned above).
             Some("wipe") => {}
@@ -1639,6 +1641,13 @@ impl Core {
                     now,
                 );
             }
+        }
+        // A file message that came without a reference (written when its device was alone) is asked for by its id.
+        if messages
+            .iter()
+            .any(|m| m.get("file").is_some() && m.get("media").is_none())
+        {
+            self.recheck_history_files();
         }
         for body in &with_media {
             if let Some(id) = body
