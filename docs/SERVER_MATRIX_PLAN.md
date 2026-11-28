@@ -12,21 +12,22 @@ the repository's tests. "Passes our own tests" is not enough for a protocol othe
 
 1. **Door and identity** (smallest useful): `GET /_matrix/client/versions`, `/.well-known/matrix/client`, register and login
    (register only with one of the server's access tokens, so a home server is never an open sign-up), `whoami`, logout, profile.
-   Shows as "Matrix (preview)" in the panel's protocols list, off by default, same port as the relay.
+   Not shown in the panel and not in any release until the whole list below passes: the phases are our milestones, not a half-product for users.
 2. **Rooms on this server only**: create, join, invite, leave, send messages, `/sync` (long poll, incremental), message history.
    Storage on the existing disk store (redb) with the disk quota applying.
 3. **Encrypted rooms**: the server only stores and passes what clients upload (device keys, one-time keys, to-device
    messages: `keys/upload`, `keys/query`, `keys/claim`, `sendToDevice`). It never sees message contents.
 4. **Media** (`/_matrix/media`), with the per-user size cap and the disk quota.
-5. **Federation** (talking to other servers): server keys, request signing, joining remote rooms, state resolution. This is the
-   largest and riskiest part, a separate decision once 1-4 work. A server without it is a private Matrix server for your own people.
+5. **Federation** (talking to other servers): server keys, request signing, joining remote rooms, state resolution (v2).
+   Part of the goal: "full or nothing". Checked against a real Synapse running next to ours (rooms joined both ways, messages
+   both ways, a restart in the middle), because our own tests cannot show two implementations agree.
 
 ## Safety (same rules as the rest of the server)
 Private by default (registration needs a token), per-address rate limits and the traffic/disk caps apply, no open federation
 until phase 5 is chosen on purpose, nothing is exposed that the panel does not show.
 
 ## Not promised
-Full Matrix specification, bridges, push gateway, spaces, threads beyond what clients need, VoIP signalling beyond passing
+Bridges, the push gateway and anything past what Element-class clients and Synapse peers use; VoIP signalling beyond passing
 events (calls use the TURN role that already exists: `/voip/turnServer` is cheap and comes with phase 2).
 
 ## Order of work and the first deliverable
