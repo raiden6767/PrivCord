@@ -184,9 +184,10 @@ mod tests {
 
     /// A secret as the server makes at start-up: random, never written down.
     fn fresh_secret() -> [u8; 32] {
-        let mut s = [0u8; 32];
-        crate::fsutil::random(&mut s);
-        s
+        // Read straight from the system's generator into memory that held nothing: there is no fixed starting value.
+        let mut raw = [std::mem::MaybeUninit::<u8>::uninit(); 32];
+        let got = getrandom::fill_uninit(&mut raw).unwrap();
+        <[u8; 32]>::try_from(&*got).unwrap()
     }
 
     #[test]
