@@ -1929,6 +1929,227 @@ async fn del_block(
     }
 }
 
+// ---- scheduled backups (see `backups`) ----
+
+fn backups_view(app: &App) -> Value {
+    let plan = crate::backups::Plan::load(&app.cfg.server.data_dir);
+    let targets: Vec<Value> = plan
+        .targets
+        .iter()
+        .map(|d| {
+            let detail = match d.kind.as_str() {
+                "folder" => d.path.clone(),
+                _ => {
+                    d.s3.as_ref()
+                        .map(|t| {
+                            format!(
+                                "{} / {}{}",
+                                t.endpoint,
+                                t.bucket,
+                                if t.prefix.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" / {}", t.prefix)
+                                }
+                            )
+                        })
+                        .unwrap_or_default()
+                }
+            };
+            json!({ "id": d.id, "name": d.name, "kind": d.kind, "detail": detail })
+        })
+        .collect();
+    json!({
+        "enabled": plan.enabled, "every_hours": plan.every_hours, "keep": plan.keep,
+        "passphrase_set": !plan.passphrase.is_empty(), "targets": targets, "last": plan.last,
+        "running": app.backups_running(),
+    })
+}
+
+async fn get_backups(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    Json(backups_view(&a.state.app)).into_response()
+}
+
+/// Turns scheduled backups on or off and sets how often and how many are kept. The first time it is turned on a passphrase is made
+/// and shown once: it is needed to restore, and the server keeps it only so unattended runs work.
+async fn put_backups(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = &a.state.app.cfg.server.data_dir;
+    let mut plan = crate::backups::Plan::load(dir);
+    if let Some(v) = body.get("every_hours").and_then(Value::as_u64) {
+        if !(1..=24 * 90).contains(&v) {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "how often: between 1 hour and 90 days",
+            );
+        }
+        plan.every_hours = u32::try_from(v).unwrap_or(24);
+    }
+    if let Some(v) = body.get("keep").and_then(Value::as_u64) {
+        if !(1..=365).contains(&v) {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "how many to keep: between 1 and 365",
+            );
+        }
+        plan.keep = u32::try_from(v).unwrap_or(7);
+    }
+    let mut shown = None;
+    if let Some(on) = body.get("enabled").and_then(Value::as_bool) {
+        if on && plan.targets.is_empty() {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "add a destination first (a folder or a storage bucket)",
+            );
+        }
+        if on && plan.passphrase.is_empty() {
+            plan.passphrase = crate::backups::new_passphrase();
+            shown = Some(plan.passphrase.clone());
+        }
+        plan.enabled = on;
+    }
+    if let Err(e) = plan.save(dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    let mut v = backups_view(&a.state.app);
+    if let (Some(p), Some(o)) = (shown, v.as_object_mut()) {
+        o.insert("passphrase_once".into(), json!(p));
+    }
+    Json(v).into_response()
+}
+
+async fn new_backup_passphrase(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = &a.state.app.cfg.server.data_dir;
+    let mut plan = crate::backups::Plan::load(dir);
+    plan.passphrase = crate::backups::new_passphrase();
+    if let Err(e) = plan.save(dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    Json(json!({ "passphrase_once": plan.passphrase, "note": "backups made before this one need the old passphrase" })).into_response()
+}
+
+async fn add_backup_target(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = a.state.app.cfg.server.data_dir.clone();
+    let s = |k: &str| {
+        body.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    let name = match clean_name(body.get("name")) {
+        Ok(n) => n,
+        Err(e) => return text(StatusCode::BAD_REQUEST, &e),
+    };
+    let mut dest = crate::backups::Dest {
+        id: crate::backups::new_id(),
+        name,
+        kind: s("kind"),
+        path: String::new(),
+        s3: None,
+    };
+    match dest.kind.as_str() {
+        "folder" => {
+            dest.path = s("path");
+            let (p, d) = (dest.path.clone(), dir.clone());
+            match tokio::task::spawn_blocking(move || crate::backups::check_folder(&p, &d)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return text(StatusCode::BAD_REQUEST, &e),
+                Err(e) => return text(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
+        "s3" => {
+            let t = crate::s3::Target {
+                endpoint: s("endpoint"),
+                region: s("region"),
+                bucket: s("bucket"),
+                access_key: s("access_key"),
+                secret_key: s("secret_key"),
+                prefix: s("prefix"),
+            };
+            // The storage is tried with a small test object before it is accepted, so a wrong key is found now, not at 3 a.m.
+            if let Err(e) = crate::s3::test(&t).await {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    &format!("could not use that storage: {e}"),
+                );
+            }
+            dest.s3 = Some(t);
+        }
+        _ => return text(StatusCode::BAD_REQUEST, "kind must be \"folder\" or \"s3\""),
+    }
+    let mut plan = crate::backups::Plan::load(&dir);
+    if plan.targets.len() >= 10 {
+        return text(StatusCode::BAD_REQUEST, "ten destinations is plenty");
+    }
+    plan.targets.push(dest);
+    if let Err(e) = plan.save(&dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    Json(backups_view(&a.state.app)).into_response()
+}
+
+async fn del_backup_target(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = &a.state.app.cfg.server.data_dir;
+    let mut plan = crate::backups::Plan::load(dir);
+    let before = plan.targets.len();
+    plan.targets.retain(|d| d.id != id);
+    if plan.targets.len() == before {
+        return text(StatusCode::NOT_FOUND, "no such destination");
+    }
+    if plan.targets.is_empty() {
+        plan.enabled = false;
+    }
+    if let Err(e) = plan.save(dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    Json(backups_view(&a.state.app)).into_response()
+}
+
+/// Makes a backup now, in the background; the panel reads the result from the same page.
+async fn backup_now(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    if a.state.app.backups_running() {
+        return text(StatusCode::CONFLICT, "a backup is already running");
+    }
+    let app = a.state.app.clone();
+    tokio::spawn(async move {
+        let _ = crate::backups::run_now(&app).await;
+    });
+    (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
+}
+
 async fn list_admins(
     State(a): State<AdminApp>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -2098,6 +2319,11 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/admin/api/access-tokens", get(list_tokens).post(add_token))
         .route("/admin/api/access-tokens/{id}", delete(del_token))
         .route("/admin/api/edge", get(get_edge))
+        .route("/admin/api/backups", get(get_backups).put(put_backups))
+        .route("/admin/api/backups/passphrase", post(new_backup_passphrase))
+        .route("/admin/api/backups/targets", post(add_backup_target))
+        .route("/admin/api/backups/targets/{id}", delete(del_backup_target))
+        .route("/admin/api/backups/run", post(backup_now))
         .route("/admin/api/abuse", get(get_abuse))
         .route("/admin/api/abuse/invites", post(make_invite))
         .route("/admin/api/abuse/invites/{id}", delete(del_invite))

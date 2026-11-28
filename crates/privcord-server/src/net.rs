@@ -64,6 +64,8 @@ pub struct App {
     pub tunnel: crate::tunnel::State,
     /// Failures per address, temporary blocks, and sign-up proofs already used (see `abuse`).
     pub guard: crate::abuse::Guard,
+    /// Whether a scheduled or requested backup is running (see `backups`).
+    pub backups: crate::backups::State,
     /// Signs the proof-of-work challenges; made at start, so a restart voids the ones outstanding.
     pow_secret: [u8; 32],
 }
@@ -101,6 +103,7 @@ impl App {
             identity,
             tunnel,
             guard: crate::abuse::Guard::default(),
+            backups: crate::backups::State::default(),
             pow_secret,
             trust: std::sync::RwLock::new(trust),
             cfg,
@@ -120,6 +123,10 @@ impl App {
             restart: tokio::sync::Notify::new(),
             nip98_seen: crate::nostr::nip98::Seen::default(),
         }
+    }
+
+    pub fn backups_running(&self) -> bool {
+        self.backups.is_running()
     }
 
     /// Looks at the trust list.

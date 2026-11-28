@@ -6,6 +6,7 @@ pub mod abuse;
 pub mod acme;
 pub mod admin;
 pub mod backup;
+pub mod backups;
 pub mod config;
 pub mod fsutil;
 pub mod health;
@@ -19,6 +20,7 @@ pub mod portmap;
 pub mod protocols;
 pub mod record;
 pub mod relay;
+pub mod s3;
 pub mod serve;
 pub mod store;
 pub mod tls;
@@ -266,6 +268,7 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     let router = net::router(app.clone());
     peers::keep_fresh(app.clone(), stopped.clone());
     tunnel::keep_up(app.clone(), stopped.clone());
+    backups::keep_backing_up(app.clone(), stopped.clone());
     let mut for_server = stopped.clone();
     // HTTPS: the same web side, over TLS, on its own port.
     let (tls_addr, tls_server) = match (&tls, https_listen.is_empty()) {

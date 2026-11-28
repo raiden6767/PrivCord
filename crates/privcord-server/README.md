@@ -289,6 +289,30 @@ Everything here is in the panel (Settings, Keeping bad actors out) and in `[abus
 Not covered: an attacker with many addresses (a botnet) is slowed by the work and the caps but not stopped (that needs a provider
 or a proxy in front); a block counts the address the server sees, so behind a proxy set `trust_proxy` and `trusted_proxies`.
 
+## Scheduled backups to a folder, a USB drive or the cloud
+
+Settings, Backups in the panel (owner only), or `backup-plan.json` in the data folder (private to the server's user, never part of a backup).
+
+* **Destinations**: a folder (mount your USB drive first; the path may not be inside the data folder) and/or S3-compatible storage
+  (Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO: one implementation, requests signed with AWS Signature V4, checked against
+  Amazon's published example). A destination is **tried before it is accepted** (a small test file is written and removed), so a wrong
+  key or bucket is found when you add it, with the storage's own reason, not at 3 a.m.
+* **Always encrypted**: the server makes a long random passphrase when you first turn backups on and shows it **once**; write it down
+  somewhere other than this server. It is kept in the plan file so unattended runs work, which protects a cloud copy but not a stolen
+  machine. `privcord-server restore --in FILE --passphrase-env NAME` restores.
+* **Made while the server runs**: the event database is copied with Nostr paused for a moment (a second or two for a few hundred
+  megabytes), so the copy is never torn. Other files are small and written whole or appended to.
+* **Every archive is checked**: before delivery it is restored into a scratch folder and the files are counted; one that would not
+  restore is reported as a failure and not delivered.
+* Each destination keeps the newest `keep` archives (default 7); other files in the folder are never touched. A failed run is tried
+  again an hour later; the panel shows the last result per destination and the health report turns red on a failure.
+* `tests/backups.rs`: a folder with retention and a restore of what was delivered (wrong passphrase refused, the plan not inside); an
+  S3 fake that rejects any request whose signature or payload hash is wrong; a disk-backed Nostr store backed up while events keep
+  arriving, restored, and opened.
+
+Not done: restoring from the panel (restore is a command, on purpose: it replaces data); other cloud APIs than S3-compatible ones
+(Google Drive, Dropbox, OneDrive: use rclone to push the folder destination there).
+
 ## Trust between servers (no fake servers)
 
 Every server has a signing key, made on first start (`data/identity.key`, private to the server's user, included in a backup so a

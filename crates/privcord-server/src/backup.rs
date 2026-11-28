@@ -153,7 +153,8 @@ fn list(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
                     .map(|c| c.as_os_str().to_string_lossy().into_owned())
                     .collect::<Vec<_>>()
                     .join("/");
-                if name != MARKER {
+                // Not part of a backup: the marker, the scheduled-backup plan (it holds the passphrase and cloud keys) and scratch.
+                if name != MARKER && name != "backup-plan.json" && !name.starts_with(".backup-") {
                     out.push((name, e.path()));
                 }
             }

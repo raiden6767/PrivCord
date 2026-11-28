@@ -776,6 +776,15 @@ impl Store {
         }
     }
 
+    /// Copies the event database (disk backend only) for a backup made while the server runs. `Ok(false)`: nothing to copy, the
+    /// events are in memory with a log that is part of the data folder.
+    pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<bool, String> {
+        match self {
+            Self::Disk(d) => d.snapshot_to(dest).map(|()| true),
+            Self::Memory(_) => Ok(false),
+        }
+    }
+
     pub fn is_disk(&self) -> bool {
         matches!(self, Self::Disk(_))
     }

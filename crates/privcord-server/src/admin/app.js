@@ -426,6 +426,47 @@
     ];
   }
 
+  // ----- Backups: where they go, how often, how many are kept, and what happened last time -----
+  function backupsSection(bk, isOwner) {
+    const msg = el('p', { class: 'msg', role: 'status' }), shown = el('div');
+    const show1 = (pass) => put(shown, el('div', { class: 'secret' }, el('p', { class: 'label' }, 'This is the backup passphrase. Write it down somewhere other than this server: without it a backup cannot be opened. It is shown only now.'), copyRow(pass, 'backup passphrase', true)));
+    const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m < 120 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`; };
+    const last = bk.last;
+    const field = (id, label, hint, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label), el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off' }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
+    const kind = el('select', { id: 'b-kind' }, el('option', { value: 'folder' }, 'A folder (a USB drive, another disk, a network share)'), el('option', { value: 's3' }, 'Cloud storage (S3-compatible: Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO)'));
+    const folderBox = el('div', {}, field('b-path', 'Full path of the folder', 'For a USB drive, mount it first, for example /mnt/usb/privcord. The server\'s user must be able to write there.'));
+    const cloudBox = el('div', { hidden: true }, field('b-endpoint', 'Endpoint', 'Like https://s3.us-west-004.backblazeb2.com'), field('b-region', 'Region', 'Like us-west-004 (R2 uses "auto")'), field('b-bucket', 'Bucket', ''),
+      field('b-access', 'Access key id', ''), field('b-secret', 'Secret key', 'Kept on this server in a private file, never shown again. Make a key that can only write to this bucket.', { type: 'password' }), field('b-prefix', 'Folder in the bucket (optional)', 'Like privcord'));
+    kind.addEventListener('change', () => { folderBox.hidden = kind.value !== 'folder'; cloudBox.hidden = kind.value !== 's3'; });
+    const addMsg = el('p', { class: 'msg', role: 'status' });
+    const add = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); addMsg.className = 'msg'; addMsg.textContent = kind.value === 's3' ? 'Trying the storage…' : '';
+      try {
+        const body = { kind: kind.value, name: $('b-name').value };
+        if (kind.value === 'folder') body.path = $('b-path').value;
+        else Object.assign(body, { endpoint: $('b-endpoint').value, region: $('b-region').value, bucket: $('b-bucket').value, access_key: $('b-access').value, secret_key: $('b-secret').value, prefix: $('b-prefix').value });
+        await api('/backups/targets', { method: 'POST', body }); say('Destination added'); show('settings');
+      } catch (err) { addMsg.className = 'msg bad'; addMsg.textContent = err.message; }
+    } } }, field('b-name', 'A name for it', 'For example "USB drive" or "Backblaze".', { required: true, maxlength: '60' }), el('div', { class: 'field' }, el('label', { for: 'b-kind' }, 'Where'), kind), folderBox, cloudBox,
+      el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Add this destination'), addMsg));
+    const set = async (body) => { const d = await api('/backups', { method: 'PUT', body }); if (d.passphrase_once) show1(d.passphrase_once); return d; };
+    return el('section', { 'aria-labelledby': 'bk-h' }, el('h3', { id: 'bk-h' }, 'Backups'),
+      el('p', { class: 'muted' }, 'A copy of everything this server holds (messages waiting, Nostr events, admins, its identity) made on a schedule, encrypted, checked by restoring it, and sent to every destination you add. Restore with `privcord-server restore`.'),
+      last ? el('p', { class: last.ok ? 'msg good' : 'msg bad', role: 'status' }, `${last.ok ? 'Last backup' : 'Last attempt failed'}: ${ago(last.at)}. ${last.message}`) : el('p', { class: 'muted' }, 'No backup has been made yet.'),
+      last && last.results.length ? el('div', { class: 'list' }, last.results.map((r) => el('div', { class: 'item' }, el('span', { class: 'what' }, r.name), el('span', { class: 'detail' }, `${r.ok ? 'OK' : 'Failed'}: ${r.message}`)))) : null,
+      shown,
+      isOwner ? switchRow({ id: 'bk-on', label: 'Back up on a schedule', checked: bk.enabled, hint: bk.targets.length ? 'A failed backup is tried again an hour later.' : 'Add a destination first.', disabled: !bk.targets.length, onChange: async (v) => { await set({ enabled: v }); if (!shown.hasChildNodes()) show('settings'); } }) : null,
+      isOwner ? el('div', { class: 'row' }, el('button', { class: 'btn ghost', type: 'button', disabled: !bk.targets.length || bk.running, on: { click: async () => { msg.className = 'msg'; msg.textContent = 'Making a backup…'; try { await api('/backups/run', { method: 'POST', body: {} }); for (let i = 0; i < 600; i++) { await sleep(1000); const v = await api('/backups'); if (!v.running) break; } show('settings'); } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; } } } }, bk.running ? 'A backup is running…' : 'Back up now'), msg) : null,
+      el('h4', {}, 'Destinations'),
+      bk.targets.length ? el('div', { class: 'list' }, bk.targets.map((t) => el('div', { class: 'item' }, el('span', { class: 'what' }, t.name), el('span', { class: 'detail num' }, `${t.kind === 's3' ? 'Cloud' : 'Folder'} · ${t.detail}`),
+        isOwner ? el('div', { class: 'act' }, confirmAction({ label: 'Remove…', yes: 'Yes, remove', ask: 'Backups already there stay; no new ones go there.', onConfirm: async () => { await api('/backups/targets/' + t.id, { method: 'DELETE' }); say('Removed'); show('settings'); } })) : null))) : el('p', { class: 'muted' }, 'None yet.'),
+      isOwner ? el('details', {}, el('summary', {}, 'Add a destination'), add) : null,
+      el('div', { class: 'adv' }, el('h4', {}, 'How often and how many'), isOwner ? el('form', { class: 'row', on: { submit: async (e) => { e.preventDefault(); try { await set({ every_hours: Number($('bk-hours').value), keep: Number($('bk-keep').value) }); say('Saved'); } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; } } } },
+        el('input', { id: 'bk-hours', type: 'number', min: '1', max: '2160', value: String(bk.every_hours), 'aria-label': 'Hours between backups' }), el('span', { class: 'hint' }, 'hours apart, keeping the newest'),
+        el('input', { id: 'bk-keep', type: 'number', min: '1', max: '365', value: String(bk.keep), 'aria-label': 'How many backups to keep at each destination' }), el('button', { class: 'btn primary', type: 'submit' }, 'Save'),
+        el('button', { class: 'btn ghost', type: 'button', on: { click: async () => { try { const d = await api('/backups/passphrase', { method: 'POST', body: {} }); show1(d.passphrase_once); } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; } } } }, 'Make a new passphrase')) : null));
+  }
+
   // ----- Keeping bad actors out: who may sign up by themselves, invites, automatic blocking -----
   function abuseSection(ab, isOwner, canChange) {
     const st = ab.settings, msg = el('p', { class: 'msg', role: 'status' });
@@ -547,7 +588,7 @@
     const s = await api('/settings'); const canChange = me.role !== 'viewer';
     const mine = await api('/me'); const shown = freshToken; freshToken = null;
     const pr = await api('/protocols'); const isOwner = me.role === 'owner';
-    const tr = await api('/trust'); const ed = await api('/edge'); const ab = await api('/abuse');
+    const tr = await api('/trust'); const ed = await api('/edge'); const ab = await api('/abuse'); const bk = await api('/backups');
     const r = s.relay, n = s.nostr;
     const clearRow = (what, count, noun, path, after) => el('div', { class: 'item' }, el('span', { class: 'what' }, what),
       el('span', { class: 'detail num' }, count ? `${plural(count, noun[0], noun[1])} stored now` : 'Nothing stored right now'),
@@ -567,6 +608,7 @@
         el('div', { class: 'list' }, r ? clearRow('Stored messages', r.stored_messages, ['message', 'messages'], '/clear/messages', () => show('settings')) : null,
           n ? clearRow('Nostr events', n.stored_events, ['event', 'events'], '/clear/nostr', () => show('settings')) : null)),
       protocolsSection(pr, isOwner),
+      backupsSection(bk, isOwner),
       abuseSection(ab, isOwner, canChange),
       reachSection(ed, isOwner),
       trustSection(tr, canChange),

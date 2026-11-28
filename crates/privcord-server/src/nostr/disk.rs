@@ -89,6 +89,7 @@ fn time_of(index_key: &[u8]) -> Option<i64> {
 pub struct DiskStore {
     /// Taken away by `close`, so the file is released even while connections still hold the store.
     db: std::sync::RwLock<Option<Database>>,
+    path: std::path::PathBuf,
     max_bytes: usize,
     codec: Arc<Codec>,
     count: AtomicUsize,
@@ -350,6 +351,26 @@ impl DiskStore {
         }
     }
 
+    /// A consistent copy of the database file at `dest`, made while the server runs: everything else waits (reads and writes
+    /// alike) while the committed state is flushed and the file is copied, so the copy is never torn. For a relay of a few hundred
+    /// megabytes that is a second or two.
+    pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<(), String> {
+        let guard = self
+            .db
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(db) = guard.as_ref() else {
+            return Err("the event database is closed".into());
+        };
+        let mut t = db.begin_write().map_err(|e| e.to_string())?;
+        t.set_durability(Durability::Immediate)
+            .map_err(|e| e.to_string())?;
+        t.commit().map_err(|e| e.to_string())?;
+        std::fs::copy(&self.path, dest)
+            .map_err(|e| format!("could not copy the event database: {e}"))?;
+        Ok(())
+    }
+
     /// Releases the database file (the server is stopping). Later calls find nothing and do nothing.
     pub fn close(&self) {
         let mut guard = self
@@ -417,6 +438,7 @@ impl DiskStore {
         })?;
         Ok(Self {
             db: std::sync::RwLock::new(Some(db)),
+            path,
             max_bytes,
             codec,
             count: AtomicUsize::new(setup.0),
