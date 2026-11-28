@@ -453,6 +453,13 @@ mod tests {
         Identity::ephemeral()
     }
 
+    /// A random challenge, as a verifier would make.
+    fn nonce() -> String {
+        let mut n = [0u8; 16];
+        crate::fsutil::random(&mut n);
+        hex(&n)
+    }
+
     #[test]
     fn the_key_is_made_once_and_survives_a_restart() {
         let d = tempfile::tempdir().unwrap();
@@ -468,30 +475,22 @@ mod tests {
     fn a_proof_works_only_for_its_nonce_and_its_key() {
         let a = fresh();
         let b = fresh();
-        let sig = a.prove("0123456789abcdef");
-        assert!(verify_proof(&a.public_hex(), "0123456789abcdef", &sig));
-        assert!(!verify_proof(&a.public_hex(), "fedcba9876543210", &sig));
-        assert!(!verify_proof(&b.public_hex(), "0123456789abcdef", &sig));
-        assert!(!verify_proof(&a.public_hex(), "0123456789abcdef", "00"));
+        let (n1, n2) = (nonce(), nonce());
+        let sig = a.prove(&n1);
+        assert!(verify_proof(&a.public_hex(), &n1, &sig));
+        assert!(!verify_proof(&a.public_hex(), &n2, &sig));
+        assert!(!verify_proof(&b.public_hex(), &n1, &sig));
+        assert!(!verify_proof(&a.public_hex(), &n1, "00"));
     }
 
     #[test]
     fn a_proof_for_one_purpose_is_no_good_for_another() {
         let a = fresh();
-        let sig = a.prove_for("tunnel-home", "0123456789abcdef");
-        assert!(verify_proof_for(
-            &a.public_hex(),
-            "tunnel-home",
-            "0123456789abcdef",
-            &sig
-        ));
-        assert!(!verify_proof_for(
-            &a.public_hex(),
-            "tunnel-edge",
-            "0123456789abcdef",
-            &sig
-        ));
-        assert!(!verify_proof(&a.public_hex(), "0123456789abcdef", &sig));
+        let n = nonce();
+        let sig = a.prove_for("tunnel-home", &n);
+        assert!(verify_proof_for(&a.public_hex(), "tunnel-home", &n, &sig));
+        assert!(!verify_proof_for(&a.public_hex(), "tunnel-edge", &n, &sig));
+        assert!(!verify_proof(&a.public_hex(), &n, &sig));
     }
 
     #[test]

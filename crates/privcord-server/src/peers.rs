@@ -77,7 +77,9 @@ pub async fn fetch(url: &str, max_body: usize, timeout: Duration) -> Result<Vec<
                     format!("{}://{host}:{port}{to}", if tls { "https" } else { "http" })
                 };
                 if url.starts_with("https://") && !next.starts_with("https://") {
-                    return Err("refused a redirect from a secure address to an insecure one".into());
+                    return Err(
+                        "refused a redirect from a secure address to an insecure one".into(),
+                    );
                 }
                 url = next;
             }
@@ -143,7 +145,8 @@ fn redirect_target(raw: &[u8]) -> Option<String> {
     head.lines()
         .find_map(|l| {
             let (k, v) = l.split_once(':')?;
-            k.eq_ignore_ascii_case("location").then(|| v.trim().to_owned())
+            k.eq_ignore_ascii_case("location")
+                .then(|| v.trim().to_owned())
         })
         .filter(|v| !v.is_empty() && !v.contains(['\r', '\n', ' ']))
 }
@@ -323,8 +326,15 @@ mod tests {
 
     #[test]
     fn redirects_are_read() {
-        assert_eq!(redirect_target(b"HTTP/1.1 302 Found\r\nLocation: https://x.example/f\r\n\r\n").as_deref(), Some("https://x.example/f"));
-        assert_eq!(redirect_target(b"HTTP/1.1 200 OK\r\nLocation: /f\r\n\r\n"), None);
+        assert_eq!(
+            redirect_target(b"HTTP/1.1 302 Found\r\nLocation: https://x.example/f\r\n\r\n")
+                .as_deref(),
+            Some("https://x.example/f")
+        );
+        assert_eq!(
+            redirect_target(b"HTTP/1.1 200 OK\r\nLocation: /f\r\n\r\n"),
+            None
+        );
         assert_eq!(redirect_target(b"HTTP/1.1 302 Found\r\n\r\n"), None);
     }
 

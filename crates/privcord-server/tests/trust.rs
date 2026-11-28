@@ -103,7 +103,10 @@ async fn a_server_has_a_stable_identity_that_it_can_prove() {
     let (key, fp) = identity(&a).await;
     assert_eq!(key.len(), 64);
     assert!(key.starts_with(&fp.replace(' ', "")));
-    let nonce = "00112233445566778899aabbccddeeff";
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw).unwrap();
+    let nonce = privcord_server::nostr::event::hex(&raw);
+    let nonce = nonce.as_str();
     let (s, p) = http(
         a.addr,
         "GET",

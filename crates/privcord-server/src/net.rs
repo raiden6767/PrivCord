@@ -445,7 +445,13 @@ async fn identity_prove(
     State(app): State<Arc<App>>,
     axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
 ) -> Response {
-    let nonce = q.get("nonce").map(String::as_str).unwrap_or("");
+    let Some(nonce) = q.get("nonce") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "nonce: 16 to 64 hexadecimal characters",
+        )
+            .into_response();
+    };
     if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return (
             StatusCode::BAD_REQUEST,
