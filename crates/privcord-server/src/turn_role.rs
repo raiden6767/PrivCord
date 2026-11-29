@@ -203,7 +203,12 @@ pub mod server {
     use webrtc_util::vnet::net::Net;
     use webrtc_util::Conn;
 
+    /// Whether the server's block list covers an address. Set once the web side exists (it owns the list).
+    pub type BlockCheck =
+        Arc<std::sync::OnceLock<Arc<dyn Fn(std::net::IpAddr) -> bool + Send + Sync>>>;
+
     struct Auth {
+        blocked: BlockCheck,
         usage: Arc<crate::limits::Usage>,
         /// STUN-only: nobody gets a login, so nobody can allocate a relay (Binding needs none).
         stun_only: bool,
@@ -216,8 +221,11 @@ pub mod server {
             &self,
             username: &str,
             realm: &str,
-            _src: SocketAddr,
+            src: SocketAddr,
         ) -> Result<Vec<u8>, turn::Error> {
+            if self.blocked.get().is_some_and(|f| f(src.ip())) {
+                return Err(turn::Error::Other("this address is blocked".into()));
+            }
             if self.stun_only {
                 return Err(turn::Error::Other("this server only answers STUN".into()));
             }
@@ -514,6 +522,7 @@ pub mod server {
         public_ip: std::net::IpAddr,
         tls: Option<&crate::tls::Tls>,
         usage: Arc<crate::limits::Usage>,
+        blocked: BlockCheck,
     ) -> Result<TurnServer, String> {
         let socket = tokio::net::UdpSocket::bind(&cfg.listen)
             .await
@@ -587,6 +596,7 @@ pub mod server {
             conn_configs,
             realm: cfg.realm.clone(),
             auth_handler: Arc::new(Auth {
+                blocked,
                 usage: usage.clone(),
                 stun_only: cfg.stun_only,
                 secret,

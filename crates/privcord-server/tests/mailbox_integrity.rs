@@ -379,3 +379,47 @@ async fn a_message_arriving_in_the_middle_of_a_compaction_is_not_lost() {
     );
     r.stop().await;
 }
+
+#[tokio::test]
+async fn connections_are_capped_for_the_whole_server_not_only_per_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = config(dir.path());
+    cfg.relay.max_connections = 3;
+    let (r, url) = spawn(cfg).await;
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        let mut c = Client::open(&url).await;
+        c.send(json!({ "op": "sub", "mailbox": "m" })).await;
+        c.next(|m| m["op"] == "ok").await;
+        held.push(c);
+    }
+    // The fourth is turned away with "try again later", whatever its address.
+    let mut fourth = Client::open(&url).await;
+    fourth.send(json!({ "op": "sub", "mailbox": "m" })).await;
+    let msg = tokio::time::timeout(Duration::from_secs(5), fourth.0.next())
+        .await
+        .unwrap();
+    assert!(
+        matches!(msg, Some(Ok(Message::Close(Some(ref f)))) if u16::from(f.code) == 1013),
+        "{msg:?}"
+    );
+    // When one leaves there is room again.
+    drop(held.pop());
+    let mut again = None;
+    for _ in 0..50 {
+        let mut c = Client::open(&url).await;
+        c.send(json!({ "op": "sub", "mailbox": "m" })).await;
+        match tokio::time::timeout(Duration::from_secs(2), c.0.next()).await {
+            Ok(Some(Ok(Message::Text(_)))) => {
+                again = Some(c);
+                break;
+            }
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    assert!(
+        again.is_some(),
+        "a freed place is given to the next visitor"
+    );
+    r.stop().await;
+}

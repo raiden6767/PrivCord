@@ -45,7 +45,7 @@ pub struct App {
     next_conn: AtomicU64,
     turn_asks: Mutex<HashMap<String, (u32, u64)>>,
     mgmt_asks: Mutex<HashMap<String, (u32, u64)>>,
-    /// Addresses refused by the management API (`blockip`): they cannot open the relay's socket.
+    /// Addresses refused by the management API (`blockip`): the relay, the Nostr relay and TURN (credentials and logins).
     blocked_ips: std::sync::RwLock<std::collections::HashSet<std::net::IpAddr>>,
     /// The admin state, once it exists: the management API changes what the panel saves.
     pub admin: std::sync::OnceLock<std::sync::Weak<crate::admin::AdminState>>,
@@ -163,19 +163,23 @@ impl App {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all;
     }
 
-    /// Replaces the blocked addresses.
+    /// Replaces the blocked addresses. An IPv6 address blocks its whole /64, the unit every limit counts as one visitor
+    /// (one machine can present billions of addresses inside it), so a block cannot be walked around.
     pub fn set_blocked_ips(&self, ips: std::collections::HashSet<std::net::IpAddr>) {
         *self
             .blocked_ips
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ips;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            ips.into_iter().map(ip_group).collect();
     }
 
+    /// Whether this address is blocked (by an administrator, or automatically for misbehaving). Covers the relay, the
+    /// Nostr relay, TURN credentials and TURN itself.
     pub fn ip_blocked(&self, ip: std::net::IpAddr) -> bool {
         self.blocked_ips
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&ip)
+            .contains(&ip_group(ip))
             || self.guard.is_blocked(ip, now_ms())
     }
 
@@ -665,6 +669,15 @@ async fn turn_credentials(
         &app.cfg.server.real_ip_header,
         &app.trusted_proxies,
     );
+    // A blocked address gets no TURN credentials either (the block is for the whole server, not only the relay's socket).
+    if app.ip_blocked(client_addr(
+        addr,
+        &headers,
+        &app.cfg.server,
+        &app.trusted_proxies,
+    )) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let now = now_ms().max(0) as u64 / 1000;
     {
         // A few asks a minute from one address: credentials are cheap, but not free.

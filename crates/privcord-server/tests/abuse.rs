@@ -309,3 +309,62 @@ async fn blocking_can_be_turned_off() {
         .is_ok());
     r.stop().await;
 }
+
+#[cfg(feature = "turn")]
+#[tokio::test]
+async fn a_blocked_address_gets_no_turn_credentials_either() {
+    // The block is for the whole server: before, only the relay's socket looked at the list.
+    let (r, _d, _admin) = boot("invite", |c| {
+        c.abuse.block_strikes = 4;
+        c.server.access_tokens = vec!["right-token".into()];
+        c.turn.enabled = true;
+        c.turn.listen = "127.0.0.1:0".into();
+        c.turn.public_ip = "127.0.0.1".into();
+        c.turn.min_port = 50400;
+        c.turn.max_port = 50420;
+    })
+    .await;
+    let (s, _) = http(r.addr, "GET", "/turn?token=right-token", None, None).await;
+    assert_eq!(s, 200, "credentials for an address in good standing");
+    for _ in 0..4 {
+        let _ = connect_async(format!("ws://{}/?token=wrong", r.addr)).await;
+    }
+    let (s, _) = http(r.addr, "GET", "/turn?token=right-token", None, None).await;
+    assert_eq!(s, 403, "a blocked address is refused TURN credentials");
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn a_typo_in_the_trusted_proxies_stops_the_server_instead_of_being_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Config::default();
+    c.server.listen = "127.0.0.1:0".into();
+    c.server.data_dir = dir.path().into();
+    c.server.trust_proxy = true;
+    c.server.trusted_proxies = vec![
+        "127.0.0.1".into(),
+        "10.0.0.1/8".into(),
+        "proxy.local".into(),
+    ];
+    let err = start(c).await.err().expect("must refuse to start");
+    assert!(err.contains("10.0.0.1/8"), "{err}");
+    assert!(err.contains("proxy.local"), "{err}");
+}
+
+#[test]
+fn an_ipv6_block_covers_the_whole_64_the_visitor_controls() {
+    use std::net::IpAddr;
+    let app_cfg = Config::default();
+    assert!(app_cfg.problems().is_empty());
+    let one: IpAddr = "2001:db8:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap();
+    let other: IpAddr = "2001:db8:1:2:1111:2222:3333:4444".parse().unwrap();
+    let elsewhere: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+    assert_eq!(
+        privcord_server::net::ip_group(one),
+        privcord_server::net::ip_group(other)
+    );
+    assert_ne!(
+        privcord_server::net::ip_group(one),
+        privcord_server::net::ip_group(elsewhere)
+    );
+}

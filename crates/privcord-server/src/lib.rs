@@ -173,6 +173,9 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     } else {
         None
     };
+    // TURN logins are refused for blocked addresses too; the list lives in the web side, which is built after TURN starts.
+    #[cfg(feature = "turn")]
+    let block_check: turn_role::server::BlockCheck = Arc::default();
     #[cfg(feature = "turn")]
     let turn = if cfg.turn.enabled {
         let secret = turn_role::load_or_make_secret_with(&cfg.server.data_dir, &codec)?;
@@ -185,9 +188,15 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
                 .parse()
                 .map_err(|_| "bad turn.public_ip".to_owned())?
         };
-        let server =
-            turn_role::server::start(&cfg.turn, secret.clone(), ip, tls.as_deref(), usage.clone())
-                .await?;
+        let server = turn_role::server::start(
+            &cfg.turn,
+            secret.clone(),
+            ip,
+            tls.as_deref(),
+            usage.clone(),
+            block_check.clone(),
+        )
+        .await?;
         // What phones are told: UDP first, then the ways through a network that blocks it.
         let mut urls = vec![format!("turn:{ip}:{}", server.addr.port())];
         if let Some(a) = server.tcp_addr {
@@ -266,6 +275,11 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
         usage.clone(),
         portmap_status.clone(),
     ));
+    #[cfg(feature = "turn")]
+    {
+        let for_turn = app.clone();
+        let _ = block_check.set(Arc::new(move |ip| for_turn.ip_blocked(ip)));
+    }
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let router = net::router(app.clone());
     peers::keep_fresh(app.clone(), stopped.clone());

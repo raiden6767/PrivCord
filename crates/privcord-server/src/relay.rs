@@ -113,6 +113,9 @@ pub struct Relay {
     mailboxes: AtomicUsize,
     rates: Mutex<HashMap<String, (u64, i64)>>,
     conn_counts: Mutex<HashMap<String, usize>>,
+    /// Connections open now, all addresses together (changed only under the `conn_counts` lock, so the check against the
+    /// limit and the count cannot disagree).
+    open_total: AtomicUsize,
     store: Option<Mutex<Store>>,
     /// A put holds this shared while it stores a message; a rewrite of the queue (compaction, clearing) holds it alone, so
     /// the file is never replaced by a snapshot older than a message that was already acknowledged.
@@ -164,6 +167,7 @@ impl Relay {
             mailboxes: AtomicUsize::new(0),
             rates: Mutex::new(HashMap::new()),
             conn_counts: Mutex::new(HashMap::new()),
+            open_total: AtomicUsize::new(0),
             store: store.map(Mutex::new),
             barrier: RwLock::new(()),
             out_total: Arc::new(AtomicUsize::new(0)),
@@ -309,12 +313,23 @@ impl Relay {
     /// A connection arrives from `ip`: false when that address already holds too many.
     pub fn admit(&self, ip: &str) -> bool {
         let mut counts = lock(&self.conn_counts);
-        let open = counts.entry(ip.to_owned()).or_insert(0);
-        if *open >= self.limits.connections_per_address.load(Ordering::Relaxed) {
+        // A ceiling for the whole server, shared by every listener and both protocols: a crowd of different addresses (each
+        // within its own limit) cannot hold more than this.
+        let cap = self.cfg.max_connections;
+        if cap > 0 && self.open_total.load(Ordering::Acquire) >= cap {
             self.stats.rejected.fetch_add(1, Ordering::Relaxed);
             return false;
         }
+        let open = counts.entry(ip.to_owned()).or_insert(0);
+        if *open >= self.limits.connections_per_address.load(Ordering::Relaxed) {
+            self.stats.rejected.fetch_add(1, Ordering::Relaxed);
+            if *open == 0 {
+                counts.remove(ip);
+            }
+            return false;
+        }
         *open += 1;
+        self.open_total.fetch_add(1, Ordering::AcqRel);
         self.stats.connections.fetch_add(1, Ordering::Relaxed);
         true
     }
@@ -350,6 +365,11 @@ impl Relay {
                 if *n == 0 {
                     counts.remove(ip);
                 }
+                let _ = self
+                    .open_total
+                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |t| {
+                        Some(t.saturating_sub(1))
+                    });
             }
         }
         for mailbox in &session.mailboxes {

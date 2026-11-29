@@ -158,6 +158,9 @@ pub struct RelayConfig {
     pub max_subs_per_conn: usize,
     pub max_per_mailbox_per_ip: usize,
     pub max_conns_per_ip: usize,
+    /// Open connections in all (relay and Nostr, every listener together). Past it new connections are turned away until
+    /// some close. 0: no limit.
+    pub max_connections: usize,
     /// Messages kept in all, and their total size.
     pub max_queued: usize,
     pub max_queued_bytes: usize,
@@ -232,6 +235,7 @@ impl Default for RelayConfig {
             max_subs_per_conn: 64,
             max_per_mailbox_per_ip: 100,
             max_conns_per_ip: 20,
+            max_connections: 20_000,
             max_queued: 50_000,
             max_queued_bytes: 256 * 1024 * 1024,
             max_buffered_per_conn: 64 * 1024 * 1024,
@@ -279,6 +283,15 @@ impl Config {
     /// What would stop this from working, in words (empty: fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
+        // A typo here used to be dropped silently, and with it the trust in the proxy (every visitor then looked like the
+        // proxy). Refuse to start instead.
+        for p in &self.server.trusted_proxies {
+            if p.trim().parse::<std::net::IpAddr>().is_err() {
+                out.push(format!(
+                    "server.trusted_proxies has \"{p}\", which is not an IP address (one address per entry, for example \"127.0.0.1\")"
+                ));
+            }
+        }
         if !matches!(self.abuse.join.as_str(), "off" | "invite" | "pow") {
             out.push("abuse.join must be \"off\", \"invite\" or \"pow\"".into());
         }
@@ -454,10 +467,13 @@ pub struct NostrConfig {
     pub max_negentropy_items: usize,
     pub max_negentropy_sessions: usize,
     pub events_per_minute_per_ip: u64,
-    /// Events per second the whole relay accepts, all authors together (protects the disk). 0: no cap.
+    /// Events per second the whole relay accepts, all authors together (protects the disk). 0: no cap (set it only when the
+    /// relay is private or behind its own limits).
     pub events_per_second_global: u64,
     /// Subscriptions (REQ) one connection may open per minute. 0: no cap.
     pub reqs_per_minute_per_conn: u64,
+    /// Messages of any kind one connection may send per minute (AUTH, NEG-MSG, COUNT and the rest cost work too). 0: no cap.
+    pub frames_per_minute_per_conn: u64,
     /// Most values (ids, authors, kinds, tag values) in one filter. Each costs work on every stored event.
     pub max_filter_values: usize,
     /// The most bytes of events kept in memory and on disk; the oldest go first. 0: no limit (not for a public relay).
@@ -513,8 +529,9 @@ impl Default for NostrConfig {
             max_negentropy_items: 100_000,
             max_negentropy_sessions: 2,
             events_per_minute_per_ip: 600,
-            events_per_second_global: 0,
+            events_per_second_global: 1000,
             reqs_per_minute_per_conn: 600,
+            frames_per_minute_per_conn: 6000,
             max_filter_values: 256,
             max_store_bytes: 512 * 1024 * 1024,
             relay_url: String::new(),
