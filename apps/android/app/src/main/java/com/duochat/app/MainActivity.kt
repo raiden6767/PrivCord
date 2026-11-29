@@ -25,6 +25,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -245,6 +248,10 @@ private fun RootScreen(viewModel: AppViewModel) {
         label = "screen",
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
     ) { shown ->
+        // A tablet or desktop-sized window: the screens keep a phone-sized column in the middle, because a line of
+        // text 1,000 dp wide is hard to read and chat bubbles end up a screen apart. Phones are narrower than this.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        androidx.compose.foundation.layout.Box(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
         when {
         shown == "lock" -> com.duochat.app.ui.LockScreen(onUnlocked = viewModel::unlock)
 
@@ -379,6 +386,8 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onDismissWhatsNew = { viewModel.updateSettings { copy(lastSeenVersion = AppConfig.APP_VERSION) } },
                 )
             }
+        }
+        }
         }
         }
     }

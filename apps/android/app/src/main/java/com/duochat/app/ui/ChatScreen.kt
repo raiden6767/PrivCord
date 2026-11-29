@@ -13,7 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.LinearProgressIndicator
@@ -110,7 +110,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
@@ -219,9 +218,15 @@ fun ChatScreen(
                         InitialsAvatar(title.removePrefix("# "), 40, online = live, group = group != null || channel != null)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                Spacer(Modifier.width(8.dp))
+                            // The name comes first: when the screen or the font leaves no room for both, the badge is left out
+                            // (one line only: the bar has a fixed height) instead of squeezing the name down to one letter.
+                            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                                maxLines = 1,
+                            ) {
+                                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 SealedChip(onClick = { sealedOpen = true })
                             }
                             Text(
@@ -710,7 +715,6 @@ private fun MessageBubble(
     canReply: Boolean = true,
     onMute: ((String) -> Unit)? = null,
 ) {
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -1038,13 +1042,13 @@ private fun FileContent(
             else -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                    .combinedClickable(onClick = onSave, onLongClick = onLongPress, onClickLabel = "Save ${meta.name}")
+                    .combinedClickable(onClick = onSave, onLongClick = onLongPress, onClickLabel = "Save ${meta.name.ifBlank { "file" }}")
                     .padding(vertical = 2.dp),
             ) {
-                Icon(Icons.Filled.InsertDriveFile, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
+                Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f, fill = false)) {
-                    Text(meta.name, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(meta.name.ifBlank { "File" }, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(formatBytes(meta.size), style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.75f))
                 }
                 Spacer(Modifier.width(8.dp))
@@ -1058,10 +1062,11 @@ private fun FileContent(
             androidx.compose.material3.TextButton(onClick = { reload++ }) { Text("Photo could not be shown. Try again") }
         }
         if (progress != null) {
-            val percent = (progress * 100).toInt().coerceIn(0, 100)
+            val safe = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+            val percent = (safe * 100).toInt()
             Box(Modifier.padding(top = 6.dp).size(36.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
-                    progress = { progress },
+                    progress = { safe },
                     modifier = Modifier.fillMaxSize().semantics { contentDescription = "Transfer $percent percent" },
                     color = color, trackColor = color.copy(alpha = 0.2f), strokeWidth = 3.dp,
                 )

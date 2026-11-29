@@ -38,6 +38,9 @@ import com.duochat.app.data.CheckupItem
 import com.duochat.app.data.Health
 import com.duochat.app.data.HostRow
 
+/** score/total as a fraction in 0..1; never NaN (an empty list is 0/0, and a NaN reaches the semantics tree and crashes). */
+internal fun checkupFraction(score: Int, total: Int): Float = if (total <= 0) 0f else (score.toFloat() / total).coerceIn(0f, 1f)
+
 /** A short list of privacy basics, how many hold, and a one-tap "Turn on" where the phone can do it itself. */
 @Composable
 fun PrivacyCheckupCard(items: List<CheckupItem>, onTurnOn: (String) -> Unit, canTurnOn: Set<String>) {
@@ -50,7 +53,7 @@ fun PrivacyCheckupCard(items: List<CheckupItem>, onTurnOn: (String) -> Unit, can
             }
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { score / items.size.toFloat() },
+                progress = { checkupFraction(score, items.size) },
                 modifier = Modifier.fillMaxWidth().height(6.dp),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,

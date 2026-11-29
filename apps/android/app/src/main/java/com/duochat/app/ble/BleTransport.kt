@@ -537,7 +537,7 @@ class BleTransport(
                     BleLog.add("scanning: saw the friend's tag, connecting")
                     stopScan()
                     radio {
-                        val gatt = result.device.connectGatt(context, false, clientCallback, BluetoothDevice.TRANSPORT_LE)
+                        val gatt = result.device.connectLe(context, clientCallback)
                         clientGatt = gatt
                         discovering = false
                         // Some phones never call back on a connection attempt, or stall half-way through setup.

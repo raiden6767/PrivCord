@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
@@ -36,7 +35,9 @@ fun com.android.build.api.dsl.ApplicationDefaultConfig.buildConfigString(name: S
 
 android {
     namespace = "com.duochat.app"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.duochat.app"
@@ -45,13 +46,11 @@ android {
         buildConfigString("PRIVCORD_TURN_URLS", System.getenv("PRIVCORD_TURN_URLS") ?: "")
         buildConfigString("PRIVCORD_TURN_USERNAME", System.getenv("PRIVCORD_TURN_USERNAME") ?: "")
         buildConfigString("PRIVCORD_TURN_CREDENTIAL", System.getenv("PRIVCORD_TURN_CREDENTIAL") ?: "")
-        targetSdk = 35
+        targetSdk = 36
         // The automatic builds pass their run number, so every build is newer than the last (updates need that).
         versionCode = (project.findProperty("duochat.versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("duochat.versionName") as String?) ?: "0.1.0"
 
-        // Only the languages the app speaks: drops the libraries' translations for every other language.
-        resourceConfigurations += listOf("en", "es", "fr")
 
         buildConfigString("CONVERSATION_ID", setting("duochat.conversationId", "duo"))
         buildConfigString("TURN_URL", setting("turn.url"))
@@ -112,9 +111,14 @@ android {
         }
     }
 
+    androidResources {
+        // Only the languages the app speaks: drops the libraries' translations for every other language.
+        localeFilters += listOf("en", "es", "fr")
+    }
+
     sourceSets {
         // The UniFFI-generated Kotlin for the Rust core is checked in next to the crate; compile it into the app.
-        getByName("main") { java.srcDir("../../../crates/privcord-ffi/bindings/kotlin") }
+        getByName("main") { kotlin.directories.add("../../../crates/privcord-ffi/bindings/kotlin") }
     }
 
     // Two builds from one codebase: "classic" is the original Kotlin engine; "rust" runs the shared Rust engine. The
@@ -158,18 +162,18 @@ kotlin {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.activity:activity-compose:1.10.0")
-    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.fragment:fragment-ktx:1.9.1")
     implementation("androidx.biometric:biometric:1.1.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
@@ -180,7 +184,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.robolectric:robolectric:4.18.1")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // WebSocket client for the signaling relay and Nostr relays.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // The generated bindings call the Rust library through JNA.
@@ -192,15 +196,15 @@ dependencies {
 
     implementation("io.github.webrtc-sdk:android:150.7871.04")
     // Voice notes and audio files: plays the WebM/Opus that desktop browsers record (MediaPlayer often refuses it).
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
     // Plays received video and voice notes straight from memory, with the usual player controls.
-    implementation("androidx.media3:media3-datasource:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-datasource:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
     implementation("com.google.zxing:core:3.5.4")
     // The QR scanner: CameraX for the camera, ZXing core (above) for decoding.
-    implementation("androidx.camera:camera-camera2:1.4.1")
-    implementation("androidx.camera:camera-lifecycle:1.4.1")
-    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (the android.jar one is a stub); reads docs/ble-vectors.json.
