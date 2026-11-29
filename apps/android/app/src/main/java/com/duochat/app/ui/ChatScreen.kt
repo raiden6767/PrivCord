@@ -13,7 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.LinearProgressIndicator
@@ -1041,7 +1041,7 @@ private fun FileContent(
                     .combinedClickable(onClick = onSave, onLongClick = onLongPress, onClickLabel = "Save ${meta.name}")
                     .padding(vertical = 2.dp),
             ) {
-                Icon(Icons.Filled.InsertDriveFile, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
+                Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(meta.name, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)

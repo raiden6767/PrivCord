@@ -41,13 +41,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
-    # The Android toolchain was moved to AGP 8.13 / Gradle 8.14 / Kotlin 2.4 / KSP 2.3 together; AGP 9 (built-in Kotlin,
-    # new DSL) is a separate migration.
+    # The Android toolchain is on AGP 9.5 (built-in Kotlin) / Gradle 9.6 / Kotlin 2.4 / KSP 2.3, moved together.
     ignore:
-      - dependency-name: "com.android.application"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "gradle-wrapper"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "androidx.fragment:fragment-ktx"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 

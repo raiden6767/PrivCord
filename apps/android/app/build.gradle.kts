@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
@@ -36,7 +35,9 @@ fun com.android.build.api.dsl.ApplicationDefaultConfig.buildConfigString(name: S
 
 android {
     namespace = "com.duochat.app"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.duochat.app"
@@ -50,8 +51,6 @@ android {
         versionCode = (project.findProperty("duochat.versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("duochat.versionName") as String?) ?: "0.1.0"
 
-        // Only the languages the app speaks: drops the libraries' translations for every other language.
-        resourceConfigurations += listOf("en", "es", "fr")
 
         buildConfigString("CONVERSATION_ID", setting("duochat.conversationId", "duo"))
         buildConfigString("TURN_URL", setting("turn.url"))
@@ -112,9 +111,14 @@ android {
         }
     }
 
+    androidResources {
+        // Only the languages the app speaks: drops the libraries' translations for every other language.
+        localeFilters += listOf("en", "es", "fr")
+    }
+
     sourceSets {
         // The UniFFI-generated Kotlin for the Rust core is checked in next to the crate; compile it into the app.
-        getByName("main") { java.srcDir("../../../crates/privcord-ffi/bindings/kotlin") }
+        getByName("main") { kotlin.directories.add("../../../crates/privcord-ffi/bindings/kotlin") }
     }
 
     // Two builds from one codebase: "classic" is the original Kotlin engine; "rust" runs the shared Rust engine. The
@@ -158,18 +162,18 @@ kotlin {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.17.0")
-    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
     implementation("androidx.biometric:biometric:1.1.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
