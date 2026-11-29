@@ -1042,13 +1042,13 @@ private fun FileContent(
             else -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                    .combinedClickable(onClick = onSave, onLongClick = onLongPress, onClickLabel = "Save ${meta.name}")
+                    .combinedClickable(onClick = onSave, onLongClick = onLongPress, onClickLabel = "Save ${meta.name.ifBlank { "file" }}")
                     .padding(vertical = 2.dp),
             ) {
                 Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f, fill = false)) {
-                    Text(meta.name, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(meta.name.ifBlank { "File" }, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(formatBytes(meta.size), style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.75f))
                 }
                 Spacer(Modifier.width(8.dp))
