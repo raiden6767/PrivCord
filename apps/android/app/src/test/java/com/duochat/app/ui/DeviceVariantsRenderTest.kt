@@ -37,3 +37,18 @@ class OldestAndroidRenderTest : ScreensRenderTest()
 
 @Config(sdk = [36], qualifiers = "w393dp-h851dp-xxhdpi", application = android.app.Application::class)
 class NewestAndroidRenderTest : ScreensRenderTest()
+
+/** The same extra screens on the awkward devices. */
+@Config(sdk = [35], qualifiers = "w320dp-h480dp-mdpi", application = android.app.Application::class)
+class SmallOldPhoneLargestTextMoreRenderTest : MoreScreensRenderTest() {
+    override val fontScale = 2.0f
+}
+
+@Config(sdk = [35], qualifiers = "w1000dp-h700dp-mdpi", application = android.app.Application::class)
+class TabletMoreRenderTest : MoreScreensRenderTest()
+
+@Config(sdk = [35], qualifiers = "ar-ldrtl-w393dp-h851dp-xxhdpi", application = android.app.Application::class)
+class RtlMoreRenderTest : MoreScreensRenderTest()
+
+@Config(sdk = [26], qualifiers = "w360dp-h640dp-xhdpi", application = android.app.Application::class)
+class OldestAndroidMoreRenderTest : MoreScreensRenderTest()
