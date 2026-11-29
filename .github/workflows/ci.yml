@@ -161,7 +161,8 @@ jobs:
         run: yes | "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --licenses > /dev/null || true
       # compileSdk 37.1 (Compose 1.13 needs it): installed here so the build never depends on an on-the-fly download.
       - name: Install the Android platform the app compiles against
-        run: "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "platforms;android-37.1"
+        run: |
+          "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "platforms;android-37.1"
       # The Rust core, built for the two phone CPU types and packed into the APK (apps/android/app/src/main/jniLibs).
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -218,7 +219,8 @@ jobs:
         run: yes | "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --licenses > /dev/null || true
       # compileSdk 37.1 (Compose 1.13 needs it): installed here so the build never depends on an on-the-fly download.
       - name: Install the Android platform the app compiles against
-        run: "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "platforms;android-37.1"
+        run: |
+          "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "platforms;android-37.1"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-linux-android
