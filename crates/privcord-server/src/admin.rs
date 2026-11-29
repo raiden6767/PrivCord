@@ -1427,7 +1427,11 @@ async fn clear_messages(
     };
     match r.clear_stored(now_ms()) {
         Ok(n) => Json(json!({ "removed": n })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
 

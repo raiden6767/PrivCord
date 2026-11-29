@@ -299,3 +299,103 @@ fn a_closed_store_does_nothing_instead_of_failing_loudly() {
     assert_eq!(s.insert(e), privcord_server::nostr::store::Put::Failed);
     assert!(s.query(&filter(json!({})), 0, 10).is_empty());
 }
+
+use privcord_server::nostr::store::Put;
+
+/// Both stores, each in its own folder, to be reopened after anything that must survive.
+fn both(dir: &std::path::Path, cap: usize) -> [(&'static str, Store); 2] {
+    let (m, d) = (dir.join("mem"), dir.join("disk"));
+    [
+        ("memory", Store::open(Some(&m), cap).unwrap()),
+        (
+            "disk",
+            Store::open_disk(&d, cap, Arc::new(Codec::plain())).unwrap(),
+        ),
+    ]
+}
+
+fn reopen(dir: &std::path::Path, which: &str, cap: usize) -> Store {
+    if which == "memory" {
+        Store::open(Some(&dir.join("mem")), cap).unwrap()
+    } else {
+        Store::open_disk(&dir.join("disk"), cap, Arc::new(Codec::plain())).unwrap()
+    }
+}
+
+#[test]
+fn an_event_too_big_for_the_cap_is_refused_and_nothing_old_is_evicted() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = key();
+    let small = |i| make(&k, 1, 1_700_000_000 + i, vec![], "x".repeat(200).as_str());
+    let cap = small(0).size() * 5;
+    for (name, s) in both(dir.path(), cap) {
+        for i in 0..3 {
+            assert_eq!(s.insert(small(i)), Put::Stored, "{name}");
+        }
+        let huge = make(&k, 1, 1_700_000_100, vec![], "H".repeat(cap).as_str());
+        assert_eq!(s.insert(huge), Put::Full, "{name}");
+        assert_eq!(
+            s.len(),
+            3,
+            "{name}: nothing was evicted for an event that could not fit"
+        );
+    }
+}
+
+#[test]
+fn a_refused_deleting_event_does_not_delete_anything() {
+    // A kind-5 event that is too big for the cap is refused: the event it names must still be there.
+    let dir = tempfile::tempdir().unwrap();
+    let k = key();
+    let cap = 2_000;
+    for (name, s) in both(dir.path(), cap) {
+        let target = make(&k, 1, 1_700_000_000, vec![], "keep me");
+        assert_eq!(s.insert(target.clone()), Put::Stored, "{name}");
+        let tags = vec![tag("e", &hex(&target.id)), tag("pad", &"p".repeat(cap))];
+        let del = make(&k, 5, 1_700_000_001, tags, "");
+        assert_eq!(s.insert(del), Put::Full, "{name}");
+        assert_eq!(s.len(), 1, "{name}: the target is still stored");
+        assert_eq!(s.insert(target), Put::Duplicate, "{name}");
+    }
+}
+
+#[test]
+fn deletions_and_requests_to_vanish_survive_clearing_compaction_and_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (key(), key());
+    for (name, s) in both(dir.path(), 0) {
+        // A deletion of an event that was stored, and an author who asked to vanish.
+        let doomed = make(&a, 1, 1_700_000_000, vec![], "doomed");
+        assert_eq!(s.insert(doomed.clone()), Put::Stored, "{name}");
+        let del = make(&a, 5, 1_700_000_010, vec![tag("e", &hex(&doomed.id))], "");
+        assert_eq!(s.insert(del), Put::Stored, "{name}");
+        let old = make(&b, 1, 1_700_000_005, vec![], "before vanishing");
+        assert_eq!(s.insert(old), Put::Stored, "{name}");
+        let vanish = make(&b, 62, 1_700_000_020, vec![tag("relay", "ALL_RELAYS")], "");
+        assert_eq!(s.insert(vanish), Put::Stored, "{name}");
+        // Clearing removes the events themselves, the deleting and vanishing ones included.
+        s.clear();
+        assert_eq!(s.len(), 0, "{name}");
+        assert!(s.sync());
+        drop(s);
+        let s = reopen(dir.path(), name, 0);
+        let again = make(&a, 1, 1_700_000_000, vec![], "doomed");
+        assert_eq!(
+            s.insert(again),
+            Put::Deleted,
+            "{name}: still deleted after clear and restart"
+        );
+        let older = make(&b, 1, 1_700_000_015, vec![], "published before the request");
+        assert_eq!(
+            s.insert(older),
+            Put::Deleted,
+            "{name}: still vanished after clear and restart"
+        );
+        let newer = make(&b, 1, 1_700_000_030, vec![], "after the request");
+        assert_eq!(
+            s.insert(newer),
+            Put::Stored,
+            "{name}: later events are welcome"
+        );
+    }
+}

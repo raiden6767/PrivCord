@@ -109,7 +109,9 @@ async fn the_same_message_sent_twice_is_kept_once_and_not_announced_again() {
     let dir = tempfile::tempdir().unwrap();
     let (r, url) = spawn(config(dir.path())).await;
     let mut listener = Client::open(&url).await;
-    listener.send(json!({ "op": "sub", "mailbox": "bob" })).await;
+    listener
+        .send(json!({ "op": "sub", "mailbox": "bob" }))
+        .await;
     listener.next(|m| m["op"] == "ok").await;
     let mut a = Client::open(&url).await;
     assert!(a.put("bob", "n1", "ONCE").await);
@@ -133,7 +135,8 @@ async fn deleting_on_request_says_it_did_not_delete() {
     let (r, url) = spawn(config(dir.path())).await;
     let mut a = Client::open(&url).await;
     assert!(a.put("bob", "n1", "KEEP").await);
-    a.send(json!({ "op": "del", "mailbox": "bob", "id": "n1" })).await;
+    a.send(json!({ "op": "del", "mailbox": "bob", "id": "n1" }))
+        .await;
     let reply = a.next(|m| m["op"] == "ok" || m["op"] == "err").await;
     // Still "ok" (older apps carry on), but it no longer pretends: nothing was deleted.
     assert_eq!(reply["op"], "ok");
@@ -192,7 +195,11 @@ async fn every_acknowledged_message_survives_compaction_and_a_restart() {
         }
     }
     let lost: Vec<_> = acked.iter().filter(|(_, b)| !got.contains(b)).collect();
-    assert!(lost.is_empty(), "{} acknowledged messages were lost", lost.len());
+    assert!(
+        lost.is_empty(),
+        "{} acknowledged messages were lost",
+        lost.len()
+    );
     r.stop().await;
 }
 
@@ -274,7 +281,9 @@ async fn a_queue_file_over_the_limits_does_not_start_the_server_over_budget() {
         "{}\n",
         json!({ "op": "put", "mailbox": "big", "id": "b", "blob": "y".repeat(200_000), "ts": now, "exp": now + 3_600_000 })
     ));
-    text.push_str("{\"op\":\"put\",\"mailbox\":\"odd\",\"id\":\"o\",\"ts\":1,\"exp\":99999999999999}\n");
+    text.push_str(
+        "{\"op\":\"put\",\"mailbox\":\"odd\",\"id\":\"o\",\"ts\":1,\"exp\":99999999999999}\n",
+    );
     std::fs::write(dir.path().join("queue.jsonl"), text).unwrap();
     let mut cfg = config(dir.path());
     cfg.relay.max_queued = 25;
@@ -313,5 +322,57 @@ async fn durable_mode_acknowledges_only_after_the_disk_has_it() {
     let health = r.relay().unwrap().health();
     assert_eq!(health["storage"]["ok"], true);
     assert_eq!(health["storage"]["durable"], true);
+    r.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_arriving_in_the_middle_of_a_compaction_is_not_lost() {
+    // The exact moment the audit described: the snapshot is taken, then a put arrives, then the file is replaced. The put
+    // must either wait for the rewrite or be part of it; it must never be acknowledged and then absent from the new file.
+    let dir = tempfile::tempdir().unwrap();
+    let (r, url) = spawn(config(dir.path())).await;
+    let relay = r.relay().unwrap().clone();
+    let mut a = Client::open(&url).await;
+    assert!(a.put("bob", "n1", "BEFORE").await);
+
+    let late = tokio::spawn(async move {
+        let mut c = Client::open(&url).await;
+        // Sent while the compaction is paused between its snapshot and its rewrite.
+        c.put("bob", "n2", "DURING").await
+    });
+    let (pause_tx, pause_rx) = std::sync::mpsc::channel::<()>();
+    let compaction = {
+        let relay = relay.clone();
+        tokio::task::spawn_blocking(move || {
+            relay.compact_with_pause(privcord_server::net::now_ms(), &|| {
+                let _ = pause_tx.send(());
+                // Long enough for the put above to reach the relay and be accepted if nothing stops it.
+                std::thread::sleep(Duration::from_millis(600));
+            })
+        })
+    };
+    pause_rx.recv().unwrap();
+    assert!(compaction.await.unwrap());
+    assert!(
+        late.await.unwrap(),
+        "the put is accepted (after the rewrite)"
+    );
+    // What is on disk right now, as a crash would leave it (a clean stop compacts again and would hide the loss).
+    let crash = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        dir.path().join("queue.jsonl"),
+        crash.path().join("queue.jsonl"),
+    )
+    .unwrap();
+    r.stop().await;
+
+    let (r, url) = spawn(config(crash.path())).await;
+    let mut got = Client::open(&url).await.waiting("bob").await;
+    got.sort();
+    assert_eq!(
+        got,
+        ["BEFORE", "DURING"],
+        "an acknowledged message was lost by the rewrite"
+    );
     r.stop().await;
 }

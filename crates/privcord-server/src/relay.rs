@@ -198,9 +198,10 @@ impl Relay {
             }
             if left_out > 0 {
                 // The rewrite below drops them: keep the file as it was so nothing is lost for good.
-                let kept = lock(s)
-                    .keep_copy("over-limit")
-                    .map_or_else(|| "no copy could be made".to_owned(), |p| p.display().to_string());
+                let kept = lock(s).keep_copy("over-limit").map_or_else(
+                    || "no copy could be made".to_owned(),
+                    |p| p.display().to_string(),
+                );
                 eprintln!(
                     "privcord-server: {left_out} stored messages are over the current limits (or invalid) and were left out; \
                      the queue as it was is in {kept}"
@@ -217,7 +218,9 @@ impl Relay {
         let (max_q, max_b) = (self.cfg.max_queued, self.cfg.max_queued_bytes);
         if self
             .queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| (q < max_q).then_some(q + 1))
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| {
+                (q < max_q).then_some(q + 1)
+            })
             .is_err()
         {
             return false;
@@ -239,10 +242,14 @@ impl Relay {
     fn release(&self, len: usize) {
         let _ = self
             .queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| Some(q.saturating_sub(1)));
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| {
+                Some(q.saturating_sub(1))
+            });
         let _ = self
             .bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |b| Some(b.saturating_sub(len)));
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |b| {
+                Some(b.saturating_sub(len))
+            });
     }
 
     /// Records in the offline-message queue that could not be trusted when it was read.
@@ -271,7 +278,10 @@ impl Relay {
     /// not be emptied (then nothing is reported as cleared: the old file would bring the messages back at the next start).
     pub fn clear_stored(&self, now: i64) -> Result<usize, String> {
         // Alone: no put is half way between its shard and the file while the queue is emptied and rewritten.
-        let _alone = self.barrier.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _alone = self
+            .barrier
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut removed = 0;
         for shard in &self.shards {
             let mut s = lock(shard);
@@ -514,7 +524,10 @@ impl Relay {
                 return fail("store-and-forward disabled");
             };
             // Shared with other puts, never with a rewrite of the queue (see `barrier`).
-            let _shared = self.barrier.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _shared = self
+                .barrier
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut shard = lock(self.shard(mailbox));
             let q = shard.queues.entry(mailbox.to_owned()).or_default();
             // A stored message is told apart by its id AND its content: the apps number their puts per process, so two
@@ -543,7 +556,9 @@ impl Relay {
             let exp = now + ttl * 1000;
             let stored = match store.lock() {
                 Ok(mut s) => s.append_put(mailbox, id, blob, now, exp),
-                Err(poisoned) => poisoned.into_inner().append_put(mailbox, id, blob, now, exp),
+                Err(poisoned) => poisoned
+                    .into_inner()
+                    .append_put(mailbox, id, blob, now, exp),
             };
             if !stored {
                 self.release(blob.len());
@@ -628,12 +643,30 @@ impl Relay {
             n.compact();
         }
         // Alone: every message acknowledged so far is in the shards, and none arrives between the snapshot and the file.
-        let _alone = self.barrier.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _alone = self
+            .barrier
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.rewrite_queue(now)
+    }
+
+    /// Like [`Self::compact`], calling `between` after the snapshot is taken and before the file is replaced: the moment a
+    /// put used to be able to slip in unseen. For tests.
+    #[doc(hidden)]
+    pub fn compact_with_pause(&self, now: i64, between: &dyn Fn()) -> bool {
+        let _alone = self
+            .barrier
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.rewrite_queue_with(now, Some(between))
     }
 
     /// The snapshot and the rewrite (the caller holds the barrier).
     fn rewrite_queue(&self, now: i64) -> bool {
+        self.rewrite_queue_with(now, None)
+    }
+
+    fn rewrite_queue_with(&self, now: i64, between: Option<&dyn Fn()>) -> bool {
         let Some(store) = &self.store else {
             return true;
         };
@@ -651,6 +684,9 @@ impl Relay {
                     ));
                 }
             }
+        }
+        if let Some(between) = between {
+            between();
         }
         lock(store).rewrite(&live)
     }

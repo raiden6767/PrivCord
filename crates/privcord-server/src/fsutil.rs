@@ -18,7 +18,9 @@ pub fn create_private_dir(dir: &Path) -> Result<(), String> {
             .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         if let Ok(meta) = std::fs::metadata(dir) {
             if meta.permissions().mode() & 0o077 != 0 {
-                if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+                if let Err(e) =
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                {
                     eprintln!(
                         "privcord-server: {} can be entered by other users and could not be made private: {e}",
                         dir.display()

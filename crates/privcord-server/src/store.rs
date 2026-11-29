@@ -180,7 +180,11 @@ impl Store {
                         continue;
                     };
                     // A message is told apart by its id and its content: two senders can use the same id.
-                    if exp > now && !held.iter().any(|h| h.0 == mailbox && h.1 == id && h.2 == blob) {
+                    if exp > now
+                        && !held
+                            .iter()
+                            .any(|h| h.0 == mailbox && h.1 == id && h.2 == blob)
+                    {
                         held.push((mailbox.to_owned(), id.to_owned(), blob.to_owned(), ts, exp));
                     }
                 }
@@ -192,9 +196,10 @@ impl Store {
         self.corrupt = corrupt;
         if corrupt > 0 {
             // Kept as it was, before the next rewrite drops what could not be read.
-            let kept = self
-                .keep_copy("damaged")
-                .map_or_else(|| "no copy could be made".to_owned(), |p| p.display().to_string());
+            let kept = self.keep_copy("damaged").map_or_else(
+                || "no copy could be made".to_owned(),
+                |p| p.display().to_string(),
+            );
             eprintln!(
                 "privcord-server: {corrupt} damaged records in {} were skipped (a copy is in {kept})",
                 self.path.display(),
