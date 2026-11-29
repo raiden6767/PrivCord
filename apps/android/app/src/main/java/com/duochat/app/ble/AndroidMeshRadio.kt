@@ -324,7 +324,7 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         }
         val l = Link(id, device, viaServer = false)
         try {
-            l.gatt = device.connectGatt(context, false, clientCallback(l), BluetoothDevice.TRANSPORT_LE)
+            l.gatt = device.connectLe(context, clientCallback(l))
         } catch (t: Throwable) {
             android.util.Log.w("DuoChat", "Bluetooth mesh connect failed", t)
             connecting.remove(id)

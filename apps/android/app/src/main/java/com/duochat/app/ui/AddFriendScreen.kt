@@ -55,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -82,7 +81,6 @@ fun AddFriendScreen(
     onOpenChat: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val card = remember(state.uid, state.notice == null) { ownCard() }
     val qr = remember(card) { if (card.isEmpty()) null else qrBitmap(card) }
     var pasted by rememberSaveable { mutableStateOf("") }
@@ -305,7 +303,7 @@ fun AddFriendScreen(
                 if (showFull) {
                     Text(card, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    OutlinedButton(onClick = { clipboard.setText(AnnotatedString(card)); copied = true }, enabled = card.isNotEmpty()) {
+                    OutlinedButton(onClick = { copySensitive(context, "PrivCord invite", card); copied = true }, enabled = card.isNotEmpty()) {
                         Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (copied) "Copied" else "Copy full text")

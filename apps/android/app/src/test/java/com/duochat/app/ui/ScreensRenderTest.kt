@@ -45,6 +45,20 @@ open class ScreensRenderTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) { content() }
         }
         compose.mainClock.advanceTimeBy(400)
+        assertNoNanProgress()
+    }
+
+    /**
+     * Android's content capture and accessibility services read every progress bar's value when a screen appears; a NaN
+     * there throws "current must not be NaN" and takes the app down (it did, from an empty privacy checkup). Robolectric
+     * has no such service, so look at the values ourselves, on every screen of every device size.
+     */
+    private fun assertNoNanProgress() {
+        val bad = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .map { it.config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo] }
+            .filter { !it.current.isFinite() }
+        org.junit.Assert.assertTrue("progress bars with a non-finite value: $bad", bad.isEmpty())
     }
 
     private val me = "me-uid"
@@ -213,6 +227,23 @@ open class ScreensRenderTest {
             )
         }
     }
+
+    /** Settings, opened before the checkup and other lookups have answered (the first frame the crash report came from). */
+    @Test
+    fun settings() = snapshot {
+        DuoChatTheme(AppSettings(theme = "dark")) { settingsDialog(AppSettings(theme = "dark")) }
+    }
+
+    @Test
+    fun settingsAdvancedLight() = snapshot {
+        DuoChatTheme(AppSettings(theme = "light", advanced = true)) { settingsDialog(AppSettings(theme = "light", advanced = true)) }
+    }
+
+    @Composable
+    private fun settingsDialog(settings: AppSettings) = SettingsDialog(
+        state = state, settings = settings, onDismiss = {}, onRequestNotifications = {}, onUpdateSettings = {},
+        onClearLocalData = {}, onOpenManual = {}, onOpenNuke = {},
+    )
 
     @Test
     fun chatDark() = snapshot { chat(AppSettings(theme = "dark")) }
