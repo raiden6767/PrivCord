@@ -1058,10 +1058,11 @@ private fun FileContent(
             androidx.compose.material3.TextButton(onClick = { reload++ }) { Text("Photo could not be shown. Try again") }
         }
         if (progress != null) {
-            val percent = (progress * 100).toInt().coerceIn(0, 100)
+            val safe = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+            val percent = (safe * 100).toInt()
             Box(Modifier.padding(top = 6.dp).size(36.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
-                    progress = { progress },
+                    progress = { safe },
                     modifier = Modifier.fillMaxSize().semantics { contentDescription = "Transfer $percent percent" },
                     color = color, trackColor = color.copy(alpha = 0.2f), strokeWidth = 3.dp,
                 )
