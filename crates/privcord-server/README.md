@@ -512,7 +512,8 @@ Written after an engineering audit of this server; each line is a guarantee as t
 * **The monthly traffic limit is a gate for new connections** (and a hard stop for TURN packets), not a hard ceiling on connections
   that are already open.
 * **`delivered` in `/healthz` counts messages handed to a connection's queue, not bytes confirmed on a socket.** A slow client that
-  is then cut off still counted. TURN stream clients that stop reading are disconnected and counted in `dropped`.
+  is then cut off still counted. A TURN stream client that stops reading is disconnected, and a frame that could not be queued
+  is an error to the sender (never reported as sent).
 * **`/healthz` shows counters to anyone who can reach the server** (no message content, but how busy it is). Keep the port behind a
   firewall or require access tokens if that matters to you.
 * **Only one server may use a data folder** (a lock file refuses the second). The first start tightens an existing data folder
