@@ -218,9 +218,15 @@ fun ChatScreen(
                         InitialsAvatar(title.removePrefix("# "), 40, online = live, group = group != null || channel != null)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                Spacer(Modifier.width(8.dp))
+                            // The name comes first: when the screen or the font leaves no room for both, the badge is left out
+                            // (one line only: the bar has a fixed height) instead of squeezing the name down to one letter.
+                            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                                maxLines = 1,
+                            ) {
+                                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 SealedChip(onClick = { sealedOpen = true })
                             }
                             Text(

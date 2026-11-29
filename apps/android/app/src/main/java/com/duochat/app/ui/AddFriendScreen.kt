@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -188,10 +189,11 @@ fun AddFriendScreen(
                 return@Column
             }
 
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            // Equal height even when one label wraps onto two lines (large text, narrow screens).
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                 listOf("My invite", "Their invite").forEachIndexed { i, label ->
                     SegmentedButton(
-                        selected = tab == i, onClick = { tab = i },
+                        selected = tab == i, onClick = { tab = i }, modifier = Modifier.fillMaxHeight(),
                         shape = SegmentedButtonDefaults.itemShape(index = i, count = 2),
                         colors = SegmentedButtonDefaults.colors(
                             activeContainerColor = MaterialTheme.colorScheme.onBackground,
