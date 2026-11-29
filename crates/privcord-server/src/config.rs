@@ -202,6 +202,9 @@ pub struct TurnConfig {
     pub allow_private_peers: bool,
     /// A speed limit for each relayed connection, in kilobits per second. 0: none.
     pub max_kbps: u64,
+    /// A speed limit for all allocations together, in kilobits per second (`max_kbps` is per allocation, so one client opening
+    /// many allocations would multiply it). 0: none.
+    pub max_total_kbps: u64,
     /// Only answer STUN ("what address do you see me at?"): no relaying, no logins, no port range to open, almost no traffic.
     pub stun_only: bool,
 }
@@ -261,6 +264,7 @@ impl Default for TurnConfig {
             users: Vec::new(),
             allow_private_peers: false,
             max_kbps: 0,
+            max_total_kbps: 0,
             stun_only: false,
         }
     }

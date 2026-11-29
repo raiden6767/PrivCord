@@ -11,19 +11,70 @@ const HTTP_AUTH_KIND: u64 = 27_235;
 /// How far the event's time may be from ours, in seconds.
 const WINDOW_SECS: i64 = 60;
 
-/// Remembers the Authorization events already used, until they are too old to be accepted anyway.
+/// Remembers the Authorization events already used, until they are too old to be accepted anyway. With a folder it also
+/// keeps them on disk, so a signed request that was captured cannot be played again just because the server restarted
+/// inside its window.
 #[derive(Debug, Default)]
-pub struct Seen(std::sync::Mutex<std::collections::HashMap<Id, i64>>);
+pub struct Seen {
+    map: std::sync::Mutex<std::collections::HashMap<Id, i64>>,
+    log: std::sync::Mutex<Option<std::fs::File>>,
+}
+
+const SEEN_FILE: &str = "nip98-seen.log";
 
 impl Seen {
+    /// Remembers across restarts, in `dir`. What is older than the window is not read back (it could not be replayed
+    /// anyway) and is left out of the rewritten file.
+    pub fn persistent(dir: &std::path::Path, now: i64) -> Self {
+        let path = dir.join(SEEN_FILE);
+        let mut map = std::collections::HashMap::new();
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            for line in text.lines() {
+                let Some((id, at)) = line.split_once(' ') else {
+                    continue;
+                };
+                if let (Some(id), Ok(at)) = (super::event::unhex::<32>(id), at.parse::<i64>()) {
+                    if now - at <= 2 * WINDOW_SECS {
+                        map.insert(id, at);
+                    }
+                }
+            }
+        }
+        let body: String = map
+            .iter()
+            .map(|(id, at)| format!("{} {at}\n", hex(id)))
+            .collect();
+        let file = crate::fsutil::write_private_atomic(&path, body.as_bytes())
+            .ok()
+            .and_then(|()| crate::fsutil::open_private_append(&path).ok());
+        Self {
+            map: std::sync::Mutex::new(map),
+            log: std::sync::Mutex::new(file),
+        }
+    }
+
     /// False if this event was used before (the request is a replay). Entries older than the window are dropped.
     pub fn first_use(&self, id: Id, now: i64) -> bool {
-        let mut m = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        m.retain(|_, at| now - *at <= 2 * WINDOW_SECS);
-        m.insert(id, now).is_none()
+        let fresh = {
+            let mut m = self
+                .map
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            m.retain(|_, at| now - *at <= 2 * WINDOW_SECS);
+            m.insert(id, now).is_none()
+        };
+        if fresh {
+            use std::io::Write;
+            if let Some(f) = self
+                .log
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_mut()
+            {
+                let _ = writeln!(f, "{} {now}", hex(&id));
+            }
+        }
+        fresh
     }
 }
 
@@ -101,6 +152,26 @@ mod tests {
         );
         assert_eq!(host_and_path("http://x"), Some(("x".into(), "/".into())));
         assert_eq!(host_and_path("https:///nope"), None);
+    }
+
+    #[test]
+    fn a_captured_request_cannot_be_replayed_after_a_restart_inside_its_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Seen::persistent(dir.path(), 1_000);
+        assert!(first.first_use([7; 32], 1_000));
+        assert!(!first.first_use([7; 32], 1_001));
+        drop(first);
+        // The server restarts 30 seconds later: the same signed request is still refused.
+        let after = Seen::persistent(dir.path(), 1_030);
+        assert!(!after.first_use([7; 32], 1_031), "replay after a restart");
+        assert!(
+            after.first_use([8; 32], 1_031),
+            "a different request is fine"
+        );
+        // Long after its window it is forgotten (and could not be accepted anyway).
+        drop(after);
+        let later = Seen::persistent(dir.path(), 5_000);
+        assert!(later.first_use([7; 32], 5_000));
     }
 
     #[test]

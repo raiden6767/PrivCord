@@ -54,7 +54,8 @@ AmbientCapabilities=
 LimitNOFILE=65536
 TasksMax=4096
 MemoryMax=1G
-# The terminal's output goes to the journal: nothing secret is printed (the setup code works once, for 15 minutes).
+# The terminal's output goes to the journal. The first-owner setup code is printed there once (it works once, for 15 minutes,
+# and is not a token), so only people you trust should be able to read this unit's journal during that first start.
 
 [Install]
 WantedBy=multi-user.target

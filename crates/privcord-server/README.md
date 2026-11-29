@@ -491,6 +491,40 @@ scenarios fail, so that fix is what makes two phones on one port-forwarded serve
 What this does not show: a real ISP or carrier (some do odd things to UDP), a real phone, the real internet's latency and
 loss, IPv6. It shows the server's logic is right in the situations that make TURN hard.
 
+## What the numbers and guarantees mean (read before you rely on them)
+
+Written after an engineering audit of this server; each line is a guarantee as the code keeps it today.
+
+* **A stored message is acknowledged when the server has it in the queue file, not when the disk has it.** The disk is asked to
+  keep what was written about every second, so a power cut can lose the last second of messages. `relay.durable = true`
+  acknowledges only after the disk has it (slower). `/healthz` shows `storage.ok`, `storage.durable` and `storage.sync_errors`;
+  a write that cannot be undone, or a queue that cannot be reopened after a rewrite, stops new messages (they are refused with a
+  storage error) until the next rewrite repairs it. The queue is rewritten without what expired every ten minutes, alone: puts wait
+  for the rewrite, so an acknowledged message is never missing from the new file.
+* **A stored message is told apart by its id and its content.** The apps number their puts per process, so two senders (or one
+  sender after a restart) reuse ids for different messages; both are kept. Sending the very same message again is kept once and
+  is not announced to listeners a second time.
+* **`del` does not delete.** A mailbox name is not a deletion capability (anyone who can work it out could wipe the queue), so
+  messages leave by expiry. The reply is still `ok` for older apps, now with `"deleted": false`.
+* **Limits that count bytes count the message, not the memory or disk it takes.** `max_queued_bytes` and `nostr.max_store_bytes`
+  are caps on the content kept; the process, the index, the log before its next rewrite and any backup take more. Plan the disk
+  and memory with headroom, and read the real figures from `/healthz` and the admin panel.
+* **The monthly traffic limit is a gate for new connections** (and a hard stop for TURN packets), not a hard ceiling on connections
+  that are already open.
+* **`delivered` in `/healthz` counts messages handed to a connection's queue, not bytes confirmed on a socket.** A slow client that
+  is then cut off still counted. TURN stream clients that stop reading are disconnected and counted in `dropped`.
+* **`/healthz` shows counters to anyone who can reach the server** (no message content, but how busy it is). Keep the port behind a
+  firewall or require access tokens if that matters to you.
+* **Only one server may use a data folder** (a lock file refuses the second). The first start tightens an existing data folder
+  and its files to your user only.
+* **Management requests (NIP-98) cannot be replayed**, also not after a restart inside their one-minute window (the recent ones
+  are kept in `nip98-seen.log`).
+* **Access tokens may travel in the URL (`?token=`)** because a browser's WebSocket cannot set a header. Those URLs appear in a
+  reverse proxy's access log unless you strip the query string there; prefer the `Authorization` header wherever the client can
+  send one.
+* **`blockip` and the automatic blocks cover everything**: the relay, Nostr, TURN credentials and TURN logins. An IPv6 address
+  blocks its whole /64 (the unit every limit counts as one visitor).
+
 ## Safety defaults
 
 * TURN refuses to relay to loopback, private, link-local, carrier-grade-NAT and multicast addresses, so it cannot be used

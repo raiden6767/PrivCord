@@ -99,6 +99,8 @@ impl App {
         let tunnel = crate::tunnel::State::load(&cfg.server.data_dir);
         let mut pow_secret = [0u8; 32];
         crate::fsutil::random(&mut pow_secret);
+        let nip98_seen =
+            crate::nostr::nip98::Seen::persistent(&cfg.server.data_dir, now_ms() / 1000);
         Self {
             identity,
             tunnel,
@@ -121,7 +123,7 @@ impl App {
             usage,
             portmap,
             restart: tokio::sync::Notify::new(),
-            nip98_seen: crate::nostr::nip98::Seen::default(),
+            nip98_seen,
         }
     }
 
