@@ -21,6 +21,10 @@
 # Any class with native methods: native code finds them by name.
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 -dontwarn org.webrtc.**
+# CameraX's libsurface_util_jni.so exports nativeGetSurfaceInfo. R8 now removes SurfaceUtil's Java side because nothing in
+# the app reaches it (CameraX 1.7), which is harmless unless something does; keep the native method bound so the export and
+# the Java side always match (tools/check_native_links.py checks exactly that).
+-keep class androidx.camera.core.impl.utils.SurfaceUtil { native <methods>; }
 
 -keep class com.google.zxing.** { *; }
 

@@ -1251,12 +1251,10 @@ private fun MyServerBlock(settings: AppSettings, onUpdateSettings: (AppSettings.
         )
         if (needsToken || token.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            DuoTextField(
+            DuoSecretField(
                 value = token,
                 onValueChange = { token = it },
                 label = { Text("Access token") },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

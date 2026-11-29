@@ -165,12 +165,10 @@ private fun RemoveDeviceDialog(
                 )
                 if (phrase.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
-                    DuoTextField(
+                    DuoSecretField(
                         value = passphrase,
                         onValueChange = { passphrase = it },
                         label = { Text("Passphrase (only if your account has one)") },
-                        singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

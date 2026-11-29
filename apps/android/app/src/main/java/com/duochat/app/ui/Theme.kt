@@ -1,5 +1,6 @@
 package com.duochat.app.ui
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Lock
@@ -235,6 +236,43 @@ fun DuoTextField(
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
             focusedLabelColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    )
+}
+
+/**
+ * A passphrase or token box: the characters are hidden, the keyboard is told it is a password (no suggestions, no
+ * clipboard history) and there is an eye to look at what was typed. Same look as [DuoTextField]. Backed by Material's
+ * SecureTextField, which replaces the deprecated PasswordVisualTransformation.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun DuoSecretField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
+    label: (@Composable () -> Unit)? = null,
+) {
+    val state = androidx.compose.foundation.text.input.rememberTextFieldState(value)
+    val latest = androidx.compose.runtime.rememberUpdatedState(value)
+    val report = androidx.compose.runtime.rememberUpdatedState(onValueChange)
+    // The caller owns the text: a change made there (cleared after use, restored) shows in the box...
+    androidx.compose.runtime.LaunchedEffect(value) {
+        if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
+    }
+    // ...and what is typed goes back to the caller.
+    androidx.compose.runtime.LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.text.toString() }.collect { if (it != latest.value) report.value(it) }
+    }
+    val fill = MaterialTheme.colorScheme.surfaceContainerHigh
+    androidx.compose.material3.SecureTextField(
+        state = state, modifier = modifier, label = label?.let { l -> { l() } }, textStyle = MaterialTheme.typography.bodyLarge,
+        shape = RoundedCornerShape(16.dp),
+        colors = androidx.compose.material3.TextFieldDefaults.colors(
+            focusedContainerColor = fill, unfocusedContainerColor = fill, disabledContainerColor = fill,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent, focusedLabelColor = MaterialTheme.colorScheme.onSurface,
             cursorColor = MaterialTheme.colorScheme.onSurface,
         ),
     )
