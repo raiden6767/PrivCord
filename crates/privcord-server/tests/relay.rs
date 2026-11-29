@@ -281,7 +281,8 @@ async fn healthz_gives_counters_only_and_less_behind_a_proxy() {
             "open_connections",
             "put",
             "queued",
-            "rejected"
+            "rejected",
+            "storage"
         ]
     );
     let (_, proxied) = http_get(r.addr, "/healthz", "X-Forwarded-For: 1.2.3.4\r\n").await;
