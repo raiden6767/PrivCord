@@ -49,6 +49,9 @@ class RelaySockets(
     private val waiting = CopyOnWriteArrayList<Pending>()
     private val inFlight = ConcurrentHashMap<String, Pending>()
     private val putSeq = AtomicInteger()
+
+    /** Makes this run's put ids unlike any other run's or sender's: the relay keeps a stored message under mailbox and id. */
+    private val putRun = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
     private var ticker: Job? = null
     @Volatile private var lastStatus = RelayStatus.IDLE
     @Volatile private var stopped = false
@@ -175,7 +178,7 @@ class RelaySockets(
         }
         for (p in waiting.toList()) {
             waiting.remove(p)
-            val id = "a${putSeq.incrementAndGet()}"
+            val id = "a$putRun-${putSeq.incrementAndGet()}"
             inFlight[id] = p
             apply(client, client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), id, now()))
         }

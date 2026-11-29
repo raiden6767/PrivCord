@@ -204,6 +204,9 @@ struct Worker {
     last_tick_wall: i64,
     timing: Timing,
     put_seq: u64,
+    /// Makes this run's put ids unlike any other run's or any other sender's: the relay keeps a stored message under its
+    /// mailbox and id, so ids that restart at 1 collide.
+    put_run: String,
 }
 
 fn mux_for(config: &NetworkConfig, timing: Timing) -> SignalingMux {
@@ -242,6 +245,11 @@ impl Worker {
             last_tick_wall: 0,
             timing,
             put_seq: 0,
+            put_run: {
+                let mut raw = [0u8; 6];
+                let _ = OsEntropy.fill(&mut raw);
+                raw.iter().map(|b| format!("{b:02x}")).collect()
+            },
         }
     }
 
@@ -481,7 +489,7 @@ impl Worker {
                 continue;
             }
             self.put_seq += 1;
-            let put_id = format!("n{}", self.put_seq);
+            let put_id = format!("n{}-{}", self.put_run, self.put_seq);
             let now = self.now();
             let req = PutRequest {
                 mailbox: &p.mailbox,
