@@ -8,7 +8,7 @@ use crate::store::Store;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 pub const MAX_BLOB: usize = 64 * 1024;
 pub const MAX_SIG_TTL: i64 = 120;
@@ -44,13 +44,21 @@ impl Conn {
     /// Queues text for this connection. One allocation is shared by everyone who receives the same event.
     pub fn send(&self, text: impl Into<Arc<str>>) {
         let text: Arc<str> = text.into();
-        if self.pending.load(Ordering::Relaxed) > self.limit {
+        let len = text.len();
+        // Reserve the bytes first (so two senders cannot both pass the check and together go over), and give them back
+        // when the message is not queued after all.
+        let before = self.pending.fetch_add(len, Ordering::AcqRel);
+        if before.saturating_add(len) > self.limit {
+            self.pending.fetch_sub(len, Ordering::AcqRel);
             let _ = self.tx.send(Out::Close(1013, "too slow"));
             return;
         }
-        self.pending.fetch_add(text.len(), Ordering::Relaxed);
-        self.total.fetch_add(text.len(), Ordering::Relaxed);
-        let _ = self.tx.send(Out::Text(text));
+        self.total.fetch_add(len, Ordering::AcqRel);
+        if self.tx.send(Out::Text(text)).is_err() {
+            // The writer has ended: nobody will ever subtract these.
+            self.pending.fetch_sub(len, Ordering::AcqRel);
+            self.total.fetch_sub(len, Ordering::AcqRel);
+        }
     }
 }
 
@@ -106,6 +114,9 @@ pub struct Relay {
     rates: Mutex<HashMap<String, (u64, i64)>>,
     conn_counts: Mutex<HashMap<String, usize>>,
     store: Option<Mutex<Store>>,
+    /// A put holds this shared while it stores a message; a rewrite of the queue (compaction, clearing) holds it alone, so
+    /// the file is never replaced by a snapshot older than a message that was already acknowledged.
+    barrier: RwLock<()>,
     out_total: Arc<AtomicUsize>,
     nostr: Option<Arc<crate::nostr::Nostr>>,
 }
@@ -154,26 +165,84 @@ impl Relay {
             rates: Mutex::new(HashMap::new()),
             conn_counts: Mutex::new(HashMap::new()),
             store: store.map(Mutex::new),
+            barrier: RwLock::new(()),
             out_total: Arc::new(AtomicUsize::new(0)),
             nostr: None,
         };
         if let Some(s) = &relay.store {
+            lock(s).set_durable(relay.cfg.durable);
             let items = lock(s).load(now_ms);
+            let mut left_out = 0usize;
             for (mailbox, id, blob, ts, exp) in items {
-                relay.bytes.fetch_add(blob.len(), Ordering::Relaxed);
-                relay.queued.fetch_add(1, Ordering::Relaxed);
+                // What was written under looser settings (or by hand) is held to today's limits: never over budget.
+                let fits = !mailbox.is_empty()
+                    && !id.is_empty()
+                    && mailbox.encode_utf16().count() <= MAX_FIELD
+                    && id.encode_utf16().count() <= MAX_FIELD
+                    && !blob.is_empty()
+                    && blob.len() <= MAX_BLOB
+                    && exp > ts;
                 let mut shard = lock(relay.shard(&mailbox));
-                shard.queues.entry(mailbox).or_default().push(Item {
-                    id,
-                    blob,
-                    ts,
-                    exp,
-                    ip: String::new(),
-                });
+                let room = shard.queues.get(&mailbox).map_or(0, Vec::len) < MAX_PER_MAILBOX;
+                if fits && room && relay.reserve(blob.len()) {
+                    shard.queues.entry(mailbox).or_default().push(Item {
+                        id,
+                        blob,
+                        ts,
+                        exp,
+                        ip: String::new(),
+                    });
+                } else {
+                    left_out += 1;
+                }
+            }
+            if left_out > 0 {
+                // The rewrite below drops them: keep the file as it was so nothing is lost for good.
+                let kept = lock(s)
+                    .keep_copy("over-limit")
+                    .map_or_else(|| "no copy could be made".to_owned(), |p| p.display().to_string());
+                eprintln!(
+                    "privcord-server: {left_out} stored messages are over the current limits (or invalid) and were left out; \
+                     the queue as it was is in {kept}"
+                );
             }
             relay.compact(now_ms);
         }
         relay
+    }
+
+    /// Takes one message and `len` bytes out of the global budget, atomically (two puts on different shards cannot both
+    /// see room that only one of them can have). False when either limit would be crossed.
+    fn reserve(&self, len: usize) -> bool {
+        let (max_q, max_b) = (self.cfg.max_queued, self.cfg.max_queued_bytes);
+        if self
+            .queued
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| (q < max_q).then_some(q + 1))
+            .is_err()
+        {
+            return false;
+        }
+        if self
+            .bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |b| {
+                b.checked_add(len).filter(|n| *n <= max_b)
+            })
+            .is_err()
+        {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        true
+    }
+
+    /// Gives back what [`Self::reserve`] took (a message that was not stored after all).
+    fn release(&self, len: usize) {
+        let _ = self
+            .queued
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| Some(q.saturating_sub(1)));
+        let _ = self
+            .bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |b| Some(b.saturating_sub(len)));
     }
 
     /// Records in the offline-message queue that could not be trusted when it was read.
@@ -198,19 +267,25 @@ impl Relay {
         lock(&self.conn_counts).values().sum()
     }
 
-    /// Removes every message waiting for a recipient (the store is emptied too). How many there were.
-    pub fn clear_stored(&self, now: i64) -> usize {
+    /// Removes every message waiting for a recipient (the store is emptied too). How many there were, or why the file could
+    /// not be emptied (then nothing is reported as cleared: the old file would bring the messages back at the next start).
+    pub fn clear_stored(&self, now: i64) -> Result<usize, String> {
+        // Alone: no put is half way between its shard and the file while the queue is emptied and rewritten.
+        let _alone = self.barrier.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut removed = 0;
         for shard in &self.shards {
             let mut s = lock(shard);
             removed += s.queues.values().map(Vec::len).sum::<usize>();
             s.queues.clear();
         }
-        self.queued.store(0, Ordering::Relaxed);
-        self.bytes.store(0, Ordering::Relaxed);
-        self.mailboxes.store(0, Ordering::Relaxed);
-        self.compact(now);
-        removed
+        self.queued.store(0, Ordering::Release);
+        self.bytes.store(0, Ordering::Release);
+        self.mailboxes.store(0, Ordering::Release);
+        if self.rewrite_queue(now) {
+            Ok(removed)
+        } else {
+            Err("the stored messages were removed from memory but the queue file could not be rewritten".into())
+        }
     }
 
     pub fn queued(&self) -> usize {
@@ -334,8 +409,9 @@ impl Relay {
             Some("del") => {
                 if let (Some(_), Some(id)) = (valid(obj.get("mailbox")), valid(obj.get("id"))) {
                     // Deleting on request is not supported: anyone who can work a mailbox name out from a contact card could
-                    // wipe what waits there, and the apps never ask. Messages leave by expiry. "ok" so older clients carry on.
-                    conn.send(json!({ "op": "ok", "id": id }).to_string());
+                    // wipe what waits there. Messages leave by expiry. Still "ok", so older clients carry on, but it says
+                    // what happened: nothing was deleted.
+                    conn.send(json!({ "op": "ok", "id": id, "deleted": false }).to_string());
                 } else {
                     fail("bad del");
                 }
@@ -437,38 +513,50 @@ impl Relay {
             let Some(store) = self.store.as_ref().filter(|_| keeping) else {
                 return fail("store-and-forward disabled");
             };
+            // Shared with other puts, never with a rewrite of the queue (see `barrier`).
+            let _shared = self.barrier.read().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut shard = lock(self.shard(mailbox));
             let q = shard.queues.entry(mailbox.to_owned()).or_default();
-            let exists = q.iter().any(|i| i.id == id);
-            if !exists {
-                if q.len() >= MAX_PER_MAILBOX {
-                    return self.drop_empty(&mut shard, mailbox, || fail("mailbox full"));
-                }
-                if !q.is_empty()
-                    && q.iter().filter(|i| i.ip == ip).count() >= self.cfg.max_per_mailbox_per_ip
-                {
-                    return fail("mailbox quota for this address");
-                }
-                if self.queued.load(Ordering::Relaxed) >= self.cfg.max_queued
-                    || self.bytes.load(Ordering::Relaxed) + blob.len() > self.cfg.max_queued_bytes
-                {
-                    return self.drop_empty(&mut shard, mailbox, || fail("relay full"));
-                }
-                let exp = now + ttl * 1000;
-                if !lock(store).append_put(mailbox, id, blob, now, exp) {
-                    return self.drop_empty(&mut shard, mailbox, || fail("storage error"));
-                }
-                if let Some(q) = shard.queues.get_mut(mailbox) {
-                    q.push(Item {
-                        id: id.to_owned(),
-                        blob: blob.to_owned(),
-                        ts: now,
-                        exp,
-                        ip: ip.to_owned(),
-                    });
-                }
-                self.queued.fetch_add(1, Ordering::Relaxed);
-                self.bytes.fetch_add(blob.len(), Ordering::Relaxed);
+            // A stored message is told apart by its id AND its content: the apps number their puts per process, so two
+            // senders (or one sender after a restart) reuse an id for different messages, and both must be kept. The very
+            // same message sent again (a retry) is kept once and not announced again.
+            let exists = q.iter().any(|i| i.id == id && i.blob == blob);
+            if exists {
+                let empty = q.is_empty();
+                drop(shard);
+                let _ = empty;
+                self.stats.put.fetch_add(1, Ordering::Relaxed);
+                conn.send(json!({ "op": "ok", "id": id }).to_string());
+                return;
+            }
+            if q.len() >= MAX_PER_MAILBOX {
+                return self.drop_empty(&mut shard, mailbox, || fail("mailbox full"));
+            }
+            if !q.is_empty()
+                && q.iter().filter(|i| i.ip == ip).count() >= self.cfg.max_per_mailbox_per_ip
+            {
+                return fail("mailbox quota for this address");
+            }
+            if !self.reserve(blob.len()) {
+                return self.drop_empty(&mut shard, mailbox, || fail("relay full"));
+            }
+            let exp = now + ttl * 1000;
+            let stored = match store.lock() {
+                Ok(mut s) => s.append_put(mailbox, id, blob, now, exp),
+                Err(poisoned) => poisoned.into_inner().append_put(mailbox, id, blob, now, exp),
+            };
+            if !stored {
+                self.release(blob.len());
+                return self.drop_empty(&mut shard, mailbox, || fail("storage error"));
+            }
+            if let Some(q) = shard.queues.get_mut(mailbox) {
+                q.push(Item {
+                    id: id.to_owned(),
+                    blob: blob.to_owned(),
+                    ts: now,
+                    exp,
+                    ip: ip.to_owned(),
+                });
             }
             stored_event_ts = now;
         }
@@ -534,13 +622,20 @@ impl Relay {
         lock(&self.rates).retain(|_, (_, reset)| *reset > now);
     }
 
-    /// Rewrites the log from what is held (drops what expired).
-    pub fn compact(&self, now: i64) {
+    /// Rewrites the log from what is held (drops what expired). True when the new log is in place (or there is no log).
+    pub fn compact(&self, now: i64) -> bool {
         if let Some(n) = &self.nostr {
             n.compact();
         }
+        // Alone: every message acknowledged so far is in the shards, and none arrives between the snapshot and the file.
+        let _alone = self.barrier.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.rewrite_queue(now)
+    }
+
+    /// The snapshot and the rewrite (the caller holds the barrier).
+    fn rewrite_queue(&self, now: i64) -> bool {
         let Some(store) = &self.store else {
-            return;
+            return true;
         };
         let mut live: Vec<(String, String, String, i64, i64)> = Vec::new();
         for shard in &self.shards {
@@ -557,7 +652,15 @@ impl Relay {
                 }
             }
         }
-        lock(store).rewrite(&live);
+        lock(store).rewrite(&live)
+    }
+
+    /// Final compaction and release of the queue's folder (the server is stopping).
+    pub fn close(&self, now: i64) {
+        self.compact(now);
+        if let Some(store) = &self.store {
+            lock(store).close();
+        }
     }
 
     /// The numbers `/healthz` reports (counters only; nothing about people).
@@ -587,6 +690,13 @@ impl Relay {
         });
         if let (Some(n), Some(o)) = (&self.nostr, v.as_object_mut()) {
             o.insert("nostr".into(), n.counters());
+        }
+        if let (Some(store), Some(o)) = (&self.store, v.as_object_mut()) {
+            let st = lock(store);
+            o.insert(
+                "storage".into(),
+                json!({ "ok": st.healthy() && st.sync_errors() == 0, "durable": st.durable(), "sync_errors": st.sync_errors() }),
+            );
         }
         v
     }

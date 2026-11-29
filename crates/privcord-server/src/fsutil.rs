@@ -4,16 +4,29 @@
 use std::io::Write;
 use std::path::Path;
 
-/// Creates `dir` (and parents) so only this user can enter it. An existing directory is left as it is.
+/// Creates `dir` (and parents) so only this user can enter it. An existing directory that others can enter is tightened
+/// to this user only (a data folder made earlier with the default permissions would otherwise stay readable); where that
+/// is not possible (a drive that has no Unix permissions) a warning is printed and the server carries on.
 pub fn create_private_dir(dir: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)
-            .map_err(|e| format!("could not create {}: {e}", dir.display()))
+            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        if let Ok(meta) = std::fs::metadata(dir) {
+            if meta.permissions().mode() & 0o077 != 0 {
+                if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+                    eprintln!(
+                        "privcord-server: {} can be entered by other users and could not be made private: {e}",
+                        dir.display()
+                    );
+                }
+            }
+        }
+        Ok(())
     }
     #[cfg(not(unix))]
     {
@@ -21,24 +34,39 @@ pub fn create_private_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Opens (creating if needed) a file for appending, mode 0600.
+/// Opens (creating if needed) a file for appending, mode 0600 (also when the file already existed with wider permissions).
 pub fn open_private_append(path: &Path) -> std::io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
     o.create(true).append(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         o.mode(0o600);
+        let f = o.open(path)?;
+        if f.metadata()?.permissions().mode() & 0o077 != 0 {
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(f)
     }
+    #[cfg(not(unix))]
     o.open(path)
 }
 
 /// Writes `data` to `path` so that it is never visible half-written or with wide permissions: a private temporary file in
 /// the same folder, synced to disk, then renamed over the target.
 pub fn write_private_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
+    // A name nobody can guess, created only if it does not exist (`create_new` does not follow a link someone left there).
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut salt = [0u8; 8];
+    random(&mut salt);
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        u64::from_le_bytes(salt)
+    ));
     let mut o = std::fs::OpenOptions::new();
-    o.create(true).write(true).truncate(true);
+    o.create_new(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -47,12 +75,19 @@ pub fn write_private_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let mut f = o
         .open(&tmp)
         .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    f.write_all(data)
-        .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    f.sync_all()
-        .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    let written = f
+        .write_all(data)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| format!("could not write {}: {e}", tmp.display()));
     drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| format!("could not save {}: {e}", path.display()))?;
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not save {}: {e}", path.display()));
+    }
     sync_dir(path.parent());
     Ok(())
 }

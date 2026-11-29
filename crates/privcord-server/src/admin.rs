@@ -1425,7 +1425,10 @@ async fn clear_messages(
     let Some(r) = a.state.app.relay.as_ref() else {
         return text(StatusCode::NOT_FOUND, "the relay is off");
     };
-    Json(json!({ "removed": r.clear_stored(now_ms()) })).into_response()
+    match r.clear_stored(now_ms()) {
+        Ok(n) => Json(json!({ "removed": n })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+    }
 }
 
 async fn clear_nostr(

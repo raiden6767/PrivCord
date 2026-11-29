@@ -169,6 +169,9 @@ pub struct RelayConfig {
     /// A connection that has been sent something but has not taken any of it for this long is closed (a client that stops
     /// reading must not be able to hold the relay's memory). 0: never.
     pub stall_secs: u64,
+    /// Say "ok" to a stored message only after the disk has it (survives a power cut; slower). Off: the message is written
+    /// at once but the disk is asked to keep it about every second, so a power cut can lose the last second of messages.
+    pub durable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +237,7 @@ impl Default for RelayConfig {
             max_buffered_per_conn: 64 * 1024 * 1024,
             backpressure_bytes: 32 * 1024 * 1024,
             stall_secs: 30,
+            durable: false,
         }
     }
 }

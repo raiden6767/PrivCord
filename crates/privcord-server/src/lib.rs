@@ -86,7 +86,7 @@ impl Running {
         let _ = self.stop.send(true);
         let _ = self.done.await;
         if let Some(r) = &self.relay {
-            r.compact(net::now_ms());
+            r.close(net::now_ms());
             // Connections may still hold the relay for a moment; the event database is let go now, so the next start in
             // this process (or the next process) can open it.
             if let Some(store) = r.nostr().and_then(|n| n.store()) {
@@ -401,11 +401,31 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
             let mut sweep = tokio::time::interval(Duration::from_millis(500));
             let mut compact = tokio::time::interval(Duration::from_secs(600));
             compact.tick().await;
+            #[derive(Clone, Copy)]
+            enum Tick {
+                Sweep,
+                Compact,
+                Stop,
+            }
             loop {
-                tokio::select! {
-                    _ = sweep.tick() => r.sweep(net::now_ms()),
-                    _ = compact.tick() => r.compact(net::now_ms()),
-                    _ = stopped.wait_for(|s| *s) => break,
+                let tick = tokio::select! {
+                    _ = sweep.tick() => Tick::Sweep,
+                    _ = compact.tick() => Tick::Compact,
+                    _ = stopped.wait_for(|s| *s) => Tick::Stop,
+                };
+                // Disk work (an fsync, a rewrite of the queue) runs on its own thread, never on a network worker.
+                let r = r.clone();
+                match tick {
+                    Tick::Sweep => {
+                        let _ = tokio::task::spawn_blocking(move || r.sweep(net::now_ms())).await;
+                    }
+                    Tick::Compact => {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            r.compact(net::now_ms());
+                        })
+                        .await;
+                    }
+                    Tick::Stop => break,
                 }
             }
         })
