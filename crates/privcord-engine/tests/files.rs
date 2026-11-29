@@ -713,3 +713,25 @@ fn files_up_to_fifty_megabytes_are_accepted_and_more_is_refused() {
         Err(privcord_engine::ErrorCode::BadFile)
     );
 }
+
+/// A 17 MB file between two linked nodes: how long the engine takes by itself (no network), and how many tick rounds.
+#[test]
+fn a_seventeen_megabyte_file_crosses_quickly() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let data = sample(17 * 1024 * 1024);
+    let started = std::time::Instant::now();
+    let id = a
+        .core
+        .send_file(&b.uid, "clip.mp4", "video/mp4", data.clone(), None)
+        .unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    let took = started.elapsed();
+    eprintln!("17 MiB took {took:?}");
+    assert_eq!(file_of(b, &id).expect("stored").bytes, data);
+    assert_eq!(state_of(a, &id), DeliveryState::Delivered);
+    assert!(took.as_secs() < 20, "engine alone should not need {took:?}");
+}
