@@ -23,6 +23,8 @@ pub mod relay;
 pub mod s3;
 pub mod serve;
 pub mod store;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod tls;
 pub mod tunnel;
 pub mod turn_role;

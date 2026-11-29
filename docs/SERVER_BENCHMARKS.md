@@ -6,7 +6,7 @@ of single-core speed; it is not a Pi: memory bandwidth and storage differ).
 
 ## Measured
 
-| | PrivCord server (Rust) | Node relay (this repo) | coturn 4.6 (apt) |
+| | PrivCord server (Rust) | Node relay (removed since; history) | coturn 4.6 (apt) |
 |---|---|---|---|
 | binary on disk | 8.8 MB, one file, no libraries | needs Node 22 (~100 MB) | 0.5 MB + shared libraries |
 | start until it answers | 7-11 ms | 72-150 ms | not timed |

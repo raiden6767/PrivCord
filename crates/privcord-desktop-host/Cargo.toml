@@ -26,6 +26,7 @@ base64.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+privcord-server = { path = "../privcord-server", default-features = false, features = ["test-support"] }
 tempfile = "3"
 privcord-crypto = { path = "../privcord-crypto", features = ["test-support"] }
 base64.workspace = true

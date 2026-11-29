@@ -36,7 +36,7 @@ fn blob_for(seed: &str, to: &Identity) -> (SealedBlob, String) {
     (b, mailbox_for(to.uid().unwrap().as_str()))
 }
 
-/// A relay that behaves like `relay/server.js` for the frames the client uses.
+/// A relay that behaves like `privcord-server` for the frames the client uses.
 #[derive(Default)]
 struct FakeRelay {
     subs: Vec<(String, String)>,                // (client key, mailbox)

@@ -111,7 +111,7 @@ noticed: a record whose check fails is skipped, counted (the panel's Home page w
 
 ```toml
 [storage]
-checksums = true        # false writes plain lines (the Node relay can read those)
+checksums = true        # false writes plain JSON lines
 encrypt = false         # true: AES-256-GCM on every record, and on turn-secret
 key_file = ""           # a file holding the key (64 hex characters), or ...
 key_env = "PRIVCORD_STORE_KEY"   # ... an environment variable
@@ -509,7 +509,10 @@ delivered, slowest 0.23 s. Run it on your own hardware:
 Raise the open-files limit (`ulimit -n 65536`, or `LimitNOFILE=` in systemd) for many thousands of connections. TURN
 capacity is bounded by your network bandwidth; use `max_kbps` to cap each relayed connection.
 
-### Against the Node relay
+### Against the Node relay (history)
+
+The Node relay this section compared against has since been removed from the repository (one Rust server is the only relay
+now); the figures are kept as they were measured, and `scripts/bench-relay.sh` now runs the Rust relay alone.
 
 `scripts/bench-relay.sh [pairs] [messages]` runs the same load (same limits, 2 KiB messages) against the Node relay and
 this one, and prints start-up time, memory, CPU time and throughput. One run on a shared 4-vCPU container, the load

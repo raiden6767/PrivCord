@@ -14,6 +14,8 @@ workspace = true
 default = ["turn"]
 # The TURN role (UDP relaying for phones that cannot connect directly).
 turn = ["dep:turn", "dep:webrtc-util", "dep:async-trait"]
+# A ready-made server for other crates' tests (privcord_server::testing).
+test-support = []
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "ws", "tokio", "query", "json"] }

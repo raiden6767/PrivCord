@@ -1,6 +1,7 @@
 //! The relay: a mailbox for sealed blobs. It never parses, logs or decrypts what it carries; it sees mailbox names, sizes
-//! and timing. The rules are the same as the Node relay's (`relay/server.js`), message for message, so the apps already
-//! talk to it. The state is split into shards by mailbox name, so many busy connections do not wait on one lock.
+//! and timing. The rules are the ones the apps already talk to (the first version of this relay was a small Node.js
+//! program, since retired: this is the only relay now). The state is split into shards by mailbox name, so many busy
+//! connections do not wait on one lock.
 
 use crate::config::RelayConfig;
 use crate::store::Store;

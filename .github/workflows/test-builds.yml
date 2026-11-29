@@ -78,12 +78,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Relay dependencies
-        working-directory: relay
-        run: npm ci
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --licenses > /dev/null || true
       # The Rust core, built for the two phone CPU types and packed into the APK (apps/android/app/src/main/jniLibs).

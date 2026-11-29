@@ -44,7 +44,7 @@ For the larger test suites on their own:
 
 ```bash
 cargo test -p privcord-engine                      # add PRIVCORD_SKIP_REAL_NOSTR=1 if you have no network
-cd relay && npm test                               # the self-hosted relay
+cargo test -p privcord-server                      # the self-hosted server (relay, Nostr, TURN)
 ```
 
 Protocol or crypto changes need tests. A new message shape needs a case in

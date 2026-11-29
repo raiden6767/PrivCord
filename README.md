@@ -189,8 +189,8 @@ between nearby phones, and linked devices on the same Wi-Fi sync directly with n
 chat) with a different design: no phone number, device-to-device links instead of a central server, and an offline
 Bluetooth mesh. See the [comparison](#how-privcord-compares) and the honest note on audits.
 
-**Can I self-host it?** Yes. The signaling relay is a small Node.js program and the TURN server kit is a Docker Compose
-file; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [relay/README.md](relay/README.md). You can also use no servers at all
+**Can I self-host it?** Yes. `privcord-server` is one Rust program that is the signaling relay, a Nostr relay and a TURN/STUN server, with an
+admin panel; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [crates/privcord-server/README.md](crates/privcord-server/README.md). You can also use no servers at all
 on a local network or over Bluetooth.
 
 **Where is my data stored?** Only on your devices, in an encrypted local database (SQLCipher). Your private keys live in
@@ -298,7 +298,7 @@ npm test                       # protocol + desktop unit and screen tests
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-features --locked   # real-relay tests need Node (npm ci) and `pip install nostr-relay`
+cargo test --workspace --all-features --locked   # one test needs `pip install nostr-relay` (an independent Nostr relay); set PRIVCORD_SKIP_REAL_NOSTR=1 to skip it
 ```
 
 Android (`apps/android`): `./gradlew :app:testDebugUnitTest :app:assembleRelease -Pduochat.ciSign=true` (one APK per phone CPU type; add `-Pduochat.emulator=true` for the x86_64 emulator).
@@ -306,8 +306,8 @@ The Rust build needs the native library first: `cargo ndk -t arm64-v8a -t armeab
 (Android NDK and `cargo-ndk`). CI does this for you.
 
 The browser build uses a development store that is **not encrypted at rest** and has no Bluetooth; use the Tauri build
-(`npm run tauri:dev`, needs Rust) for the real thing. Run your own relay: `cd relay && npm install && node index.js`
-([relay/README.md](relay/README.md)).
+(`npm run tauri:dev`, needs Rust) for the real thing. Run your own relay with the `privcord-server` program (one Rust binary, nothing else to install):
+[crates/privcord-server/README.md](crates/privcord-server/README.md).
 
 | Path | What |
 |---|---|
@@ -321,7 +321,7 @@ The browser build uses a development store that is **not encrypted at rest** and
 | `packages/protocol` | Shared TypeScript protocol, unit-tested |
 | `apps/desktop` | React + Vite in a Tauri 2 shell (Rust: secure storage, SQLite, Bluetooth) |
 | `apps/android` | Kotlin + Jetpack Compose on the Rust engine |
-| `relay` | Optional self-hosted signaling / store-and-forward relay (Node.js) |
+| `crates/privcord-server` | The self-hosted server: signaling relay, Nostr relay, TURN/STUN, admin panel (one Rust binary) |
 | `docs` | Architecture, operations and Rust-migration documentation |
 
 ## Documentation

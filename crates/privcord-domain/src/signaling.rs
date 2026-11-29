@@ -227,7 +227,7 @@ impl SeenSet {
     }
 }
 
-/// What the relay protocol says in each direction (`relayClient.ts`; the server is `relay/server.js`).
+/// What the relay protocol says in each direction (`relayClient.ts`; the server is `crates/privcord-server/src/relay.rs`).
 pub mod relay {
     use serde_json::{json, Value};
 
