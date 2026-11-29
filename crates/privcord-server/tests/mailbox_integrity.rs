@@ -158,6 +158,9 @@ async fn every_acknowledged_message_survives_compaction_and_a_restart() {
         tokio::task::spawn_blocking(move || {
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 relay.compact(privcord_server::net::now_ms());
+                // A rewrite excludes puts while it runs (that is the point); without a pause between rewrites the puts
+                // would never get a turn, which no real schedule (one rewrite every ten minutes) can do.
+                std::thread::sleep(Duration::from_millis(5));
             }
         })
     };

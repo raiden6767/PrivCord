@@ -326,7 +326,7 @@ fn reopen(dir: &std::path::Path, which: &str, cap: usize) -> Store {
 fn an_event_too_big_for_the_cap_is_refused_and_nothing_old_is_evicted() {
     let dir = tempfile::tempdir().unwrap();
     let k = key();
-    let small = |i| make(&k, 1, 1_700_000_000 + i, vec![], "x".repeat(200).as_str());
+    let small = |i: i64| make(&k, 1, 1_700_000_000 + i, vec![], "x".repeat(200).as_str());
     let cap = small(0).size() * 5;
     for (name, s) in both(dir.path(), cap) {
         for i in 0..3 {
