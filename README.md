@@ -360,6 +360,6 @@ educational and research use is permitted; commercial use needs written permissi
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 
-**Created by [anandkrishna1900](https://github.com/anandkrishna1900)**
+**Created by [raiden6767](https://github.com/raiden6767)**
 ([X / Twitter](https://x.com/AnandKrishnaK1)). If you use, modify or redistribute this code, keep the
-attribution notices and credit "PrivCord by anandkrishna1900".
+attribution notices and credit "PrivCord by raiden6767".
