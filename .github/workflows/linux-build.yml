@@ -68,7 +68,6 @@ jobs:
               runuser -u builder -- bash -euc "cd /repo/apps/desktop/arch && makepkg --cleanbuild --nodeps --noconfirm"
               cp /repo/apps/desktop/arch/privcord-[0-9]*-x86_64.pkg.tar.zst /repo/out/PrivCord-x86_64.pkg.tar.zst
             '
-          rm apps/desktop/arch/privcord-root.tar.gz apps/desktop/arch/LICENSE
           (cd out && sha256sum PrivCord-amd64.deb PrivCord-x86_64.pkg.tar.zst > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
