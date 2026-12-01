@@ -139,7 +139,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          path: out
+          name: duochat-android
+          path: out/duochat-android
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.android_only }}
+        with:
+          name: duochat-windows-unsigned
+          path: out/duochat-windows-unsigned
       - name: Upload (the site and the apps' update checks use these exact names)
         env:
           GH_TOKEN: ${{ github.token }}
