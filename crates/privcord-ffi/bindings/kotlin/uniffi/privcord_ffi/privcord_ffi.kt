@@ -3743,7 +3743,7 @@ public interface PrivcordEngineInterface {
     fun `loadFile`(`messageId`: kotlin.String): FileDto?
     
     /**
-     * Mark a group or channel (`chan:` plus its name) as read. For a person use `mark_read`.
+     * Mark a direct chat, group, or channel (`chan:` plus its name) as read.
      */
     fun `markConversationRead`(`conversation`: kotlin.String)
     
@@ -4657,7 +4657,7 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
-     * Mark a group or channel (`chan:` plus its name) as read. For a person use `mark_read`.
+     * Mark a direct chat, group, or channel (`chan:` plus its name) as read.
      */
     @Throws(FfiException::class)override fun `markConversationRead`(`conversation`: kotlin.String)
         = 
