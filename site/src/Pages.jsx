@@ -15,7 +15,7 @@ export function Head({ eyebrow, title, lead }) {
       <div className="wrap">
         <p className="eyebrow">{eyebrow}</p>
         <h1>{title}</h1>
-        <p className="lead">{lead}</p>
+        {lead ? <p className="lead">{lead}</p> : null}
       </div>
     </section>
   );

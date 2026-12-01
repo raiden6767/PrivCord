@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Head, Next } from './Pages.jsx';
 import log from './changelog.json';
 
@@ -19,7 +19,7 @@ function Tags({ e }) {
 }
 
 /** One day. A button opens it; the body slides open (and the steps rise in one by one) unless the visitor asked for less motion. */
-function DayTile({ d, items, last, plain }) {
+function DayTile({ d, items, last, plain, onOpenNote }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const head = items[0];
@@ -38,15 +38,7 @@ function DayTile({ d, items, last, plain }) {
               {items.map((e, i) => (
                 <li key={e.title} style={{ '--i': Math.min(i, 8) }}>
                   <p className="cl-at"><time dateTime={e.date}>{clock(e.date)} {zone(e.date)}</time></p>
-                  <details className="cl-note">
-                    <summary>{e.title}</summary>
-                    <div className="cl-explanation">
-                      <h3>What changed</h3>
-                      <p>{e.changed}</p>
-                      <h3>Why it changed</h3>
-                      <p>{e.why}</p>
-                    </div>
-                  </details>
+                  <button type="button" className="cl-note" aria-haspopup="dialog" onClick={() => onOpenNote(e)}>{e.title}</button>
                   <Tags e={e} />
                 </li>
               ))}
@@ -58,7 +50,49 @@ function DayTile({ d, items, last, plain }) {
   );
 }
 
+function UpdateDialog({ note, onClose }) {
+  const dialog = useRef(null);
+  const heading = useId();
+
+  useEffect(() => {
+    if (note && !dialog.current.open) dialog.current.showModal();
+  }, [note]);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="arch-card cl-dialog"
+      aria-labelledby={heading}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+          event.currentTarget.close();
+        }
+      }}
+    >
+      {note && (
+        <>
+          <button type="button" className="close round" aria-label="Close" autoFocus onClick={() => dialog.current.close()}>×</button>
+          <p className="eyebrow"><time dateTime={note.date}>{tile(day(note.date))}</time></p>
+          <h2 id={heading}>{note.title}</h2>
+          <Tags e={note} />
+          <div className="cl-explanation">
+            <h3>What changed</h3>
+            <p>{note.changed}</p>
+            <h3>Why it changed</h3>
+            <p>{note.why}</p>
+          </div>
+          <button type="button" className="btn-close" onClick={() => dialog.current.close()}>Close</button>
+        </>
+      )}
+    </dialog>
+  );
+}
+
 export function ChangelogPage({ Go }) {
+  const [note, setNote] = useState(null);
   const [filter, setFilter] = useState('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -92,7 +126,7 @@ export function ChangelogPage({ Go }) {
 
   return (
     <>
-      <Head eyebrow="Changelog" title="What changed, and when" lead="Choose a day, then select an update to see what changed and why." />
+      <Head eyebrow="Changelog" title="What changed, and when" />
       <section className="page-sec">
         <div className="wrap">
           <div className="cl-bar">
@@ -112,13 +146,14 @@ export function ChangelogPage({ Go }) {
             <section key={m} className="cl-month" aria-label={m}>
               <h2 className="cl-mhead">{m}</h2>
               <div className="cl-grid">
-                {list.map(({ d, items }) => <DayTile key={d} d={d} items={items} last={last} plain={filter === 'all' && !from && !to} />)}
+                {list.map(({ d, items }) => <DayTile key={d} d={d} items={items} last={last} plain={filter === 'all' && !from && !to} onOpenNote={setNote} />)}
               </div>
             </section>
           ))}
           {days.length > shown ? <p className="more-row"><button type="button" className="chip" onClick={() => setShown(shown + DAYS_PAGE)}>Show older days ({days.length - shown} more)</button></p> : null}
         </div>
       </section>
+      <UpdateDialog note={note} onClose={() => setNote(null)} />
       <Next Go={Go} items={[['download', 'Get the latest build'], ['features', 'Every feature'], ['architecture', 'How it is built']]} />
     </>
   );
