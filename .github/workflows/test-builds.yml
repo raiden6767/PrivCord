@@ -8,7 +8,7 @@ on:
     branches: [main]
     # The self-hosted server is not part of the apps: changing only it does not rebuild or republish them.
     paths-ignore: ['site/**', '*.md', '.gitignore', '.github/workflows/pages.yml', '.github/workflows/server-release.yml',
-                   'crates/privcord-server/**', 'scripts/nat-lab.sh', 'scripts/bench-*.sh', 'docs/SERVER*.md']
+                   'apps/android/app/src/test/**', 'crates/privcord-server/**', 'scripts/nat-lab.sh', 'scripts/bench-*.sh', 'docs/SERVER*.md']
   workflow_dispatch:
     inputs:
       publish:

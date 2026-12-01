@@ -7,8 +7,12 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.duochat.app.data.SettingsRepository
+import com.duochat.app.engine.EngineHost
+import com.duochat.app.notifications.DuoBackgroundService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,11 +85,42 @@ class ManifestRulesTest {
         for (s in foreground) {
             @Suppress("UNCHECKED_CAST")
             val cls = Class.forName(s.name) as Class<Service>
-            // A bare start, and a start with an empty intent: neither may skip startForeground().
-            for (intent in listOf(Intent(app, cls), Intent())) {
-                val service = Robolectric.buildService(cls, intent).create().startCommand(0, 1).get()
-                assertNotNull("${s.name} did not call startForeground() for $intent", shadowOf(service).lastForegroundNotification)
+            val settings = SettingsRepository(app)
+            val keepRunning = settings.settings.value.keepRunning
+            val isRunner = cls.name == DuoBackgroundService::class.java.name
+            if (isRunner) settings.update { copy(keepRunning = true) }
+            try {
+                // A bare start, and a start with an empty intent: both must promote the enabled service.
+                for (intent in listOf(Intent(app, cls), Intent())) {
+                    val controller = Robolectric.buildService(cls, intent).create().startCommand(0, 1)
+                    try {
+                        assertNotNull("${s.name} did not call startForeground() for $intent", shadowOf(controller.get()).lastForegroundNotification)
+                    } finally {
+                        controller.destroy()
+                    }
+                }
+            } finally {
+                if (isRunner) {
+                    settings.update { copy(keepRunning = keepRunning) }
+                    EngineHost.stop()
+                }
             }
+        }
+    }
+
+    @Test fun disablingTheRunnerRemovesItsNotificationWhenAndroidRestartsIt() {
+        val settings = SettingsRepository(app)
+        val keepRunning = settings.settings.value.keepRunning
+        settings.update { copy(keepRunning = false) }
+        val controller = Robolectric.buildService(DuoBackgroundService::class.java).create()
+        try {
+            val service = controller.get()
+            assertEquals(Service.START_NOT_STICKY, service.onStartCommand(null, 0, 1))
+            assertNull(shadowOf(service).lastForegroundNotification)
+            assertNull(EngineHost.engine)
+        } finally {
+            controller.destroy()
+            settings.update { copy(keepRunning = keepRunning) }
         }
     }
 
