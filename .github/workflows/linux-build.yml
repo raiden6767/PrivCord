@@ -32,6 +32,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xauth xvfb rpm
       - run: npm ci
+      - name: Cache the verified Tauri media plugin
+        run: |
+          set -euo pipefail
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/tauri/gstreamer-1.0/x86_64"
+          mkdir -p "$cache"
+          asset=$(mktemp)
+          trap 'rm -f "$asset"' EXIT
+          # A fresh URL avoids stale GitHub asset redirects. Keep the SHA-256 pinned by Tauri.
+          url="https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/download/gst-plugin-tauri-v0.0.2/libgsttauriasset-x86_64.so"
+          curl --fail --location --retry 3 --max-time 30 "$url?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$asset"
+          printf '%s  %s\n' 7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8 "$asset" | sha256sum --check
+          install -m 644 "$asset" "$cache/libgsttauriasset.so"
       - name: Build the Debian and RPM packages
         run: |
           config=$(jq -n --arg version "0.1.$GITHUB_RUN_NUMBER" '{version:$version}')
