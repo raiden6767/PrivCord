@@ -157,33 +157,138 @@ fn a_nostr_event_goes_to_its_own_mailbox_and_nowhere_else() {
 }
 
 #[test]
-fn a_relay_event_is_routed_by_the_mailbox_it_names_and_the_catch_up_point_is_kept_per_mailbox() {
-    let mut m = mux();
-    let (a, b) = (mailbox_for("a"), mailbox_for("b"));
-    m.subscribe(&a, 0);
-    m.subscribe(&b, 0);
+fn reconnect_recovers_older_and_same_time_items_from_each_relay() {
+    const OTHER: &str = "ws://other.example";
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into(), OTHER.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("a");
+    m.subscribe(&mailbox, 0);
     m.socket_opened(RELAY, 1);
-    let e = envelope();
-    let ev = |mailbox: &str, id: &str, ts: i64| {
-        json!({ "op": "event", "mailbox": mailbox, "id": id, "blob": e.encode(), "ts": ts })
+    m.socket_opened(OTHER, 1);
+    let (first, missed, older) = (envelope(), envelope(), envelope());
+    let frame = |blob: &SealedBlob, ts| {
+        json!({ "op": "event", "mailbox": mailbox, "id": blob.iv, "blob": blob.encode(), "ts": ts })
             .to_string()
     };
-    let out = m.socket_message(RELAY, &ev(&b, "i1", 500), 2);
-    assert_eq!(blobs(&out.events), vec![(b.clone(), e.iv.clone())]);
-    // After a reconnect only mailbox b asks "since 500"; a still asks from the start.
+    assert_eq!(
+        m.socket_message(RELAY, &frame(&first, 500), 2).events.len(),
+        1
+    );
     m.socket_closed(RELAY, 3);
-    let again = m.tick(40_000).actions;
-    assert_eq!(connects(&again), vec![RELAY]);
-    let subs = sends(&m.socket_opened(RELAY, 40_001).actions, RELAY);
-    let since = |mailbox: &str| {
-        subs.iter()
-            .map(|t| serde_json::from_str::<Value>(t).unwrap())
-            .find(|v| v["mailbox"] == mailbox)
-            .map(|v| v["since"].as_i64().unwrap())
-            .unwrap()
-    };
-    assert_eq!(since(&b), 500);
-    assert_eq!(since(&a), 0);
+    m.socket_closed(OTHER, 3);
+    assert!(m
+        .socket_message(RELAY, &frame(&missed, 500), 4)
+        .events
+        .is_empty());
+    m.tick(40_000);
+    for url in [RELAY, OTHER] {
+        let action = m.socket_opened(url, 40_001);
+        let expected = json!({ "op": "sub", "mailbox": mailbox, "since": 0 });
+        assert_eq!(sends(&action.actions, url), [expected.to_string()]);
+    }
+    assert!(m
+        .socket_message(RELAY, &frame(&first, 500), 40_002)
+        .events
+        .is_empty());
+    assert_eq!(
+        m.socket_message(RELAY, &frame(&missed, 500), 40_003)
+            .events
+            .len(),
+        1
+    );
+    assert_eq!(
+        m.socket_message(OTHER, &frame(&older, 400), 40_004)
+            .events
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn rotated_mailboxes_free_slots_even_on_a_legacy_relay() {
+    for confirms_unsubscribe in [true, false] {
+        let mut m = SignalingMux::new(&MuxConfig {
+            relays: vec![RELAY.into()],
+            ..Default::default()
+        });
+        m.subscribe("keep", 0);
+        m.socket_opened(RELAY, 1);
+        for i in 0..19 {
+            let mailbox = format!("temporary-{i}");
+            m.subscribe(&mailbox, 2);
+            let out = m.unsubscribe(&mailbox);
+            assert_eq!(
+                sends(&out.actions, RELAY),
+                [json!({ "op": "unsub", "mailbox": mailbox }).to_string()]
+            );
+            if confirms_unsubscribe {
+                m.socket_message(
+                    RELAY,
+                    &json!({ "op": "unsubscribed", "mailbox": mailbox }).to_string(),
+                    3,
+                );
+            }
+        }
+        let next = m.subscribe("next", 4);
+        if confirms_unsubscribe {
+            assert_eq!(sends(&next.actions, RELAY).len(), 1);
+        } else {
+            assert_eq!(
+                next.actions,
+                [
+                    Action::Close { url: RELAY.into() },
+                    Action::Connect { url: RELAY.into() }
+                ]
+            );
+            assert_eq!(sends(&m.socket_opened(RELAY, 5).actions, RELAY).len(), 2);
+        }
+    }
+}
+
+#[test]
+fn nostr_put_waits_for_the_matching_acknowledgement() {
+    let mut m = mux();
+    let mut rng = SeededEntropy::new("nostr put");
+    let mailbox = mailbox_for("a");
+    m.subscribe(&mailbox, 0);
+    m.socket_opened(NOSTR, 1);
+    for accepted in [true, false] {
+        let out = m
+            .put(
+                PutRequest {
+                    mailbox: &mailbox,
+                    blob: &blob("content"),
+                    kind: PutKind::Msg,
+                    ttl_sec: 60,
+                    put_id: "local-id",
+                },
+                2,
+                &mut rng,
+            )
+            .unwrap();
+        let frame: Value = serde_json::from_str(&sends(&out.actions, NOSTR)[0]).unwrap();
+        assert!(out.events.is_empty());
+        assert!(m
+            .socket_message(NOSTR, r#"["OK","unknown",true,""]"#, 3)
+            .events
+            .is_empty());
+        let ack = json!(["OK", frame[1]["id"], accepted, "blocked: relay policy"]).to_string();
+        let out = m.socket_message(NOSTR, &ack, 4);
+        let expected = if accepted {
+            MuxEvent::PutOk {
+                put_id: "local-id".into(),
+            }
+        } else {
+            MuxEvent::PutFailed {
+                put_id: "local-id".into(),
+                reason: "blocked: relay policy".into(),
+            }
+        };
+        assert_eq!(out.events, [expected]);
+        assert!(m.socket_message(NOSTR, &ack, 5).events.is_empty());
+    }
 }
 
 #[test]

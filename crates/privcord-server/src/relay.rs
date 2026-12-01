@@ -253,7 +253,6 @@ impl Relay {
     }
 
     pub fn leave(&self, ip: &str, conn: &Conn, session: &mut Session) {
-        let conn_id = conn.id;
         if let Some(n) = &self.nostr {
             n.leave(&mut session.nostr, conn);
         }
@@ -266,14 +265,18 @@ impl Relay {
                 }
             }
         }
-        for mailbox in &session.mailboxes {
-            let mut shard = lock(self.shard(mailbox));
-            if let Some(list) = shard.subs.get_mut(mailbox) {
-                list.retain(|c| c.id != conn_id);
-                if list.is_empty() {
-                    shard.subs.remove(mailbox);
-                    self.mailboxes.fetch_sub(1, Ordering::Relaxed);
-                }
+        for mailbox in session.mailboxes.drain() {
+            self.unsubscribe(&mailbox, conn);
+        }
+    }
+
+    fn unsubscribe(&self, mailbox: &str, conn: &Conn) {
+        let mut shard = lock(self.shard(mailbox));
+        if let Some(list) = shard.subs.get_mut(mailbox) {
+            list.retain(|c| c.id != conn.id);
+            if list.is_empty() {
+                shard.subs.remove(mailbox);
+                self.mailboxes.fetch_sub(1, Ordering::Relaxed);
             }
         }
     }
@@ -329,6 +332,15 @@ impl Relay {
         };
         match obj.get("op").and_then(Value::as_str) {
             Some("sub") => self.sub(conn, session, obj, now, &fail),
+            Some("unsub") => {
+                let Some(mailbox) = valid(obj.get("mailbox")) else {
+                    return fail("bad mailbox");
+                };
+                if session.mailboxes.remove(mailbox) {
+                    self.unsubscribe(mailbox, conn);
+                }
+                conn.send(json!({ "op": "unsubscribed", "mailbox": mailbox }).to_string());
+            }
             Some("put") => self.put(conn, ip, obj, now, &fail),
             Some("del") => {
                 if let (Some(_), Some(id)) = (valid(obj.get("mailbox")), valid(obj.get("id"))) {

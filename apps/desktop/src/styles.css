@@ -603,6 +603,7 @@ textarea:focus {
 .app-shell {
   display: grid;
   grid-template-columns: 292px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
 }
@@ -787,7 +788,7 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: 100dvh;
+  min-height: 0;
   background:
     radial-gradient(800px 400px at 100% 0%, var(--accent-soft), transparent 55%),
     var(--bg);
@@ -976,6 +977,7 @@ textarea:focus {
 
 .message-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 18px 22px 6px;
@@ -1201,6 +1203,7 @@ textarea:focus {
 /* ---------- Composer ---------- */
 
 .composer-shell {
+  flex-shrink: 0;
   padding: 10px 22px 14px;
 }
 

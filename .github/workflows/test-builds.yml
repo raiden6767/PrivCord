@@ -78,12 +78,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Relay dependencies
-        working-directory: relay
-        run: npm ci
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --licenses > /dev/null || true
       # compileSdk 37.1 (Compose 1.13 needs it): installed here so the build never depends on an on-the-fly download.

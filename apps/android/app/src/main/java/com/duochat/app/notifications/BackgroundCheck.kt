@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -26,13 +27,16 @@ import kotlinx.coroutines.launch
 class BackgroundCheck : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var waiting: Job? = null
+    private var ownsEngine = false
 
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as Application
-        if (!enabled(app)) return false
-        runCatching { EngineHost.ensureStarted(app) }.getOrNull() ?: return false
+        if (!enabled(app) || ownsEngine) return false
+        if (!runCatching { EngineHost.beginBackgroundCheck(app) }.getOrDefault(false)) return false
+        ownsEngine = true
         waiting = scope.launch {
             delay(CHECK_MS)
+            releaseEngine()
             jobFinished(params, false)
         }
         return true
@@ -40,8 +44,21 @@ class BackgroundCheck : JobService() {
 
     override fun onStopJob(params: JobParameters): Boolean {
         waiting?.cancel()
+        releaseEngine()
         // The system cut it short (no network, low battery): the next period tries again.
         return false
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        releaseEngine()
+        super.onDestroy()
+    }
+
+    private fun releaseEngine() {
+        if (!ownsEngine) return
+        ownsEngine = false
+        EngineHost.finishBackgroundCheck(application)
     }
 
     companion object {
@@ -52,7 +69,7 @@ class BackgroundCheck : JobService() {
 
         private fun enabled(context: Context): Boolean = runCatching {
             val settings = SettingsRepository(context).settings.value
-            settings.keepRunning && settings.notificationsEnabled
+            settings.keepRunning
         }.getOrDefault(false)
 
         fun reconcile(context: Context) {

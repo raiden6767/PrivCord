@@ -1845,6 +1845,9 @@ impl Core {
     /// linked. An adapter calls this when something that was in the way is gone (signaling came online, the other side
     /// announced it is online), so a link does not wait out a delay that was earned while it could not have worked.
     pub fn reset_dial_backoff(&mut self, peer: Option<&UserId>) {
+        if peer.is_none() {
+            self.refresh_account_sync();
+        }
         let now = self.now();
         for (uid, p) in &mut self.peers {
             if p.ready() || peer.is_some_and(|only| only != uid && only != &Self::person_of(uid)) {

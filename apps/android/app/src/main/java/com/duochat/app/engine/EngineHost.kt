@@ -32,18 +32,40 @@ object EngineHost {
     @Volatile private var startedScreens = 0
     val screenStarted get() = startedScreens > 0
     private var replies = 0
+    private var runnerActive = false
+    private var activeChecks = 0
+
+    fun setRunnerActive(app: Application, active: Boolean) {
+        runnerActive = active
+        if (!active) stopIfIdle(app)
+    }
+
+    fun beginBackgroundCheck(app: Application): Boolean {
+        if (runnerActive || screenStarted || activeChecks > 0) return false
+        ensureStarted(app)
+        activeChecks++
+        return true
+    }
+
+    fun finishBackgroundCheck(app: Application) {
+        activeChecks--
+        stopIfIdle(app)
+    }
 
     fun screenOpened() {
         startedScreens++
+        if (startedScreens == 1) BackgroundPolicy.setForeground(true)
     }
 
     fun screenClosed(app: Application) {
         startedScreens--
+        if (!screenStarted) BackgroundPolicy.setForeground(false)
         stopIfIdle(app)
     }
 
     fun stopIfIdle(app: Application) {
-        if (!screenStarted && replies == 0 && !SettingsRepository(app).settings.value.keepRunning) stop()
+        val keepRunning = SettingsRepository(app).settings.value.keepRunning
+        if (!screenStarted && replies == 0 && !(keepRunning && (runnerActive || activeChecks > 0))) stop()
     }
 
     suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
@@ -115,7 +137,7 @@ object EngineHost {
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
-                if (screenStarted || now.keepRunning) {
+                if (screenStarted || now.keepRunning && (runnerActive || activeChecks > 0)) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },
@@ -210,8 +232,7 @@ object EngineHost {
                     current = network
                     lost = false
                     if (!changed) return
-                    val e = engine ?: return
-                    scope?.launch { e.onNetworkAvailable() }
+                    scope?.launch { engine?.onNetworkAvailable() }
                 }
 
                 override fun onLost(network: Network) {
@@ -221,7 +242,7 @@ object EngineHost {
                     BackgroundPolicy.refresh()
                     // Coming back, on this network or another, counts as a change: everything is reset then.
                     lost = true
-                    engine?.let { e -> scope?.launch { e.onNetworkAvailable() } }
+                    scope?.launch { engine?.onNetworkAvailable() }
                 }
             })
         }

@@ -470,5 +470,31 @@ html:has(.cl-dialog[open]) { overflow: hidden; }
 .cl-explanation p:last-child { margin-bottom: 0; }
 @media (min-width: 720px) { .cl-body { padding: 4px 22px 22px; } }
 
-.dl-server { display: flex; flex-wrap: wrap; gap: 12px; }
-.dl-server .btn { min-height: 48px; }
+.server-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 290px); gap: clamp(20px, 4vw, 54px); align-items: start; }
+.server-steps, .server-aside { display: grid; gap: 16px; min-width: 0; }
+.server-steps .group-h { margin: 0 0 4px; }
+.server-aside { margin-top: 56px; }
+.server-layout .fcard { min-width: 0; }
+.server-layout .fcard p + p, .server-layout .fcard .server-links { margin-top: 12px; }
+.server-layout .fcard code { color: var(--on-ink); overflow-wrap: anywhere; }
+.server-platforms { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 16px 0; }
+.server-platforms legend { color: var(--on-ink-soft); font-size: .9rem; margin-bottom: 6px; }
+.server-platforms label { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid var(--line-ink2); border-radius: 8px; cursor: pointer; }
+.server-platforms label:has(:checked) { border-color: var(--yellow); color: var(--yellow); }
+.server-platforms input { margin: 0; accent-color: var(--yellow); }
+.server-code { margin: 14px 0; border: 1px solid var(--line-ink2); border-radius: 12px; background: var(--ink); }
+.server-code-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--line-ink); color: var(--on-ink-soft); font-size: .88rem; }
+.server-code-top .btn { flex: none; background: var(--ink3); color: var(--on-ink); min-height: 44px; cursor: pointer; }
+.server-code-top .btn:hover { color: var(--yellow); }
+.server-code pre { margin: 0; padding: 14px 16px; max-width: 100%; overflow-x: auto; scrollbar-color: var(--on-ink-muted) var(--ink3); scrollbar-width: thin; font: .88rem/1.65 ui-monospace, 'Cascadia Code', Menlo, monospace; }
+.server-code :focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.server-copy-status { padding: 0 16px 10px; color: var(--yellow); font-size: .85rem; }
+.server-copy-status:empty { padding: 0; }
+.server-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+@media (max-width: 800px) {
+  .server-layout { grid-template-columns: minmax(0, 1fr); }
+  .server-aside { margin-top: 0; }
+}
+@media (max-width: 480px) {
+  .server-layout .fcard { padding: 16px; }
+}

@@ -146,7 +146,16 @@ interface ChatEngineApi {
 }
 
 /** Something the user should hear about while the app is in the background. */
-class IncomingNotice(val id: String, val conversationId: String, val title: String, val body: String, val isMessage: Boolean = true, val silent: Boolean = false)
+class IncomingNotice(
+    val id: String,
+    val conversationId: String,
+    val title: String,
+    val body: String,
+    val isMessage: Boolean = true,
+    val silent: Boolean = false,
+    val sender: String = title,
+    val senderId: String = conversationId,
+)
 
 /** One message found by [ChatEngineApi.search]. */
 class SearchHit(val messageId: String, val conversationId: String, val conversationName: String, val senderName: String, val text: String, val at: Long)

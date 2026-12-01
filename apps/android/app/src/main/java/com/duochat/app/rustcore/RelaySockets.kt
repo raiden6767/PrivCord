@@ -5,6 +5,7 @@ import com.duochat.app.data.SignalingConfig
 import com.duochat.app.signaling.SignalingStatus
 import com.duochat.app.signaling.newSignalingClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -20,7 +21,7 @@ import uniffi.privcord_ffi.SignalingNews
 import uniffi.privcord_ffi.SignalingStep
 import uniffi.privcord_ffi.SocketAction
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -37,7 +38,11 @@ class RelaySockets(
     /** The relays' state changed (online or not): refresh what the screen shows. */
     private val changed: () -> Unit,
 ) {
-    private class Pending(val mailbox: String, val blob: String, val live: Boolean, val ttlSec: Int, val until: Long)
+    private class Pending(val mailbox: String, val blob: String, val live: Boolean, val ttlSec: Int, val until: Long) {
+        // The relay keeps message IDs across connections and process restarts; reuse this ID on retry.
+        val id: String = UUID.randomUUID().toString()
+        var retryAt = 0L
+    }
 
     @Volatile private var rust: SignalingClient? = null
     @Volatile private var http: OkHttpClient? = null
@@ -46,9 +51,8 @@ class RelaySockets(
     /** Bumped each time a socket is opened or closed on purpose, so a late callback from an old socket is ignored. */
     private val generation = ConcurrentHashMap<String, AtomicInteger>()
     private val mailboxes = LinkedHashSet<String>()
-    private val waiting = CopyOnWriteArrayList<Pending>()
+    private val waiting = ArrayList<Pending>()
     private val inFlight = ConcurrentHashMap<String, Pending>()
-    private val putSeq = AtomicInteger()
     private var ticker: Job? = null
     @Volatile private var lastStatus = RelayStatus.IDLE
     @Volatile private var stopped = false
@@ -61,6 +65,9 @@ class RelaySockets(
     @Synchronized
     private fun rebuild() {
         closeEverything()
+        waiting.addAll(inFlight.values)
+        inFlight.clear()
+        setStatus(RelayStatus.IDLE)
         if (!configured()) return
         val cfg = network()
         val nostr = cfg.signaling.filterIsInstance<SignalingConfig.Nostr>().flatMap { it.relays }
@@ -88,22 +95,23 @@ class RelaySockets(
 
     private fun startTicker() {
         ticker?.cancel()
-        ticker = scope.launch {
+        ticker = scope.launch(Dispatchers.IO) {
             while (isActive && !stopped) {
                 delay(TICK_MS)
-                val client = rust ?: break
-                apply(client, client.tick(now()))
-                flush(client)
-                report(client)
+                synchronized(this@RelaySockets) {
+                    rust?.let { client ->
+                        apply(client, client.tick(now()))
+                        flush(client)
+                    }
+                }
             }
         }
     }
 
     @Synchronized
     fun subscribe(mailbox: String): Boolean {
-        stopped = false
-        if (!configured()) return false
-        mailboxes.add(mailbox)
+        if (stopped || !configured()) return false
+        if (!mailboxes.add(mailbox) && rust != null) return true
         val client = rust ?: run {
             rebuild()
             return rust != null
@@ -133,15 +141,17 @@ class RelaySockets(
     }
 
     /** Publish. `false` when there is nothing to publish through (so the engine can hand it to mutual friends instead). */
+    @Synchronized
     fun put(mailbox: String, blob: String, live: Boolean, ttlSec: Int): Boolean {
         val client = rust ?: return false
+        if (waiting.size + inFlight.size >= MAX_PENDING) return false
         if (client.status() == RelayStatus.ERROR || client.status() == RelayStatus.IDLE) return false
         waiting.add(Pending(mailbox, blob, live, ttlSec, now() + PUT_WAIT_MS))
         flush(client)
         return true
     }
 
-    fun status(): SignalingStatus = when (rust?.status()) {
+    fun status(): SignalingStatus = when (lastStatus) {
         RelayStatus.ONLINE -> SignalingStatus.ONLINE
         RelayStatus.CONNECTING -> SignalingStatus.CONNECTING
         RelayStatus.ERROR -> SignalingStatus.ERROR
@@ -149,6 +159,7 @@ class RelaySockets(
     }
 
     /** For "could not find that invite": how many relays answer right now. */
+    @Synchronized
     fun describe(): String {
         val client = rust ?: return "no relay configured"
         val open = client.openLinks()
@@ -165,26 +176,27 @@ class RelaySockets(
         mailboxes.clear()
         waiting.clear()
         inFlight.clear()
+        setStatus(RelayStatus.IDLE)
     }
 
     /** Sends what is waiting, once a relay is online. */
     private fun flush(client: SignalingClient) {
-        if (client.status() != RelayStatus.ONLINE) {
-            waiting.removeAll { it.until <= now() }
-            return
-        }
-        for (p in waiting.toList()) {
-            waiting.remove(p)
-            val id = "a${putSeq.incrementAndGet()}"
-            inFlight[id] = p
-            apply(client, client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), id, now()))
+        val at = now()
+        waiting.removeAll { it.until <= at }
+        if (client.status() != RelayStatus.ONLINE) return
+        val due = waiting.filter { it.retryAt <= at }
+        waiting.removeAll(due.toSet())
+        for (p in due) {
+            inFlight[p.id] = p
+            runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, at) }
+                .onSuccess { apply(client, it) }
+                .onFailure { inFlight.remove(p.id) }
         }
     }
 
-    private fun report(client: SignalingClient) {
-        val s = client.status()
-        if (s != lastStatus) {
-            lastStatus = s
+    private fun setStatus(status: RelayStatus) {
+        if (status != lastStatus) {
+            lastStatus = status
             changed()
         }
     }
@@ -197,14 +209,13 @@ class RelaySockets(
             val step = queue.removeFirst()
             for (n in step.news) {
                 when (n) {
-                    is SignalingNews.Blob -> {
-                        deliver(n.mailbox, n.blob)
-                        // A PrivCord relay may now forget it.
-                        queue.add(client.remove(n.mailbox, n.id))
-                    }
+                    is SignalingNews.Blob -> if (rust === client) deliver(n.mailbox, n.blob)
                     is SignalingNews.PutOk -> inFlight.remove(n.putId)
                     // A relay refused it, or none answered: it goes round again until its time is up.
-                    is SignalingNews.PutFailed -> inFlight.remove(n.putId)?.let { if (now() < it.until) waiting.add(it) }
+                    is SignalingNews.PutFailed -> inFlight.remove(n.putId)?.let {
+                        it.retryAt = now() + 3_000L
+                        if (it.retryAt < it.until) waiting.add(it)
+                    }
                 }
             }
             for (a in step.actions) {
@@ -227,6 +238,7 @@ class RelaySockets(
                 }
             }
         }
+        if (rust === client) setStatus(client.status())
     }
 
     private fun connect(client: SignalingClient, url: String, queue: ArrayDeque<SignalingStep>) {
@@ -242,14 +254,18 @@ class RelaySockets(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (!current()) return
-                    // Ours before anything is sent on it (this can run before `newWebSocket` has returned).
-                    sockets[url] = webSocket
-                    apply(client, client.socketOpened(url, now()))
+                    synchronized(this@RelaySockets) {
+                        if (!current()) return
+                        sockets[url] = webSocket
+                        apply(client, client.socketOpened(url, now()))
+                        flush(client)
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (current()) apply(client, client.socketMessage(url, text, now()))
+                    synchronized(this@RelaySockets) {
+                        if (current()) apply(client, client.socketMessage(url, text, now()))
+                    }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = ended(webSocket)
@@ -257,9 +273,11 @@ class RelaySockets(
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = ended(webSocket)
 
                 private fun ended(webSocket: WebSocket) {
-                    if (!current()) return
-                    sockets.remove(url, webSocket)
-                    apply(client, client.socketClosed(url, now()))
+                    synchronized(this@RelaySockets) {
+                        if (!current()) return
+                        sockets.remove(url, webSocket)
+                        apply(client, client.socketClosed(url, now()))
+                    }
                 }
             },
         )
@@ -267,6 +285,7 @@ class RelaySockets(
     }
 
     private companion object {
+        const val MAX_PENDING = 256
         const val TICK_MS = 500L
         const val PUT_WAIT_MS = 30_000L
     }

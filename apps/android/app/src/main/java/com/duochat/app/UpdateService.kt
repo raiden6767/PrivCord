@@ -106,6 +106,7 @@ class UpdateService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(com.duochat.app.notifications.DuoNotifications.brandIcon(this))
             .setContentTitle("Downloading the PrivCord update")
             .setContentText("$percent%")
             .setProgress(100, percent, false)

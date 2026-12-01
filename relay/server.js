@@ -150,6 +150,13 @@ export function startRelay({
     return req.socket.remoteAddress ?? 'unknown';
   }
 
+  function unsubscribe(ws, mailbox) {
+    ws.mailboxes.delete(mailbox);
+    const set = subs.get(mailbox);
+    set?.delete(ws);
+    if (set?.size === 0) subs.delete(mailbox);
+  }
+
   function handle(ws, ip, raw) {
     if (limited(ip)) {
       stats.rejected++;
@@ -177,6 +184,11 @@ export function startRelay({
           }
         }
         return send(ws, { op: 'ok' });
+      }
+      case 'unsub': {
+        if (!str(m.mailbox)) return fail('bad mailbox');
+        unsubscribe(ws, m.mailbox);
+        return send(ws, { op: 'unsubscribed', mailbox: m.mailbox });
       }
       case 'put': {
         if (!str(m.mailbox)) return fail('bad mailbox');
@@ -278,11 +290,7 @@ export function startRelay({
     ws.on('close', () => {
       const left = (conns.get(ip) ?? 1) - 1;
       if (left <= 0) conns.delete(ip); else conns.set(ip, left);
-      for (const mb of ws.mailboxes) {
-        const set = subs.get(mb);
-        set?.delete(ws);
-        if (set?.size === 0) subs.delete(mb);
-      }
+      for (const mailbox of ws.mailboxes) unsubscribe(ws, mailbox);
     });
     ws.on('error', () => {});
   });

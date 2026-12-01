@@ -36,10 +36,10 @@ import com.duochat.app.data.NetworkConfig
 import com.duochat.app.data.relaysMessages
 import com.duochat.app.data.hasTurn
 import com.duochat.app.data.ReplyRef
-import com.duochat.app.data.filePreviewText
 import com.duochat.app.engine.SearchHit
 import com.duochat.app.engine.ChatEngineApi
 import com.duochat.app.engine.IncomingNotice
+import com.duochat.app.engine.EngineHost
 import com.duochat.app.p2p.WebRtcTransport
 import com.duochat.app.p2p.iceServers
 import com.duochat.app.signaling.SignalingStatus
@@ -104,11 +104,10 @@ class RustChatEngine(
 
     /** Files between the account's devices move only when the shared background plan allows bulk work. */
     private val bulkChanged: () -> Unit = {
-        val e = engine
-        val allowed = com.duochat.app.engine.BackgroundPolicy.plan.bulk
-        if (e != null) scope.launch(Dispatchers.IO) { runCatching { e.setBulkAllowed(allowed) } }
+        inbound.trySend(Inbound.RefreshBulkPolicy)
+        Unit
     }
-    private var stopped = false
+    @Volatile private var stopped = false
     @Volatile private var visible = false
     @Volatile private var openChat: String? = null
     private var pump: Thread? = null
@@ -182,6 +181,8 @@ class RustChatEngine(
         class Up(val peer: String, val path: PathKind, val kind: LinkKind) : Inbound()
         class Down(val peer: String) : Inbound()
         class Frame(val peer: String, val text: String) : Inbound()
+        class RelayBlob(val mailbox: String, val blob: String) : Inbound()
+        data object RefreshBulkPolicy : Inbound()
         class MeshUp(val link: String) : Inbound()
         class MeshDown(val link: String) : Inbound()
         class MeshFrame(val link: String, val text: String) : Inbound()
@@ -207,13 +208,17 @@ class RustChatEngine(
 
     private suspend fun handleInbound(e: PrivcordEngine, op: Inbound) {
         when (op) {
-            is Inbound.Up -> deliver { e.linkUp(op.peer, op.path, op.kind) }
-            is Inbound.Down -> {
+            is Inbound.Up -> if (op.path == PathKind.DIRECT_LAN || lan?.isOpen(op.peer) != true) {
+                deliver { e.linkUp(op.peer, op.path, op.kind) }
+            }
+            is Inbound.Down -> if (lan?.isOpen(op.peer) != true) {
                 // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
                 for ((id, f) in incoming.entries.toList()) if (f.conversation == op.peer) { incoming.remove(id); progress.remove(id) }
                 deliver { e.linkDown(op.peer) }
             }
             is Inbound.Frame -> deliver { e.frameReceived(op.peer, op.text) }
+            is Inbound.RelayBlob -> deliver { e.signalBlob(op.mailbox, op.blob) }
+            Inbound.RefreshBulkPolicy -> deliver { e.setBulkAllowed(com.duochat.app.engine.BackgroundPolicy.plan.bulk) }
             is Inbound.MeshUp -> deliver { e.meshLinkUp(op.link) }
             is Inbound.MeshDown -> deliver { e.meshLinkDown(op.link) }
             is Inbound.MeshFrame -> deliver { e.meshFrame(op.link, op.text) }
@@ -255,25 +260,30 @@ class RustChatEngine(
 
         private val job = scope.launch(Dispatchers.Default) {
             for (frame in queue) {
-                val web = links[peer]
+                if (senders[peer] !== this@Outbound) break
+                val local = lan?.takeIf { it.isOpen(peer) }
+                val web = links[peer]?.takeIf { it.isOpen }
                 val ble = bleLinks[peer]?.takeIf { it.isOpen }
                 val ok = when {
-                    web != null && web.isOpen -> web.awaitWritable() && web.sendJson(frame)
+                    local != null -> local.send(peer, frame)
+                    web != null -> web.awaitWritable() && senders[peer] === this@Outbound && web.sendJson(frame)
                     ble != null -> ble.sendJson(frame)
-                    else -> lan?.send(peer, frame) == true
+                    else -> false
                 }
                 if (ok) {
                     written.incrementAndGet()
                     if (transfer != null) showProgress()
                 }
                 if (!ok) {
+                    if (!senders.remove(peer, this@Outbound)) break
                     transfer?.let { progress.remove(it.first) }
                     transfer = null
-                    senders.remove(peer, this@Outbound)
-                    inbound.trySend(Inbound.Down(peer))
-                    links.remove(peer)?.close()
-                    bleLinks.remove(peer)?.close()
-                    lan?.close(peer)
+                    // The LAN reader reports its own failure. Old WebRTC or BLE senders can only close their own link.
+                    if (local == null && lan?.isOpen(peer) != true) {
+                        if (web != null && links.remove(peer, web)) web.close()
+                        if (ble != null && bleLinks.remove(peer, ble)) ble.close()
+                        if (links[peer] == null && bleLinks[peer] == null) inbound.trySend(Inbound.Down(peer))
+                    }
                     break
                 }
             }
@@ -306,13 +316,13 @@ class RustChatEngine(
     private val sockets = RelaySockets(
         scope = scope,
         network = { networkConfig() },
-        deliver = { mailbox, blob ->
+        deliver = { mailbox, blob -> inbound.trySend(Inbound.RelayBlob(mailbox, blob)) },
+        changed = {
             scope.launch {
-                withContext(Dispatchers.IO) { runCatching { engine?.signalBlob(mailbox, blob) } }
+                if (hubStatus() == SignalingStatus.ONLINE) io { runCatching { engine?.resetDialBackoff(null) } }
                 requestRefresh()
             }
         },
-        changed = { requestRefresh() },
     )
 
     private fun hubStatus(): SignalingStatus = sockets.status()
@@ -350,7 +360,17 @@ class RustChatEngine(
     }
 
     private val notifier = object : NotifierCallbacks {
-        override fun messageReceived(conversation: String, sender: String, preview: String, silent: Boolean) {}
+        override fun messageReceived(conversation: String, sender: String, preview: String, silent: Boolean) {
+            scope.launch {
+                if (stopped || visible && openChat == conversation) return@launch
+                val snapshot = last
+                val title = snapshot?.contacts?.firstOrNull { it.uid == conversation }?.displayName
+                    ?: snapshot?.groups?.firstOrNull { it.id == conversation }?.name
+                    ?: if (conversation.startsWith("chan:")) "#${conversation.removePrefix("chan:")}" else "New message"
+                val senderName = snapshot?.contacts?.firstOrNull { it.uid == sender }?.displayName ?: title
+                onNotify(IncomingNotice("", conversation, title, preview, silent = silent, sender = senderName, senderId = sender))
+            }
+        }
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -385,7 +405,6 @@ class RustChatEngine(
             startPump(started)
             watchTor()
             inboundJob = scope.launch(Dispatchers.IO) { for (op in inbound) handleInbound(started, op) }
-            watchSignaling()
             refreshJob = scope.launch {
                 for (signal in refreshRequests) {
                     delay(60) // coalesce bursts
@@ -400,11 +419,17 @@ class RustChatEngine(
             lan = AndroidLan(
                 app, scope,
                 beacon = { port -> runCatching { started.lanBeacon(port.toUShort()) }.getOrNull() },
+                discover = { !networkConfig().torMode },
                 seen = { b -> runCatching { started.lanBeaconSeen(b) }.getOrNull() },
-                onUp = { peer -> inbound.trySend(Inbound.Up(peer, PathKind.DIRECT_LAN, LinkKind.OPEN)) },
+                onUp = { peer ->
+                    stopSender(peer)
+                    links.remove(peer)?.close()
+                    inbound.trySend(Inbound.Up(peer, PathKind.DIRECT_LAN, LinkKind.OPEN))
+                },
                 onFrame = { peer, text -> inbound.trySend(Inbound.Frame(peer, text)) },
                 onDown = { peer -> inbound.trySend(Inbound.Down(peer)) },
-            ).also { it.start() }
+            )
+            lan?.start()
             runCatching { withContext(Dispatchers.IO) { started.setStoreForward(networkConfig().relaysMessages) } }
             requestRefresh()
         } catch (error: Throwable) {
@@ -499,7 +524,7 @@ class RustChatEngine(
     }
 
     private fun requestRefresh() {
-        refreshRequests.trySend(Unit)
+        if (EngineHost.screenStarted) refreshRequests.trySend(Unit)
     }
 
     /** The engine keeps quiet in quiet hours in the person's own time, so it needs the zone (and its daylight saving). */
@@ -524,6 +549,7 @@ class RustChatEngine(
     }
 
     private suspend fun refreshNow() {
+        if (!EngineHost.screenStarted) return
         val e = engine ?: return
         withContext(Dispatchers.IO) { sendZone(e); loadPrefs(e) }
         val snapshot = runCatching { withContext(Dispatchers.IO) { windowedSnapshot(e) } }.getOrNull() ?: return
@@ -551,7 +577,6 @@ class RustChatEngine(
                 if (!event.own) {
                     // The chat is open on screen: this message is read the moment it arrives (and the sender is told).
                     if (visible && openChat == event.conversation) markOpen(event.conversation)
-                    else notifyIncoming(event.conversation, event.messageId)
                 }
                 requestRefresh()
             }
@@ -589,18 +614,6 @@ class RustChatEngine(
         }
     }
 
-    private fun notifyIncoming(conversation: String, messageId: String) {
-        if (visible && openChat == conversation) return
-        scope.launch {
-            val snapshot = last ?: return@launch
-            val message = snapshot.conversations.firstOrNull { it.id == conversation }?.messages?.firstOrNull { it.id == messageId }
-            val title = snapshot.contacts.firstOrNull { it.uid == conversation }?.displayName
-                ?: snapshot.groups.firstOrNull { it.id == conversation }?.name ?: "New message"
-            val body = message?.let { if (it.isFile) filePreviewText(it.text) else it.text } ?: "New message"
-            onNotify(IncomingNotice(messageId, conversation, title, body, silent = conversation in prefs.silentChats))
-        }
-    }
-
     // ------------------------------------------------------------------ WebRTC links (platform adapter)
 
     /**
@@ -620,17 +633,13 @@ class RustChatEngine(
     private fun isInitiator(peer: String): Boolean = initiatorOf[peer] ?: ((last?.ownUid ?: "") < peer)
 
     private suspend fun dial(peer: String, initiator: Boolean) {
+        if (lan?.isOpen(peer) == true) return
         val mode = networkConfig().transportMode
         if (mode != TransportMode.INTERNET_ONLY) tryBluetooth(peer)
         if (mode == TransportMode.BLUETOOTH_ONLY) return
         // Tor mode: never a direct connection (it would show this phone's address); messages go through the relays.
         if (networkConfig().torMode) return
-        if (hubStatus() != SignalingStatus.ONLINE) {
-            // The relays are not up yet, so this try could not have worked. Do not let it count against the retry delay:
-            // the engine asks again at its next tick, and the watcher below dials the moment the relays are online.
-            io { runCatching { engine?.resetDialBackoff(peer) } }
-            return
-        }
+        if (hubStatus() != SignalingStatus.ONLINE) return
         val now = System.currentTimeMillis()
         val existing = links[peer]
         if (existing != null && !existing.isOpen && now - (dialStartedAt[peer] ?: 0L) < OFFER_TIMEOUT_MS) return
@@ -641,31 +650,6 @@ class RustChatEngine(
         } else {
             // The other side offers; tell them we are here.
             signal(peer, SignalKindDto.READY, null)
-        }
-    }
-
-    /**
-     * Dial the moment the relays come online instead of waiting for the engine's retry delay, which grows after every try
-     * and was being used up while the sockets were still opening.
-     */
-    private fun watchSignaling() {
-        scope.launch {
-            var wasOnline = false
-            while (!stopped) {
-                val online = hubStatus() == SignalingStatus.ONLINE
-                if (online && !wasOnline) {
-                    android.util.Log.i("RustEngine", "signaling online: dialing everyone not linked")
-                    io { runCatching { engine?.resetDialBackoff(null) } }
-                    val snapshot = last
-                    if (snapshot != null) {
-                        for (c in snapshot.contacts) {
-                            if (c.link !is LinkState.Connected) dial(c.uid, isInitiator(c.uid))
-                        }
-                    }
-                }
-                wasOnline = online
-                delay(250)
-            }
         }
     }
 
@@ -680,6 +664,7 @@ class RustChatEngine(
             networkConfig().iceServers(), networkConfig().forceRelay,
             object : WebRtcTransport.Handlers {
                 override fun onOpen() {
+                    if (links[peer] !== mine[0] || lan?.isOpen(peer) == true) return
                     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background and
                     // corrected afterwards, so connecting never waits for the statistics.
                     inbound.trySend(Inbound.Up(peer, PathKind.UNKNOWN, LinkKind.ENCRYPTED))
@@ -689,7 +674,11 @@ class RustChatEngine(
                             delay(wait)
                             val path = runCatching { current.connectionPath() }.getOrNull()
                             if (path != null) {
-                                io { runCatching { engine?.setLinkPath(peer, path.toKind()) } }
+                                io {
+                                    if (links[peer] === current && lan?.isOpen(peer) != true) {
+                                        runCatching { engine?.setLinkPath(peer, path.toKind()) }
+                                    }
+                                }
                                 break
                             }
                         }
@@ -699,14 +688,14 @@ class RustChatEngine(
 
                 override fun onClose() {
                     val current = links[peer]
-                    if (current != null && current !== mine[0]) return // a newer link replaced this one
+                    if (lan?.isOpen(peer) == true || current != null && current !== mine[0]) return
                     stopSender(peer)
                     inbound.trySend(Inbound.Down(peer))
                     scope.launch { requestRefresh() }
                 }
 
                 override fun onFrame(data: String) {
-                    inbound.trySend(Inbound.Frame(peer, data))
+                    if (links[peer] === mine[0] && lan?.isOpen(peer) != true) inbound.trySend(Inbound.Frame(peer, data))
                 }
 
                 override fun onError(message: String) {
@@ -742,6 +731,7 @@ class RustChatEngine(
     }
 
     private suspend fun onSignal(peer: String, kind: SignalKindDto, sdp: String?) {
+        if (lan?.isOpen(peer) == true) return
         heardFrom[peer] = true
         when (kind) {
             SignalKindDto.READY -> {
@@ -1198,6 +1188,7 @@ class RustChatEngine(
 
     override fun setVisible(isVisible: Boolean) {
         visible = isVisible
+        requestRefresh()
         // Back in the app: whatever dropped while it was away is dialled now, not after the retry delay it earned meanwhile.
         if (isVisible) scope.launch { io { runCatching { engine?.resetDialBackoff(null) } } }
         openChat?.let { id -> if (isVisible) markOpen(id) }

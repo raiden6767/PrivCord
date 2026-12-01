@@ -31,13 +31,16 @@ class AndroidLan(
     private val app: Context,
     private val scope: CoroutineScope,
     private val beacon: (port: Int) -> String?,
+    private val discover: () -> Boolean,
     private val seen: (beacon: String) -> LanPeerDto?,
     private val onUp: (peer: String) -> Unit,
     private val onFrame: (peer: String, text: String) -> Unit,
     private val onDown: (peer: String) -> Unit,
 ) {
-    private val writers = ConcurrentHashMap<String, BufferedWriter>()
-    private val sockets = ConcurrentHashMap<String, Socket>()
+    private class Connection(val socket: Socket, val writer: BufferedWriter)
+    private val connections = ConcurrentHashMap<String, Connection>()
+    private val connectionLock = Any()
+    private val handshakes = mutableSetOf<Socket>()
     @Volatile private var running = false
     private var server: ServerSocket? = null
     private var udp: DatagramSocket? = null
@@ -45,29 +48,39 @@ class AndroidLan(
 
     fun start() {
         if (running) return
-        running = true
         val listener = runCatching { ServerSocket(0) }.getOrNull() ?: return
-        server = listener
         val port = listener.localPort
         val socket = runCatching {
             DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
-                soTimeout = 1000
                 bind(InetSocketAddress(BEACON_PORT))
             }
-        }.getOrNull() ?: return
+        }.getOrElse {
+            listener.close()
+            return
+        }
+        server = listener
         udp = socket
-        // Without this, many phones drop broadcast packets to save power.
-        lock = runCatching {
-            (app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
-                .createMulticastLock("duocord-lan").apply { setReferenceCounted(false); acquire() }
-        }.getOrNull()
+        running = true
         // Beacons out.
         scope.launch(Dispatchers.IO) {
             val to = InetAddress.getByName("255.255.255.255")
             while (running && isActive) {
-                beacon(port)?.toByteArray()?.let { b -> runCatching { socket.send(DatagramPacket(b, b.size, to, BEACON_PORT)) } }
+                val hello = if (discover()) beacon(port) else null
+                synchronized(connectionLock) {
+                    // A lone device has no one to find. Keep the Wi-Fi multicast lock only while LAN sync is usable.
+                    if (running && hello != null && lock == null) {
+                        lock = runCatching {
+                            (app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                                .createMulticastLock("duocord-lan").apply { setReferenceCounted(false); acquire() }
+                        }.getOrNull()
+                    } else if (hello == null) {
+                        runCatching { lock?.release() }
+                        lock = null
+                    }
+                }
+                hello?.toByteArray()?.let { b -> runCatching { socket.send(DatagramPacket(b, b.size, to, BEACON_PORT)) } }
                 delay(EVERY_MS)
             }
         }
@@ -76,78 +89,124 @@ class AndroidLan(
             val buf = ByteArray(2048)
             while (running && isActive) {
                 val packet = DatagramPacket(buf, buf.size)
-                if (runCatching { socket.receive(packet) }.isFailure) continue
+                if (runCatching { socket.receive(packet) }.isFailure || !discover()) continue
                 val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
                 val peer = seen(text) ?: continue
-                if (!peer.initiator || writers.containsKey(peer.address)) continue
+                if (!peer.initiator || connections.containsKey(peer.address)) continue
                 val hello = beacon(port) ?: continue
-                val s = runCatching { Socket().apply { connect(InetSocketAddress(packet.address, peer.port.toInt()), 3000) } }.getOrNull() ?: continue
-                val w = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
-                if (runCatching { w.write(hello); w.write("\n"); w.flush() }.isFailure) { runCatching { s.close() }; continue }
-                open(peer.address, s, w)
+                val s = Socket()
+                val writer = runCatching {
+                    s.connect(InetSocketAddress(packet.address, peer.port.toInt()), 3000)
+                    BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8)).apply {
+                        write(hello); write("\n"); flush()
+                    }
+                }.getOrNull()
+                if (writer == null) {
+                    runCatching { s.close() }
+                    continue
+                }
+                open(peer.address, s, writer)
             }
         }
         // Connections in: only another device of ours, saying so with a beacon of its own.
         scope.launch(Dispatchers.IO) {
             while (running && isActive) {
                 val s = runCatching { listener.accept() }.getOrNull() ?: continue
+                val admitted = synchronized(connectionLock) {
+                    running && discover() && handshakes.size < MAX_HANDSHAKES && handshakes.add(s)
+                }
+                if (!admitted) {
+                    runCatching { s.close() }
+                    continue
+                }
                 launch {
-                    s.soTimeout = 5000
-                    val r = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                    val first = runCatching { r.readLineMax(MAX_HELLO) }.getOrNull()
-                    val peer = first?.let { seen(it.trim()) }
-                    if (peer == null || peer.initiator) { runCatching { s.close() }; return@launch }
-                    s.soTimeout = 0
-                    open(peer.address, s, BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8)), r)
+                    var registered = false
+                    try {
+                        s.soTimeout = 5000
+                        val r = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                        val peer = r.readLineMax(MAX_HELLO)?.let { seen(it.trim()) } ?: return@launch
+                        if (peer.initiator) return@launch
+                        s.soTimeout = 0
+                        open(peer.address, s, BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8)), r)
+                        registered = true
+                    } catch (_: java.io.IOException) {
+                        // The handshake ended before the device identified itself.
+                    } finally {
+                        synchronized(connectionLock) { handshakes.remove(s) }
+                        if (!registered) runCatching { s.close() }
+                    }
                 }
             }
         }
     }
 
     private fun open(peer: String, s: Socket, w: BufferedWriter, reader: BufferedReader? = null) {
-        sockets.put(peer, s)?.let { runCatching { it.close() } }
-        writers[peer] = w
-        onUp(peer)
-        scope.launch(Dispatchers.IO) {
-            val r = reader ?: BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-            while (running) {
-                val line = runCatching { r.readLineMax(MAX_LINE) }.getOrNull() ?: break
-                onFrame(peer, line)
-            }
-            if (sockets.remove(peer, s)) {
-                writers.remove(peer)
+        val connection = Connection(s, w)
+        synchronized(connectionLock) {
+            if (!running || !discover() || connections.putIfAbsent(peer, connection) != null) {
                 runCatching { s.close() }
-                onDown(peer)
+                return
+            }
+            onUp(peer)
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                val r = reader ?: BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                while (running && connections[peer] === connection) {
+                    val line = r.readLineMax(MAX_LINE) ?: break
+                    synchronized(connectionLock) {
+                        if (connections[peer] === connection) onFrame(peer, line)
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                // The socket closed or the network went away.
+            } finally {
+                forget(peer, connection)
             }
         }
     }
 
-    fun isOpen(peer: String): Boolean = writers.containsKey(peer)
+    fun isOpen(peer: String): Boolean = connections.containsKey(peer)
 
     /** One frame to a device we are connected to; false when there is no connection (or it broke). */
     fun send(peer: String, frame: String): Boolean {
-        val w = writers[peer] ?: return false
+        val connection = connections[peer] ?: return false
+        val w = connection.writer
         return runCatching { synchronized(w) { w.write(frame); w.write("\n"); w.flush() } }.isSuccess.also { ok ->
-            if (!ok) close(peer)
+            if (!ok) forget(peer, connection)
+        }
+    }
+
+    private fun forget(peer: String, connection: Connection) {
+        runCatching { connection.socket.close() }
+        synchronized(connectionLock) {
+            if (connections.remove(peer, connection)) onDown(peer)
         }
     }
 
     fun close(peer: String) {
-        writers.remove(peer)
-        sockets.remove(peer)?.let { runCatching { it.close() } }
+        synchronized(connectionLock) {
+            connections.remove(peer)?.let { runCatching { it.socket.close() } }
+        }
     }
 
     fun stop() {
-        running = false
-        for (peer in sockets.keys.toList()) close(peer)
+        synchronized(connectionLock) {
+            running = false
+            for (peer in connections.keys.toList()) close(peer)
+            handshakes.forEach { runCatching { it.close() } }
+            handshakes.clear()
+            runCatching { lock?.release() }
+            lock = null
+        }
         runCatching { server?.close() }
         runCatching { udp?.close() }
-        runCatching { lock?.release() }
     }
 
     private companion object {
         const val BEACON_PORT = 47_811
         const val EVERY_MS = 5_000L
+        const val MAX_HANDSHAKES = 8
         const val MAX_LINE = 512 * 1024
 
         /** The longest first line (a beacon) taken from a connection that has proved nothing yet. */

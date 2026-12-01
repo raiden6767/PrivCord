@@ -72,7 +72,7 @@ const KIND_GROUP: &str = "group";
 const KV_BACKFILLED: &str = "sync.backfilled";
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
-/// An answer to a hello is sent at most this often (several devices may ask at once).
+/// Limit catch-up responses to each device independently.
 const ANSWER_GAP_MS: i64 = 20 * 1000;
 const RELAY_TTL_SEC: u32 = 7 * 24 * 3600;
 /// Plaintext per blob, below what relays accept.
@@ -204,7 +204,8 @@ pub(super) struct SyncState {
     lists: Vec<String>,
     subscribed: Vec<String>,
     last_hello: i64,
-    last_answer: i64,
+    last_answer: BTreeMap<String, i64>,
+    pending_answers: BTreeMap<String, Summary>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
     /// How many events of each group were last put in the log.
@@ -426,7 +427,8 @@ impl Core {
             lists,
             subscribed: Vec::new(),
             last_hello: i64::MIN / 2,
-            last_answer: i64::MIN / 2,
+            last_answer: BTreeMap::new(),
+            pending_answers: BTreeMap::new(),
             pushed,
             group_counts,
             key,
@@ -479,8 +481,8 @@ impl Core {
             }
             s.prev_key = s.key.replace(key);
             s.key_sig = sig;
-            // Listen on the new key's mailbox from the next tick.
-            s.subscribed.clear();
+            // The next tick reconciles the active and rendezvous mailboxes against the new key.
+            s.last_hello = i64::MIN / 2;
         }
     }
 
@@ -784,6 +786,12 @@ impl Core {
         }
     }
 
+    pub(super) fn refresh_account_sync(&mut self) {
+        if let Some(s) = self.sync.as_mut() {
+            s.last_hello = i64::MIN / 2;
+        }
+    }
+
     /// Runs every engine tick, before the store-and-forward pass.
     pub(super) fn tick_sync(&mut self) {
         self.record();
@@ -812,6 +820,16 @@ impl Core {
             _ => return,
         };
         labels.extend(self.rendezvous_labels(now));
+        // Free expired slots before adding this week's mailboxes or rotating keys.
+        if let Some(s) = self.sync.as_mut() {
+            s.subscribed.retain(|label| {
+                let keep = labels.contains(label);
+                if !keep {
+                    self.ports.transport.signal_unsubscribe(label);
+                }
+                keep
+            });
+        }
         let mut fresh = false;
         for label in &labels {
             let known = self
@@ -825,9 +843,6 @@ impl Core {
                 }
             }
         }
-        if let Some(s) = self.sync.as_mut() {
-            s.subscribed.retain(|l| labels.contains(l));
-        }
         // A lone install posts nothing at all (risk 25): it only listens. It says hello once it knows another device of
         // the account, or when it was itself set up from the recovery phrase (it is joining an account that already
         // has a device).
@@ -840,6 +855,7 @@ impl Core {
         if talk && (fresh || due) {
             self.post_hello();
         }
+        self.flush_sync_answers(now);
         // Our own new entries, once there is another device to read them.
         let Some(s) = self.sync.as_ref() else { return };
         if s.others.is_empty() {
@@ -1021,9 +1037,13 @@ impl Core {
         if !author.is_some_and(|d| d.active() && signed_by(blob, d)) {
             return;
         }
-        if let Some(device) = payload.get("device").and_then(Value::as_str) {
-            self.note_device_seen(device);
+        let Some(device) = payload.get("device").and_then(Value::as_str) else {
+            return;
+        };
+        if self.device_id.as_deref() == Some(device) {
+            return;
         }
+        self.note_device_seen(device);
         if self.learn_list(&list, text) {
             let Some(ours) = self.device_list.clone() else {
                 return;
@@ -1081,9 +1101,13 @@ impl Core {
         if !author.is_some_and(|d| d.active() && signed_by(blob, d)) {
             return;
         }
-        if let Some(device) = payload.get("device").and_then(Value::as_str) {
-            self.note_device_seen(device);
+        let Some(device) = payload.get("device").and_then(Value::as_str) else {
+            return;
+        };
+        if self.device_id.as_deref() == Some(device) {
+            return;
         }
+        self.note_device_seen(device);
         if self.learn_list(&list, text) {
             // A device we did not know: tell it about us, so it starts posting what it writes, and give it our history.
             self.backfill();
@@ -1096,7 +1120,7 @@ impl Core {
                     .get("summary")
                     .and_then(|s| serde_json::from_value(s.clone()).ok())
                     .unwrap_or_default();
-                self.answer_hello(&theirs, now);
+                self.answer_hello(device, &theirs, now);
             }
             Some("entries") => {
                 let entries: Vec<Entry> = payload
@@ -1501,28 +1525,69 @@ impl Core {
         }
     }
 
-    /// Another device said how far it has each log: send what it lacks, and ask for what we lack.
-    fn answer_hello(&mut self, theirs: &Summary, now: i64) {
-        let Some(s) = self.sync.as_ref() else { return };
-        if now - s.last_answer < ANSWER_GAP_MS {
-            return;
+    fn flush_sync_answers(&mut self, now: i64) {
+        let Some(s) = self.sync.as_mut() else { return };
+        let mut due = Vec::new();
+        s.pending_answers.retain(|device, summary| {
+            let active = self
+                .device_list
+                .as_ref()
+                .and_then(|list| list.get(device))
+                .is_some_and(|entry| entry.active());
+            if !active {
+                return false;
+            }
+            if s.last_answer
+                .get(device)
+                .is_none_or(|at| now.saturating_sub(*at) >= ANSWER_GAP_MS)
+            {
+                due.push((device.clone(), summary.clone()));
+                return false;
+            }
+            true
+        });
+        for (device, summary) in due {
+            self.answer_hello(&device, &summary, now);
         }
+    }
+
+    /// Another device said how far it has each log: send what it lacks, and ask for what we lack.
+    fn answer_hello(&mut self, device: &str, theirs: &Summary, now: i64) {
+        let Some(s) = self.sync.as_ref() else { return };
+        let may_answer = s
+            .last_answer
+            .get(device)
+            .is_none_or(|at| now.saturating_sub(*at) >= ANSWER_GAP_MS);
         let needs = s.replica.needs_base(theirs).map(Snapshot::id);
-        let missing = s.replica.missing_for(theirs, ANSWER_MAX);
+        let missing = if may_answer {
+            s.replica.missing_for(theirs, ANSWER_MAX)
+        } else {
+            Vec::new()
+        };
         let ours = s.replica.summary();
         let behind = theirs
             .iter()
             .any(|(k, v)| ours.get(k).copied().unwrap_or(0) < *v);
-        if !missing.is_empty() && self.post_entries(missing) {
+        let has_more = ours
+            .iter()
+            .any(|(k, v)| theirs.get(k).copied().unwrap_or(0) < *v);
+        if may_answer && !missing.is_empty() && self.post_entries(missing) {
             if let Some(s) = self.sync.as_mut() {
-                s.last_answer = now;
+                s.last_answer.insert(device.to_owned(), now);
+                s.pending_answers.remove(device);
+            }
+        } else if !may_answer && (has_more || needs.is_some()) {
+            if let Some(s) = self.sync.as_mut() {
+                s.pending_answers.insert(device.to_owned(), theirs.clone());
             }
         }
         if behind {
             self.post_hello();
         }
-        if let Some(id) = needs {
-            self.offer_base(&id);
+        if may_answer {
+            if let Some(id) = needs {
+                self.offer_base(&id);
+            }
         }
     }
 
@@ -1693,32 +1758,22 @@ impl Core {
         // Deletes and reactions, as the merged state has them, for every message these entries touched (in any
         // order: a reaction that came before its message is applied now that the message is here).
         let mut ops: Vec<StorageOp> = Vec::new();
-        // Our own messages as storage has them now: their delivery (for the ticks other devices saw) and who they
-        // were for.
-        let own_rows: Vec<privcord_ports::StoredMessage> = self
-            .ports
-            .storage
-            .messages()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|m| Some(&m.message.sender_id) == self.uid.as_ref())
-            .collect();
+        // Read storage once for both delivery state on our own messages and read state on touched messages.
+        let mut own_rows = Vec::new();
+        let mut unread = std::collections::HashMap::new();
+        for row in self.ports.storage.messages().unwrap_or_default() {
+            let message = &row.message;
+            if message.read_at.is_none() && touched.contains(message.message_id.as_str()) {
+                unread.insert(message.message_id.clone(), message.delivery_state);
+            }
+            if Some(&message.sender_id) == self.uid.as_ref() {
+                own_rows.push(row);
+            }
+        }
         let own_state: std::collections::HashMap<MessageId, DeliveryState> = own_rows
             .iter()
             .map(|m| (m.message.message_id.clone(), m.message.delivery_state))
             .collect();
-        // Unread messages as storage has them now (just imported ones included), read once.
-        let unread: std::collections::HashMap<MessageId, privcord_domain::message::DeliveryState> =
-            self.ports
-                .storage
-                .messages()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|m| {
-                    m.message.read_at.is_none() && touched.contains(m.message.message_id.as_str())
-                })
-                .map(|m| (m.message.message_id, m.message.delivery_state))
-                .collect();
         if let Some(s) = self.sync.as_ref() {
             let state = s.replica.state();
             for id in &touched {

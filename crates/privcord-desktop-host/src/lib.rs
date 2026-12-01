@@ -283,6 +283,18 @@ impl DesktopHost {
     }
 
     pub fn invoke(&self, command: &str, args: &Value) -> Result<Value, HostError> {
+        // The native LAN link is authoritative for a linked device until that socket closes.
+        // Late WebRTC events must not replace its handshake or close it (including when the page goes to the tray).
+        if matches!(
+            command,
+            "link_up" | "link_down" | "frame_received" | "set_link_path"
+        ) && args
+            .get("peer")
+            .and_then(Value::as_str)
+            .is_some_and(|peer| self.lan.get().is_some_and(|lan| lan.connected(peer)))
+        {
+            return Ok(Value::Null);
+        }
         let e = &self.engine;
         match command {
             // identity

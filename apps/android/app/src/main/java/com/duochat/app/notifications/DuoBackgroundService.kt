@@ -52,7 +52,8 @@ class DuoBackgroundService : Service() {
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
-            runCatching { EngineHost.ensureStarted(application) }
+            EngineHost.ensureStarted(application)
+            EngineHost.setRunnerActive(application, true)
         } catch (_: Throwable) {
             runCatching { SettingsRepository(this).update { copy(keepRunning = false) } }
             BackgroundCheck.reconcile(this)
@@ -72,7 +73,7 @@ class DuoBackgroundService : Service() {
 
     override fun onDestroy() {
         stopForeground(STOP_FOREGROUND_REMOVE)
-        EngineHost.stopIfIdle(application)
+        EngineHost.setRunnerActive(application, false)
         super.onDestroy()
     }
 
@@ -104,6 +105,7 @@ class DuoBackgroundService : Service() {
 
         return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(com.duochat.app.notifications.DuoNotifications.brandIcon(this))
             .setContentTitle("PrivCord is active")
             .setContentText("Staying connected so your messages arrive")
             .setContentIntent(pendingIntent)

@@ -3,7 +3,8 @@ import StepStack from './StepStack.jsx';
 import { Icon, P, FEATURES, STEPS, FAQ, COMPARE } from './data.jsx';
 import { ArchitecturePage } from './Architecture.jsx';
 import { ChangelogPage } from './Changelog.jsx';
-import { FeaturesPage, HowPage, ScreensPage, ComparePage, FaqPage, DownloadPage, AboutPage, DonatePage } from './Pages.jsx';
+import { ServerPage } from './Server.jsx';
+import { FeaturesPage, HowPage, ComparePage, FaqPage, DownloadPage, AboutPage, DonatePage } from './Pages.jsx';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import DotGrid from './rb/DotGrid.jsx';
@@ -23,7 +24,7 @@ import FadeContent from './rb/FadeContent.jsx';
 const REPO = 'https://github.com/__REPO__';
 const EXE = `${REPO}/releases/download/Windows/PrivCord-setup.exe`;
 const APK = `${REPO}/releases/download/Android/PrivCord.apk`;
-const DEB = `${REPO}/releases/download/Linux/PrivCord-amd64.deb`;
+const LINUX = `${REPO}/releases/tag/Linux`;
 
 
 function useReducedMotion() {
@@ -49,8 +50,8 @@ function useOnScreen(ref, page) {
   return on;
 }
 
-const NAV = [['features', 'Features'], ['how', 'How it works'], ['architecture', 'Architecture'], ['screens', 'Screens'], ['compare', 'Compare'], ['changelog', 'Changelog'], ['faq', 'FAQ'], ['about', 'About'], ['donate', 'Donate']];
-const TITLES = { home: 'PrivCord: private encrypted messenger with no phone number or account', features: 'Features: PrivCord', how: 'How it works: PrivCord', architecture: 'Architecture: how PrivCord is built', screens: 'Screens: PrivCord', compare: 'How PrivCord compares', faq: 'Questions people ask: PrivCord', changelog: 'Changelog: what changed in PrivCord', download: 'Get PrivCord for Android, Windows, and Linux', about: 'About the maker: PrivCord', donate: 'Support PrivCord: donate' };
+const NAV = [['features', 'Features'], ['how', 'How it works'], ['architecture', 'Architecture'], ['server', 'Server'], ['compare', 'Compare'], ['changelog', 'Changelog'], ['faq', 'FAQ'], ['about', 'About'], ['donate', 'Donate']];
+const TITLES = { home: 'PrivCord: private encrypted messenger with no phone number or account', features: 'Features: PrivCord', how: 'How it works: PrivCord', architecture: 'Architecture: how PrivCord is built', server: 'Run your own PrivCord server', compare: 'How PrivCord compares', faq: 'Questions people ask: PrivCord', changelog: 'Changelog: what changed in PrivCord', download: 'Get PrivCord for Android, Windows, and Linux', about: 'About the maker: PrivCord', donate: 'Support PrivCord: donate' };
 // Real addresses: /features/, /how/, ... Each is also a pre-built HTML file (scripts/pages.mjs), so a link, a refresh or a search
 // engine lands on the right page; inside the site, clicks switch pages without reloading. ROOT is wherever the site lives
 // (the domain root, or /PrivCord/ on a project page), worked out from the address we were opened at.
@@ -68,7 +69,7 @@ const hrefOf = (to) => (to === 'home' ? ROOT : `${ROOT}${to}/`);
 // Old hash links (#faq, #/faq) from before pages had addresses still land on the right page.
 const hashPage = () => {
   const h = location.hash.replace(/^#\/?/, '');
-  return h === 'top' ? 'home' : TITLES[h] ? h : null;
+  return h === 'top' ? 'home' : h === 'screens' ? 'server' : TITLES[h] ? h : null;
 };
 function usePage() {
   const [route, setRoute] = useState(() => hashPage() || FIRST);
@@ -301,16 +302,12 @@ export default function App() {
                   <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={APK} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download the APK</StarBorder></Magnet>
                 </div>
                 <div className="dl-row">
-                  <div><h3><Icon d={P.mon} />Linux desktop</h3><p>Debian package for 64-bit PCs, built on Ubuntu 24.04.</p></div>
-                  <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={DEB} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download for Linux</StarBorder></Magnet>
+                  <div><h3><Icon d={P.mon} />Linux desktop</h3><p>64-bit packages for Debian, Ubuntu, Fedora, and Arch Linux.</p></div>
+                  <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={LINUX} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">See Linux packages</StarBorder></Magnet>
                 </div>
                 <div className="dl-row">
                   <div><h3><Icon d={P.mon} />Server (test build)</h3><p>Host your own relay, Nostr and TURN server. For people who run servers.</p></div>
-                  <div className="dl-server">
-                    <a className="btn primary small" href={`${REPO}/releases/download/Server/privcord-server-linux-x86_64`}>Linux</a>
-                    <a className="btn primary small" href={`${REPO}/releases/download/Server/privcord-server-windows-x86_64.exe`}>Windows</a>
-                    <a className="btn primary small" href={`${REPO}/releases/download/Server/privcord-server-macos-arm64`}>macOS</a>
-                  </div>
+                  <Go className="btn primary" to="server">Set up your server</Go>
                 </div>
               </div>
               <p className="warn"><strong>Heads up:</strong> the Windows installer is not code-signed yet, so Windows SmartScreen will warn you: choose <em>More info</em>, then <em>Run anyway</em>. On Android you need to allow installing apps from this source. Windows will also ask to allow the firewall the first time, which lets PrivCord find friends on your local network.</p>
@@ -322,7 +319,7 @@ export default function App() {
           {route === 'features' && <FeaturesPage Go={Go} />}
           {route === 'how' && <HowPage Go={Go} />}
           {route === 'architecture' && <ArchitecturePage Go={Go} repo={REPO} />}
-          {route === 'screens' && <ScreensPage Go={Go} asset={asset} />}
+          {route === 'server' && <ServerPage Go={Go} repo={REPO} />}
           {route === 'compare' && <ComparePage Go={Go} />}
           {route === 'faq' && <FaqPage Go={Go} />}
           {route === 'changelog' && <ChangelogPage Go={Go} />}

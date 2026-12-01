@@ -57,7 +57,7 @@ impl Default for LanConfig {
     }
 }
 
-type Conns = Arc<Mutex<HashMap<String, TcpStream>>>;
+type Conns = Arc<Mutex<HashMap<String, Arc<TcpStream>>>>;
 
 impl std::fmt::Debug for Lan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -137,7 +137,7 @@ impl Lan {
                     if writeln!(w, "{hello}").is_err() {
                         continue;
                     }
-                    open(peer, stream, &conns, &engine, &stop);
+                    open(peer, stream, None, &conns, &engine, &stop);
                 }
             });
         }
@@ -172,7 +172,7 @@ impl Lan {
                         continue;
                     };
                     let _ = stream.set_read_timeout(None);
-                    open(peer, stream, &conns, &engine, &stop);
+                    open(peer, stream, Some(r), &conns, &engine, &stop);
                 }
             });
         }
@@ -181,16 +181,14 @@ impl Lan {
 
     /// Sends one frame to a device we are connected to. `false` when there is no such connection (or it broke).
     pub fn send(&self, peer: &str, frame: &str) -> bool {
-        let Ok(mut conns) = self.conns.lock() else {
+        let Some(stream) = self.conns.lock().ok().and_then(|c| c.get(peer).cloned()) else {
             return false;
         };
-        let Some(stream) = conns.get_mut(peer) else {
-            return false;
-        };
-        if writeln!(stream, "{frame}").is_ok() {
+        if writeln!(&*stream, "{frame}").is_ok() {
             return true;
         }
-        conns.remove(peer);
+        // The reader owns link-down reporting, including when a write wakes it by closing the socket.
+        let _ = stream.shutdown(std::net::Shutdown::Both);
         false
     }
 
@@ -221,35 +219,55 @@ impl Lan {
 fn open(
     peer: String,
     stream: TcpStream,
+    reader: Option<BufReader<TcpStream>>,
     conns: &Conns,
     engine: &Arc<dyn LanEngine>,
     stop: &Arc<AtomicBool>,
 ) {
-    let Ok(reader) = stream.try_clone() else {
+    let Some(mut r) = reader.or_else(|| stream.try_clone().ok().map(BufReader::new)) else {
         return;
     };
-    if let Ok(mut c) = conns.lock() {
-        if let Some(old) = c.insert(peer.clone(), stream) {
-            let _ = old.shutdown(std::net::Shutdown::Both);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    let stream = Arc::new(stream);
+    {
+        let Ok(mut connections) = conns.lock() else {
+            return;
+        };
+        if stop.load(Ordering::Relaxed) || connections.contains_key(&peer) {
+            return;
         }
+        connections.insert(peer.clone(), Arc::clone(&stream));
     }
     engine.link_up(&peer);
     let (conns, engine, stop) = (conns.clone(), engine.clone(), stop.clone());
     thread::spawn(move || {
-        let mut r = BufReader::new(reader);
         let mut line = String::new();
         loop {
             line.clear();
             match r.by_ref().take(MAX_LINE as u64).read_line(&mut line) {
                 Ok(0) | Err(_) => break,
                 Ok(_) if !line.ends_with('\n') => break, // too long: not one of ours
-                Ok(_) => engine.frame(&peer, line.trim_end()),
+                Ok(_) => {
+                    let current = conns
+                        .lock()
+                        .is_ok_and(|c| c.get(&peer).is_some_and(|link| Arc::ptr_eq(link, &stream)));
+                    if !current {
+                        break;
+                    }
+                    engine.frame(&peer, line.trim_end());
+                }
             }
             if stop.load(Ordering::Relaxed) {
                 break;
             }
         }
-        let gone = conns.lock().is_ok_and(|mut c| c.remove(&peer).is_some());
+        let gone = conns.lock().is_ok_and(|mut c| {
+            if !c.get(&peer).is_some_and(|link| Arc::ptr_eq(link, &stream)) {
+                return false;
+            }
+            c.remove(&peer);
+            true
+        });
         if gone {
             engine.link_down(&peer);
         }
@@ -308,6 +326,33 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[test]
+    fn the_first_frame_can_arrive_with_the_beacon() {
+        let (tx, rx) = channel();
+        let b = Lan::start(
+            LanConfig {
+                beacon_port: free_udp_port(),
+                targets: vec![],
+                every: Duration::from_millis(100),
+            },
+            Arc::new(Fake {
+                me: "b",
+                other: "a",
+                connect: false,
+                events: Mutex::new(tx),
+            }),
+        )
+        .unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", b.port)).unwrap();
+        stream.write_all(b"dcl1.a.12345\ninitial frame\n").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "b: up a");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "b: a says initial frame"
+        );
+        b.stop();
     }
 
     #[test]

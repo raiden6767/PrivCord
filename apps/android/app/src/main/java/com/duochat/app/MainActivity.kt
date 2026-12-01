@@ -75,7 +75,6 @@ class MainActivity : FragmentActivity() {
     // On screen or not is one of the inputs of the shared background policy (how hard Bluetooth scans, for one).
     override fun onStart() {
         super.onStart()
-        com.duochat.app.engine.BackgroundPolicy.setForeground(true)
         chatModel.onScreenStarted()
     }
 
@@ -85,7 +84,6 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        com.duochat.app.engine.BackgroundPolicy.setForeground(false)
         chatModel.onScreenStopped()
         super.onStop()
     }

@@ -252,6 +252,9 @@ pub mod relay {
             /// The mailbox it is for (a relay says, so one connection can carry several).
             mailbox: Option<String>,
         },
+        Unsubscribed {
+            mailbox: String,
+        },
         Ok {
             id: String,
         },
@@ -265,8 +268,14 @@ pub mod relay {
     pub fn parse_incoming(raw: &str) -> Option<Incoming> {
         let v: Value = serde_json::from_str(raw).ok()?;
         let o = v.as_object()?;
+        let op = o.get("op")?.as_str()?;
+        if op == "unsubscribed" {
+            return Some(Incoming::Unsubscribed {
+                mailbox: o.get("mailbox")?.as_str()?.to_owned(),
+            });
+        }
         let id = o.get("id")?.as_str()?.to_owned();
-        match o.get("op")?.as_str()? {
+        match op {
             "event" => Some(Incoming::Event {
                 id,
                 blob: o.get("blob")?.as_str()?.to_owned(),

@@ -73,6 +73,9 @@ impl Device {
                     SignalOp::Subscribe(m) => {
                         self.subscribed.insert(m);
                     }
+                    SignalOp::Unsubscribe(m) => {
+                        self.subscribed.remove(&m);
+                    }
                     SignalOp::Put { mailbox, blob, .. } if !relay.lose => {
                         relay.boxes.entry(mailbox).or_default().push(blob)
                     }
@@ -256,6 +259,88 @@ fn phone_and_laptop_catch_up_with_each_other_without_ever_being_online_together(
 }
 
 #[test]
+fn reconnect_requests_missing_messages_before_the_periodic_sync() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-reconnect", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let (card, friend) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+
+    // The adapter accepted the send, but its connection dropped before the relay stored the log entry.
+    relay.lose = true;
+    phone
+        .core
+        .send_message(&friend, "recover after reconnect", None)
+        .unwrap();
+    phone.online(&mut relay);
+    relay.lose = false;
+    assert!(!laptop
+        .texts()
+        .contains(&"recover after reconnect".to_owned()));
+
+    clock.advance(21_000);
+    laptop.core.reset_dial_backoff(None);
+    laptop.online(&mut relay);
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(laptop
+        .texts()
+        .contains(&"recover after reconnect".to_owned()));
+}
+
+#[test]
+fn a_catch_up_request_cannot_block_another_device_with_a_different_gap() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-three", &clock);
+    phone.core.create_identity().unwrap();
+    let mut older = link_device(&mut phone, &mut relay, &clock, "older");
+    let mut newer = link_device(&mut phone, &mut relay, &clock, "newer");
+    let (card, friend) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    for i in 0..410 {
+        phone
+            .core
+            .send_message(&friend, &format!("history {i}"), None)
+            .unwrap();
+    }
+    phone.online(&mut relay);
+    newer.online(&mut relay);
+    assert_eq!(newer.texts().len(), 410);
+
+    relay.lose = true;
+    phone
+        .core
+        .send_message(&friend, "newest message", None)
+        .unwrap();
+    phone.online(&mut relay);
+    relay = Relay::default();
+    phone.read.clear();
+    older.read.clear();
+    newer.read.clear();
+
+    // The first request can only carry the first 400 entries. The other device needs the one after that backlog.
+    clock.advance(21_000);
+    older.core.reset_dial_backoff(None);
+    older.online(&mut relay);
+    newer.core.reset_dial_backoff(None);
+    newer.online(&mut relay);
+    phone.online(&mut relay);
+    newer.online(&mut relay);
+    assert!(newer.texts().contains(&"newest message".to_owned()));
+}
+
+#[test]
 fn a_large_remote_history_does_not_block_new_relay_posts() {
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();
@@ -286,6 +371,33 @@ fn a_large_remote_history_does_not_block_new_relay_posts() {
     newer.online(&mut relay);
     older.online(&mut relay);
     assert!(older.texts().contains(&"new reply".to_owned()));
+}
+
+#[test]
+fn weekly_sync_replaces_expired_mailboxes_without_leaking_subscriptions() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut device = Device::new("weekly", &clock);
+    let mut relay = Relay::default();
+    device.core.create_identity().unwrap();
+    device.online(&mut relay);
+    let self_boxes = |device: &Device| {
+        device
+            .subscribed
+            .iter()
+            .filter(|m| m.starts_with("self-"))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    let mut previous = self_boxes(&device);
+    assert_eq!(previous.len(), 2);
+    for _ in 0..24 {
+        clock.advance(privcord_crypto::selfbox::EPOCH_MS);
+        device.online(&mut relay);
+        let current = self_boxes(&device);
+        assert_eq!(current.len(), 2);
+        assert_eq!(current.intersection(&previous).count(), 1);
+        previous = current;
+    }
 }
 
 #[test]

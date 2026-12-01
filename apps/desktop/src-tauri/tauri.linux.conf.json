@@ -2,6 +2,14 @@
   "bundle": {
     "targets": ["deb"],
     "linux": {
+      "rpm": {
+        "depends": [
+          "libsecret",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugins-bad-free",
+          "libnice-gstreamer1"
+        ]
+      },
       "deb": {
         "depends": [
           "gnome-keyring | keepassxc",

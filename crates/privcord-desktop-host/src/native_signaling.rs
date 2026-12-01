@@ -7,8 +7,7 @@
 //!
 //! In private mode every connection goes through Tor's SOCKS proxy, and host names are resolved by Tor (never here).
 //!
-//! ponytail: one worker thread, blocking connects with a short timeout; per-connection threads if a slow relay ever
-//! holds the others up noticeably.
+//! Socket handshakes run off the worker so an unreachable relay cannot stall traffic on healthy links.
 
 use privcord_crypto::rng::{Entropy, OsEntropy};
 use privcord_domain::{
@@ -35,6 +34,7 @@ use std::{
 use tungstenite::{client::IntoClientRequest, stream::MaybeTlsStream, Message, WebSocket};
 
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
+type Handshake = (String, u64, Result<Ws, String>);
 /// Called with (mailbox, encoded sealed blob) for every blob that arrives.
 pub type BlobSink = Arc<dyn Fn(String, String) + Send + Sync>;
 /// Called when the relays as a whole go online or offline.
@@ -46,6 +46,7 @@ const READ_WAIT: Duration = Duration::from_millis(2);
 const TICK_EVERY: Duration = Duration::from_millis(500);
 /// A put waits this long for a relay to be online, as the page did.
 const PUT_WAIT: Duration = Duration::from_secs(20);
+const PUT_RETRY: Duration = Duration::from_secs(3);
 const IDLE_SLEEP: Duration = Duration::from_millis(20);
 /// A socket that has been silent this long is asked a question (a WebSocket ping, which every relay answers)...
 const PING_EVERY_MS: i64 = 20_000;
@@ -179,6 +180,7 @@ struct PendingPut {
     kind: PutKind,
     ttl_sec: u32,
     until: Instant,
+    retry_at: Instant,
 }
 
 struct Worker {
@@ -192,6 +194,10 @@ struct Worker {
     mux: SignalingMux,
     mailboxes: BTreeSet<String>,
     sockets: BTreeMap<String, Ws>,
+    handshakes: BTreeMap<String, u64>,
+    handshake_tx: Sender<Handshake>,
+    handshake_rx: Receiver<Handshake>,
+    next_handshake: u64,
     /// Puts waiting for a relay to be online, and puts a relay refused (tried again until their time is up).
     puts: Vec<PendingPut>,
     in_flight: BTreeMap<String, PendingPut>,
@@ -203,7 +209,6 @@ struct Worker {
     /// The wall-clock time of the last tick, to notice that the machine was asleep.
     last_tick_wall: i64,
     timing: Timing,
-    put_seq: u64,
 }
 
 fn mux_for(config: &NetworkConfig, timing: Timing) -> SignalingMux {
@@ -225,6 +230,7 @@ impl Worker {
             signaling: Vec::new(),
             ..NetworkConfig::default()
         };
+        let (handshake_tx, handshake_rx) = channel();
         Self {
             idle: raw.iter().map(|b| format!("{b:02x}")).collect(),
             mux: mux_for(&config, timing),
@@ -232,6 +238,10 @@ impl Worker {
             socks: None,
             mailboxes: BTreeSet::new(),
             sockets: BTreeMap::new(),
+            handshakes: BTreeMap::new(),
+            handshake_tx,
+            handshake_rx,
+            next_handshake: 0,
             puts: Vec::new(),
             in_flight: BTreeMap::new(),
             sink,
@@ -241,7 +251,6 @@ impl Worker {
             last_tick: Instant::now(),
             last_tick_wall: 0,
             timing,
-            put_seq: 0,
         }
     }
 
@@ -273,6 +282,7 @@ impl Worker {
                     }
                 }
             }
+            busy |= self.finish_handshakes();
             busy |= self.read_all();
             if self.last_tick.elapsed() >= TICK_EVERY {
                 self.last_tick = Instant::now();
@@ -323,12 +333,14 @@ impl Worker {
                 ttl_sec,
             } => {
                 if let Some(blob) = SealedBlob::decode(&blob) {
+                    let now = Instant::now();
                     self.puts.push(PendingPut {
                         mailbox,
                         blob,
                         kind,
                         ttl_sec,
-                        until: Instant::now() + PUT_WAIT,
+                        until: now + PUT_WAIT,
+                        retry_at: now,
                     });
                 }
             }
@@ -363,8 +375,9 @@ impl Worker {
                     }
                     // A relay refused it, or none answered: it goes round again until its time is up.
                     MuxEvent::PutFailed { put_id, .. } => {
-                        if let Some(p) = self.in_flight.remove(&put_id) {
-                            if Instant::now() < p.until {
+                        if let Some(mut p) = self.in_flight.remove(&put_id) {
+                            p.retry_at = Instant::now() + PUT_RETRY;
+                            if p.retry_at < p.until {
                                 self.puts.push(p);
                             }
                         }
@@ -374,13 +387,11 @@ impl Worker {
             for a in out.actions {
                 let now = self.now();
                 match a {
-                    Action::Connect { url } => match connect(&url, self.socks.as_deref()) {
-                        Ok(ws) => {
-                            self.sockets.insert(url.clone(), ws);
-                            pending.push(self.mux.socket_opened(&url, now));
+                    Action::Connect { url } => {
+                        if !self.start_handshake(&url) {
+                            pending.push(self.mux.socket_closed(&url, now));
                         }
-                        Err(_) => pending.push(self.mux.socket_closed(&url, now)),
-                    },
+                    }
                     Action::Send { url, text } => {
                         let failed = self
                             .sockets
@@ -402,6 +413,7 @@ impl Worker {
                         }
                     }
                     Action::Close { url } => {
+                        self.handshakes.remove(&url);
                         if let Some(mut s) = self.sockets.remove(&url) {
                             let _ = s.close(None);
                         }
@@ -409,6 +421,46 @@ impl Worker {
                 }
             }
         }
+    }
+
+    fn start_handshake(&mut self, url: &str) -> bool {
+        self.next_handshake += 1;
+        let id = self.next_handshake;
+        let tx = self.handshake_tx.clone();
+        let socks = self.socks.clone();
+        let address = url.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("privcord-relay-connect".into())
+            .spawn(move || {
+                let result = connect(&address, socks.as_deref());
+                let _ = tx.send((address, id, result));
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        self.handshakes.insert(url.to_owned(), id);
+        true
+    }
+
+    fn finish_handshakes(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok((url, id, result)) = self.handshake_rx.try_recv() {
+            if self.handshakes.get(&url) != Some(&id) {
+                continue;
+            }
+            self.handshakes.remove(&url);
+            let now = self.now();
+            let out = match result {
+                Ok(ws) => {
+                    self.sockets.insert(url.clone(), ws);
+                    self.mux.socket_opened(&url, now)
+                }
+                Err(_) => self.mux.socket_closed(&url, now),
+            };
+            self.apply(out);
+            busy = true;
+        }
+        busy
     }
 
     /// Reads every socket once. Returns whether anything arrived.
@@ -473,15 +525,22 @@ impl Worker {
     fn flush_puts(&mut self) -> bool {
         let mut sent = false;
         let mut keep = Vec::new();
+        let at = Instant::now();
         for p in std::mem::take(&mut self.puts) {
-            if self.mux.status() != SignalingStatus::Online {
-                if Instant::now() < p.until {
-                    keep.push(p);
-                }
+            if p.until <= at {
                 continue;
             }
-            self.put_seq += 1;
-            let put_id = format!("n{}", self.put_seq);
+            if p.retry_at > at || self.mux.status() != SignalingStatus::Online {
+                keep.push(p);
+                continue;
+            }
+            // A relay stores items by mailbox and id, even across senders and process restarts.
+            let put_id = privcord_crypto::kdf::sha256_hex(
+                format!("{}|{}|{}", p.mailbox, p.kind.as_str(), p.blob.encode()).as_bytes(),
+            );
+            if self.in_flight.contains_key(&put_id) {
+                continue;
+            }
             let now = self.now();
             let req = PutRequest {
                 mailbox: &p.mailbox,
@@ -528,12 +587,18 @@ fn connect(url: &str, socks: Option<&str>) -> Result<Ws, String> {
     let tcp = match socks {
         Some(proxy) => socks5(proxy, &host, port)?,
         None => {
-            let addr = (host.as_str(), port)
+            let addresses = (host.as_str(), port)
                 .to_socket_addrs()
-                .map_err(|e| e.to_string())?
-                .next()
-                .ok_or("no address")?;
-            TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            let mut result = Err("no address".to_owned());
+            for address in addresses {
+                result = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT / 2)
+                    .map_err(|e| e.to_string());
+                if result.is_ok() {
+                    break;
+                }
+            }
+            result?
         }
     };
     tcp.set_read_timeout(Some(CONNECT_TIMEOUT))

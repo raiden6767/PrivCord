@@ -102,6 +102,12 @@ fn blobs_cross_between_two_installs_through_the_real_relay() {
     // Put while nobody listens: the relay keeps it.
     let early = blob("early", &mut rng);
     assert!(sender.put("bob-box", &early, PutKind::Msg, 3600));
+    // Another installation sends its first item to the same mailbox before the listener joins.
+    // Previously both writers called that item n1, so the relay stored only one of the two.
+    let (second_sender, _) = install(port);
+    wait("the second sender to be online", || second_sender.online());
+    let second = blob("second sender", &mut rng);
+    assert!(second_sender.put("bob-box", &second, PutKind::Msg, 3600));
     std::thread::sleep(Duration::from_millis(300));
 
     let (listener, inbox) = install(port);
@@ -112,6 +118,14 @@ fn blobs_cross_between_two_installs_through_the_real_relay() {
             .unwrap()
             .iter()
             .any(|(m, b)| m == "bob-box" && b == &early)
+    });
+
+    wait("the other device's stored blob", || {
+        inbox
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, b)| m == "bob-box" && b == &second)
     });
 
     // And one put while it listens.
@@ -153,4 +167,31 @@ fn with_no_relay_configured_it_stays_offline_and_refuses_puts() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(!s.online());
     assert!(!s.put("m", "x", PutKind::Msg, 60));
+}
+
+#[test]
+fn a_stalled_handshake_does_not_hold_up_other_relays() {
+    let Some((_server, healthy_port)) = start_relay() else {
+        return;
+    };
+    // The kernel accepts TCP here, but the listener never answers the upgrade request.
+    let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let stalled_port = stalled.local_addr().unwrap().port();
+    let signaling = NativeSignaling::start(Arc::new(|_, _| {}), Arc::new(|_| {}));
+    signaling.configure(
+        &json!({ "signaling": [
+            { "kind": "relay", "url": format!("ws://127.0.0.1:{stalled_port}") },
+            { "kind": "relay", "url": format!("ws://127.0.0.1:{healthy_port}") }
+        ] })
+        .to_string(),
+        None,
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while !signaling.online() {
+        assert!(
+            Instant::now() < until,
+            "healthy relay was blocked by a stalled handshake"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

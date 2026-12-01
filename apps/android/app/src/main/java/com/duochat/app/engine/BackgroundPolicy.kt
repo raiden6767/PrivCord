@@ -63,6 +63,7 @@ object BackgroundPolicy {
     }
 
     /** Reads the phone's state and asks the core again; tells listeners only when the decision changed. */
+    @Synchronized
     fun refresh() {
         val context = app ?: return
         val next = runCatching { backgroundPlan(read(context)) }.getOrElse { DEFAULT }

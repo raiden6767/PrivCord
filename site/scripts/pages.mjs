@@ -6,7 +6,7 @@ const PAGES = {
   features: ['Features: PrivCord', 'Direct end-to-end encrypted chats, groups of up to 10, one account on many devices, files and voice notes, and an experimental Bluetooth mesh.'],
   how: ['How it works: PrivCord', 'Install, write down 12 words, add a friend with a QR code or six words, and chat device to device.'],
   architecture: ['Architecture: how PrivCord is built', 'An interactive map of PrivCord: the shared Rust engine, ports and adapters, how a message travels, the crates, the steps taken and the design decisions.'],
-  screens: ['Screens: PrivCord', 'Real screenshots of PrivCord on Windows and Android.'],
+  server: ['Run your own PrivCord server', 'Download, set up and connect to your own PrivCord relay on Linux, Windows or macOS.'],
   compare: ['How PrivCord compares', 'PrivCord next to Signal, Session and Briar: accounts, servers, Bluetooth and audits.'],
   changelog: ['Changelog: what changed in PrivCord', 'PrivCord’s update history, newest first, with plain-English explanations.'],
   faq: ['Questions people ask: PrivCord', 'Accounts, servers, offline use, platforms, lost phones, licence and audits.'],
@@ -41,6 +41,9 @@ for (const [slug, [title, desc]] of Object.entries(PAGES)) {
   mkdirSync(new URL(`${slug}/`, dist), { recursive: true });
   writeFileSync(new URL(`${slug}/index.html`, dist), h);
 }
+
+mkdirSync(new URL('screens/', dist), { recursive: true });
+writeFileSync(new URL('screens/index.html', dist), '<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=../server/"><title>PrivCord Server</title><p><a href="../server/">Open the Server setup guide</a></p></html>');
 
 const sm = readFileSync(new URL('sitemap.xml', dist), 'utf8');
 const extra = Object.keys(PAGES).map((s) => `  <url><loc>__SITE_URL__/${s}/</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`).join('');

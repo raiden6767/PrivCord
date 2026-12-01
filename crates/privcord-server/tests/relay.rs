@@ -353,6 +353,18 @@ async fn one_address_cannot_fill_a_mailbox_and_a_connection_cannot_listen_to_eve
     }
     a.send(json!({ "op": "sub", "mailbox": "s3" })).await;
     assert_eq!(a.any().await["reason"], "too many subscriptions");
+    a.send(json!({ "op": "unsub", "mailbox": "s1" })).await;
+    assert_eq!(
+        a.any().await,
+        json!({ "op": "unsubscribed", "mailbox": "s1" })
+    );
+    a.send(json!({ "op": "sub", "mailbox": "s3" })).await;
+    assert_eq!(a.any().await["op"], "ok");
+    for mb in ["s1", "s3"] {
+        a.send(put(mb, mb, "B", 60, "sig")).await;
+    }
+    let event = a.next(|frame| frame["op"] == "event").await;
+    assert_eq!(event["mailbox"], "s3");
     r.stop().await;
 }
 

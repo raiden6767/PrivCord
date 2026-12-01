@@ -299,6 +299,8 @@ jobs:
           path: fuzz/artifacts
 
   windows-installer:
+    # Test builds compiles and publishes the Windows installer on main.
+    if: github.event_name == 'pull_request'
     name: Windows installer (unsigned) build
     runs-on: windows-latest
     steps:

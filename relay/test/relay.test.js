@@ -282,3 +282,23 @@ test('a connection may listen to more mailboxes than before (one per contact and
     a.close();
   });
 });
+
+test('unsubscribing releases the connection slot and stops live events', async () => {
+  await withRelay({ maxSubsPerConn: 1 }, async (relay) => {
+    const subscriber = await client(relay.port), writer = await client(relay.port);
+    subscriber.send({ op: 'sub', mailbox: 'old' });
+    await subscriber.next((m) => m.op === 'ok');
+    subscriber.send({ op: 'unsub', mailbox: 'old' });
+    assert.deepEqual(await subscriber.next(), { op: 'unsubscribed', mailbox: 'old' });
+    subscriber.send({ op: 'sub', mailbox: 'new' });
+    assert.equal((await subscriber.next()).op, 'ok');
+    for (const mailbox of ['old', 'new']) {
+      writer.send({ op: 'put', mailbox, id: mailbox, blob: 'SEALED', ttl: 60, kind: 'sig' });
+      await writer.next((m) => m.id === mailbox && m.op === 'ok');
+    }
+    assert.equal((await subscriber.next()).mailbox, 'new');
+    assert.ok(await subscriber.quiet());
+    subscriber.close();
+    writer.close();
+  });
+});

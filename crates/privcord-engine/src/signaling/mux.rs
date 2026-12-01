@@ -11,6 +11,7 @@
 
 use super::{Action, PutRequest, PUT_TIMEOUT_MS};
 use privcord_crypto::{
+    kdf::sha256_hex,
     nostr::{accept_relay_message, event_frame, make_event, NOSTR_LOOKBACK_SECS},
     rng::Entropy,
     seal::replay_id,
@@ -90,20 +91,22 @@ struct Link {
     retry_at: Option<i64>,
     last_rx: i64,
     last_ping: i64,
+    requested: BTreeSet<String>,
 }
 
 #[derive(Debug)]
 struct Sub {
     /// The id this mailbox's subscription has on Nostr relays.
     sub_id: String,
-    /// The newest time a PrivCord relay told us about for this mailbox, so a reconnect asks only for what is newer.
-    last_seen: i64,
+    /// Shared by all links for this mailbox. Catch-up can replay the retained queue.
+    blobs_seen: SeenSet,
 }
 
 /// Where one put stands: the relays still to answer, and whether any took it.
 #[derive(Debug)]
 struct Put {
     awaiting: BTreeSet<String>,
+    nostr_id: Option<String>,
     done: bool,
     first_failure: Option<String>,
     deadline: i64,
@@ -116,8 +119,7 @@ pub struct SignalingMux {
     sub_to_mailbox: BTreeMap<String, String>,
     /// Nostr event ids, so a relay that sends one twice (or two that both hold it) counts once.
     events_seen: SeenSet,
-    /// Blobs by what they say, so the first copy from any relay wins.
-    blobs_seen: SeenSet,
+    nostr_puts: BTreeMap<String, String>,
     puts: BTreeMap<String, Put>,
     stopped: bool,
     ping_every_ms: i64,
@@ -138,6 +140,7 @@ impl SignalingMux {
                         retry_at: None,
                         last_rx: 0,
                         last_ping: 0,
+                        requested: BTreeSet::new(),
                     });
                 }
             }
@@ -149,7 +152,7 @@ impl SignalingMux {
             subs: BTreeMap::new(),
             sub_to_mailbox: BTreeMap::new(),
             events_seen: SeenSet::default(),
-            blobs_seen: SeenSet::default(),
+            nostr_puts: BTreeMap::new(),
             puts: BTreeMap::new(),
             stopped: false,
             ping_every_ms: PING_EVERY_MS,
@@ -206,7 +209,7 @@ impl SignalingMux {
     }
 
     fn sub_id_for(mailbox: &str) -> String {
-        format!("pc-{}", mailbox.chars().take(20).collect::<String>())
+        sha256_hex(mailbox.as_bytes())
     }
 
     /// Listen on a mailbox. Connects the relays if they are not connected yet; a link that is already open just gets the
@@ -223,7 +226,7 @@ impl SignalingMux {
             mailbox.to_owned(),
             Sub {
                 sub_id,
-                last_seen: 0,
+                blobs_seen: SeenSet::default(),
             },
         );
         self.stopped = false;
@@ -234,8 +237,22 @@ impl SignalingMux {
             .map(|l| l.url.clone())
             .collect();
         for url in open {
-            out.actions
-                .extend(self.subscribe_frames(&url, mailbox, now_ms));
+            let l = self.links.iter().find(|l| l.url == url);
+            if l.is_some_and(|l| {
+                l.kind == Kind::Relay
+                    && l.requested.len() >= MAX_MAILBOXES
+                    && !l.requested.contains(mailbox)
+            }) {
+                // Older PrivCord relays can't release slots until we replace the connection.
+                out.actions.push(Action::Close { url: url.clone() });
+                out.extend(self.socket_closed(&url, now_ms));
+                if let Some(l) = self.links.iter_mut().find(|l| l.url == url) {
+                    l.retry_at = Some(now_ms);
+                }
+            } else {
+                out.actions
+                    .extend(self.subscribe_frame(&url, mailbox, now_ms));
+            }
         }
         out.extend(self.connect_down_links(now_ms));
         out
@@ -249,19 +266,24 @@ impl SignalingMux {
         };
         self.sub_to_mailbox.remove(&sub.sub_id);
         for l in &self.links {
-            if l.kind == Kind::Nostr && l.state == State::Open {
-                out.actions.push(Action::Send {
-                    url: l.url.clone(),
-                    text: json!(["CLOSE", sub.sub_id]).to_string(),
-                });
+            if l.state != State::Open {
+                continue;
             }
+            let text = match l.kind {
+                Kind::Nostr => json!(["CLOSE", sub.sub_id]).to_string(),
+                Kind::Relay => json!({ "op": "unsub", "mailbox": mailbox }).to_string(),
+            };
+            out.actions.push(Action::Send {
+                url: l.url.clone(),
+                text,
+            });
         }
         out
     }
 
     /// The frames that ask one link for one mailbox.
-    fn subscribe_frames(&self, url: &str, mailbox: &str, now_ms: i64) -> Option<Action> {
-        let link = self.links.iter().find(|l| l.url == url)?;
+    fn subscribe_frame(&mut self, url: &str, mailbox: &str, now_ms: i64) -> Option<Action> {
+        let link = self.links.iter_mut().find(|l| l.url == url)?;
         let sub = self.subs.get(mailbox)?;
         let text = match link.kind {
             Kind::Nostr => privcord_crypto::nostr::req_frame(
@@ -269,7 +291,12 @@ impl SignalingMux {
                 mailbox,
                 now_ms / 1000 - NOSTR_LOOKBACK_SECS,
             ),
-            Kind::Relay => relay::sub_frame(mailbox, sub.last_seen),
+            Kind::Relay => {
+                link.requested.insert(mailbox.to_owned());
+                // Live frames can precede older retained items during catch-up. A timestamp
+                // from a live frame would skip them if this socket dropped mid-replay.
+                relay::sub_frame(mailbox, 0)
+            }
         };
         Some(Action::Send {
             url: url.to_owned(),
@@ -298,14 +325,18 @@ impl SignalingMux {
         let Some(l) = self.links.iter_mut().find(|l| l.url == url) else {
             return out;
         };
+        if self.stopped || l.state != State::Connecting {
+            return out;
+        }
         l.state = State::Open;
+        l.requested.clear();
         l.attempt = 0;
         l.retry_at = None;
         l.last_rx = now_ms;
         l.last_ping = now_ms;
         let mailboxes: Vec<String> = self.subs.keys().cloned().collect();
         for m in mailboxes {
-            out.actions.extend(self.subscribe_frames(url, &m, now_ms));
+            out.actions.extend(self.subscribe_frame(url, &m, now_ms));
         }
         out
     }
@@ -324,6 +355,9 @@ impl SignalingMux {
         let Some(l) = self.links.iter_mut().find(|l| l.url == url) else {
             return out;
         };
+        if l.state == State::Down {
+            return out;
+        }
         l.state = State::Down;
         if !stopped {
             let delay = i64::try_from(socket_backoff_ms(l.attempt)).unwrap_or(i64::MAX);
@@ -337,22 +371,27 @@ impl SignalingMux {
     /// A text frame from a relay.
     pub fn socket_message(&mut self, url: &str, text: &str, now_ms: i64) -> MuxOut {
         let mut out = MuxOut::default();
-        let Some(kind) = self.links.iter().find(|l| l.url == url).map(|l| l.kind) else {
+        let Some(kind) = self
+            .links
+            .iter()
+            .find(|l| l.url == url && l.state == State::Open)
+            .map(|l| l.kind)
+        else {
             return out;
         };
         self.socket_alive(url, now_ms);
         match kind {
-            Kind::Nostr => self.nostr_message(text, now_ms / 1000, &mut out),
+            Kind::Nostr => self.nostr_message(url, text, now_ms / 1000, &mut out),
             Kind::Relay => self.relay_message(url, text, &mut out),
         }
         out
     }
 
     fn deliver(&mut self, mailbox: &str, blob: SealedBlob, id: String, out: &mut MuxOut) {
-        if !self.subs.contains_key(mailbox) {
+        let Some(sub) = self.subs.get_mut(mailbox) else {
             return;
-        }
-        if !self.blobs_seen.first_time(&replay_id(&blob)) {
+        };
+        if !sub.blobs_seen.first_time(&replay_id(&blob)) {
             return;
         }
         out.events.push(MuxEvent::Blob {
@@ -362,14 +401,31 @@ impl SignalingMux {
         });
     }
 
-    fn nostr_message(&mut self, text: &str, now_secs: i64, out: &mut MuxOut) {
+    fn nostr_message(&mut self, url: &str, text: &str, now_secs: i64, out: &mut MuxOut) {
         // Which subscription is it for? ["EVENT", sub_id, event]
         let Ok(Value::Array(frame)) = serde_json::from_str::<Value>(text) else {
             return;
         };
-        let Some(sub_id) = frame.get(1).and_then(Value::as_str) else {
+        let Some(id) = frame.get(1).and_then(Value::as_str) else {
             return;
         };
+        if frame.first().and_then(Value::as_str) == Some("OK") {
+            if let (Some(put_id), Some(accepted)) = (
+                self.nostr_puts.get(id).cloned(),
+                frame.get(2).and_then(Value::as_bool),
+            ) {
+                let refusal = (!accepted).then(|| {
+                    frame
+                        .get(3)
+                        .and_then(Value::as_str)
+                        .unwrap_or("Relay refused the message.")
+                        .to_owned()
+                });
+                out.extend(self.put_answer(&put_id, url, refusal));
+            }
+            return;
+        }
+        let sub_id = id;
         let Some(mailbox) = self.sub_to_mailbox.get(sub_id).cloned() else {
             return;
         };
@@ -386,22 +442,25 @@ impl SignalingMux {
             Some(Incoming::Event {
                 id,
                 blob,
-                ts,
-                mailbox,
+                mailbox: Some(mailbox),
+                ..
             }) => {
-                let Some(mailbox) = mailbox else { return };
-                if let (Some(ts), Some(sub)) = (ts, self.subs.get_mut(&mailbox)) {
-                    sub.last_seen = sub.last_seen.max(ts);
+                if self.subs.contains_key(&mailbox) {
+                    if let Some(blob) = SealedBlob::decode(&blob) {
+                        self.deliver(&mailbox, blob, id, out);
+                    }
                 }
-                if let Some(blob) = SealedBlob::decode(&blob) {
-                    self.deliver(&mailbox, blob, id, out);
+            }
+            Some(Incoming::Unsubscribed { mailbox }) if !self.subs.contains_key(&mailbox) => {
+                if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
+                    link.requested.remove(&mailbox);
                 }
             }
             Some(Incoming::Ok { id }) => out.extend(self.put_answer(&id, url, None)),
             Some(Incoming::Err { id, reason }) => {
                 out.extend(self.put_answer(&id, url, Some(reason)));
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -421,6 +480,9 @@ impl SignalingMux {
             put_id,
         } = req;
         let mut out = MuxOut::default();
+        if self.puts.contains_key(put_id) {
+            return Ok(out);
+        }
         let open: Vec<(String, Kind)> = self
             .links
             .iter()
@@ -435,24 +497,27 @@ impl SignalingMux {
             return Ok(out);
         }
         let mut awaiting = BTreeSet::new();
-        let mut accepted = false;
+        let mut nostr_id = None;
         let mut nostr_frame: Option<String> = None;
         for (url, kind_of_link) in open {
             match kind_of_link {
                 Kind::Nostr => {
-                    // Nostr has no answer we wait for: taken when the relay was open.
                     let text = match &nostr_frame {
                         Some(t) => t.clone(),
                         None => {
                             let event =
                                 make_event(mailbox, blob, kind, ttl_sec, now_ms / 1000, entropy)?;
                             let t = event_frame(&event);
+                            nostr_id = Some(event.id);
                             nostr_frame = Some(t.clone());
                             t
                         }
                     };
-                    out.actions.push(Action::Send { url, text });
-                    accepted = true;
+                    out.actions.push(Action::Send {
+                        url: url.clone(),
+                        text,
+                    });
+                    awaiting.insert(url);
                 }
                 Kind::Relay => {
                     out.actions.push(Action::Send {
@@ -469,22 +534,19 @@ impl SignalingMux {
                 }
             }
         }
-        if accepted {
-            out.events.push(MuxEvent::PutOk {
-                put_id: put_id.to_owned(),
-            });
+        if let Some(id) = &nostr_id {
+            self.nostr_puts.insert(id.clone(), put_id.to_owned());
         }
-        if !awaiting.is_empty() {
-            self.puts.insert(
-                put_id.to_owned(),
-                Put {
-                    awaiting,
-                    done: accepted,
-                    first_failure: None,
-                    deadline: now_ms + PUT_TIMEOUT_MS,
-                },
-            );
-        }
+        self.puts.insert(
+            put_id.to_owned(),
+            Put {
+                awaiting,
+                nostr_id,
+                done: false,
+                first_failure: None,
+                deadline: now_ms + PUT_TIMEOUT_MS,
+            },
+        );
         Ok(out)
     }
 
@@ -515,7 +577,9 @@ impl SignalingMux {
                     .clone()
                     .unwrap_or_else(|| "Relay refused the message.".into())
             });
-            self.puts.remove(put_id);
+            if let Some(id) = self.puts.remove(put_id).and_then(|p| p.nostr_id) {
+                self.nostr_puts.remove(&id);
+            }
             if let Some(reason) = failed {
                 out.events.push(MuxEvent::PutFailed {
                     put_id: put_id.to_owned(),
@@ -642,6 +706,7 @@ impl SignalingMux {
             l.state = State::Down;
             l.retry_at = None;
         }
+        self.nostr_puts.clear();
         for (id, p) in std::mem::take(&mut self.puts) {
             if !p.done {
                 out.events.push(MuxEvent::PutFailed {

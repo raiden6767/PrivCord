@@ -196,7 +196,7 @@ export function Composer({
 
   return (
     <div
-      className={`composer-wrapper ${dragging ? 'dragging' : ''}`}
+      className={`composer-shell composer-wrapper ${dragging ? 'dragging' : ''}`}
       onDragOver={(event) => {
         event.preventDefault();
         setDragging(true);

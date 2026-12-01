@@ -119,6 +119,7 @@ class InstallResultReceiver : BroadcastReceiver() {
             )
             val ready = androidx.core.app.NotificationCompat.Builder(context, UpdateService.CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
+                .setLargeIcon(com.duochat.app.notifications.DuoNotifications.brandIcon(context))
                 .setContentTitle("PrivCord update is ready")
                 .setContentText("Tap to install it")
                 .setContentIntent(tap)
