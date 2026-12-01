@@ -4,7 +4,7 @@ import log from './changelog.json';
 
 const FILTERS = [['all', 'All'], ['android', 'Android'], ['windows', 'Windows'], ['linux', 'Linux'], ['security', 'Security'], ['site', 'Website'], ['fix', 'Fixes']];
 const LABEL = { android: 'Android', windows: 'Windows', linux: 'Linux', security: 'Security', site: 'Website', fix: 'Fix' };
-const DAYS_PAGE = 18;
+const DAYS_PAGE = 24;
 
 // Every moment is stored in UTC and shown in the visitor's own time zone, so a "day" is the visitor's day.
 const pad = (n) => String(n).padStart(2, '0');
@@ -15,28 +15,30 @@ const month = (k) => at(k).toLocaleDateString('en-GB', { month: 'long', year: 'n
 const clock = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const zone = (iso) => new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date(iso)).find((p) => p.type === 'timeZoneName')?.value ?? '';
 function Tags({ e }) {
-  return <span className="cl-tags">{e.areas.map((t) => <span key={t} className={`cl-tag t-${t}`}>{LABEL[t]}</span>)}</span>;
+  return e.areas.length ? <span className="cl-tags">{e.areas.map((t) => <span key={t} className={`cl-tag t-${t}`}>{LABEL[t]}</span>)}</span> : null;
 }
 
 /** One day. A button opens it; the body slides open (and the steps rise in one by one) unless the visitor asked for less motion. */
 function DayTile({ d, items, last, plain, onOpenNote }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const head = items[0];
+  const head = items.find((entry) => !entry.maintenance) ?? items[0];
   const more = items.length - 1;
+  const changeCount = items.reduce((total, entry) => total + (entry.count ?? 1), 0);
+  const changeLabel = changeCount === 1 ? '1 change' : `${changeCount} changes`;
   return (
     <div className="cl-tile" data-open={open ? '' : undefined}>
       <button type="button" className="cl-open" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        <time dateTime={d} className="cl-tdate">{tile(d)}<span className="cl-time">{clock(items[0].date)}</span>{d === last && plain ? <span className="cl-new">Latest</span> : null}</time>
-        <span className="cl-head">{head.title}</span>
-        <span className="cl-meta"><Tags e={head} /><span>{more > 0 ? `+${more} more · ${items.length} changes` : '1 change'}</span></span>
+        <time dateTime={d} className="cl-tdate">{tile(d)}{!open && <span className="cl-time">{clock(items[0].date)}</span>}{d === last && plain ? <span className="cl-new">Latest</span> : null}</time>
+        {!open && <span className="cl-head">{head.title}</span>}
+        <span className="cl-meta">{!open && <Tags e={head} />}<span>{!open && more > 0 ? `+${more} more · ` : ''}{changeLabel}</span></span>
       </button>
       <div className="cl-reveal" id={id} role="region" aria-label={`Everything on ${tile(d)}`} inert={open ? undefined : ''} aria-hidden={!open}>
         <div className="cl-clip">
           <div className="cl-body" tabIndex={open ? 0 : -1}>
             <ul>
               {items.map((e, i) => (
-                <li key={e.title} style={{ '--i': Math.min(i, 8) }}>
+                <li key={e.id} style={{ '--i': Math.min(i, 8) }}>
                   <p className="cl-at"><time dateTime={e.date}>{clock(e.date)} {zone(e.date)}</time></p>
                   <button type="button" className="cl-note" aria-haspopup="dialog" onClick={() => onOpenNote(e)}>{e.title}</button>
                   <Tags e={e} />
@@ -109,13 +111,30 @@ export function ChangelogPage({ Go }) {
       if (filter !== 'all' && !e.areas.includes(filter)) continue;
       const d = day(e.date);
       if ((from && d < from) || (to && d > to)) continue;
-      if (!out.length || out[out.length - 1].d !== d) out.push({ d, items: [] });
-      out[out.length - 1].items.push(e);
+      if (!out.length || out[out.length - 1].d !== d) out.push({ d, items: [], maintenance: 0 });
+      const group = out[out.length - 1];
+      if (e.maintenance) {
+        group.maintenance += 1;
+        if (!group.maintenanceDate) group.maintenanceDate = e.date;
+      } else group.items.push(e);
+    }
+    for (const group of out) {
+      if (!group.maintenance) continue;
+      group.items.push({
+        id: `maintenance-${group.d}`,
+        title: 'Other project updates',
+        date: group.maintenanceDate,
+        areas: [],
+        count: group.maintenance,
+        maintenance: true,
+        changed: `${group.maintenance} smaller ${group.maintenance === 1 ? 'change was' : 'changes were'} made to the project that day. These can include upkeep, checks, and documentation.`,
+        why: 'This work helps keep PrivCord maintained between the changes you see in the app.',
+      });
     }
     return out;
   }, [all, filter, from, to]);
 
-  const count = days.reduce((n, x) => n + x.items.length, 0);
+  const count = days.reduce((total, group) => total + group.items.reduce((sum, entry) => sum + (entry.count ?? 1), 0), 0);
   const visible = days.slice(0, shown);
   const months = [];
   for (const x of visible) {

@@ -8,14 +8,19 @@ const PAGES = {
   architecture: ['Architecture: how PrivCord is built', 'An interactive map of PrivCord: the shared Rust engine, ports and adapters, how a message travels, the crates, the steps taken and the design decisions.'],
   screens: ['Screens: PrivCord', 'Real screenshots of PrivCord on Windows and Android.'],
   compare: ['How PrivCord compares', 'PrivCord next to Signal, Session and Briar: accounts, servers, Bluetooth and audits.'],
-  changelog: ['Changelog: what changed in PrivCord', 'Every change to PrivCord, newest first, with the full history. Rebuilt automatically after each merge.'],
+  changelog: ['Changelog: what changed in PrivCord', 'PrivCord’s update history, newest first, with plain-English explanations.'],
   faq: ['Questions people ask: PrivCord', 'Accounts, servers, offline use, platforms, lost phones, licence and audits.'],
   download: ['Get PrivCord for Android, Windows, and Linux', 'Download PrivCord for Android, Windows, or Linux. Free.'],
   donate: ['Support PrivCord: donate', 'PrivCord is free, with no ads and no tracking. Donate with PayPal if it is useful to you.'],
   about: ['About the maker: PrivCord', 'Who builds PrivCord, where to find them, and how the project is run.'],
 };
 const dist = new URL('../dist/', import.meta.url);
-const home = readFileSync(new URL('index.html', dist), 'utf8');
+const index = new URL('index.html', dist);
+const favicon = readFileSync(new URL('assets/favicon-32.png', dist)).toString('base64');
+const home = readFileSync(index, 'utf8')
+  .replace(/<link rel="icon"[^>]*>\r?\n/g, '')
+  .replace('</head>', `<link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,${favicon}">\n</head>`);
+writeFileSync(index, home);
 
 for (const [slug, [title, desc]] of Object.entries(PAGES)) {
   let h = home

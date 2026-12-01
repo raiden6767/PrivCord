@@ -244,5 +244,698 @@
       "changed": "You can browse features and find app downloads in one place.",
       "why": "It’s easier to get started and share PrivCord with a friend."
     }
+  ],
+  "5a90267": [
+    {
+      "title": "Update dialogs stay centered after scrolling",
+      "areas": [
+        "site",
+        "fix"
+      ],
+      "changed": "Opening an update now centers its details on the screen, even when the page is scrolled down.",
+      "why": "The top of the dialog could previously go out of view."
+    }
+  ],
+  "0438007": [
+    {
+      "title": "Updates open in their own dialog",
+      "areas": [
+        "site"
+      ],
+      "changed": "Select an update title to see its explanation in a centered panel with a dimmed backdrop.",
+      "why": "You can read the details without losing your place in the list."
+    }
+  ],
+  "614501e": [
+    {
+      "title": "The website explains updates in plain English",
+      "areas": [
+        "site"
+      ],
+      "changed": "Update notes explain what changed and why.",
+      "why": "You can tell whether an update matters to you without reading development history."
+    }
+  ],
+  "5bf7c0b": [
+    {
+      "title": "PrivCord recovers from more connection problems",
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
+      "changed": "Connection requests can wait while a device is offline, and resetting a connection clears more leftover information.",
+      "why": "Old connection information could interfere when you tried to reconnect."
+    }
+  ],
+  "b400564": [
+    {
+      "title": "Android and Windows connect more consistently",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Android and Windows now use the same connection rules.",
+      "why": "A connection fix can help both devices, and the apps are less likely to disagree."
+    }
+  ],
+  "0a5a5ac": [
+    {
+      "title": "Self-hosted servers handle stored messages more carefully",
+      "areas": [
+        "security"
+      ],
+      "changed": "Improved how the server keeps, deletes, and limits waiting messages.",
+      "why": "These changes improve privacy and help the server stay usable under heavy traffic."
+    }
+  ],
+  "8099a83": [
+    {
+      "title": "Run your own PrivCord connection server",
+      "areas": [
+        "linux",
+        "windows"
+      ],
+      "changed": "The project provides software you can run to help devices connect and pass along encrypted messages.",
+      "why": "People who want control over their connection service can host it themselves."
+    }
+  ],
+  "c407d69": [
+    {
+      "title": "Save a record of connection problems",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "PrivCord can save a report of what it did while connecting and delivering messages.",
+      "why": "A report makes it easier to explain a problem that only happens on your device."
+    }
+  ],
+  "932b307": [
+    {
+      "title": "Connection fixes from testing on real devices",
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
+      "changed": "Fixed connection issues found while trying the apps on real phones and computers.",
+      "why": "Some connection problems only appear outside automated tests."
+    }
+  ],
+  "4a0fccb": [
+    {
+      "title": "More privacy for invites and voice notes",
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
+      "changed": "PrivCord reduces information exposed while finding contacts or using the microphone on Windows.",
+      "why": "Connecting with a friend and recording a note should reveal as little extra information as possible."
+    }
+  ],
+  "9051854": [
+    {
+      "title": "More privacy for copied information and linked devices",
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
+      "changed": "Made it harder to track waiting messages over time, improved how linked devices retrieve attachments, and cleared sensitive text from the Windows clipboard.",
+      "why": "Private information should be available only where and for as long as it is needed."
+    }
+  ],
+  "2d08b5f": [
+    {
+      "title": "A review of what others could learn about your connections",
+      "areas": [
+        "security"
+      ],
+      "changed": "Published a review that explains what information a service or another device might be able to see.",
+      "why": "It makes the limits of connection privacy easier to understand."
+    }
+  ],
+  "afc1515": [
+    {
+      "title": "Settings text fits on more screens",
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
+      "changed": "Fixed cut-off labels, confusing wording, and controls that were too rigid.",
+      "why": "Settings should stay readable when the window is narrow or text is enlarged."
+    }
+  ],
+  "8901cab": [
+    {
+      "title": "Removing a linked device gives clearer feedback",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Both apps accept an optional recovery phrase passphrase when removing a device, and Windows explains failures more clearly.",
+      "why": "It should be possible to remove an old device without guessing which recovery details are needed."
+    }
+  ],
+  "50675ab": [
+    {
+      "title": "Android updates stop cleanly when time runs out",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "On Android 15, the update downloader can shut down safely if the system asks it to stop.",
+      "why": "Android limits how long some background jobs may run."
+    }
+  ],
+  "fbff94f": [
+    {
+      "title": "A smoother first chat and more visible update notices",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Android animates the move into your first chat, and Windows shows the update notice on more screens.",
+      "why": "Setup feels smoother and important updates are easier to spot."
+    }
+  ],
+  "c0b41c2": [
+    {
+      "title": "New Windows installs can connect for device linking",
+      "areas": [
+        "windows",
+        "fix"
+      ],
+      "changed": "The Windows app can establish a connection for linking before it has any conversations.",
+      "why": "A fresh installation needs to connect before it has contacts of its own."
+    }
+  ],
+  "972903d": [
+    {
+      "title": "Linking waits for a connection to come up",
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
+      "changed": "Device linking gives the connection service time to respond and explains when it cannot reach it.",
+      "why": "The first attempt should not fail just because the connection is still opening."
+    }
+  ],
+  "881e12d": [
+    {
+      "title": "The website uses the PrivCord icon",
+      "areas": [
+        "site"
+      ],
+      "changed": "The browser tab, website header, and shared link preview use the PrivCord mark.",
+      "why": "It is easier to recognize the website wherever you see it."
+    }
+  ],
+  "e9af034": [
+    {
+      "title": "Browse updates by day",
+      "areas": [
+        "site"
+      ],
+      "changed": "The changelog groups changes into date cards and lets you choose a date range.",
+      "why": "You can find a change when you remember roughly when it happened."
+    }
+  ],
+  "7d147e0": [
+    {
+      "title": "The changelog shows your local time",
+      "areas": [
+        "site"
+      ],
+      "changed": "Dates and times on the changelog follow your own time zone.",
+      "why": "An update near midnight should appear under the day you saw it."
+    }
+  ],
+  "dfd1892": [
+    {
+      "title": "Download the apps from the website",
+      "areas": [
+        "site"
+      ],
+      "changed": "The download buttons open the installer files directly.",
+      "why": "You no longer have to look through release pages to find the file."
+    }
+  ],
+  "65a0569": [
+    {
+      "title": "Explore how PrivCord fits together",
+      "areas": [
+        "site"
+      ],
+      "changed": "The website added an interactive walkthrough explaining what happens when two devices connect.",
+      "why": "You can follow a message from one device to another at your own pace."
+    }
+  ],
+  "6244477": [
+    {
+      "title": "Both apps use the PrivCord name",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "The Windows and Android apps now show the same name, along with fixes to several screens.",
+      "why": "It is clearer that both devices are running the same app."
+    }
+  ],
+  "a19e54c": [
+    {
+      "title": "Support PrivCord from the website",
+      "areas": [
+        "site"
+      ],
+      "changed": "The website added a donation page and clearer shared page descriptions.",
+      "why": "People can find how to support the project and share a specific page."
+    }
+  ],
+  "fcceb25": [
+    {
+      "title": "The site header fits on narrow phones",
+      "areas": [
+        "site",
+        "fix"
+      ],
+      "changed": "Fixed an overlap in the website header at small screen sizes.",
+      "why": "Navigation should stay readable on a phone."
+    }
+  ],
+  "b714712": [
+    {
+      "title": "Browse full-size app screenshots",
+      "areas": [
+        "site"
+      ],
+      "changed": "The website added a gallery with larger views of the screens.",
+      "why": "You can look around the app before installing it."
+    }
+  ],
+  "1456401": [
+    {
+      "title": "Windows notifications open the right chat",
+      "areas": [
+        "windows"
+      ],
+      "changed": "Selecting a message notification takes you straight to that conversation.",
+      "why": "You can get to the message you were notified about in one step."
+    }
+  ],
+  "463d921": [
+    {
+      "title": "Windows Settings follows the phone’s layout",
+      "areas": [
+        "windows"
+      ],
+      "changed": "Windows groups settings the same way as Android.",
+      "why": "It is easier to find a setting when switching between devices."
+    }
+  ],
+  "78921aa": [
+    {
+      "title": "Work begins on keeping linked devices in sync",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added the first pieces that let trusted devices share account changes and receive them later.",
+      "why": "People using a phone and computer should be able to pick up where they left off."
+    }
+  ],
+  "fa98c0c": [
+    {
+      "title": "Updated protection for encrypted backups",
+      "areas": [
+        "security"
+      ],
+      "changed": "Updated part of the software that helps protect saved backups with a passphrase.",
+      "why": "Backup protection needs ongoing maintenance as its supporting software changes."
+    }
+  ],
+  "28d5471": [
+    {
+      "title": "Better connection privacy and more dependable backups",
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
+      "changed": "Added options to hide your internet address from contacts, improved reconnecting and background delivery, and strengthened backup protection.",
+      "why": "You can choose more privacy when connecting and have a more reliable way to recover your chats."
+    }
+  ],
+  "05a60ec": [
+    {
+      "title": "Android explains connection delays more clearly",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "The app no longer treats every missing connection route as an error or reports every recoverable problem as a crash.",
+      "why": "A temporary connection issue should not look like a failure that needs action."
+    }
+  ],
+  "734f75d": [
+    {
+      "title": "Old crash notices disappear after an update",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Android stops showing a crash report from the version it just replaced.",
+      "why": "A crash in an older version should not make the new version look broken."
+    }
+  ],
+  "778f635": [
+    {
+      "title": "Fixed an Android launch crash",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Fixed a problem that could close the app as soon as you opened it.",
+      "why": "Some users otherwise could not reach their chats."
+    }
+  ],
+  "db882db": [
+    {
+      "title": "Android can keep running after recoverable errors",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "The app keeps going through some background errors and lets you copy reports from startup failures.",
+      "why": "You can describe a problem without losing the rest of your session."
+    }
+  ],
+  "939a781": [
+    {
+      "title": "Stronger message protection and more dependable pairing",
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
+      "changed": "Improved how messages and locally saved chats are protected, and made Bluetooth and QR pairing more dependable.",
+      "why": "Conversations benefit from stronger protection while adding a friend is easier."
+    }
+  ],
+  "bdc0415": [
+    {
+      "title": "Android adds voice notes and swipe to reply",
+      "areas": [
+        "android"
+      ],
+      "changed": "You can record voice notes, swipe a message to reply, and use an updated friend-code scanner.",
+      "why": "Common actions are easier to do directly from a conversation."
+    }
+  ],
+  "c92b853": [
+    {
+      "title": "A refreshed Android chat screen and a new Windows foundation",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "The update refreshed Android chats and moved Windows onto the shared foundation used by the apps.",
+      "why": "The two apps can behave more consistently while their screens continue to improve."
+    }
+  ],
+  "05c0f1a": [
+    {
+      "title": "Self-hosted connection services are more dependable",
+      "areas": [
+        "security",
+        "fix"
+      ],
+      "changed": "Fixed problems that could give people the wrong activity limit or prevent the server from writing to its storage folder.",
+      "why": "A server should stay usable for everyone who connects through it."
+    }
+  ],
+  "0cc47be": [
+    {
+      "title": "Android connects faster and sends voice notes more reliably",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Fixed delays when connecting and problems that could stop files and voice notes from sending.",
+      "why": "A slow connection should not leave an attachment stuck."
+    }
+  ],
+  "4d15751": [
+    {
+      "title": "File previews and chat controls are easier to use",
+      "areas": [
+        "android"
+      ],
+      "changed": "Android shows clearer file previews and sizes, and keeps the bottom controls in a steadier position.",
+      "why": "You can see what you are sending and find the controls you need."
+    }
+  ],
+  "8da982f": [
+    {
+      "title": "Six-word invites and reconnecting after restart work better",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Fixed issues with entering a friend’s invite and reconnecting when Android restarts the app.",
+      "why": "You can add a friend or resume a conversation without repeatedly setting up the connection."
+    }
+  ],
+  "7904cf6": [
+    {
+      "title": "Fixed a startup loop with background mode enabled",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Fixed a problem that could cause repeated crashes when starting Android with background mode on.",
+      "why": "The app should still open when you have asked it to stay connected."
+    }
+  ],
+  "2db581f": [
+    {
+      "title": "More ways to manage conversations and diagnose connection trouble",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added social features, clearer connection information, and an emergency option to erase local data.",
+      "why": "You get more control over everyday chats and over what stays on your device."
+    }
+  ],
+  "b94f63f": [
+    {
+      "title": "Six-word invites, themes, and more ways to chat",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added short friend invites, appearance themes, public channels, Bluetooth messaging, and improved photo viewing.",
+      "why": "It is easier to add friends, personalize the app, and view what people share."
+    }
+  ],
+  "8202ccc": [
+    {
+      "title": "Replies, previews, and larger groups",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "You can reply to a specific message, preview shared media, make groups of up to ten people, and lock the app.",
+      "why": "These controls make group conversations easier to follow and give you more privacy."
+    }
+  ],
+  "dab43cc": [
+    {
+      "title": "Group chats can introduce members to each other",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added groups with automatic introductions and refreshed the app layout.",
+      "why": "You can start chatting in a group without adding every member separately."
+    }
+  ],
+  "ff79530": [
+    {
+      "title": "Recovery words and group members are easier to manage",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "The recovery screen displays your twelve words clearly, and group owners have better member controls.",
+      "why": "You can protect access to your account and manage the people in a conversation."
+    }
+  ],
+  "df455cb": [
+    {
+      "title": "Creating a group shows clearer errors",
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
+      "changed": "Improved how the app responds when a group cannot be created and simplified some wording.",
+      "why": "It is easier to tell what happened and try again."
+    }
+  ],
+  "23172a5": [
+    {
+      "title": "Photos appear inside conversations",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Shared images can appear in the chat, and adding someone with words shows a clearer confirmation.",
+      "why": "You can see a photo and tell when pairing worked without leaving the screen."
+    }
+  ],
+  "19356d2": [
+    {
+      "title": "Add friends with a QR code or six words",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Pair with a friend by scanning a QR code or sharing a short set of words.",
+      "why": "It is easier than copying a long code."
+    }
+  ],
+  "d6043df": [
+    {
+      "title": "Android has a conversation list and chat navigation",
+      "areas": [
+        "android"
+      ],
+      "changed": "Added a home screen that lets you open and switch between chats.",
+      "why": "You can keep track of multiple conversations from one place."
+    }
+  ],
+  "a0620f1": [
+    {
+      "title": "A home for contacts, groups, and shared photos",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added a home screen for reaching contacts and groups, along with photo cards in chats.",
+      "why": "People and media are easier to find as you use the app more."
+    }
+  ],
+  "b3d3b17": [
+    {
+      "title": "Android has a PrivCord launcher icon",
+      "areas": [
+        "android"
+      ],
+      "changed": "Changed the icon shown on the phone’s home screen.",
+      "why": "The app is easier to recognize when you want to open it."
+    }
+  ],
+  "c708296": [
+    {
+      "title": "PrivCord adopts its community license",
+      "areas": [
+        "site"
+      ],
+      "changed": "The project explains the terms for community and non-commercial use.",
+      "why": "People can see how they are allowed to use and share PrivCord."
+    }
+  ],
+  "da86ec4": [
+    {
+      "title": "Early support for chatting over nearby Bluetooth devices",
+      "areas": [
+        "android"
+      ],
+      "changed": "Android added support for passing messages between nearby devices and staying connected in the background.",
+      "why": "Local conversations can continue when internet access is unavailable."
+    }
+  ],
+  "5c3f4d8": [
+    {
+      "title": "Support for more contacts, groups, and files",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added the underlying support for group messages, shared files, and nearby delivery.",
+      "why": "The app can grow beyond a single conversation."
+    }
+  ],
+  "e947150": [
+    {
+      "title": "PrivCord moves away from a central account service",
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
+      "changed": "Updated Android and Windows to connect using PrivCord’s own pairing and nearby connection options.",
+      "why": "You can chat without signing into a third-party account service."
+    }
+  ],
+  "ad06202": [
+    {
+      "title": "Windows can pair directly with a trusted contact",
+      "areas": [
+        "windows",
+        "security"
+      ],
+      "changed": "Windows gained direct connections secured by the details you exchange when adding a friend.",
+      "why": "You can connect without creating a cloud account."
+    }
+  ],
+  "15789e9": [
+    {
+      "title": "The first Android and Windows chat screens",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "The project added screens for opening a conversation and sending messages.",
+      "why": "There is now an interface for trying PrivCord on a phone or computer."
+    }
+  ],
+  "fd6ecd3": [
+    {
+      "title": "Android adds an emergency erase option",
+      "areas": [
+        "android",
+        "security"
+      ],
+      "changed": "Added a screen that can erase account and conversation data saved on the phone.",
+      "why": "You have a quick way to clear the app’s local information when you need to."
+    }
+  ],
+  "7eaa096": [
+    {
+      "title": "The first messaging and local storage work",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "Added the basic pieces to send messages and keep conversations on the device.",
+      "why": "These pieces make a private chat app possible."
+    }
+  ],
+  "599016a": [
+    {
+      "title": "PrivCord begins",
+      "areas": [
+        "site"
+      ],
+      "changed": "The first version of the project was created.",
+      "why": "It laid the groundwork for the messaging app that followed."
+    }
   ]
 }
