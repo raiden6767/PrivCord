@@ -34,9 +34,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.duochat.app.data.EnginePhase
 import com.duochat.app.ui.AddFriendScreen
 import com.duochat.app.ui.AppViewModel
@@ -56,11 +56,13 @@ import com.duochat.app.ui.OnboardingScreen
 import com.duochat.app.ui.SettingsDialog
 
 class MainActivity : FragmentActivity() {
+    private val chatModel by lazy { ViewModelProvider(this)[AppViewModel::class.java] }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: AppViewModel = viewModel()
+            val viewModel = chatModel
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             DuoChatTheme(settings) {
                 Surface(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -74,6 +76,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         com.duochat.app.engine.BackgroundPolicy.setForeground(true)
+        chatModel.onScreenStarted()
     }
 
     override fun onResume() {
@@ -83,6 +86,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         com.duochat.app.engine.BackgroundPolicy.setForeground(false)
+        chatModel.onScreenStopped()
         super.onStop()
     }
 }
@@ -111,14 +115,18 @@ private fun RootScreen(viewModel: AppViewModel) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> { viewModel.onEntered(); viewModel.setVisible(true) }
-                Lifecycle.Event.ON_STOP -> { viewModel.onLeft(); viewModel.setVisible(false) }
+                Lifecycle.Event.ON_RESUME -> { viewModel.onEntered(); viewModel.setVisible(!viewModel.locked.value) }
+                Lifecycle.Event.ON_PAUSE -> { viewModel.setVisible(false); viewModel.onLeft() }
                 else -> Unit
             }
             com.duochat.app.engine.Diag.log("app", "screen lifecycle", event.name.removePrefix("ON_").lowercase())
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(locked, lifecycleOwner) {
+        viewModel.setVisible(!locked && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
 
     // Where the person is, for the diagnostic log (which chat is never named, only that one is open).

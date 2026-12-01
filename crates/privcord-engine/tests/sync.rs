@@ -256,6 +256,39 @@ fn phone_and_laptop_catch_up_with_each_other_without_ever_being_online_together(
 }
 
 #[test]
+fn a_large_remote_history_does_not_block_new_relay_posts() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let (older, newer) = if phone.core.this_device_id() < laptop.core.this_device_id() {
+        (&mut phone, &mut laptop)
+    } else {
+        (&mut laptop, &mut phone)
+    };
+    let (card, fran) = friend(&clock);
+    older
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    for i in 0..410 {
+        older
+            .core
+            .send_message(&fran, &format!("history {i}"), None)
+            .unwrap();
+    }
+    older.online(&mut relay);
+    newer.online(&mut relay);
+    assert_eq!(newer.texts().len(), 410);
+
+    newer.core.send_message(&fran, "new reply", None).unwrap();
+    newer.online(&mut relay);
+    older.online(&mut relay);
+    assert!(older.texts().contains(&"new reply".to_owned()));
+}
+
+#[test]
 fn a_single_install_posts_only_a_short_hello_and_a_stranger_cannot_read_it() {
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();
@@ -1836,6 +1869,13 @@ fn two_devices_of_one_account_sync_directly_without_any_relay() {
         .core
         .send_message(&fran, "written offline", None)
         .unwrap();
+    // Direct sync frames must fit after padding and encryption, including when there is a backlog.
+    let history: Vec<_> = (0..40)
+        .map(|i| format!("{i}: {}", "a".repeat(3900)))
+        .collect();
+    for text in &history {
+        phone.core.send_message(&fran, text, None).unwrap();
+    }
     let bytes: Vec<u8> = (0..(2 * 32 * 1024 + 9)).map(|i| (i % 241) as u8).collect();
     let id = phone
         .core
@@ -1847,6 +1887,8 @@ fn two_devices_of_one_account_sync_directly_without_any_relay() {
         pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
     }
     assert!(laptop.texts().contains(&"written offline".to_owned()));
+    let texts = laptop.texts();
+    assert!(history.iter().all(|message| texts.contains(message)));
     let got = laptop
         .core
         .file(&id)

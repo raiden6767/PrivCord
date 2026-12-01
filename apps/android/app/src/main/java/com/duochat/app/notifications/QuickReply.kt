@@ -28,9 +28,7 @@ class QuickReply : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
-                val engine = EngineHost.ensureStarted(app)
-                EngineHost.startJob?.join()
-                val result = engine.send(conversation, text)
+                val result = EngineHost.reply(app, conversation, text)
                 if (result.isSuccess) {
                     NotificationManagerCompat.from(app).cancel(notificationId)
                 }

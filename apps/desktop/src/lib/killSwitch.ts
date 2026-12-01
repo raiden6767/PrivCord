@@ -58,7 +58,7 @@ export interface DesktopKillSwitchDeps extends KillSwitchTargets {
   /** webview key/value storage, localStorage in this app. */
   webStorage: WebStorageLike;
   /** Close direct channels and timers. */
-  stopNetworking(): void;
+  stopNetworking(): void | Promise<void>;
   /** Option A content erase for the conversation (engine + store). */
   clearChatContent(): Promise<void>;
   /** Option B session-state erase (engine teardown + trust cache purge). */
@@ -107,10 +107,10 @@ export function createAppKillSwitchExecutor(
     async performStep(stepId, ctx) {
       switch (stepId) {
         case 'network.shutdown': {
-          ctx.stopNetworking();
+          await ctx.stopNetworking();
           return {
             status: 'erased',
-            details: 'Direct channels closed and timers cancelled. (No Bluetooth transport exists on the desktop app.)',
+            details: 'Chat connections closed and engine timers stopped.',
           };
         }
         case 'services.stop': {
@@ -122,7 +122,7 @@ export function createAppKillSwitchExecutor(
         case 'transfers.cancel': {
           return {
             status: 'skipped',
-            details: 'No file transfer feature exists in this version.',
+            details: 'Active transfers stop with the chat engine.',
           };
         }
         case 'messages.erase': {
@@ -142,13 +142,13 @@ export function createAppKillSwitchExecutor(
         case 'attachments.erase': {
           return {
             status: 'skipped',
-            details: 'No attachments, media, or thumbnails are stored by this version.',
+            details: 'Attachments and media are included in the database erase.',
           };
         }
         case 'queues.erase': {
           return {
             status: 'erased',
-            details: 'Outgoing and incoming queues were part of the local database erase.',
+            details: 'Outgoing and incoming queues are included in the database erase.',
           };
         }
         case 'keys.erase': {

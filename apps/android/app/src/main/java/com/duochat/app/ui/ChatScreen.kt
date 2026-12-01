@@ -91,6 +91,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1165,7 +1167,7 @@ private fun DeliveryIndicator(state: DeliveryState, ink: Color, onRetry: () -> U
         )
         DeliveryState.QUEUED -> Icon(Icons.Filled.Schedule, contentDescription = "Waiting to send", tint = color, modifier = Modifier.size(14.dp))
         DeliveryState.SENT -> Icon(Icons.Filled.Check, contentDescription = "Sent", tint = color, modifier = Modifier.size(14.dp))
-        DeliveryState.DELIVERED -> Icon(Icons.Filled.DoneAll, contentDescription = "Delivered", tint = color, modifier = Modifier.size(15.dp))
+        DeliveryState.DELIVERED -> Icon(Icons.Filled.Check, contentDescription = "Delivered", tint = color, modifier = Modifier.size(15.dp))
         DeliveryState.READ -> Icon(Icons.Filled.DoneAll, contentDescription = "Read", tint = ink, modifier = Modifier.size(15.dp))
     }
 }
@@ -1657,7 +1659,7 @@ private var nowPlaying: java.lang.ref.WeakReference<androidx.media3.exoplayer.Ex
 /**
  * A voice note or audio file: play/pause, a progress bar and the time. Media3 ExoPlayer, because the platform
  * MediaPlayer rejects the WebM/Opus recordings desktop browsers make (no duration, no seek index). The decrypted
- * bytes live in a cache file only while the bubble is on screen.
+ * bytes stay in memory while the bubble is on screen.
  */
 @Composable
 private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Color, loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?) {
@@ -1668,7 +1670,10 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
     }
     var player by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var position by remember { mutableStateOf(0L) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var seekable by remember { mutableStateOf(false) }
     var duration by remember { mutableStateOf(0L) }
     var speed by remember { mutableStateOf(1f) }
     // Bar heights from the real audio, decoded once per message; null (not decodable yet or at all) keeps the plain bar.
@@ -1679,22 +1684,37 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
     androidx.compose.runtime.DisposableEffect(file) {
         onDispose {
             player?.release(); player = null; isPlaying = false
+            seekable = false; scrubbing = false; duration = 0; position = 0
         }
     }
     // Follows the playhead every frame while playing, so the bar glides instead of stepping.
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
-            player?.let { p -> position = p.currentPosition; if (p.duration > 0) duration = p.duration }
+            player?.let { p -> if (!scrubbing) position = p.currentPosition; if (p.duration > 0) duration = p.duration }
             androidx.compose.runtime.withFrameMillis { }
         }
     }
     fun toggle() {
         val f = file ?: return
         val p = player ?: androidx.media3.exoplayer.ExoPlayer.Builder(context).build().also { p ->
+            var triedSeekableAudio = false
             p.addListener(object : androidx.media3.common.Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (state == androidx.media3.common.Player.STATE_READY && p.duration > 0) duration = p.duration
+                    if (state == androidx.media3.common.Player.STATE_READY) {
+                        if (p.duration > 0) duration = p.duration
+                        seekable = p.isCurrentMediaItemSeekable
+                        if (!seekable && !triedSeekableAudio) {
+                            triedSeekableAudio = true
+                            scope.launch {
+                                val wav = WaveformDecoder.seekableAudio(f) ?: return@launch
+                                if (player !== p) return@launch
+                                val at = p.currentPosition
+                                p.setMediaSource(memoryMediaSource(wav), at)
+                                p.prepare()
+                            }
+                        }
+                    }
                     if (state == androidx.media3.common.Player.STATE_ENDED) { p.pause(); p.seekTo(0); position = 0 }
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -1707,7 +1727,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             p.prepare()
             player = p
         }
-        if (p.isPlaying) p.pause() else {
+        if (p.playWhenReady) p.pause() else {
             // One voice note at a time: starting this one pauses whichever was playing.
             nowPlaying?.get()?.takeIf { it !== p }?.pause()
             nowPlaying = java.lang.ref.WeakReference(p)
@@ -1749,15 +1769,31 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                         )
                     }
                 }
-            } else {
+            } else if (!seekable) {
                 LinearProgressIndicator(
                     progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                     color = color, trackColor = color.copy(alpha = 0.22f), drawStopIndicator = {},
                 )
             }
+            if (seekable && duration > 0) {
+                Slider(
+                    value = position.coerceIn(0, duration).toFloat(),
+                    valueRange = 0f..duration.toFloat(),
+                    onValueChange = {
+                        scrubbing = true
+                        position = it.toLong()
+                    },
+                    onValueChangeFinished = {
+                        player?.seekTo(position)
+                        scrubbing = false
+                    },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Voice note position" },
+                    colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color),
+                )
+            }
             Spacer(Modifier.height(6.dp))
-            val shown = if (isPlaying || position > 0) position else duration
+            val shown = if (player != null) position else duration
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (shown > 0) "%d:%02d".format(shown / 60_000, (shown / 1000) % 60) else "Voice note \u00B7 ${formatBytes(size)}",

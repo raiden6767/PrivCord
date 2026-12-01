@@ -10,7 +10,10 @@ import com.duochat.app.data.ChatState
 import com.duochat.app.data.MessageStore
 import com.duochat.app.data.SettingsRepository
 import com.duochat.app.data.local.DuoDatabase
+import com.duochat.app.engine.EngineHost
 import com.duochat.app.engine.SearchHit
+import com.duochat.app.notifications.BackgroundCheck
+import com.duochat.app.notifications.DuoBackgroundService
 import com.duochat.app.notifications.DuoNotifications
 import com.duochat.app.security.AndroidIdentityManager
 import com.duochat.app.security.LOCAL_ID
@@ -53,11 +56,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val chat: StateFlow<ChatState?> = _chat.asStateFlow()
 
     // The engine lives in the process (EngineHost), so it can outlive this screen when it is asked to keep running.
-    private var engine: com.duochat.app.engine.ChatEngineApi?
-        get() = com.duochat.app.engine.EngineHost.engine
-        set(value) { com.duochat.app.engine.EngineHost.engine = value }
+    private val engine get() = EngineHost.engine
     private var stateJob: Job? = null
     private var visible = false
+    private var openChat: String? = null
 
     /** Set when the last run crashed; the screen tells the user and offers the details to copy. */
     private val _crash = MutableStateFlow<CrashNotice?>(null)
@@ -73,7 +75,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         com.duochat.app.CrashLog.clear(getApplication())
         if (held) {
             held = false
-            attachEngine()
+            startForScreen()
         }
     }
 
@@ -90,8 +92,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // the engine waits until the dialog is answered.
             held = report.atStartup && engine == null
         }
-        if (!held) attachEngine()
-        com.duochat.app.engine.EngineHost.watchNetwork(application)
+        EngineHost.watchNetwork(application)
+    }
+
+    fun onScreenStarted() {
+        EngineHost.screenOpened()
+        if (!held) startForScreen()
+    }
+
+    private fun startForScreen() {
+        val app = getApplication<Application>()
+        if (stateJob == null) attachEngine()
+        engine?.setOpenChat(openChat)
+        BackgroundCheck.reconcile(app)
+        if (settingsRepository.settings.value.keepRunning) DuoBackgroundService.start(app)
+    }
+
+    fun onScreenStopped() {
+        setVisible(false)
+        engine?.setOpenChat(null)
+        stateJob?.cancel()
+        stateJob = null
+        EngineHost.screenClosed(getApplication())
     }
 
     /** Picks up the engine that kept running after the last screen closed, or starts one. */
@@ -161,10 +183,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** (Re)starts the chat engine. Also used by the "Try again" button. */
     fun startEngine() {
         stopEngine()
+        if (!EngineHost.screenStarted && !settingsRepository.settings.value.keepRunning) return
         // The same starter the background service uses, so either can bring the engine up.
-        val created = com.duochat.app.engine.EngineHost.ensureStarted(getApplication())
+        val created = EngineHost.ensureStarted(getApplication())
         if (visible) created.setVisible(true)
-        if (settingsRepository.settings.value.keepRunning) applyKeepRunning(true)
         stateJob = viewModelScope.launch {
             created.state.collect { _chat.value = it }
         }
@@ -173,7 +195,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopEngine() {
         stateJob?.cancel()
         stateJob = null
-        com.duochat.app.engine.EngineHost.stop()
+        EngineHost.stop()
         _chat.value = null
     }
 
@@ -183,6 +205,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setOpenChat(conversationId: String?) {
+        openChat = conversationId
         engine?.setOpenChat(conversationId)
     }
 
@@ -220,12 +243,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (after.displayName != before.displayName) engine?.onOwnNameChanged()
         if (after.groupOnly != before.groupOnly) engine?.setGroupOnly(after.groupOnly)
         if (after.mesh != before.mesh) engine?.setMeshEnabled(after.mesh)
-        if (after.keepRunning != before.keepRunning) applyKeepRunning(after.keepRunning)
-    }
-
-    private fun applyKeepRunning(on: Boolean) {
         val app = getApplication<Application>()
-        runCatching { if (on) com.duochat.app.notifications.DuoBackgroundService.start(app) else com.duochat.app.notifications.DuoBackgroundService.stop(app) }
+        if (after.keepRunning != before.keepRunning || after.notificationsEnabled != before.notificationsEnabled) {
+            BackgroundCheck.reconcile(app)
+        }
+        if (after.keepRunning != before.keepRunning) {
+            if (after.keepRunning) DuoBackgroundService.start(app) else DuoBackgroundService.stop(app)
+        }
     }
 
     fun togglePin(conversationId: String) {
@@ -466,16 +490,4 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _killSwitchReport.value = null
     }
 
-    override fun onCleared() {
-        if (settingsRepository.settings.value.keepRunning && engine != null) {
-            // The screen is gone but the engine is asked to keep running: tell it nobody is looking (so messages notify)
-            // and leave it going; the next screen attaches to it.
-            engine?.setVisible(false)
-            engine?.setOpenChat(null)
-            stateJob?.cancel()
-        } else {
-            stopEngine()
-        }
-        super.onCleared()
-    }
 }

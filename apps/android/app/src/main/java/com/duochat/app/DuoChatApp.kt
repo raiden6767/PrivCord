@@ -18,7 +18,7 @@ class DuoChatApp : Application() {
                 ?.forEach { it.delete() }
         }
         // A safety net for phones that stop the background service: a short check about every 15 minutes.
-        com.duochat.app.notifications.BackgroundCheck.schedule(this)
+        com.duochat.app.notifications.BackgroundCheck.reconcile(this)
         PeerConnectionFactoryHolder.initialize(this)
         android.util.Log.i("DuoChat", "Rust core: ${RustCore.status}")
     }

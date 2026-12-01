@@ -3,13 +3,16 @@ package com.duochat.app.engine
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import com.duochat.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Where the running chat engine lives. It belongs to the process, not to the screen: when the screen is closed with
@@ -18,9 +21,53 @@ import kotlinx.coroutines.launch
  */
 object EngineHost {
     @Volatile var engine: ChatEngineApi? = null
-    @Volatile var startJob: Job? = null
+        private set
+    private var startJob: Job? = null
+    private var stopJob: Job? = null
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var scope: CoroutineScope? = null
     private var networkWatching = false
+
+    // Activity, service, JobService, and notification actions change ownership on the main thread.
+    @Volatile private var startedScreens = 0
+    val screenStarted get() = startedScreens > 0
+    private var replies = 0
+
+    fun screenOpened() {
+        startedScreens++
+    }
+
+    fun screenClosed(app: Application) {
+        startedScreens--
+        stopIfIdle(app)
+    }
+
+    fun stopIfIdle(app: Application) {
+        if (!screenStarted && replies == 0 && !SettingsRepository(app).settings.value.keepRunning) stop()
+    }
+
+    suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
+        replies++
+        var allowSendWindow = false
+        try {
+            val running = ensureStarted(app)
+            startJob?.join()
+            running.send(conversation, text).also { result ->
+                // The send is queued locally. Give a reply made from a notification time to reach the relay.
+                allowSendWindow = result.isSuccess && !screenStarted && !SettingsRepository(app).settings.value.keepRunning
+            }
+        } finally {
+            if (allowSendWindow) shutdownScope.launch {
+                delay(30_000L)
+                withContext(Dispatchers.Main.immediate) { finishReply(app) }
+            } else finishReply(app)
+        }
+    }
+
+    private fun finishReply(app: Application) {
+        replies--
+        stopIfIdle(app)
+    }
 
     /** Whether the phone has a network at all (from the default-network callback; true until it says otherwise). */
     @Volatile var online: Boolean = true
@@ -66,14 +113,23 @@ object EngineHost {
             ownName = { settings.settings.value.displayName },
             legacyMuted = { settings.settings.value.mutedChats },
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
-            onNotify = { notice -> com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, settings.settings.value) },
+            onNotify = { notice ->
+                val now = settings.settings.value
+                if (screenStarted || now.keepRunning) {
+                    com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
+                }
+            },
             initialGroupOnly = s.groupOnly,
         )
         // Every action a person takes is written to the diagnostic log on its way in.
         val created: ChatEngineApi = LoggedEngine(rust)
         engine = created
-        if (s.mesh) created.setMeshEnabled(true)
-        startJob = newScope.launch { created.start() }
+        val closing = stopJob
+        startJob = newScope.launch {
+            closing?.join()
+            if (settings.settings.value.mesh) created.setMeshEnabled(true)
+            created.start()
+        }
         // The servers added with "Use my server": asked again when a login is about to run out.
         newScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
@@ -110,12 +166,20 @@ object EngineHost {
 
     /** Stops the engine and everything it launched. */
     fun stop() {
-        startJob?.cancel()
-        startJob = null
-        engine?.stop()
+        val running = engine ?: return
+        val starting = startJob
+        val closing = stopJob
         engine = null
+        startJob = null
+        starting?.cancel()
+        running.stop()
         scope?.cancel()
         scope = null
+        stopJob = shutdownScope.launch {
+            closing?.join()
+            starting?.join()
+            running.awaitStopped()
+        }
     }
 
     /** A new network is a reason to retry signaling now instead of waiting out the backoff. Registered once per process. */

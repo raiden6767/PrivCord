@@ -47,6 +47,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -56,6 +58,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import uniffi.privcord_ffi.AnswerState as FfiAnswerState
 import uniffi.privcord_ffi.Delivery
 import uniffi.privcord_ffi.EventDto
@@ -106,8 +109,8 @@ class RustChatEngine(
         if (e != null) scope.launch(Dispatchers.IO) { runCatching { e.setBulkAllowed(allowed) } }
     }
     private var stopped = false
-    private var visible = false
-    private var openChat: String? = null
+    @Volatile private var visible = false
+    @Volatile private var openChat: String? = null
     private var pump: Thread? = null
     @Volatile private var closer: Thread? = null
     private var refreshJob: Job? = null
@@ -353,11 +356,14 @@ class RustChatEngine(
     // ------------------------------------------------------------------ lifecycle
 
     override suspend fun start() {
+        var unclaimedEngine: PrivcordEngine? = null
         try {
             val started = withContext(Dispatchers.IO) {
                 PrivcordEngine.start(File(app.noBackupFilesDir, "privcord.db").path, conversationId, secure, transport, notifier)
+                    .also { unclaimedEngine = it }
             }
             engine = started
+            unclaimedEngine = null
             // The diagnostic log: screens and the platform write to it through here; it is on unless the person turned it off.
             runCatching {
                 com.duochat.app.engine.Diag.on = org.json.JSONObject(started.diagStatusJson()).optBoolean("enabled", true)
@@ -388,6 +394,7 @@ class RustChatEngine(
             }
             runCatching { withContext(Dispatchers.IO) { started.setGroupOnly(groupOnly) } }
             runCatching { withContext(Dispatchers.IO) { started.setBulkAllowed(com.duochat.app.engine.BackgroundPolicy.plan.bulk) } }
+            coroutineContext.ensureActive()
             com.duochat.app.engine.BackgroundPolicy.addListener(bulkChanged)
             // The account's other devices on this network: found and linked directly, even with no internet.
             lan = AndroidLan(
@@ -402,6 +409,13 @@ class RustChatEngine(
             requestRefresh()
         } catch (error: Throwable) {
             if (!stopped) _state.update { it.copy(phase = EnginePhase.ERROR, error = error.message ?: "Startup failed.") }
+        } finally {
+            unclaimedEngine?.let { abandoned ->
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { abandoned.shutdown() }
+                    runCatching { abandoned.close() }
+                }
+            }
         }
     }
 
@@ -419,6 +433,7 @@ class RustChatEngine(
     }
 
     override fun stop() {
+        if (stopped) return
         stopped = true
         com.duochat.app.engine.Diag.log("app", "engine stopping", "")
         com.duochat.app.engine.Diag.detach()
@@ -443,6 +458,11 @@ class RustChatEngine(
             runCatching { e?.close() }
         }.also { it.start() }
         _state.update { it.copy(phase = EnginePhase.STOPPED) }
+    }
+
+    override suspend fun awaitStopped() = withContext(Dispatchers.IO) {
+        closer?.join()
+        Unit
     }
 
     /** Whether Orbot answers, checked every few seconds while Tor mode is on (for the chat's explanation). */
@@ -1167,7 +1187,12 @@ class RustChatEngine(
 
     private fun markOpen(id: String) {
         scope.launch {
-            if (id.startsWith("chan:") || isGroup(id)) call { markConversationRead(id) } else call { markRead(id) }
+            val groupOrChannel = id.startsWith("chan:") || isGroup(id)
+            call {
+                if (visible && openChat == id) {
+                    if (groupOrChannel) markConversationRead(id) else markRead(id)
+                }
+            }
         }
     }
 
@@ -1180,7 +1205,7 @@ class RustChatEngine(
 
     override fun setOpenChat(conversationId: String?) {
         openChat = conversationId
-        if (conversationId != null) markOpen(conversationId)
+        if (visible && conversationId != null) markOpen(conversationId)
     }
 
     override fun clearNotice() {

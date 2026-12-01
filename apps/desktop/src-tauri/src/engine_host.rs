@@ -396,15 +396,13 @@ pub fn engine_signal_online(app: AppHandle) -> bool {
     native(&app).online()
 }
 
-/// Starts run one at a time: two calls racing (a remount, a reload) must not both open engine.db and both run an engine.
-static START: std::sync::OnceLock<tauri::async_runtime::Mutex<()>> = std::sync::OnceLock::new();
+/// Serialize startup, shutdown and deletion so erasure waits for the database connection to close.
+static ENGINE_LIFECYCLE: std::sync::LazyLock<tauri::async_runtime::Mutex<()>> =
+    std::sync::LazyLock::new(|| tauri::async_runtime::Mutex::new(()));
 
 #[tauri::command]
 pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Result<(), String> {
-    let _one_at_a_time = START
-        .get_or_init(|| tauri::async_runtime::Mutex::new(()))
-        .lock()
-        .await;
+    let _lifecycle = ENGINE_LIFECYCLE.lock().await;
     if state
         .0
         .lock()
@@ -491,6 +489,11 @@ pub async fn engine_invoke(
 /// Stop the engine. The page can start it again.
 #[tauri::command]
 pub async fn engine_stop(state: State<'_, EngineState>) -> Result<(), String> {
+    let _lifecycle = ENGINE_LIFECYCLE.lock().await;
+    stop_engine(&state).await
+}
+
+async fn stop_engine(state: &EngineState) -> Result<(), String> {
     let taken = state
         .0
         .lock()
@@ -533,7 +536,8 @@ fn erase_engine_files(dir: &std::path::Path) -> Result<(), String> {
 /// identity in the credential store. (The wipe stops networking, and so the engine, before it erases data.)
 #[tauri::command]
 pub async fn engine_erase(app: AppHandle, state: State<'_, EngineState>) -> Result<(), String> {
-    engine_stop(state).await?;
+    let _lifecycle = ENGINE_LIFECYCLE.lock().await;
+    stop_engine(&state).await?;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     erase_engine_files(&dir)?;
     crate::autobackup::erase(&app);
@@ -577,11 +581,12 @@ pub async fn engine_seed_identity(
     if bytes.len() != 64 {
         return Err("the identity must be 64 bytes".to_owned());
     }
+    let _lifecycle = ENGINE_LIFECYCLE.lock().await;
     let secure = KeyringSecure;
     match secure.load_identity() {
         Some(existing) if existing == bytes => return Ok(false),
         Some(_) => {
-            engine_stop(state).await?;
+            stop_engine(&state).await?;
             let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             erase_engine_files(&dir)?;
             secure.delete_identity();

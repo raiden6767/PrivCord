@@ -4,7 +4,7 @@ import type { FileMeta } from '../lib/chatTypes';
 import type { UiMessage } from '../lib/chatTypes';
 import { formatDay, formatTime } from '../lib/format';
 import { copyText } from '../lib/clipboard';
-import { playedBars, waveformFor } from '../lib/waveform';
+import { playedBars, seekableWav, waveformFor } from '../lib/waveform';
 import { Avatar } from './Avatar';
 import {
   AlertIcon,
@@ -47,19 +47,29 @@ function ProgressRing({ value }: { value: number }) {
 function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label: string; id: string }) {
   const ref = useRef<HTMLAudioElement>(null);
   const [speed, setSpeed] = useState(lastSpeed);
-  const [peaks, setPeaks] = useState<number[] | null>(null);
+  const [waveform, setWaveform] = useState<Awaited<ReturnType<typeof waveformFor>> | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [played, setPlayed] = useState(0);
+  const [position, setPosition] = useState(0);
+  const [mediaDuration, setMediaDuration] = useState(0);
+  const [needsSeekableSource, setNeedsSeekableSource] = useState(false);
+  const [seekableSrc, setSeekableSrc] = useState<string | null>(null);
+  const resume = useRef<{ position: number; play: boolean } | null>(null);
+  const peaks = waveform?.peaks;
+  const duration = Number.isFinite(mediaDuration) && mediaDuration > 0 ? mediaDuration : waveform?.duration ?? 0;
+  const played = playedBars(position, duration, peaks?.length ?? 0);
   useEffect(() => {
     if (ref.current) ref.current.playbackRate = speed;
   }, [speed, src]);
   useEffect(() => {
     let live = true;
-    setPeaks(null);
+    setWaveform(null);
+    setPosition(0);
+    setMediaDuration(0);
+    setNeedsSeekableSource(false);
     void (async () => {
       try {
-        const bars = await waveformFor(id, await blob.arrayBuffer());
-        if (live) setPeaks(bars);
+        const decoded = await waveformFor(id, await blob.arrayBuffer());
+        if (live) setWaveform(decoded);
       } catch {
         /* the plain player stays */
       }
@@ -68,22 +78,55 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
       live = false;
     };
   }, [blob, id]);
-  const seekTo = (fraction: number) => {
-    const a = ref.current;
-    if (a && Number.isFinite(a.duration)) a.currentTime = Math.min(1, Math.max(0, fraction)) * a.duration;
+  useEffect(() => {
+    if (!needsSeekableSource) return;
+    let active = true;
+    let url: string | undefined;
+    void seekableWav(blob).then((wav) => {
+      const audio = ref.current;
+      if (!active || !audio || !wav) return;
+      resume.current = { position: audio.currentTime, play: !audio.paused };
+      url = URL.createObjectURL(wav);
+      setSeekableSrc(url);
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      resume.current = null;
+      if (url) URL.revokeObjectURL(url);
+      setSeekableSrc(null);
+    };
+  }, [blob, needsSeekableSource]);
+  const seekTo = (seconds: number) => {
+    const audio = ref.current;
+    if (!audio || duration <= 0) return;
+    audio.currentTime = Math.min(duration, Math.max(0, seconds));
+    setPosition(audio.currentTime);
   };
+  const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
   return (
     <div className="audio-row">
       <audio
         ref={ref}
         className="file-audio"
-        src={src}
+        src={seekableSrc ?? src}
         controls={!peaks}
         hidden={!!peaks}
         preload="metadata"
         aria-label={label}
-        onLoadedMetadata={(e) => (e.currentTarget.playbackRate = speed)}
-        onTimeUpdate={(e) => setPlayed(playedBars(e.currentTarget.currentTime, e.currentTarget.duration, peaks?.length ?? 0))}
+        onLoadedMetadata={(e) => {
+          const audio = e.currentTarget;
+          audio.playbackRate = speed;
+          if (!seekableSrc && !Number.isFinite(audio.duration)) setNeedsSeekableSource(true);
+          if (seekableSrc && resume.current) {
+            const saved = resume.current;
+            resume.current = null;
+            audio.currentTime = Math.min(saved.position, audio.duration);
+            if (saved.play) void audio.play().catch(() => undefined);
+          }
+        }}
+        onDurationChange={(e) => setMediaDuration(e.currentTarget.duration)}
+        onTimeUpdate={(e) => setPosition(e.currentTarget.currentTime)}
+        onSeeked={(e) => setPosition(e.currentTarget.currentTime)}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
@@ -104,17 +147,20 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
             tabIndex={0}
             aria-label={`${label} position`}
             aria-valuemin={0}
-            aria-valuemax={peaks.length}
-            aria-valuenow={played}
+            aria-valuemax={duration}
+            aria-valuenow={Math.min(position, duration)}
+            aria-valuetext={`${time(position)} of ${time(duration)}`}
             onClick={(e) => {
               const box = e.currentTarget.getBoundingClientRect();
-              seekTo((e.clientX - box.left) / box.width);
+              if (box.width > 0) seekTo(((e.clientX - box.left) / box.width) * duration);
             }}
             onKeyDown={(e) => {
               const a = ref.current;
               if (!a) return;
-              if (e.key === 'ArrowRight') a.currentTime += 5;
-              else if (e.key === 'ArrowLeft') a.currentTime -= 5;
+              if (e.key === 'ArrowRight') seekTo(a.currentTime + 1);
+              else if (e.key === 'ArrowLeft') seekTo(a.currentTime - 1);
+              else if (e.key === 'Home') seekTo(0);
+              else if (e.key === 'End') seekTo(duration);
               else return;
               e.preventDefault();
             }}
@@ -123,6 +169,7 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
               <span key={i} className={i < played ? 'on' : ''} style={{ height: `${Math.max(12, Math.round(p * 100))}%` }} />
             ))}
           </div>
+          <span className="audio-time">{time(position)} / {time(duration)}</span>
         </>
       ) : null}
       <button
@@ -297,7 +344,7 @@ function DeliveryIndicator({
   const icon =
     state === 'QUEUED' ? (
       <ClockIcon size={13} />
-    ) : state === 'SENT' ? (
+    ) : state === 'SENT' || state === 'DELIVERED' ? (
       <CheckIcon size={13} />
     ) : (
       <CheckCheckIcon size={14} className={state === 'READ' ? 'read' : undefined} />

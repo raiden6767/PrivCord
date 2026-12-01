@@ -1402,7 +1402,7 @@ impl PrivcordEngine {
         })
     }
 
-    /// Mark a group or channel (`chan:` plus its name) as read. For a person use `mark_read`.
+    /// Mark a direct chat, group, or channel (`chan:` plus its name) as read.
     pub fn mark_conversation_read(&self, conversation: String) -> Result<(), FfiError> {
         let conversation = self.conversation_id(&conversation)?;
         self.misc(Op::MarkConversationRead { conversation })

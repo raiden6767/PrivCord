@@ -3777,6 +3777,7 @@ input[type='checkbox'] {
 .plain-list { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
 .devices-strip { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--tonal); color: var(--text-soft); font-size: 13px; }
 .whats-new.banner { margin: 8px 12px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.audio-time { white-space: nowrap; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .audio-row { display: flex; align-items: center; gap: 6px; max-width: 100%; }
 .speed-button { min-width: 44px; font-variant-numeric: tabular-nums; }
 

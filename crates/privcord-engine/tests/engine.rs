@@ -297,7 +297,10 @@ fn two_engines_authenticate_and_exchange_messages_with_receipts() {
         .clone()
         .unwrap();
     assert_eq!(quoted.id, id.to_string());
-    a.core.mark_read(&bu).unwrap();
+    assert_eq!(status(&b, &reply), DeliveryState::Delivered);
+    a.core
+        .mark_conversation_read(&privcord_domain::ConversationId::Direct(bu.clone()))
+        .unwrap();
     pump(&mut a, &mut b, &au, &bu);
     assert_eq!(status(&b, &reply), DeliveryState::Read);
     assert_eq!(texts(&a, &bu), vec!["héllo Bob ✓ 😀", "hi Alice"]);

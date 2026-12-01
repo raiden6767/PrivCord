@@ -148,7 +148,9 @@ export function Composer({
     if (disabled || uploading) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
+      const mimeType = 'audio/mp4;codecs=mp4a.40.2';
+      const options = MediaRecorder.isTypeSupported(mimeType) ? { mimeType } : undefined;
+      const rec = new MediaRecorder(stream, options);
       recordChunks.current = [];
       cancelled.current = false;
       rec.ondataavailable = (event) => {

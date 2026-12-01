@@ -25,10 +25,10 @@ export function playedBars(currentTime: number, duration: number, bars: number):
   return Math.min(bars, Math.max(0, Math.round((currentTime / duration) * bars)));
 }
 
-const cache = new Map<string, number[]>();
+const cache = new Map<string, { peaks: number[]; duration: number }>();
 
 /** Decode the audio and reduce it to bars; cached per message id. Rejects when the browser cannot decode it. */
-export async function waveformFor(id: string, data: ArrayBuffer, buckets = 48): Promise<number[]> {
+export async function waveformFor(id: string, data: ArrayBuffer, buckets = 48): Promise<{ peaks: number[]; duration: number }> {
   const hit = cache.get(id);
   if (hit) return hit;
   const ctx = new OfflineAudioContext(1, 1, 44100);
@@ -38,6 +38,40 @@ export async function waveformFor(id: string, data: ArrayBuffer, buckets = 48): 
     buckets,
   );
   if (peaks.length === 0) throw new Error('empty audio');
-  cache.set(id, peaks);
-  return peaks;
+  const waveform = { peaks, duration: audio.duration };
+  cache.set(id, waveform);
+  return waveform;
+}
+
+
+/** Give an unindexed recording a seekable playback source without changing the stored attachment. */
+export async function seekableWav(blob: Blob): Promise<Blob | null> {
+  const ctx = new OfflineAudioContext(1, 1, 44100);
+  const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
+  const channels = Math.min(audio.numberOfChannels, 2);
+  // Bound the temporary allocation. Five-minute recordings fit even in stereo.
+  const size = audio.length * channels * 2;
+  if (size > 64 * 1024 * 1024) return null;
+  const bytes = new ArrayBuffer(44 + size);
+  const view = new DataView(bytes);
+  for (const [offset, tag] of [[0, 'RIFF'], [8, 'WAVE'], [12, 'fmt '], [36, 'data']] as const) {
+    for (let i = 0; i < tag.length; i += 1) view.setUint8(offset + i, tag.charCodeAt(i));
+  }
+  view.setUint32(4, 36 + size, true);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, audio.sampleRate, true);
+  view.setUint32(28, audio.sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(40, size, true);
+  for (let ch = 0; ch < channels; ch += 1) {
+    const samples = audio.getChannelData(ch);
+    for (let i = 0; i < samples.length; i += 1) {
+      const sample = Math.max(-1, Math.min(1, samples[i]!));
+      view.setInt16(44 + (i * channels + ch) * 2, sample * 32767, true);
+    }
+  }
+  return new Blob([bytes], { type: 'audio/wav' });
 }

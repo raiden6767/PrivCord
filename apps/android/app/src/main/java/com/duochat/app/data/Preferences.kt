@@ -8,7 +8,6 @@ import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 data class AppSettings(
     val theme: String = "system",
@@ -77,10 +76,10 @@ class SettingsRepository(context: Context) {
     private val _settings = synchronized(SettingsRepository) { shared ?: MutableStateFlow(load()).also { shared = it } }
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    fun update(patch: AppSettings.() -> AppSettings) {
+    fun update(patch: AppSettings.() -> AppSettings) = synchronized(SettingsRepository) {
         val next = _settings.value.patch()
-        _settings.update { next }
         save(next)
+        _settings.value = next
     }
 
     private fun save(s: AppSettings) {

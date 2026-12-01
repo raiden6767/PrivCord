@@ -298,7 +298,7 @@ export function RecoveryDialog({
 
             {step === 'confirmed' && (
               <div className="recovery-step" style={{ textAlign: 'center', padding: '20px 0' }}>
-                <div style={{ display: 'inline-flex', padding: '16px', borderRadius: '50%', background: 'var(--color-success-bg, #059669)', color: '#fff', marginBottom: '16px' }}>
+                <div style={{ display: 'inline-flex', alignSelf: 'center', padding: '16px', borderRadius: '50%', background: 'var(--color-success-bg, #059669)', color: '#fff', marginBottom: '16px' }}>
                   <CheckIcon size={36} />
                 </div>
                 <h3>Identity created</h3>

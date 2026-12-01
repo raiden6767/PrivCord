@@ -115,11 +115,14 @@ impl Core {
         Ok(())
     }
 
-    /// Mark every message in a group (or channel) as read. No receipts go out: only direct chats send those.
+    /// Mark a conversation read, sending read receipts for direct chats.
     pub fn mark_conversation_read(
         &mut self,
         conversation: &ConversationId,
     ) -> Result<(), ErrorCode> {
+        if let ConversationId::Direct(peer) = conversation {
+            return self.mark_read(peer);
+        }
         self.require_live()?;
         let me = self.uid.clone();
         let ids: Vec<MessageId> = self

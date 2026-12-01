@@ -79,8 +79,8 @@ const RELAY_TTL_SEC: u32 = 7 * 24 * 3600;
 const BATCH_BYTES: usize = 24 * 1024;
 /// Entries one answer carries at most; the rest follow on the next hello.
 const ANSWER_MAX: usize = 400;
-/// Entries per frame over a direct link between our devices (a frame may be up to 128 KiB).
-const LINK_BATCH_BYTES: usize = 96 * 1024;
+/// Leave room for padding, JSON and base64 expansion across both encryption layers of a direct link.
+const LINK_BATCH_BYTES: usize = 48 * 1024;
 
 pub(super) fn entry_key(device: &str, series: u32, seq: u64) -> String {
     format!("sync.e.{device}.{series}.{seq}")
@@ -846,7 +846,8 @@ impl Core {
             return;
         }
         let (device, series, pushed) = (s.writer.device.clone(), s.writer.series, s.pushed);
-        let mut summary = Summary::new();
+        // Exclude known remote entries before applying the limit, so their history cannot crowd out our own.
+        let mut summary = s.replica.summary();
         summary.insert(format!("{device}/{series}"), pushed);
         let mine: Vec<Entry> = s
             .replica
@@ -874,9 +875,12 @@ impl Core {
         let Some(s) = self.sync.as_mut() else { return };
         let summary = s.replica.summary();
         let text = serde_json::to_string(&summary).unwrap_or_default();
-        s.link_told.insert(peer.to_string(), text);
         let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary });
-        self.send_secure(peer, &frame);
+        if self.send_secure(peer, &frame) {
+            if let Some(s) = self.sync.as_mut() {
+                s.link_told.insert(peer.to_string(), text);
+            }
+        }
     }
 
     /// Our log changed: tell the devices we are linked to directly.

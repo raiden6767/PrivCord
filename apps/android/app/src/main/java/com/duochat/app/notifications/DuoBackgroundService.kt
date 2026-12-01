@@ -12,6 +12,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.duochat.app.MainActivity
 import com.duochat.app.R
+import com.duochat.app.data.SettingsRepository
+import com.duochat.app.engine.EngineHost
 
 /**
  * Android Foreground Service to maintain persistent background connectivity
@@ -43,9 +45,17 @@ class DuoBackgroundService : Service() {
             }
             // After the system killed the process (or after a reboot) nothing else starts the engine: this service does,
             // so messages keep arriving with no screen open.
-            runCatching { com.duochat.app.engine.EngineHost.ensureStarted(application) }
+            // A pending start or a sticky restart may arrive after the setting was switched off.
+            // Satisfy Android's foreground-start deadline, then remove the notification immediately.
+            if (!SettingsRepository(this).settings.value.keepRunning) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            runCatching { EngineHost.ensureStarted(application) }
         } catch (_: Throwable) {
-            runCatching { com.duochat.app.data.SettingsRepository(applicationContext).update { copy(keepRunning = false) } }
+            runCatching { SettingsRepository(this).update { copy(keepRunning = false) } }
+            BackgroundCheck.reconcile(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -58,6 +68,12 @@ class DuoBackgroundService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopSelf(startId)
+    }
+
+    override fun onDestroy() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        EngineHost.stopIfIdle(application)
+        super.onDestroy()
     }
 
     private fun ensureForegroundNotificationChannel() {
@@ -101,6 +117,7 @@ class DuoBackgroundService : Service() {
         const val NOTIFICATION_ID = 9001
 
         fun start(context: Context) {
+            if (!SettingsRepository(context).settings.value.keepRunning) return
             val intent = Intent(context, DuoBackgroundService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)

@@ -80,6 +80,7 @@ export default function App() {
         settings={settings}
         updateSettings={update}
         fatal={fatal}
+        locked={locked}
       />
       {locked ? <LockScreen onUnlocked={unlocked} /> : null}
       {updateNotice}

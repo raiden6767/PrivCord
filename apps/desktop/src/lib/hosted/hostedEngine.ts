@@ -110,6 +110,7 @@ export class HostedChatEngine implements ChatEngineApi {
   private readonly listeners = new Set<(state: ChatState) => void>();
   private card = '';
   private visible = false;
+  private stopPromise?: Promise<void>;
   private active: string | null = null;
   private stopped = false;
   private phase: ChatState['phase'] = 'starting';
@@ -309,28 +310,35 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   stop(): void {
-    void this.stopAndWait();
+    void this.stopAndWait().catch(() => undefined);
   }
 
   /** Stop, and resolve once the shell's engine is gone (a new one started after this gets a fresh engine). */
   stopAndWait(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.off?.();
     this.offFocus?.();
     this.offFocus = undefined;
     this.runtime?.stop();
-    return this.engine.stop().catch(() => undefined);
+    this.stopPromise = this.engine.stop();
+    return this.stopPromise;
   }
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    if (visible && this.active) void this.engine.call('mark_conversation_read', { conversation: this.active }).catch(() => undefined);
+    if (visible && this.active) this.markOpenConversation(this.active);
   }
 
   openConversation(convId: string | null): void {
     this.active = convId;
-    if (convId) void this.engine.call('mark_conversation_read', { conversation: convId }).then(() => this.scheduleRefresh()).catch(() => undefined);
+    if (convId && this.visible) this.markOpenConversation(convId);
+  }
+
+  private markOpenConversation(conversation: string): void {
+    void this.engine.call('mark_conversation_read', { conversation })
+      .then(() => this.scheduleRefresh()).catch(() => undefined);
   }
 
   /* ------------------------------------------------------------------ engine events the screens care about */
@@ -983,8 +991,8 @@ export class HostedChatEngine implements ChatEngineApi {
     // The wipe stops networking (and so the engine) before it erases data, so this cannot rely on the engine running: the
     // shell deletes the database and the identity itself, and a failure fails the step instead of reading "erased".
     const wipe = async () => {
-      await this.engine.call('wipe_everything').catch(() => undefined);
       if (this.deps.bridge.erase) await this.deps.bridge.erase();
+      else await this.engine.call('wipe_everything');
       await this.deps.deleteSecret(ENGINE_IDENTITY_KEY).catch(() => undefined);
     };
     return { clearAll: wipe, clearMessages: async () => undefined, destroySchema: async () => undefined };

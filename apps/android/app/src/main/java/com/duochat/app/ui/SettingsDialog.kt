@@ -333,8 +333,8 @@ fun SettingsDialog(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "There is no push service (that would need a server that knows when you get a message). Instead, " +
-                        "PrivCord asks the relays for waiting messages about every ${com.duochat.app.notifications.BackgroundCheck.PERIOD_MS / 60_000} minutes even when it is closed, and " +
-                        "continuously while it is open or \"Keep running\" is on. With store-and-forward on (Connection > " +
+                        "PrivCord stays connected while it is open. With \"Keep running\" off, checks and notifications stop when you leave the app. " +
+                        "With store-and-forward on (Connection > " +
                         "Advanced options), messages wait on the relays for 7 days.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

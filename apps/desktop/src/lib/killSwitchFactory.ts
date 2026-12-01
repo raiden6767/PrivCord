@@ -39,7 +39,10 @@ export function buildKillSwitchDeps(
     store,
     deleteSecret: secretDelete,
     webStorage: window.localStorage,
-    stopNetworking: () => engine.stop(),
+    stopNetworking: () => {
+      if ("stopAndWait" in engine) return (engine as { stopAndWait(): Promise<void> }).stopAndWait();
+      engine.stop();
+    },
     clearChatContent: () => engine.clearLocalChat(),
     eraseChatSessionState: () => {
       purgePeerKeyCaches(peerUid);

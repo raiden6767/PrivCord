@@ -68,12 +68,14 @@ export function ChatLayout({
   settings,
   updateSettings,
   fatal,
+  locked = false,
 }: {
   state: ChatState | null;
   engine: ChatEngineApi | null;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   fatal: string | null;
+  locked?: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChatFilter>('all');
@@ -162,17 +164,18 @@ export function ChatLayout({
 
   useEffect(() => {
     if (!engine) return;
-    const update = () => engine.setVisible(document.visibilityState === 'visible' && document.hasFocus());
+    const update = () => engine.setVisible(!locked && document.visibilityState === 'visible' && document.hasFocus());
     update();
     window.addEventListener('focus', update);
     window.addEventListener('blur', update);
     document.addEventListener('visibilitychange', update);
     return () => {
+      engine.setVisible(false);
       window.removeEventListener('focus', update);
       window.removeEventListener('blur', update);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [engine]);
+  }, [engine, locked]);
 
   // Coming back to the window right after a notification (a click on it) opens the chat it was about.
   useEffect(() => {

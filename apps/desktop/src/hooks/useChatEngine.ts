@@ -81,7 +81,7 @@ export function useChatEngine(): UseChatEngine {
     return () => {
       cancelled = true;
       unsubscribe?.();
-      if (created && 'stopAndWait' in created) stopping = (created as { stopAndWait(): Promise<void> }).stopAndWait();
+      if (created && 'stopAndWait' in created) stopping = (created as { stopAndWait(): Promise<void> }).stopAndWait().catch(() => undefined);
       else created?.stop();
       setEngine(null);
       setState(null);

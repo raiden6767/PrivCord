@@ -29,8 +29,7 @@ class BackgroundCheck : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as Application
-        val wanted = runCatching { SettingsRepository(app).settings.value.notificationsEnabled }.getOrDefault(false)
-        if (!wanted) return false
+        if (!enabled(app)) return false
         runCatching { EngineHost.ensureStarted(app) }.getOrNull() ?: return false
         waiting = scope.launch {
             delay(CHECK_MS)
@@ -47,12 +46,21 @@ class BackgroundCheck : JobService() {
 
     companion object {
         private const val JOB_ID = 4711
-        const val PERIOD_MS = 15 * 60 * 1000L
+        private const val PERIOD_MS = 15 * 60 * 1000L
         /** How long the engine is given to connect and collect what is waiting. */
         private const val CHECK_MS = 30_000L
 
+        private fun enabled(context: Context): Boolean = runCatching {
+            val settings = SettingsRepository(context).settings.value
+            settings.keepRunning && settings.notificationsEnabled
+        }.getOrDefault(false)
+
+        fun reconcile(context: Context) {
+            if (enabled(context)) schedule(context) else cancel(context)
+        }
+
         /** Makes sure the check is scheduled (it is kept across restarts). An existing schedule is left as it is. */
-        fun schedule(context: Context) {
+        private fun schedule(context: Context) {
             runCatching {
                 val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
                 if (scheduler.getPendingJob(JOB_ID) != null) return

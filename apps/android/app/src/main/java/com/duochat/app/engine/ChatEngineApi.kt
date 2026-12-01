@@ -23,6 +23,7 @@ interface ChatEngineApi {
         Result.failure(IllegalStateException("This engine cannot create an identity."))
 
     fun stop()
+    suspend fun awaitStopped()
     fun setVisible(isVisible: Boolean)
     fun setOpenChat(conversationId: String?)
     fun clearNotice()
