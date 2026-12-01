@@ -19,6 +19,10 @@ on:
         description: Build and publish Android only
         type: boolean
         default: false
+      android_artifact_run:
+        description: Existing main Test builds run ID to republish with Android-only and Publish enabled
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -75,6 +79,7 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
 
   android:
+    if: github.event_name != 'workflow_dispatch' || inputs.android_artifact_run == ''
     name: Android APK
     runs-on: ubuntu-latest
     steps:
@@ -131,16 +136,47 @@ jobs:
     name: Replace the release files
     if: >-
       !cancelled() && (github.event_name == 'push' || inputs.publish) &&
-      needs.android.result == 'success' && (needs.windows.result == 'success' || inputs.android_only)
+      ((needs.android.result == 'success' && (needs.windows.result == 'success' || inputs.android_only)) ||
+      (inputs.android_only && inputs.android_artifact_run != ''))
     needs: [windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
+      - name: Identify the build to publish
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN: ${{ inputs.android_artifact_run }}
+        run: |
+          set -euo pipefail
+          run=${ARTIFACT_RUN:-$GITHUB_RUN_ID}
+          version=$GITHUB_RUN_NUMBER
+          sha=$GITHUB_SHA
+          if [ -n "$ARTIFACT_RUN" ]; then
+            [[ "$run" =~ ^[0-9]+$ ]]
+            data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .path == ".github/workflows/test-builds.yml" and .head_branch == "main" and
+              .head_repository.full_name == $repo and .status == "completed"
+            ' <<< "$data" > /dev/null
+            version=$(jq -r '.run_number' <<< "$data")
+            sha=$(jq -r '.head_sha' <<< "$data")
+            [[ "$version" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+            published=$(gh release view Android --repo "$GITHUB_REPOSITORY" --json name --jq '.name' | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p')
+            if [ -n "$published" ] && [ "$version" -lt "$published" ]; then
+              echo "The public Android release already has a newer build."
+              exit 1
+            fi
+          fi
+          printf 'run=%s\nversion=%s\nsha=%s\n' "$run" "$version" "$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           name: duochat-android
           path: out/duochat-android
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run }}
       - uses: actions/download-artifact@v8
         if: ${{ !inputs.android_only }}
         with:
@@ -151,9 +187,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
           ANDROID_ONLY: ${{ inputs.android_only }}
+          SOURCE_VERSION: ${{ steps.source.outputs.version }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           set -euo pipefail
-          n=${{ github.run_number }}
+          n=$SOURCE_VERSION
           base="https://github.com/$GITHUB_REPOSITORY/releases/download"
           # Android: the APK and the small file the app reads to learn there is a newer build.
           cp out/duochat-android/app-arm64-v8a-release.apk PrivCord.apk
@@ -182,12 +220,12 @@ jobs:
           # "Latest" badge. For a few seconds the page is a draft, so a download in that moment fails.
           title="${COMMIT_MESSAGE%%$'\n'*}"
           if [ -z "$title" ]; then
-            title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')
+            title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq '.commit.message | split("\n")[0]')
           fi
           when=$(date -u '+%Y-%m-%d %H:%M UTC')
           for tag in "${tags[@]}"; do
             if [ "$tag" = Android ]; then name='Android APK'; latest=--latest; else name='Windows exe'; latest=--latest=false; fi
-            notes="Build $n, from commit ${GITHUB_SHA:0:7}, published $when.
+            notes="Build $n, from commit ${SOURCE_SHA:0:7}, published $when.
           $title
 
           Unsigned test build: see docs/DEPLOYMENT.md. Full history: https://github.com/$GITHUB_REPOSITORY/commits/main"
