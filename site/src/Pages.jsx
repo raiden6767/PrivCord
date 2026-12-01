@@ -228,7 +228,7 @@ const COMPARE_MORE = [
 const WEAKER = [
   'It has not been independently audited yet, and Signal, Session and Briar have.',
   'It is young and maintained by one person.',
-  'Only Windows and Android today.',
+  'Available on Android, Windows, and Linux.',
   'Far fewer people use it, so there is a smaller network of friends to reach.',
   'The Bluetooth mesh is experimental and tested in simulation only.',
   'Direct links reveal connection details to relays, STUN and TURN servers (never content).',
@@ -325,6 +325,7 @@ export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
           <div className="dl">
             <div className="dl-row"><div><h3><Icon d={P.mon} />Windows</h3><p>Installer for Windows 10 and 11 (64-bit). Downloads the file directly.</p></div>{link('Download for Windows', 'Windows/PrivCord-setup.exe')}</div>
             <div className="dl-row"><div><h3><Icon d={P.ph} />Android</h3><p>One APK for Android phones. Downloads the file directly.</p></div>{link('Download for Android', 'Android/PrivCord.apk')}</div>
+            <div className="dl-row"><div><h3><Icon d={P.mon} />Linux desktop</h3><p>Debian package for 64-bit PCs, built on Ubuntu 24.04.</p></div>{link('Download for Linux', 'Linux/PrivCord-amd64.deb')}</div>
             <div className="dl-row"><div><h3><Icon d={P.mon} />Server (test build)</h3><p>Run your own relay, Nostr and TURN server, with a web admin panel. For people who host: a command-line program, not an app. Pick your system.</p></div>
               <div className="dl-server">
                 <a className="btn primary small" href={`${repo}/releases/download/Server/privcord-server-linux-x86_64`}>Linux</a>

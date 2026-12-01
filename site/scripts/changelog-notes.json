@@ -1,0 +1,248 @@
+{
+  "cbd08b7": [
+    {
+      "title": "Tap the waveform to skip in a voice note",
+      "areas": ["android"],
+      "changed": "Tap anywhere on the voice note’s waveform to jump to that point. You can do it before or during playback.",
+      "why": "It’s easier to find the part you want to hear again when the waveform itself is the control."
+    },
+    {
+      "title": "PrivCord is available on Linux",
+      "areas": ["linux"],
+      "changed": "The download page now has a Linux desktop app for 64-bit PCs. The first package was built for Ubuntu 24.04.",
+      "why": "You can use PrivCord on a Linux computer alongside your phone or Windows PC."
+    }
+  ],
+  "35801fd": [
+    {
+      "title": "Turning off background mode stops background notifications",
+      "areas": ["android", "fix"],
+      "changed": "When you turn off Keep running in the background, PrivCord removes its persistent notification and stops checking for new messages after you leave the app.",
+      "why": "Previously, a scheduled check could wake PrivCord again even after you turned it off."
+    },
+    {
+      "title": "Two ticks mean a message was read",
+      "areas": ["android", "windows", "fix"],
+      "changed": "A message keeps one tick when it arrives in the background. Two ticks appear after the recipient opens the conversation.",
+      "why": "A notification can arrive while someone is away from their phone or computer. The ticks now tell you when they opened the chat."
+    },
+    {
+      "title": "Phones and computers catch up on chats more reliably",
+      "areas": ["android", "windows", "fix"],
+      "changed": "Linked devices can catch up on larger chat histories and continue receiving newer messages.",
+      "why": "A long history could leave a linked device missing messages even though the two devices were connected."
+    },
+    {
+      "title": "Erasing data on Windows waits for the app to finish closing it",
+      "areas": ["windows", "fix"],
+      "changed": "Erase everything waits for PrivCord to finish using its local data before trying to delete it.",
+      "why": "Windows could block the deletion while PrivCord still had the file open, leaving the erase incomplete."
+    },
+    {
+      "title": "The recovery setup checkmark is centered",
+      "areas": ["windows", "fix"],
+      "changed": "The confirmation after you save your recovery words shows a small, centered checkmark.",
+      "why": "The confirmation badge could stretch across the whole screen and draw attention away from the next step."
+    }
+  ],
+  "4b134f3": [
+    {
+      "title": "Settings opens more reliably on Android",
+      "areas": ["android", "fix"],
+      "changed": "Fixed a crash that could occur when opening Settings.",
+      "why": "You should be able to change your preferences even if the app is still loading some information."
+    }
+  ],
+  "c1f4899": [
+    {
+      "title": "Files and voice notes follow you to linked devices",
+      "areas": ["android", "windows"],
+      "changed": "Files and voice notes can arrive on all your linked devices, including a device you add later.",
+      "why": "You may want to open an attachment on a different device from the one that first received it."
+    }
+  ],
+  "65e4aa0": [
+    {
+      "title": "Dropped connections recover more reliably",
+      "areas": ["android", "windows", "fix"],
+      "changed": "PrivCord can reconnect more reliably after a dropped connection. The friend details screen also makes it clearer when a connection needs attention.",
+      "why": "A connection could look like it was still active after it had stopped working."
+    }
+  ],
+  "c499196": [
+    {
+      "title": "Friend requests can wait until you’re both available",
+      "areas": ["android", "windows"],
+      "changed": "PrivCord keeps friend requests and can hold encrypted messages for someone who is offline.",
+      "why": "You can meet someone and exchange a code in person, then finish connecting days later."
+    }
+  ],
+  "b516bee": [
+    {
+      "title": "You can add a friend again after removing them",
+      "areas": ["android", "windows", "fix"],
+      "changed": "Scanning a friend’s code again can create a new request after they were removed.",
+      "why": "An old connection should not stop you from choosing to reconnect."
+    }
+  ],
+  "a942c43": [
+    {
+      "title": "Phones are less likely to get stuck while connecting",
+      "areas": ["android", "fix"],
+      "changed": "PrivCord retries connections that stall after two phones exchange their contact details.",
+      "why": "Friends could add each other successfully but still be unable to exchange messages."
+    }
+  ],
+  "9b32c15": [
+    {
+      "title": "Settings is easier to browse",
+      "areas": ["android", "windows"],
+      "changed": "Settings has a simpler layout, and read confirmations arrive more reliably.",
+      "why": "Common choices should be easy to find, and it should be clear when a friend has read your message."
+    }
+  ],
+  "decafd1": [
+    {
+      "title": "Deleted messages stay deleted across your devices",
+      "areas": ["android", "windows"],
+      "changed": "When your linked devices catch up with each other, PrivCord also carries over which messages you deleted.",
+      "why": "An older device should not bring a deleted message back into your chat history."
+    }
+  ],
+  "11ef243": [
+    {
+      "title": "App updates refuse older versions",
+      "areas": ["android", "windows", "security"],
+      "changed": "PrivCord checks that an offered update is newer than the version you have.",
+      "why": "An older version could bring back problems that your current version already fixed."
+    }
+  ],
+  "6a2da26": [
+    {
+      "title": "A simpler Settings page",
+      "areas": ["android", "windows"],
+      "changed": "The app groups related preferences together and reduces clutter in Settings.",
+      "why": "You can find everyday settings without sorting through as many options."
+    }
+  ],
+  "961b599": [
+    {
+      "title": "More privacy when connecting and showing notifications",
+      "areas": ["android", "windows", "security"],
+      "changed": "PrivCord shares less information with the services that help devices connect, and new installs hide message previews by default.",
+      "why": "Connection services and people near your screen need less information about your conversations."
+    }
+  ],
+  "30d0545": [
+    {
+      "title": "Less clutter while chatting on Android",
+      "areas": ["android"],
+      "changed": "Removed the pop-up shown after sending and fixed the extra space above chats.",
+      "why": "You have more room to read and can keep your attention on the conversation."
+    }
+  ],
+  "4429071": [
+    {
+      "title": "The Android update button no longer closes the app",
+      "areas": ["android", "fix"],
+      "changed": "Tapping Install on a downloaded update now opens Android’s installer.",
+      "why": "The app could close before you had a chance to install the update."
+    }
+  ],
+  "027cf4b": [
+    {
+      "title": "Android shows update download progress",
+      "areas": ["android"],
+      "changed": "A small indicator shows how far an update download has progressed.",
+      "why": "It’s easier to tell that the download is still moving without interrupting what you’re doing."
+    }
+  ],
+  "aba7fa9": [
+    {
+      "title": "Android device linking is less likely to get stuck",
+      "areas": ["android", "fix"],
+      "changed": "Fixed an issue that left the linking screen waiting even after the new device tried to connect.",
+      "why": "You can finish adding another device without starting the whole process again."
+    }
+  ],
+  "1c524c1": [
+    {
+      "title": "Windows shows updates during setup too",
+      "areas": ["windows"],
+      "changed": "The update notice can appear on the setup screens as well as in chats.",
+      "why": "You can install a setup fix even if you haven’t finished setting up the app yet."
+    }
+  ],
+  "4d307fa": [
+    {
+      "title": "You can get update notices without restarting",
+      "areas": ["android", "windows"],
+      "changed": "PrivCord checks for updates again when you return to the app and while it stays open.",
+      "why": "Leaving PrivCord open for a long time should not delay update notices."
+    }
+  ],
+  "52a8bf4": [
+    {
+      "title": "PrivCord has a new app icon",
+      "areas": ["android", "windows"],
+      "changed": "Android and Windows now show the teal PrivCord chat icon.",
+      "why": "The same icon makes the app easier to recognize on your phone and computer."
+    }
+  ],
+  "69ac8ae": [
+    {
+      "title": "You can update PrivCord from inside the app",
+      "areas": ["android", "windows"],
+      "changed": "PrivCord can show when a new version is available and help you install it.",
+      "why": "You don’t have to keep returning to the website to check for a newer version."
+    }
+  ],
+  "3e5a6d1": [
+    {
+      "title": "Send larger files without starting over after a disconnect",
+      "areas": ["android", "windows"],
+      "changed": "PrivCord supports files up to 50 MB, and a transfer can pick up where it left off after reconnecting.",
+      "why": "A brief connection drop shouldn’t make you send the entire file again."
+    }
+  ],
+  "da06934": [
+    {
+      "title": "New looks for your chats",
+      "areas": ["android", "windows"],
+      "changed": "The built-in themes have refreshed colors.",
+      "why": "You can choose a look that’s easier to read or better suits your preferences."
+    }
+  ],
+  "ca1c39b": [
+    {
+      "title": "More ways to organize chats and manage interruptions",
+      "areas": ["android", "windows"],
+      "changed": "You can pin or archive chats, mute them for a while, set quiet hours, and choose from simpler send-later options.",
+      "why": "Important conversations stay easy to find, and messages can wait when you’re busy."
+    }
+  ],
+  "89493b6": [
+    {
+      "title": "Link a device by scanning a code",
+      "areas": ["android", "windows"],
+      "changed": "Your new device shows a QR code. Scan it with your phone, then type the six digits shown on your phone into the new device.",
+      "why": "It’s a simpler way to add a trusted device to your account."
+    }
+  ],
+  "7eecd15": [
+    {
+      "title": "Text is easier to read across themes",
+      "areas": ["android", "windows"],
+      "changed": "Text colors have more contrast against chat and settings backgrounds.",
+      "why": "You should be able to read labels and messages clearly in your preferred theme."
+    }
+  ],
+  "f2fd306": [
+    {
+      "title": "PrivCord has a website",
+      "areas": ["site"],
+      "changed": "You can browse features and find app downloads in one place.",
+      "why": "It’s easier to get started and share PrivCord with a friend."
+    }
+  ]
+}

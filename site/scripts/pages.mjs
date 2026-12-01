@@ -10,7 +10,7 @@ const PAGES = {
   compare: ['How PrivCord compares', 'PrivCord next to Signal, Session and Briar: accounts, servers, Bluetooth and audits.'],
   changelog: ['Changelog: what changed in PrivCord', 'Every change to PrivCord, newest first, with the full history. Rebuilt automatically after each merge.'],
   faq: ['Questions people ask: PrivCord', 'Accounts, servers, offline use, platforms, lost phones, licence and audits.'],
-  download: ['Get PrivCord for Windows and Android', 'Download PrivCord for Windows or Android. Free.'],
+  download: ['Get PrivCord for Android, Windows, and Linux', 'Download PrivCord for Android, Windows, or Linux. Free.'],
   donate: ['Support PrivCord: donate', 'PrivCord is free, with no ads and no tracking. Donate with PayPal if it is useful to you.'],
   about: ['About the maker: PrivCord', 'Who builds PrivCord, where to find them, and how the project is run.'],
 };

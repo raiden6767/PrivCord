@@ -2,9 +2,8 @@ import { useId, useMemo, useState } from 'react';
 import { Head, Next } from './Pages.jsx';
 import log from './changelog.json';
 
-// The list is written by scripts/changelog.mjs from the git history of main and rebuilt on every merge (pages.yml).
-const FILTERS = [['all', 'All'], ['android', 'Android'], ['windows', 'Windows'], ['engine', 'Engine'], ['security', 'Security'], ['site', 'Website'], ['fix', 'Fixes']];
-const LABEL = { android: 'Android', windows: 'Windows', engine: 'Engine', security: 'Security', site: 'Website', fix: 'Fix', maintenance: 'Dependencies' };
+const FILTERS = [['all', 'All'], ['android', 'Android'], ['windows', 'Windows'], ['linux', 'Linux'], ['security', 'Security'], ['site', 'Website'], ['fix', 'Fixes']];
+const LABEL = { android: 'Android', windows: 'Windows', linux: 'Linux', security: 'Security', site: 'Website', fix: 'Fix' };
 const DAYS_PAGE = 18;
 
 // Every moment is stored in UTC and shown in the visitor's own time zone, so a "day" is the visitor's day.
@@ -15,31 +14,15 @@ const tile = (k) => at(k).toLocaleDateString('en-GB', { day: 'numeric', month: '
 const month = (k) => at(k).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const clock = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const zone = (iso) => new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date(iso)).find((p) => p.type === 'timeZoneName')?.value ?? '';
-const stamp = (iso) => `${tile(day(iso))}, ${clock(iso)} ${zone(iso)}`;
-const tagsOf = (e) => [...e.areas, ...(e.kind === 'fix' || e.kind === 'maintenance' ? [e.kind] : [])];
-
-/** The most important change of a day: what touches users or security first, bigger changes over small ones, dependency bumps last. */
-function weight(e) {
-  let w = 1 + Math.min(e.details.length, 5) * 0.3;
-  if (e.areas.includes('security')) w += 3;
-  for (const a of ['android', 'windows', 'engine']) if (e.areas.includes(a)) w += 2;
-  if (e.areas.includes('site')) w += 1;
-  if (e.kind === 'fix') w += 0.5;
-  if (e.kind === 'maintenance') w -= 4;
-  return w;
-}
-const headlineOf = (items) => items.reduce((best, e) => (weight(e) > weight(best) ? e : best), items[0]);
-
 function Tags({ e }) {
-  const tags = tagsOf(e);
-  return tags.length ? <span className="cl-tags">{tags.map((t) => <span key={t} className={`cl-tag t-${t}`}>{LABEL[t]}</span>)}</span> : null;
+  return <span className="cl-tags">{e.areas.map((t) => <span key={t} className={`cl-tag t-${t}`}>{LABEL[t]}</span>)}</span>;
 }
 
 /** One day. A button opens it; the body slides open (and the steps rise in one by one) unless the visitor asked for less motion. */
-function DayTile({ d, items, last, plain, repo }) {
+function DayTile({ d, items, last, plain }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const head = headlineOf(items);
+  const head = items[0];
   const more = items.length - 1;
   return (
     <div className="cl-tile" data-open={open ? '' : undefined}>
@@ -53,16 +36,18 @@ function DayTile({ d, items, last, plain, repo }) {
           <div className="cl-body" tabIndex={open ? 0 : -1}>
             <ul>
               {items.map((e, i) => (
-                <li key={e.sha} style={{ '--i': Math.min(i, 8) }}>
+                <li key={e.title} style={{ '--i': Math.min(i, 8) }}>
                   <p className="cl-at"><time dateTime={e.date}>{clock(e.date)} {zone(e.date)}</time></p>
-                  <h3>{e.title}</h3>
+                  <details className="cl-note">
+                    <summary>{e.title}</summary>
+                    <div className="cl-explanation">
+                      <h3>What changed</h3>
+                      <p>{e.changed}</p>
+                      <h3>Why it changed</h3>
+                      <p>{e.why}</p>
+                    </div>
+                  </details>
                   <Tags e={e} />
-                  {e.summary ? <p className="cl-sum">{e.summary}</p> : null}
-                  {e.details.length ? <ul className="cl-steps">{e.details.map((x) => <li key={x}>{x}</li>)}</ul> : null}
-                  <p className="cl-links">
-                    {e.pr ? <a href={`${repo}/pull/${e.pr}`}>Pull request #{e.pr}</a> : null}
-                    <a href={`${repo}/commit/${e.sha}`}>Commit {e.sha.slice(0, 7)}</a>
-                  </p>
                 </li>
               ))}
             </ul>
@@ -73,9 +58,8 @@ function DayTile({ d, items, last, plain, repo }) {
   );
 }
 
-export function ChangelogPage({ Go, repo }) {
+export function ChangelogPage({ Go }) {
   const [filter, setFilter] = useState('all');
-  const [deps, setDeps] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [shown, setShown] = useState(DAYS_PAGE);
@@ -88,15 +72,14 @@ export function ChangelogPage({ Go, repo }) {
   const days = useMemo(() => {
     const out = [];
     for (const e of all) {
-      if (e.kind === 'maintenance' && !deps) continue;
-      if (filter !== 'all' && !(filter === 'fix' ? e.kind === 'fix' : e.areas.includes(filter))) continue;
+      if (filter !== 'all' && !e.areas.includes(filter)) continue;
       const d = day(e.date);
       if ((from && d < from) || (to && d > to)) continue;
       if (!out.length || out[out.length - 1].d !== d) out.push({ d, items: [] });
       out[out.length - 1].items.push(e);
     }
     return out;
-  }, [all, filter, deps, from, to]);
+  }, [all, filter, from, to]);
 
   const count = days.reduce((n, x) => n + x.items.length, 0);
   const visible = days.slice(0, shown);
@@ -109,7 +92,7 @@ export function ChangelogPage({ Go, repo }) {
 
   return (
     <>
-      <Head eyebrow="Changelog" title="What changed, and when" lead="One tile for each day. Open a tile to see everything that happened that day. This page rebuilds itself after every merge, and the full history stays here." />
+      <Head eyebrow="Changelog" title="What changed, and when" lead="Choose a day, then select an update to see what changed and why." />
       <section className="page-sec">
         <div className="wrap">
           <div className="cl-bar">
@@ -121,16 +104,15 @@ export function ChangelogPage({ Go, repo }) {
               <label>To <input type="date" value={to} min={from || first} max={last} onChange={(e) => reset(setTo)(e.target.value)} /></label>
               {from || to ? <button type="button" className="chip" onClick={() => { setFrom(''); setTo(''); setShown(DAYS_PAGE); }}>Clear dates</button> : null}
             </div>
-            <label className="cl-toggle"><input type="checkbox" checked={deps} onChange={(e) => reset(setDeps)(e.target.checked)} /> Show dependency updates</label>
           </div>
           <p className="fine cl-count" role="status">{count} {count === 1 ? 'change' : 'changes'} on {days.length} {days.length === 1 ? 'day' : 'days'}{last ? <> · latest {tile(last)}</> : null}</p>
-          <p className="fine cl-tz">Times are shown in your time zone ({zone(log.generated)}). {log.generated ? <>Page updated <time dateTime={log.generated}>{stamp(log.generated)}</time>.</> : null}</p>
+          <p className="fine cl-tz">Times are shown in your time zone.</p>
 
           {months.length === 0 ? <p className="fine">Nothing matches. Try another filter or clear the dates.</p> : months.map(({ m, days: list }) => (
             <section key={m} className="cl-month" aria-label={m}>
               <h2 className="cl-mhead">{m}</h2>
               <div className="cl-grid">
-                {list.map(({ d, items }) => <DayTile key={d} d={d} items={items} last={last} plain={filter === 'all' && !from && !to} repo={repo} />)}
+                {list.map(({ d, items }) => <DayTile key={d} d={d} items={items} last={last} plain={filter === 'all' && !from && !to} />)}
               </div>
             </section>
           ))}

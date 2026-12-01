@@ -23,6 +23,7 @@ import FadeContent from './rb/FadeContent.jsx';
 const REPO = 'https://github.com/__REPO__';
 const EXE = `${REPO}/releases/download/Windows/PrivCord-setup.exe`;
 const APK = `${REPO}/releases/download/Android/PrivCord.apk`;
+const DEB = `${REPO}/releases/download/Linux/PrivCord-amd64.deb`;
 
 
 function useReducedMotion() {
@@ -49,7 +50,7 @@ function useOnScreen(ref, page) {
 }
 
 const NAV = [['features', 'Features'], ['how', 'How it works'], ['architecture', 'Architecture'], ['screens', 'Screens'], ['compare', 'Compare'], ['changelog', 'Changelog'], ['faq', 'FAQ'], ['about', 'About'], ['donate', 'Donate']];
-const TITLES = { home: 'PrivCord: private encrypted messenger with no phone number or account', features: 'Features: PrivCord', how: 'How it works: PrivCord', architecture: 'Architecture: how PrivCord is built', screens: 'Screens: PrivCord', compare: 'How PrivCord compares', faq: 'Questions people ask: PrivCord', changelog: 'Changelog: what changed in PrivCord', download: 'Get PrivCord for Windows and Android', about: 'About the maker: PrivCord', donate: 'Support PrivCord: donate' };
+const TITLES = { home: 'PrivCord: private encrypted messenger with no phone number or account', features: 'Features: PrivCord', how: 'How it works: PrivCord', architecture: 'Architecture: how PrivCord is built', screens: 'Screens: PrivCord', compare: 'How PrivCord compares', faq: 'Questions people ask: PrivCord', changelog: 'Changelog: what changed in PrivCord', download: 'Get PrivCord for Android, Windows, and Linux', about: 'About the maker: PrivCord', donate: 'Support PrivCord: donate' };
 // Real addresses: /features/, /how/, ... Each is also a pre-built HTML file (scripts/pages.mjs), so a link, a refresh or a search
 // engine lands on the right page; inside the site, clicks switch pages without reloading. ROOT is wherever the site lives
 // (the domain root, or /PrivCord/ on a project page), worked out from the address we were opened at.
@@ -177,10 +178,10 @@ export default function App() {
                   <span className="row-line"><mark>{split('No number, no account,')}</mark></span>
                   <span className="row-line">{split('no server reading along.', { delay: 18 })}</span>
                 </h1>
-                <p className="lead">PrivCord is a peer-to-peer messenger for Windows and Android. Chats go straight from your device to your friend's over an encrypted link, you add people with a QR code or six words, and it can keep going over Bluetooth with no internet.</p>
+                <p className="lead">PrivCord is a peer-to-peer messenger for Android, Windows, and Linux. Chats go straight from your device to your friend's over an encrypted link, you add people with a QR code or six words, and it can keep going over Bluetooth with no internet.</p>
                 <div className="cta">
                   <Magnet padding={80} magnetStrength={3} disabled={reduce}>
-                    <StarBorder as={Go} to="download" color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download for Windows or Android</StarBorder>
+                    <StarBorder as={Go} to="download" color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download PrivCord</StarBorder>
                   </Magnet>
                   <a className="btn ghost" href={REPO}>View the source</a>
                 </div>
@@ -300,6 +301,10 @@ export default function App() {
                   <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={APK} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download the APK</StarBorder></Magnet>
                 </div>
                 <div className="dl-row">
+                  <div><h3><Icon d={P.mon} />Linux desktop</h3><p>Debian package for 64-bit PCs, built on Ubuntu 24.04.</p></div>
+                  <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={DEB} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download for Linux</StarBorder></Magnet>
+                </div>
+                <div className="dl-row">
                   <div><h3><Icon d={P.mon} />Server (test build)</h3><p>Host your own relay, Nostr and TURN server. For people who run servers.</p></div>
                   <div className="dl-server">
                     <a className="btn primary small" href={`${REPO}/releases/download/Server/privcord-server-linux-x86_64`}>Linux</a>
@@ -320,7 +325,7 @@ export default function App() {
           {route === 'screens' && <ScreensPage Go={Go} asset={asset} />}
           {route === 'compare' && <ComparePage Go={Go} />}
           {route === 'faq' && <FaqPage Go={Go} />}
-          {route === 'changelog' && <ChangelogPage Go={Go} repo={REPO} />}
+          {route === 'changelog' && <ChangelogPage Go={Go} />}
           {route === 'download' && <DownloadPage Go={Go} repo={REPO} reduce={reduce} dlRef={dlRef} dlOn={dlOn} />}
           {route === 'about' && <AboutPage Go={Go} repo={REPO} />}
           {route === 'donate' && <DonatePage Go={Go} />}
