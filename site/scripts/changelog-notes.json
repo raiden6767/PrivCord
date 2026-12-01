@@ -1,4 +1,46 @@
 {
+  "96b0674": [
+    {
+      "title": "Fedora gets its own desktop package",
+      "areas": ["linux"],
+      "changed": "The Linux release includes a Fedora RPM alongside the Debian and Ubuntu package and the Arch Linux package.",
+      "why": "You can install PrivCord with your distribution’s package manager."
+    }
+  ],
+  "d2028c9": [
+    {
+      "title": "Voice note waveforms line up with Play",
+      "areas": ["android", "fix"],
+      "changed": "The waveform and play button now sit on the same line. The time and speed stay below, and you can still tap the waveform to jump ahead.",
+      "why": "The waveform used to sit above the center of the play button, which made the controls look misaligned."
+    }
+  ],
+  "c7e5530": [
+    {
+      "title": "Linked devices recover missed messages more reliably",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "PrivCord requests missed messages again after reconnecting. A slow relay can no longer hold up another relay on desktop.",
+      "why": "A brief outage or one slow connection could leave a phone or computer missing messages."
+    },
+    {
+      "title": "Android groups notifications from the same chat",
+      "areas": ["android", "fix"],
+      "changed": "Messages from the same conversation now share a notification. Background notifications use the PrivCord mark.",
+      "why": "A busy chat could take up several separate spaces in the notification shade."
+    },
+    {
+      "title": "The message box has more room on Windows",
+      "areas": ["windows", "fix"],
+      "changed": "The message box stays above the bottom of the chat window while the conversation scrolls.",
+      "why": "The lower edge of the message box could be cut off."
+    },
+    {
+      "title": "A new guide walks you through hosting your own server",
+      "areas": ["site"],
+      "changed": "The website’s Server tab has setup steps for Linux, Windows and macOS, with commands you can copy.",
+      "why": "You can follow one guide to set up access and connect your devices."
+    }
+  ],
   "cbd08b7": [
     {
       "title": "Tap the waveform to skip in a voice note",

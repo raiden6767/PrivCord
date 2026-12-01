@@ -20,6 +20,7 @@ PrivCord connects devices directly over WebRTC when possible. You can run your o
  · [Download Linux packages](https://github.com/raiden6767/PrivCord/releases/tag/Linux)
  · [Self-host a PrivCord server](https://raiden6767.github.io/PrivCord/server/)
  · [Explore the architecture](https://raiden6767.github.io/PrivCord/architecture/)
+ · [Help and troubleshooting](docs/wiki/Home.md)
 
 <p align="center">
   <img src="docs/screenshots/group-chat-dark.png" alt="PrivCord desktop: an encrypted group chat and the chat list, in the dark theme" width="760">
