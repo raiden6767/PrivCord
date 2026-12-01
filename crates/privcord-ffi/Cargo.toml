@@ -37,7 +37,7 @@ privcord-crypto.workspace = true
 privcord-ports.workspace = true
 privcord-engine.workspace = true
 privcord-storage.workspace = true
-uniffi = "0.28"
+uniffi = "0.33"
 pollster = "1"
 thiserror.workspace = true
 serde_json.workspace = true
@@ -45,5 +45,5 @@ serde = { version = "1", features = ["derive"], optional = true }
 zeroize.workspace = true
 
 [dev-dependencies]
-uniffi = { version = "0.28", features = ["bindgen"] }
+uniffi = { version = "0.33", features = ["bindgen"] }
 tempfile = "3"
