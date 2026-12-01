@@ -91,8 +91,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -116,6 +114,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -1672,7 +1673,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
     var isPlaying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var position by remember { mutableStateOf(0L) }
-    var scrubbing by remember { mutableStateOf(false) }
+    var pendingSeek by remember { mutableStateOf<Float?>(null) }
     var seekable by remember { mutableStateOf(false) }
     var duration by remember { mutableStateOf(0L) }
     var speed by remember { mutableStateOf(1f) }
@@ -1684,19 +1685,26 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
     androidx.compose.runtime.DisposableEffect(file) {
         onDispose {
             player?.release(); player = null; isPlaying = false
-            seekable = false; scrubbing = false; duration = 0; position = 0
+            seekable = false; pendingSeek = null; duration = 0; position = 0
         }
     }
     // Follows the playhead every frame while playing, so the bar glides instead of stepping.
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
-            player?.let { p -> if (!scrubbing) position = p.currentPosition; if (p.duration > 0) duration = p.duration }
+            player?.let { p -> position = p.currentPosition; if (p.duration > 0) duration = p.duration }
             androidx.compose.runtime.withFrameMillis { }
         }
     }
-    fun toggle() {
-        val f = file ?: return
-        val p = player ?: androidx.media3.exoplayer.ExoPlayer.Builder(context).build().also { p ->
+    fun seek(p: androidx.media3.exoplayer.ExoPlayer, fraction: Float): Boolean {
+        if (!p.isCurrentMediaItemSeekable || p.duration <= 0) return false
+        val target = (fraction.coerceIn(0f, 1f).toDouble() * p.duration).toLong()
+        p.seekTo(target)
+        position = target
+        return true
+    }
+    fun preparePlayer(): androidx.media3.exoplayer.ExoPlayer? {
+        val f = file ?: return null
+        return player ?: androidx.media3.exoplayer.ExoPlayer.Builder(context).build().also { p ->
             var triedSeekableAudio = false
             p.addListener(object : androidx.media3.common.Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
@@ -1704,6 +1712,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                     if (state == androidx.media3.common.Player.STATE_READY) {
                         if (p.duration > 0) duration = p.duration
                         seekable = p.isCurrentMediaItemSeekable
+                        pendingSeek?.let { if (seek(p, it)) pendingSeek = null }
                         if (!seekable && !triedSeekableAudio) {
                             triedSeekableAudio = true
                             scope.launch {
@@ -1724,9 +1733,17 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             })
             p.setMediaSource(memoryMediaSource(f))
             p.setPlaybackSpeed(speed)
-            p.prepare()
             player = p
+            p.prepare()
         }
+    }
+    fun seekToFraction(fraction: Float): Boolean {
+        val p = preparePlayer() ?: return false
+        pendingSeek = if (seek(p, fraction)) null else fraction
+        return true
+    }
+    fun toggle() {
+        val p = preparePlayer() ?: return
         if (p.playWhenReady) p.pause() else {
             // One voice note at a time: starting this one pauses whichever was playing.
             nowPlaying?.get()?.takeIf { it !== p }?.pause()
@@ -1752,45 +1769,42 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             val bars = peaks
-            if (bars != null) {
-                androidx.compose.foundation.Canvas(
-                    Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Voice note waveform" },
-                ) {
-                    val played = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                    val slot = this.size.width / bars.size
-                    val barWidth = slot * 0.6f
-                    bars.forEachIndexed { i, v ->
-                        val h = (this.size.height * v).coerceAtLeast(3.dp.toPx())
-                        drawRoundRect(
-                            color = if ((i + 0.5f) / bars.size <= played) color else color.copy(alpha = 0.35f),
-                            topLeft = androidx.compose.ui.geometry.Offset(i * slot + (slot - barWidth) / 2, (this.size.height - h) / 2),
-                            size = androidx.compose.ui.geometry.Size(barWidth, h),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2),
-                        )
+            val timeline = Modifier.fillMaxWidth().height(32.dp)
+                .pointerInput(file) {
+                    if (file != null) detectTapGestures { point ->
+                        if (this.size.width > 0) seekToFraction(point.x / this.size.width)
                     }
                 }
-            } else if (!seekable) {
-                LinearProgressIndicator(
-                    progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
-                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                    color = color, trackColor = color.copy(alpha = 0.22f), drawStopIndicator = {},
-                )
-            }
-            if (seekable && duration > 0) {
-                Slider(
-                    value = position.coerceIn(0, duration).toFloat(),
-                    valueRange = 0f..duration.toFloat(),
-                    onValueChange = {
-                        scrubbing = true
-                        position = it.toLong()
-                    },
-                    onValueChangeFinished = {
-                        player?.seekTo(position)
-                        scrubbing = false
-                    },
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Voice note position" },
-                    colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color),
-                )
+                .semantics {
+                    contentDescription = "Voice note position"
+                    if (seekable && duration > 0) {
+                        progressBarRangeInfo = ProgressBarRangeInfo(position.coerceIn(0, duration).toFloat(), 0f..duration.toFloat())
+                        setProgress { seekToFraction(it / duration) }
+                    }
+                }
+            Box(modifier = timeline, contentAlignment = Alignment.Center) {
+                if (bars != null) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+                        val played = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                        val slot = this.size.width / bars.size
+                        val barWidth = slot * 0.6f
+                        bars.forEachIndexed { i, v ->
+                            val h = (this.size.height * v).coerceAtLeast(3.dp.toPx())
+                            drawRoundRect(
+                                color = if ((i + 0.5f) / bars.size <= played) color else color.copy(alpha = 0.35f),
+                                topLeft = androidx.compose.ui.geometry.Offset(i * slot + (slot - barWidth) / 2, (this.size.height - h) / 2),
+                                size = androidx.compose.ui.geometry.Size(barWidth, h),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2),
+                            )
+                        }
+                    }
+                } else {
+                    LinearProgressIndicator(
+                        progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                        color = color, trackColor = color.copy(alpha = 0.22f), drawStopIndicator = {},
+                    )
+                }
             }
             Spacer(Modifier.height(6.dp))
             val shown = if (player != null) position else duration

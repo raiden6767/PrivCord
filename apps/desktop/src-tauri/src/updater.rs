@@ -21,6 +21,9 @@ pub struct UpdateFound {
 /// `None` when this is already the newest build.
 #[tauri::command]
 pub async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateFound>, String> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
     let updater = app.updater().map_err(|e| e.to_string())?;
     let found = updater
         .check()
@@ -36,6 +39,9 @@ pub async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateFound>, 
 /// Downloads the newest build, checks its signature and starts the installer (the app closes and restarts).
 #[tauri::command]
 pub async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("Download Linux updates from the PrivCord GitHub releases page.".into());
+    }
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err("PrivCord is already up to date.".into());

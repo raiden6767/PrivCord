@@ -1,0 +1,82 @@
+name: Linux desktop
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/linux-build.yml', 'apps/desktop/src-tauri/tauri.linux.conf.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-desktop
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Linux x86-64 installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: Install desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xauth xvfb
+      - run: npm ci
+      - name: Build the Debian package
+        run: |
+          config=$(jq -n --arg version "0.1.$GITHUB_RUN_NUMBER" '{version:$version}')
+          npm --workspace @duochat/desktop run tauri:build -- --bundles deb --config "$config" -- --locked
+      - name: Check package and application startup
+        run: |
+          set -euo pipefail
+          deb=$(ls apps/desktop/src-tauri/target/release/bundle/deb/*.deb)
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          dpkg-deb -x "$deb" /tmp/privcord-package
+          set +e
+          timeout 20s dbus-run-session -- xvfb-run -a /tmp/privcord-package/usr/bin/duochat
+          result=$?
+          set -e
+          test "$result" = 124
+          mkdir out
+          cp "$deb" out/PrivCord-amd64.deb
+          (cd out && sha256sum PrivCord-amd64.deb > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: privcord-linux-amd64
+          path: out/*
+
+  publish:
+    name: Publish Linux download
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: privcord-linux-amd64
+          path: out
+      - name: Upload the verified package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum --check SHA256SUMS)
+          notes="Linux x86-64 desktop build from commit ${GITHUB_SHA:0:7}. Built on Ubuntu 24.04. Install with sudo apt install ./PrivCord-amd64.deb. Use this release page for future Linux updates."
+          if gh release view Linux --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload Linux out/PrivCord-amd64.deb out/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit Linux --title "Linux x86-64 (build $GITHUB_RUN_NUMBER)" --notes "$notes" --latest=false --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create Linux out/PrivCord-amd64.deb out/SHA256SUMS --target "$GITHUB_SHA" --title "Linux x86-64 (build $GITHUB_RUN_NUMBER)" --notes "$notes" --latest=false --repo "$GITHUB_REPOSITORY"
+          fi
