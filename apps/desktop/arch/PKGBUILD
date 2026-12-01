@@ -1,0 +1,25 @@
+pkgname=privcord
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Private messaging for friends and groups'
+arch=('x86_64')
+url='https://github.com/raiden6767/PrivCord'
+license=('custom')
+depends=(
+  'gtk3'
+  'gst-plugins-bad'
+  'gst-plugins-base'
+  'gst-plugins-good'
+  'libayatana-appindicator'
+  'libsecret'
+  'librsvg'
+  'webkit2gtk-4.1'
+)
+optdepends=('gnome-keyring: Secret Service backend for secure credential storage')
+source=('privcord-root.tar.gz' 'LICENSE')
+sha256sums=('SKIP' 'SKIP')
+
+package() {
+  tar -xzf "$srcdir/privcord-root.tar.gz" -C "$pkgdir"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/privcord/LICENSE"
+}

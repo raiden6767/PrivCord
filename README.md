@@ -161,7 +161,7 @@ messages. See [How it connects](#how-it-connects-and-what-it-needs) and run your
 **Can I use it without internet?** Yes on Android: an optional Bluetooth mesh carries sealed messages through nearby
 phones, up to 7 hops. It is experimental and has only been tested in simulation, not on real radios.
 
-**Does it work on Linux?** The [Linux desktop release](https://github.com/raiden6767/PrivCord/releases/tag/Linux) provides an x86-64 Debian package built on Ubuntu 24.04. iPhone and macOS builds are currently unavailable.
+**Does it work on Linux?** The [Linux desktop release](https://github.com/raiden6767/PrivCord/releases/tag/Linux) provides x86-64 packages for Debian or Ubuntu (PrivCord-amd64.deb) and Arch Linux (PrivCord-x86_64.pkg.tar.zst). Install the Debian package with sudo apt install ./PrivCord-amd64.deb or the Arch package with sudo pacman -U ./PrivCord-x86_64.pkg.tar.zst. iPhone and macOS builds are currently unavailable.
 
 **Can I use my account on my phone and my computer?** Yes: see [multi-device sync](#multi-device-sync-one-account-on-your-phone-and-your-pc).
 

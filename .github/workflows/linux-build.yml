@@ -3,7 +3,7 @@ name: Linux desktop
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/linux-build.yml', 'apps/desktop/src-tauri/tauri.linux.conf.json']
+    paths: ['.github/workflows/linux-build.yml', 'apps/desktop/src-tauri/tauri.linux.conf.json', 'apps/desktop/arch/**', 'README.md']
   workflow_dispatch:
 
 permissions:
@@ -49,11 +49,34 @@ jobs:
           test "$result" = 124
           mkdir out
           cp "$deb" out/PrivCord-amd64.deb
-          (cd out && sha256sum PrivCord-amd64.deb > SHA256SUMS)
+          mkdir -p out/deb-root
+          dpkg-deb -x "$deb" out/deb-root
+      - name: Package for Arch Linux
+        run: |
+          set -euo pipefail
+          version="0.1.$GITHUB_RUN_NUMBER"
+          tar -czf apps/desktop/arch/privcord-root.tar.gz -C out/deb-root .
+          cp LICENSE apps/desktop/arch/LICENSE
+          docker run --rm \
+            -e VERSION="$version" \
+            -v "$PWD:/repo" \
+            archlinux:latest bash -euc '
+              pacman -Syu --noconfirm --needed base-devel
+              useradd --create-home builder
+              sed -i "s/^pkgver=.*/pkgver=$VERSION/" /repo/apps/desktop/arch/PKGBUILD
+              chown -R builder:builder /repo/apps/desktop/arch
+              runuser -u builder -- bash -euc "cd /repo/apps/desktop/arch && makepkg --cleanbuild --nodeps --noconfirm"
+              cp /repo/apps/desktop/arch/privcord-*.pkg.tar.zst /repo/out/PrivCord-x86_64.pkg.tar.zst
+            '
+          rm apps/desktop/arch/privcord-root.tar.gz apps/desktop/arch/LICENSE
+          (cd out && sha256sum PrivCord-amd64.deb PrivCord-x86_64.pkg.tar.zst > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
-          name: privcord-linux-amd64
-          path: out/*
+          name: privcord-linux-x86_64
+          path: |
+            out/PrivCord-amd64.deb
+            out/PrivCord-x86_64.pkg.tar.zst
+            out/SHA256SUMS
 
   publish:
     name: Publish Linux download
@@ -65,7 +88,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: privcord-linux-amd64
+          name: privcord-linux-x86_64
           path: out
       - name: Upload the verified package
         env:
@@ -73,10 +96,10 @@ jobs:
         run: |
           set -euo pipefail
           (cd out && sha256sum --check SHA256SUMS)
-          notes="Linux x86-64 desktop build from commit ${GITHUB_SHA:0:7}. Built on Ubuntu 24.04. Install with sudo apt install ./PrivCord-amd64.deb. Use this release page for future Linux updates."
+          notes="Linux x86-64 desktop build from commit ${GITHUB_SHA:0:7}. The Debian package is built on Ubuntu 24.04; the Arch package is built with makepkg in Arch Linux. Install on Debian or Ubuntu with sudo apt install ./PrivCord-amd64.deb, or on Arch Linux with sudo pacman -U ./PrivCord-x86_64.pkg.tar.zst. SHA256SUMS covers both packages. Use this release page for future Linux updates."
           if gh release view Linux --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload Linux out/PrivCord-amd64.deb out/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload Linux out/PrivCord-amd64.deb out/PrivCord-x86_64.pkg.tar.zst out/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit Linux --title "Linux x86-64 (build $GITHUB_RUN_NUMBER)" --notes "$notes" --latest=false --repo "$GITHUB_REPOSITORY"
           else
-            gh release create Linux out/PrivCord-amd64.deb out/SHA256SUMS --target "$GITHUB_SHA" --title "Linux x86-64 (build $GITHUB_RUN_NUMBER)" --notes "$notes" --latest=false --repo "$GITHUB_REPOSITORY"
+            gh release create Linux out/PrivCord-amd64.deb out/PrivCord-x86_64.pkg.tar.zst out/SHA256SUMS --target "$GITHUB_SHA" --title "Linux x86-64 (build $GITHUB_RUN_NUMBER)" --notes "$notes" --latest=false --repo "$GITHUB_REPOSITORY"
           fi
