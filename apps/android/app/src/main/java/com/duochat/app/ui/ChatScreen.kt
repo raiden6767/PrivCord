@@ -1751,25 +1751,27 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             p.play()
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(min = 200.dp)) {
-        Surface(
-            onClick = { toggle() }, enabled = file != null, shape = CircleShape,
-            color = color.copy(alpha = 0.16f), contentColor = color, modifier = Modifier.size(44.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (file == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = color)
-                else androidx.compose.animation.AnimatedContent(targetState = isPlaying, transitionSpec = { Motion.swap() }, label = "play") { playingNow ->
-                    Icon(
-                        if (playingNow) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playingNow) "Pause voice note" else "Play voice note",
-                    )
+    val playSize = 44.dp
+    val gap = 10.dp
+    Column(Modifier.widthIn(min = 200.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                onClick = { toggle() }, enabled = file != null, shape = CircleShape,
+                color = color.copy(alpha = 0.16f), contentColor = color, modifier = Modifier.size(playSize),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (file == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = color)
+                    else androidx.compose.animation.AnimatedContent(targetState = isPlaying, transitionSpec = { Motion.swap() }, label = "play") { playingNow ->
+                        Icon(
+                            if (playingNow) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playingNow) "Pause voice note" else "Play voice note",
+                        )
+                    }
                 }
             }
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
+            Spacer(Modifier.width(gap))
             val bars = peaks
-            val timeline = Modifier.fillMaxWidth().height(32.dp)
+            val timeline = Modifier.weight(1f).height(48.dp)
                 .pointerInput(file) {
                     if (file != null) detectTapGestures { point ->
                         if (this.size.width > 0) seekToFraction(point.x / this.size.width)
@@ -1806,28 +1808,29 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            val shown = if (player != null) position else duration
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        }
+        Spacer(Modifier.height(4.dp))
+        val shown = if (player != null) position else duration
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(playSize + gap))
+            Text(
+                if (shown > 0) "%d:%02d".format(shown / 60_000, (shown / 1000) % 60) else "Voice note \u00B7 ${formatBytes(size)}",
+                style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f),
+                modifier = Modifier.weight(1f),
+            )
+            // 1x -> 1.5x -> 2x -> 1x. ExoPlayer keeps the pitch when only the speed changes.
+            Surface(
+                onClick = {
+                    speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
+                    player?.setPlaybackSpeed(speed)
+                },
+                shape = CircleShape, color = color.copy(alpha = 0.16f), contentColor = color,
+            ) {
                 Text(
-                    if (shown > 0) "%d:%02d".format(shown / 60_000, (shown / 1000) % 60) else "Voice note \u00B7 ${formatBytes(size)}",
-                    style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f),
-                    modifier = Modifier.weight(1f),
+                    (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
-                // 1x -> 1.5x -> 2x -> 1x. ExoPlayer keeps the pitch when only the speed changes.
-                Surface(
-                    onClick = {
-                        speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
-                        player?.setPlaybackSpeed(speed)
-                    },
-                    shape = CircleShape, color = color.copy(alpha = 0.16f), contentColor = color,
-                ) {
-                    Text(
-                        (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
             }
         }
     }

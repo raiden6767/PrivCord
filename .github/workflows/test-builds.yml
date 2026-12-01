@@ -12,7 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Also replace the files on the Android and Windows releases (the site links to them)
+        description: Replace the public release downloads after the build
+        type: boolean
+        default: false
+      android_only:
+        description: Build and publish Android only
         type: boolean
         default: false
 
@@ -25,6 +29,7 @@ concurrency:
 
 jobs:
   windows:
+    if: github.event_name != 'workflow_dispatch' || !inputs.android_only
     name: Windows installer (unsigned)
     runs-on: windows-latest
     steps:
@@ -124,7 +129,9 @@ jobs:
 
   publish:
     name: Replace the release files
-    if: github.event_name == 'push' || inputs.publish
+    if: >-
+      !cancelled() && (github.event_name == 'push' || inputs.publish) &&
+      needs.android.result == 'success' && (needs.windows.result == 'success' || inputs.android_only)
     needs: [windows, android]
     runs-on: ubuntu-latest
     permissions:
@@ -137,6 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          ANDROID_ONLY: ${{ inputs.android_only }}
         run: |
           set -euo pipefail
           n=${{ github.run_number }}
@@ -146,25 +154,32 @@ jobs:
           sha=$(sha256sum PrivCord.apk | cut -d' ' -f1)
           printf '{"versionCode":%s,"versionName":"0.1.%s","url":"%s/Android/PrivCord.apk","sha256":"%s"}\n' "$n" "$n" "$base" "$sha" > android.json
           gh release upload Android PrivCord.apk android.json --clobber --repo "$GITHUB_REPOSITORY"
-          # Windows: the installer, and (when it was signed) the update description the app reads.
-          exe=$(ls out/duochat-windows-unsigned/*-setup.exe)
-          cp "$exe" PrivCord-setup.exe
-          gh release upload Windows PrivCord-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
-          if [ -f "$exe.sig" ]; then
-            jq -n --arg v "0.1.$n" --arg s "$(cat "$exe.sig")" --arg u "$base/Windows/PrivCord-setup.exe" --arg d "$(date -u +%FT%TZ)" \
-              '{version:$v,notes:"",pub_date:$d,platforms:{"windows-x86_64":{signature:$s,url:$u}}}' > latest.json
-            gh release upload Windows latest.json --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            echo "No update signature (the TAURI_SIGNING_PRIVATE_KEY secret is not set): latest.json not published."
+          tags=(Android)
+          if [ "$ANDROID_ONLY" != true ]; then
+            # Windows: the installer, and (when it was signed) the update description the app reads.
+            exe=$(ls out/duochat-windows-unsigned/*-setup.exe)
+            cp "$exe" PrivCord-setup.exe
+            gh release upload Windows PrivCord-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
+            if [ -f "$exe.sig" ]; then
+              jq -n --arg v "0.1.$n" --arg s "$(cat "$exe.sig")" --arg u "$base/Windows/PrivCord-setup.exe" --arg d "$(date -u +%FT%TZ)" \
+                '{version:$v,notes:"",pub_date:$d,platforms:{"windows-x86_64":{signature:$s,url:$u}}}' > latest.json
+              gh release upload Windows latest.json --clobber --repo "$GITHUB_REPOSITORY"
+            else
+              echo "No update signature (the TAURI_SIGNING_PRIVATE_KEY secret is not set): latest.json not published."
+            fi
+            # The old, versioned file name is replaced by the fixed one above.
+            gh release delete-asset Windows PrivCord_0.1.0_x64-setup.exe --yes --repo "$GITHUB_REPOSITORY" || true
+            tags=(Windows Android)
           fi
-          # The old, versioned file name is replaced by the fixed one above.
-          gh release delete-asset Windows PrivCord_0.1.0_x64-setup.exe --yes --repo "$GITHUB_REPOSITORY" || true
           # Say on each release page which build it holds, and publish it again so GitHub shows today's date (it shows
           # the date a release was published, not when its files last changed). Windows first, so Android keeps the
           # "Latest" badge. For a few seconds the page is a draft, so a download in that moment fails.
-          title=$(printf '%s' "${COMMIT_MESSAGE:-manual run}" | head -n 1)
+          title="${COMMIT_MESSAGE%%$'\n'*}"
+          if [ -z "$title" ]; then
+            title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')
+          fi
           when=$(date -u '+%Y-%m-%d %H:%M UTC')
-          for tag in Windows Android; do
+          for tag in "${tags[@]}"; do
             if [ "$tag" = Android ]; then name='Android APK'; latest=--latest; else name='Windows exe'; latest=--latest=false; fi
             notes="Build $n, from commit ${GITHUB_SHA:0:7}, published $when.
           $title
