@@ -43,6 +43,8 @@ jobs:
           rpm=$(ls apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm)
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           test "$(rpm -qp --queryformat '%{ARCH}' "$rpm")" = x86_64
+          rpm -qp --requires "$rpm" | grep -Fx 'webkit2gtk4.1'
+          rpm -qp --requires "$rpm" | grep -Fx 'libayatana-appindicator-gtk3'
           dpkg-deb -x "$deb" /tmp/privcord-package
           set +e
           timeout 20s dbus-run-session -- xvfb-run -a /tmp/privcord-package/usr/bin/duochat

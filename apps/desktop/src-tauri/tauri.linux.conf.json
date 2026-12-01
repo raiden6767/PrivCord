@@ -4,11 +4,16 @@
     "linux": {
       "rpm": {
         "depends": [
+          "gtk3",
+          "webkit2gtk4.1",
+          "libayatana-appindicator-gtk3",
+          "librsvg2",
           "libsecret",
           "gstreamer1-plugins-good",
           "gstreamer1-plugins-bad-free",
           "libnice-gstreamer1"
-        ]
+        ],
+        "recommends": ["gnome-keyring"]
       },
       "deb": {
         "depends": [
