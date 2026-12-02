@@ -1,7 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Head, Next } from './Pages.jsx';
-import DotGrid from './rb/DotGrid.jsx';
+import { Head, Next, PageBackdrop } from './Pages.jsx';
 
 /*
  * The architecture page: an interactive map of how PrivCord is built. Layers as rows, parts as buttons, edges drawn between
@@ -455,27 +454,10 @@ function Timeline() {
   );
 }
 
-/** Drifting dots across the whole page, with two slow light pools behind them (React Bits DotGrid plus CSS). */
-function Backdrop() {
-  const [on, setOn] = useState(true);
-  useEffect(() => {
-    const f = () => setOn(!document.hidden);
-    document.addEventListener('visibilitychange', f);
-    return () => document.removeEventListener('visibilitychange', f);
-  }, []);
-  const small = typeof matchMedia === 'function' && matchMedia('(max-width: 700px)').matches;
-  return (
-    <div className="arch-bg" aria-hidden="true">
-      <i className="pool p1" /><i className="pool p2" />
-      {!reduced() && <DotGrid dotSize={small ? 3 : 4} gap={small ? 30 : 24} baseColor="#2b2b2b" activeColor="#ffe500" proximity={150} shockRadius={340} shockStrength={5} glow={0} paused={!on} />}
-    </div>
-  );
-}
-
 export function ArchitecturePage({ Go, repo }) {
   return (
-    <div className="arch-page">
-      <Backdrop />
+    <div className="arch-page page-with-backdrop">
+      <PageBackdrop />
       <Head eyebrow="Architecture" title="How PrivCord is built" lead="One Rust engine, thin screens on top, five small ports underneath, and a handful of optional helpers in the world. Click a part, or let the packet show you the way." />
       <section className="page-sec">
         <div className="wrap">

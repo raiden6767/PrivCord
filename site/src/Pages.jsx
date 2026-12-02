@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import DotGrid from './rb/DotGrid.jsx';
 import Magnet from './rb/Magnet.jsx';
 import StarBorder from './rb/StarBorder.jsx';
@@ -7,6 +8,23 @@ const INK = '#0a0a0a';
 const YELLOW = '#ffe500';
 
 /* The menu pages: each one goes deeper than its short section on the home page. */
+
+export function PageBackdrop() {
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+  const small = window.matchMedia('(max-width: 700px)').matches;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return (
+    <div className="page-backdrop" aria-hidden="true">
+      <i className="pool p1" /><i className="pool p2" />
+      {!reduced && <DotGrid dotSize={small ? 3 : 4} gap={small ? 30 : 24} baseColor="#2b2b2b" activeColor={YELLOW} proximity={150} shockRadius={340} shockStrength={5} glow={0} paused={!visible} />}
+    </div>
+  );
+}
 
 export function Head({ eyebrow, title, lead }) {
   return (

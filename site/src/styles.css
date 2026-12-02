@@ -350,15 +350,14 @@ nav.links a:not(.btn):hover::after, nav.links a[aria-current="page"]::after { tr
 .arch-layer h3 { position: relative; z-index: 2; width: fit-content; padding: 2px 10px 2px 0; background: var(--ink2); }
 @media (max-width: 600px) { .arch-node { flex-basis: 128px; padding: 10px 12px; } .arch-node strong { font-size: .92rem; } .arch-graph { padding: 12px; } .arch-panel { padding: 18px; } }
 
-/* architecture page, floating version: no box behind the map, an animated backdrop over the whole page, parts that float and react */
-.arch-page { position: relative; }
-.arch-page > section { position: relative; z-index: 1; }
-.arch-page .page-head, .arch-page .page-sec, .arch-page .page-next { background: transparent; }
-.arch-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.arch-bg > div { position: absolute; inset: 0; opacity: .9; }
-.arch-bg .pool { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(40px); opacity: .5; }
-.arch-bg .p1 { left: -18vmax; top: -12vmax; background: radial-gradient(closest-side, rgba(255, 229, 0, .16), transparent); animation: pool-a 26s ease-in-out infinite alternate; }
-.arch-bg .p2 { right: -22vmax; bottom: -20vmax; background: radial-gradient(closest-side, rgba(110, 90, 255, .2), transparent); animation: pool-b 32s ease-in-out infinite alternate; }
+/* Shared backdrop for the architecture and server pages. */
+.page-with-backdrop { position: relative; isolation: isolate; }
+.page-with-backdrop > section { position: relative; z-index: 1; background: transparent; }
+.page-backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.page-backdrop > div { position: absolute; inset: 0; opacity: .9; }
+.page-backdrop .pool { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(40px); opacity: .5; }
+.page-backdrop .p1 { left: -18vmax; top: -12vmax; background: radial-gradient(closest-side, rgba(255, 229, 0, .16), transparent); animation: pool-a 26s ease-in-out infinite alternate; }
+.page-backdrop .p2 { right: -22vmax; bottom: -20vmax; background: radial-gradient(closest-side, rgba(110, 90, 255, .2), transparent); animation: pool-b 32s ease-in-out infinite alternate; }
 @keyframes pool-a { to { transform: translate3d(22vmax, 16vmax, 0) scale(1.15); } }
 @keyframes pool-b { to { transform: translate3d(-24vmax, -14vmax, 0) scale(1.1); } }
 .arch-graph { padding: 8px 0; border: 0; background: none; border-radius: 0; }
@@ -375,8 +374,8 @@ nav.links a:not(.btn):hover::after, nav.links a[aria-current="page"]::after { tr
 @keyframes node-ring { 0% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
 .arch-panel { background: rgba(20, 20, 20, .85); backdrop-filter: blur(8px); }
 .arch-caps li.on button { background: rgba(20, 20, 20, .85); }
-.crates li, .timeline li > button, .arch-page .fcard.plain { background: rgba(20, 20, 20, .85); }
-@media (prefers-reduced-motion: reduce) { .arch-bg .pool { animation: none; } .arch-node, .arch-node.pop { animation: none; transform: none; } .arch-node:hover { transform: none; } .arch-node.pop::after { animation: none; } }
+.crates li, .timeline li > button, .page-with-backdrop .fcard.plain, .server-steps > li { background: rgba(20, 20, 20, .85); }
+@media (prefers-reduced-motion: reduce) { .page-backdrop .pool { animation: none; } .arch-node, .arch-node.pop { animation: none; transform: none; } .arch-node:hover { transform: none; } .arch-node.pop::after { animation: none; } }
 
 .arch-nodes { justify-content: center; } .arch-node { max-width: 330px; }
 .arch-node:hover { transform: translate3d(var(--mx, 0px), var(--my, 0px), 0) scale(calc(var(--s, 1) + .012)); }
@@ -470,31 +469,32 @@ html:has(.cl-dialog[open]) { overflow: hidden; }
 .cl-explanation p:last-child { margin-bottom: 0; }
 @media (min-width: 720px) { .cl-body { padding: 4px 22px 22px; } }
 
-.server-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 290px); gap: clamp(20px, 4vw, 54px); align-items: start; }
-.server-steps, .server-aside { display: grid; gap: 16px; min-width: 0; }
-.server-steps .group-h { margin: 0 0 4px; }
-.server-aside { margin-top: 56px; }
-.server-layout .fcard { min-width: 0; }
-.server-layout .fcard p + p, .server-layout .fcard .server-links { margin-top: 12px; }
-.server-layout .fcard code { color: var(--on-ink); overflow-wrap: anywhere; }
+.server-steps > li { grid-template-columns: auto minmax(0, 1fr); row-gap: 0; align-items: center; }
+.server-steps h3 { margin: 0; }
+.server-step-body { grid-column: 2; min-width: 0; }
+.server-step-body p + p, .server-hosting .fcard p + p { margin-top: 12px; }
+.server-step-body a { color: var(--yellow); }
+.server-page :not(pre) > code { color: var(--on-ink); overflow-wrap: anywhere; }
 .server-platforms { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 16px 0; }
 .server-platforms legend { color: var(--on-ink-soft); font-size: .9rem; margin-bottom: 6px; }
-.server-platforms label { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid var(--line-ink2); border-radius: 8px; cursor: pointer; }
-.server-platforms label:has(:checked) { border-color: var(--yellow); color: var(--yellow); }
+.server-platforms .chip { min-height: 44px; }
+.server-platforms .chip:has(:checked) { border-color: var(--yellow); color: var(--yellow); }
 .server-platforms input { margin: 0; accent-color: var(--yellow); }
 .server-code { margin: 14px 0; border: 1px solid var(--line-ink2); border-radius: 12px; background: var(--ink); }
+.server-code:last-child { margin-bottom: 0; }
 .server-code-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--line-ink); color: var(--on-ink-soft); font-size: .88rem; }
-.server-code-top .btn { flex: none; background: var(--ink3); color: var(--on-ink); min-height: 44px; cursor: pointer; }
-.server-code-top .btn:hover { color: var(--yellow); }
-.server-code pre { margin: 0; padding: 14px 16px; max-width: 100%; overflow-x: auto; scrollbar-color: var(--on-ink-muted) var(--ink3); scrollbar-width: thin; font: .88rem/1.65 ui-monospace, 'Cascadia Code', Menlo, monospace; }
+.server-code-top .server-copy { flex: none; min-height: 44px; background: transparent; color: var(--yellow); font-family: inherit; }
+.server-code-top .server-copy:hover { background: var(--ink3); }
+.server-code pre { margin: 0; padding: 14px 16px; max-width: 100%; overflow-x: auto; font: .88rem/1.65 ui-monospace, 'Cascadia Code', Menlo, monospace; }
 .server-code :focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .server-copy-status { padding: 0 16px 10px; color: var(--yellow); font-size: .85rem; }
 .server-copy-status:empty { padding: 0; }
 .server-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
-@media (max-width: 800px) {
-  .server-layout { grid-template-columns: minmax(0, 1fr); }
-  .server-aside { margin-top: 0; }
+@media (min-width: 900px) {
+  .server-hosting { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 480px) {
-  .server-layout .fcard { padding: 16px; }
+@media (max-width: 600px) {
+  .server-steps > li { gap: 12px; padding: 16px; }
+  .server-steps > li > b { width: 34px; height: 34px; font-size: 1.05rem; }
+  .server-step-body { grid-column: 1 / -1; }
 }
