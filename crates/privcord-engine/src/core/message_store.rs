@@ -13,7 +13,7 @@ use privcord_domain::{
     text::cmp_utf16,
     ConversationId, MessageId, UserId,
 };
-use privcord_ports::StoredMessage;
+use privcord_ports::{StoredMessage, StoredMessageMeta};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -70,11 +70,18 @@ impl PartialOrd for OrderKey {
 
 #[derive(Debug, Default)]
 struct ChatIndex {
+    version: u64,
     ordered: BTreeSet<OrderKey>,
     unread: HashMap<UserId, usize>,
 }
 
 impl ChatIndex {
+    fn changed(&mut self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.version = NEXT.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn remove_unread(&mut self, sender: &UserId) {
         if let std::collections::hash_map::Entry::Occupied(mut count) =
             self.unread.entry(sender.clone())
@@ -132,14 +139,17 @@ impl MessageStore {
 
     pub fn set_delivery(&mut self, id: &MessageId, state: DeliveryState, read_at: Option<i64>) {
         if let Some(meta) = self.meta.get_mut(id) {
-            meta.delivery_state = state;
-            if let Some(at) = read_at {
-                if meta.read_at.is_none() {
-                    if let Some(chat) = self.chats.get_mut(&meta.conversation) {
+            let changes =
+                meta.delivery_state != state || read_at.is_some_and(|at| meta.read_at != Some(at));
+            if changes {
+                if let Some(chat) = self.chats.get_mut(&meta.conversation) {
+                    if read_at.is_some() && meta.read_at.is_none() {
                         chat.remove_unread(&meta.sender_id);
                     }
+                    chat.changed();
                 }
-                meta.read_at = Some(at);
+                meta.delivery_state = state;
+                meta.read_at = read_at.or(meta.read_at);
             }
         }
     }
@@ -180,34 +190,20 @@ impl MessageStore {
         }
     }
 
-    /// Indexes the whole history at start. Only the newest `HOT_PER_CHAT` of each chat (and any `pinned`) keep their
-    /// text in memory, sealed; sealing every old message just to drop it again would be wasted work. `rows` come oldest
-    /// first, as storage gives them, and are dropped as soon as this returns.
-    pub fn load(&mut self, rows: Vec<StoredMessage>, pinned: &dyn Fn(&MessageId) -> bool) {
-        let mut taken: HashMap<ConversationId, usize> = HashMap::new();
-        let mut keep_hot: Vec<StoredMessage> = Vec::new();
-        for row in rows.into_iter().rev() {
-            let n = taken.entry(row.conversation.clone()).or_default();
-            if *n < HOT_PER_CHAT || pinned(&row.message.message_id) {
-                *n += 1;
-                keep_hot.push(row);
-            } else {
-                let m = row.message;
-                self.index(
-                    m.message_id,
-                    Meta {
-                        conversation: row.conversation,
-                        sender_id: m.sender_id,
-                        client_created_at: m.client_created_at,
-                        kind: m.kind,
-                        delivery_state: m.delivery_state,
-                        read_at: m.read_at,
-                    },
-                );
-            }
-        }
-        for row in keep_hot {
-            self.put(row);
+    /// Start with the metadata index; pending messages are warmed separately.
+    pub fn load_metadata(&mut self, rows: Vec<StoredMessageMeta>) {
+        for row in rows {
+            self.index(
+                row.id,
+                Meta {
+                    conversation: row.conversation,
+                    sender_id: row.sender,
+                    client_created_at: row.at,
+                    kind: row.kind,
+                    delivery_state: row.delivery,
+                    read_at: row.read_at,
+                },
+            );
         }
     }
 
@@ -215,6 +211,9 @@ impl MessageStore {
     pub fn forget_text(&mut self, id: &MessageId) {
         if let Some(m) = self.meta.get_mut(id) {
             m.kind = MessageKind::Text;
+            if let Some(chat) = self.chats.get_mut(&m.conversation) {
+                chat.changed();
+            }
             self.files.remove(id);
             let conv = m.conversation.clone();
             if self.body.remove(id).is_some() {
@@ -331,6 +330,7 @@ impl MessageStore {
             self.unindex(&id, &old);
         }
         let chat = self.chats.entry(meta.conversation.clone()).or_default();
+        chat.changed();
         chat.ordered
             .insert(OrderKey(meta.client_created_at, id.clone()));
         if meta.read_at.is_none() {
@@ -347,6 +347,7 @@ impl MessageStore {
             self.chats.entry(meta.conversation.clone())
         {
             let chat = entry.get_mut();
+            chat.changed();
             chat.ordered
                 .remove(&OrderKey(meta.client_created_at, id.clone()));
             if meta.read_at.is_none() {
@@ -366,6 +367,7 @@ impl MessageStore {
         }
         if let Some(chat) = self.chats.remove(from) {
             let dest = self.chats.entry(to.clone()).or_default();
+            dest.changed();
             for key in &chat.ordered {
                 if let Some(meta) = self.meta.get_mut(&key.1) {
                     meta.conversation = to.clone();
@@ -410,28 +412,33 @@ impl MessageStore {
         Ok((ids, range.next().is_some()))
     }
 
-    /// Each chat's older-message count and requested ids, oldest first.
+    pub fn chat_versions(&self) -> impl Iterator<Item = (&ConversationId, u64)> {
+        self.chats.iter().map(|(chat, index)| (chat, index.version))
+    }
+
+    /// Each chat's older-message count and any requested IDs, oldest first.
     pub fn chat_windows<'a>(
         &'a self,
         window: Option<usize>,
         expanded: &'a BTreeMap<String, usize>,
-    ) -> impl Iterator<Item = (ConversationId, usize, Vec<MessageId>)> + 'a {
+        include: impl Fn(&ConversationId) -> bool + 'a,
+    ) -> impl Iterator<Item = (&'a ConversationId, usize, Option<Vec<MessageId>>)> + 'a {
         self.chats.iter().map(move |(chat, index)| {
-            let extra = if expanded.is_empty() {
-                0
-            } else {
-                expanded.get(&chat.storage_key()).copied().unwrap_or(0)
-            };
-            let requested = window.map_or(index.ordered.len(), |n| n.saturating_add(extra));
-            let mut ids: Vec<_> = index
-                .ordered
-                .iter()
-                .rev()
-                .take(requested)
-                .map(|k| k.1.clone())
-                .collect();
-            ids.reverse();
-            (chat.clone(), index.ordered.len() - ids.len(), ids)
+            let requested = window.map_or(index.ordered.len(), |n| {
+                n.saturating_add(extra_window(expanded, chat))
+            });
+            let ids = include(chat).then(|| {
+                let mut ids: Vec<_> = index
+                    .ordered
+                    .iter()
+                    .rev()
+                    .take(requested)
+                    .map(|k| k.1.clone())
+                    .collect();
+                ids.reverse();
+                ids
+            });
+            (chat, index.ordered.len().saturating_sub(requested), ids)
         })
     }
 
@@ -480,6 +487,19 @@ impl MessageStore {
     pub fn file_ids(&self) -> impl Iterator<Item = &MessageId> {
         self.files.iter()
     }
+}
+
+pub(super) fn extra_window(
+    expanded: &BTreeMap<String, usize>,
+    conversation: &ConversationId,
+) -> usize {
+    if expanded.is_empty() {
+        return 0;
+    }
+    expanded
+        .get(&conversation.storage_key())
+        .copied()
+        .unwrap_or(0)
 }
 
 impl super::Core {
@@ -635,9 +655,11 @@ mod tests {
         let mut file = row(3, &one, "a photo");
         file.message.kind = MessageKind::File;
         let id = file.message.message_id.clone();
-        s.load(
-            vec![row(1, &one, "one"), row(2, &two, "two"), file.clone()],
-            &|_| false,
+        s.load_metadata(
+            [row(1, &one, "one"), row(2, &two, "two"), file.clone()]
+                .iter()
+                .map(StoredMessageMeta::from)
+                .collect(),
         );
         assert_eq!(
             s.chat_previews(None)

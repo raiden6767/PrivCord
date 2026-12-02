@@ -1,11 +1,14 @@
 //! Desktop window updates. A baseline holds IDs and keyed fingerprints, never a second copy of message text.
 
-use privcord_ffi::{ConversationDto, SnapshotDto};
+use privcord_ffi::{ConversationDto, DesktopWindowDto};
 use serde_json::{json, Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     hash::{BuildHasher, RandomState},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
 };
 
 use crate::{json_of, HostError};
@@ -29,62 +32,83 @@ struct Baseline {
     revision: String,
     fields: HashMap<String, u64>,
     order: Vec<String>,
-    chats: HashMap<String, Conversation>,
+    chats: HashMap<String, Arc<Conversation>>,
+    versions: BTreeMap<String, u64>,
 }
 
 impl ChatRefresh {
+    pub(crate) fn known_versions(&self, base: Option<&str>) -> BTreeMap<String, u64> {
+        self.previous
+            .as_ref()
+            .filter(|p| Some(p.revision.as_str()) == base)
+            .map_or_else(BTreeMap::new, |p| p.versions.clone())
+    }
+
     pub(crate) fn update(
         &mut self,
         base: Option<&str>,
-        mut snapshot: SnapshotDto,
-        prefs: &privcord_engine::core::Prefs,
+        window: DesktopWindowDto,
     ) -> Result<Value, HostError> {
+        let DesktopWindowDto {
+            mut snapshot,
+            prefs,
+            versions,
+        } = window;
         let conversations = std::mem::take(&mut snapshot.conversations);
         let Value::Object(mut fields) = json_of(&snapshot)? else {
             return Err("snapshot must be an object".into());
         };
         fields.remove("conversations");
-        fields.insert("prefs".into(), json_of(prefs)?);
+        fields.insert("prefs".into(), json_of(&prefs)?);
 
-        let order: Vec<_> = conversations.iter().map(|chat| chat.id.clone()).collect();
+        let previous = self
+            .previous
+            .as_ref()
+            .filter(|p| Some(p.revision.as_str()) == base);
+        let mut chats: HashMap<String, Arc<Conversation>> = conversations
+            .iter()
+            .map(|chat| {
+                (
+                    chat.id.clone(),
+                    Arc::new(Conversation {
+                        messages: chat
+                            .messages
+                            .iter()
+                            .map(|m| (m.id.clone(), self.hashes.hash_one(m)))
+                            .collect(),
+                        last: self.hashes.hash_one(&chat.last),
+                        unread: chat.unread,
+                    }),
+                )
+            })
+            .collect();
+        for (id, _) in &versions {
+            if !chats.contains_key(id) {
+                let existing = previous
+                    .and_then(|p| p.chats.get(id))
+                    .ok_or("missing baseline for an unchanged chat")?;
+                chats.insert(id.clone(), Arc::clone(existing));
+            }
+        }
         let next = Baseline {
             revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed).to_string(),
             fields: fields
                 .iter()
                 .map(|(key, value)| (key.clone(), self.hashes.hash_one(value)))
                 .collect(),
-            chats: conversations
-                .iter()
-                .map(|chat| {
-                    (
-                        chat.id.clone(),
-                        Conversation {
-                            messages: chat
-                                .messages
-                                .iter()
-                                .map(|m| (m.id.clone(), self.hashes.hash_one(m)))
-                                .collect(),
-                            last: self.hashes.hash_one(&chat.last),
-                            unread: chat.unread,
-                        },
-                    )
-                })
-                .collect(),
-            order,
+            order: versions.iter().map(|(id, _)| id.clone()).collect(),
+            versions: versions.into_iter().collect(),
+            chats,
         };
-        let response = if let Some(previous) = self
-            .previous
-            .as_ref()
-            .filter(|p| Some(p.revision.as_str()) == base)
-        {
+        let response = if let Some(previous) = previous {
             fields.retain(|key, _| previous.fields.get(key) != next.fields.get(key));
             let changes: Vec<_> = conversations
                 .iter()
                 .filter_map(|chat| {
                     changes(
                         chat,
-                        previous.chats.get(&chat.id),
-                        next.chats.get(&chat.id)?,
+                        previous.chats.get(&chat.id).map(Arc::as_ref),
+                        next.chats.get(&chat.id)?.as_ref(),
                     )
                 })
                 .collect();

@@ -1850,16 +1850,32 @@ impl PrivcordEngine {
 }
 
 #[cfg(feature = "serde")]
+#[derive(Debug)]
+pub struct DesktopWindowDto {
+    pub snapshot: SnapshotDto,
+    pub prefs: privcord_engine::core::Prefs,
+    pub versions: Vec<(String, u64)>,
+}
+
+#[cfg(feature = "serde")]
 impl PrivcordEngine {
     /// Read the desktop window and preferences together without changing the Android interface.
     pub fn desktop_snapshot(
         &self,
         per_chat: u32,
         expanded: std::collections::BTreeMap<String, usize>,
-    ) -> Result<(SnapshotDto, privcord_engine::core::Prefs), FfiError> {
-        let (snapshot, prefs) =
-            pollster::block_on(self.handle.desktop_snapshot(per_chat as usize, expanded))?;
-        Ok((snapshot_dto(snapshot), prefs))
+        known: std::collections::BTreeMap<String, u64>,
+    ) -> Result<DesktopWindowDto, FfiError> {
+        let window = pollster::block_on(self.handle.desktop_snapshot(
+            per_chat as usize,
+            expanded,
+            known,
+        ))?;
+        Ok(DesktopWindowDto {
+            snapshot: snapshot_dto(window.snapshot),
+            prefs: window.prefs,
+            versions: window.versions,
+        })
     }
 
     pub fn send_recipients(&self) -> Result<Vec<privcord_engine::api::SendRecipient>, FfiError> {

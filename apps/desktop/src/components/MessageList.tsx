@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { REACTION_EMOJI, formatBytes, isInlineAudio, isInlineImage, isInlineVideo, type DeliveryState } from '@duochat/protocol';
 import type { FileMeta } from '../lib/chatTypes';
 import type { UiMessage } from '../lib/chatTypes';
@@ -206,7 +206,27 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
   const isVideo = !!meta && isInlineVideo(meta.mime);
   const isAudio = !!meta && isInlineAudio(meta.mime);
   const preview = isImage || isVideo || isAudio;
-  const [wanted, setWanted] = useState(!!meta && meta.size <= AUTO_PREVIEW_BYTES);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const wanted = requested || (!!meta && meta.size <= AUTO_PREVIEW_BYTES);
+
+  useEffect(() => {
+    const element = previewRef.current;
+    if (!preview || !wanted || near || !element) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setNear(true);
+        observer.disconnect();
+      }
+    }, { root: element.closest('.message-scroll'), rootMargin: '320px 0px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [near, preview, wanted]);
 
   // A file that is not here yet is looked for again, a little less often each time (it can arrive from another device).
   useEffect(() => {
@@ -219,7 +239,7 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
   }, [missing, tries]);
 
   useEffect(() => {
-    if (!preview || !wanted) return;
+    if (!preview || !wanted || !near) return;
     let revoked = false;
     let made: string | null = null;
     void loadFile(message.messageId).then((f) => {
@@ -236,7 +256,7 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
       revoked = true;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [message.messageId, preview, wanted, loadFile, tries]);
+  }, [message.messageId, preview, wanted, near, loadFile, tries]);
 
   async function save() {
     const f = await loadFile(message.messageId);
@@ -257,7 +277,7 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
 
   if (!meta) return <p className="bubble-text">{message.text}</p>;
   return (
-    <div className="file-bubble">
+    <div className="file-bubble" ref={previewRef}>
       {isImage && url ? (
         <button type="button" className="file-image-button" onClick={() => setViewing(true)} aria-label={`Open ${meta.name}`}>
           <img className="file-image" src={url} alt={meta.name} />
@@ -280,7 +300,7 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
       {isVideo && url ? <video className="file-video" src={url} controls preload="metadata" playsInline /> : null}
       {isAudio && url && blob ? <AudioPlayer id={message.messageId} src={url} blob={blob} label={meta.name.startsWith('voice-note') ? 'Voice note' : meta.name} /> : null}
       {preview && !wanted && !missing ? (
-        <button type="button" className="button secondary small" onClick={() => setWanted(true)}>
+        <button type="button" className="button secondary small" onClick={() => { setRequested(true); setNear(true); }}>
           Load preview ({formatBytes(meta.size)})
         </button>
       ) : null}
@@ -420,7 +440,7 @@ export function MessageList({
     window.setTimeout(() => el.classList.remove('flash'), 1400);
     onFocused?.();
   }, [focusId, messages]);
-  const byId = new Map(messages.map((m) => [m.messageId, m]));
+  const byId = useMemo(() => new Map(messages.map((m) => [m.messageId, m])), [messages]);
   function jumpTo(id: string) {
     const el = scrollRef.current?.querySelector(`[data-mid="${CSS.escape(id)}"]`);
     if (!el) return;
@@ -551,7 +571,9 @@ export function MessageList({
           const showAvatar =
             !own && !grouped;
           return (
-            <div key={message.messageId} data-mid={message.messageId}>
+            <div key={message.messageId} data-mid={message.messageId}
+              className={message.type === 'file' ? undefined : 'message-item'}
+              data-expanded={menuFor === message.messageId || muteOffer === message.messageId ? '' : undefined}>
               {showDay ? (
                 <div className="day-separator">
                   <span>{day}</span>

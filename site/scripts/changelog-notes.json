@@ -1,4 +1,25 @@
 {
+  "lighter-chat-startup-and-scrolling": [
+    {
+      "title": "PrivCord opens long message histories with less work",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "PrivCord gets the chat list ready before reading the contents of older messages. On desktop, a new message only updates the conversations that changed.",
+      "why": "Large message histories should take less work to open and keep up to date."
+    },
+    {
+      "title": "Desktop loads previews as you scroll to them",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "Small photos, videos, and voice-note previews load when you get close to them in the conversation.",
+      "why": "Scrolling through a chat uses less work when most attachments are out of view."
+    }
+  ],
   "sync-recovery-and-connections": [
     {
       "title": "Linked devices recover more reliably from interruptions",

@@ -660,10 +660,15 @@ impl DesktopHost {
                     None => Default::default(),
                 };
                 let mut refresh = self.chat_refresh.lock().map_err(failed)?;
-                let (snapshot, prefs) = e
-                    .desktop_snapshot(number(args, "per_chat")?, expanded)
+                let base = args.get("base").and_then(Value::as_str);
+                let window = e
+                    .desktop_snapshot(
+                        number(args, "per_chat")?,
+                        expanded,
+                        refresh.known_versions(base),
+                    )
                     .map_err(failed)?;
-                refresh.update(args.get("base").and_then(Value::as_str), snapshot, &prefs)
+                refresh.update(base, window)
             }
             "messages_before" => json_of(
                 &e.messages_before(

@@ -232,6 +232,9 @@ impl Storage for Recorder {
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError> {
         self.inner.messages()
     }
+    fn message_metadata(&self) -> Result<Vec<privcord_ports::StoredMessageMeta>, StorageError> {
+        self.inner.message_metadata()
+    }
     fn messages_by_id(
         &self,
         ids: &BTreeSet<MessageId>,

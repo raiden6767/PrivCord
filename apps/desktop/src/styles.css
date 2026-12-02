@@ -999,6 +999,12 @@ textarea:focus {
   padding-bottom: 8px;
 }
 
+/* Keep text rows in the document for focus and reply jumps while the browser skips offscreen layout and paint. */
+.message-item:not([data-expanded]):not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 64px;
+}
+
 .older-row {
   display: flex;
   justify-content: center;

@@ -544,8 +544,22 @@ fn a_page_of_cold_messages_uses_indexed_reads() {
         })
         .collect();
     b.storage.apply(&rows).unwrap();
+    let reads_before_restart = b.storage.message_rows_read();
     let b = start("bob", b.storage, b.secure, clock, false);
     let scans = b.storage.message_scans();
+    assert_eq!(b.storage.message_rows_read(), reads_before_restart);
+
+    let first = b
+        .core
+        .desktop_snapshot(5, &Default::default(), &Default::default());
+    let after_first = b.storage.message_rows_read();
+    assert_eq!(first.snapshot.messages[0].1.len(), 5);
+    let known = first.versions.into_iter().collect();
+    let second = b.core.desktop_snapshot(5, &Default::default(), &known);
+    assert!(second.snapshot.messages.is_empty());
+    assert!(second.snapshot.summaries.is_empty());
+    assert_eq!(second.snapshot.older, [(conv.clone(), 275)]);
+    assert_eq!(b.storage.message_rows_read(), after_first);
 
     let page = b.core.messages_before(&conv, Some(&id(10)), 3).unwrap();
     assert_eq!(
