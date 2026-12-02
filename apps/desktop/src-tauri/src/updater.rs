@@ -1,6 +1,6 @@
 //! In-app updates (Windows). The check reads the small, signed `latest.json` on our `Windows` release; the download
 //! is verified against the public key in `tauri.conf.json` before the installer runs, so a swapped file is refused.
-//! Whether to check at all (never while Hide my IP or Tor mode is on) is decided by the screen that calls these.
+//! The webview also enforces the Hide my IP setting before calling these commands.
 
 use tauri_plugin_updater::UpdaterExt;
 
@@ -18,12 +18,20 @@ pub struct UpdateFound {
     notes: Option<String>,
 }
 
+fn check_policy() -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("Download Linux updates from the PrivCord GitHub releases page.".into());
+    }
+    if crate::tor_active() {
+        return Err("Turn off Tor mode before contacting the update server.".into());
+    }
+    Ok(())
+}
+
 /// `None` when this is already the newest build.
 #[tauri::command]
 pub async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateFound>, String> {
-    if !cfg!(windows) {
-        return Ok(None);
-    }
+    check_policy()?;
     let updater = app.updater().map_err(|e| e.to_string())?;
     let found = updater
         .check()
@@ -39,9 +47,7 @@ pub async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateFound>, 
 /// Downloads the newest build, checks its signature and starts the installer (the app closes and restarts).
 #[tauri::command]
 pub async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
-    if !cfg!(windows) {
-        return Err("Download Linux updates from the PrivCord GitHub releases page.".into());
-    }
+    check_policy()?;
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err("PrivCord is already up to date.".into());

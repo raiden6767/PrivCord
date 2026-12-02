@@ -499,39 +499,42 @@ async fn a_client_that_stops_reading_is_cut_off_and_its_queue_released() {
                     "msg",
                 ))
                 .await;
-            filler.next(|m| m["op"] == "ok" || m["op"] == "err").await;
+            let reply = filler.next(|m| m["op"] == "ok" || m["op"] == "err").await;
+            assert_eq!(reply["op"], "ok", "{reply}");
         }
     }
-    // a reader that subscribes to everything and then never reads
-    let mut lazy = Client::open(&url).await;
+    // Keep the receiver's TCP window small so the test exercises the relay's queue on every host.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(16 * 1024).unwrap();
+    let tcp = socket.connect(r.addr).await.unwrap();
+    let (mut lazy, _) = tokio_tungstenite::client_async(url.as_str(), tcp)
+        .await
+        .unwrap();
     for mb in 0..4 {
-        lazy.send(json!({ "op": "sub", "mailbox": format!("big{mb}") }))
-            .await;
+        lazy.send(Message::Text(
+            json!({ "op": "sub", "mailbox": format!("big{mb}") })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    let queued = r
-        .relay()
-        .unwrap()
-        .out_total()
-        .load(std::sync::atomic::Ordering::Relaxed);
-    assert!(queued > 0, "the replay should be waiting to be written");
-    let mut freed = false;
-    for _ in 0..60 {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        if r.relay()
-            .unwrap()
-            .out_total()
-            .load(std::sync::atomic::Ordering::Relaxed)
-            == 0
-        {
-            freed = true;
-            break;
+    let relay = r.relay().unwrap();
+    let queued = || relay.out_total().load(std::sync::atomic::Ordering::Relaxed);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while queued() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }
-    assert!(
-        freed,
-        "the stalled client's queue should have been released"
-    );
+    })
+    .await
+    .expect("the replay should be waiting to be written");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while queued() > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the stalled client's queue should have been released");
     drop(lazy);
     r.stop().await;
 }

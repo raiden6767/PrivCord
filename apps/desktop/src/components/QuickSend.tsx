@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { isLockEnabled } from '../lib/appLock';
 import { HostedEngine, tauriEngineBridge } from '../lib/engineBridge';
-import { filterTargets, moveIndex, snapshotTargets, type SendTarget } from '../lib/quickSend';
-import type { SnapshotJson } from '../lib/hosted/shape';
+import { filterTargets, moveIndex, type SendTarget } from '../lib/quickSend';
 
 async function closeWindow(): Promise<void> {
   try {
@@ -50,10 +49,10 @@ export function QuickSend() {
     void (async () => {
       try {
         const host = new HostedEngine(await tauriEngineBridge());
-        const snapshot = await host.snapshot<SnapshotJson>();
+        const recipients = await host.sendRecipients();
         if (cancelled) return;
         setEngine(host);
-        setTargets(snapshotTargets(snapshot));
+        setTargets(recipients.sort((a, b) => a.name.localeCompare(b.name)));
         setPhase('ready');
       } catch {
         if (!cancelled) setPhase('closed');

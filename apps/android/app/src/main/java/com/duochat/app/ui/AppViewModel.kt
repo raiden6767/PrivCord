@@ -244,6 +244,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (after.groupOnly != before.groupOnly) engine?.setGroupOnly(after.groupOnly)
         if (after.mesh != before.mesh) engine?.setMeshEnabled(after.mesh)
         val app = getApplication<Application>()
+        DuoNotifications.reconcilePrivacy(app, before, after)
         if (after.keepRunning != before.keepRunning || after.notificationsEnabled != before.notificationsEnabled) {
             BackgroundCheck.reconcile(app)
         }

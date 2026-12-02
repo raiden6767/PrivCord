@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PANIC_PRESSES, PANIC_WINDOW_MS } from '../lib/limits';
 import type { ChatState, UiMessage } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
@@ -16,7 +16,7 @@ import { Composer } from './Composer';
 import { MessageList } from './MessageList';
 import { FilterPills, type ChatFilter } from './FilterPills';
 import { takeRecentNotified } from '../lib/notifications';
-import { SettingsDialog, type SettingsSection } from './SettingsDialog';
+import type { SettingsSection } from './SettingsDialog';
 import { ManualConnectDialog } from './ManualConnectDialog';
 import { ClearChatDialog, NukeDialog } from './KillSwitchDialogs';
 import { RecoveryDialog } from './RecoveryDialogs';
@@ -32,6 +32,8 @@ import { DropSendDialog } from './DropSendDialog';
 import { nearbyText, receiptLine } from '../lib/receipts';
 import type { DeviceReceipt } from '../lib/engineApi';
 import { AlertIcon, ArrowLeftIcon, BellOffIcon, LoaderIcon, PinIcon, RefreshIcon, SettingsIcon, ShieldIcon, UserIcon, XIcon } from './Icons';
+
+const SettingsDialog = lazy(() => import('./SettingsDialog').then(({ SettingsDialog }) => ({ default: SettingsDialog })));
 
 interface Row {
   id: string;
@@ -744,18 +746,26 @@ export function ChatLayout({
         onRemoved={() => setSelected(null)}
       />
       <ManualConnectDialog open={dialog === 'manual'} onClose={() => setDialog(null)} engine={engine} state={state} uid={manualUid} />
-      <SettingsDialog
-        open={dialog === 'settings'}
-        onClose={() => setDialog(null)}
-        initialSection={settingsSection}
-        engine={engine}
-        state={state}
-        settings={settings}
-        updateSettings={updateSettings}
-        onOpenNuke={() => setDialog('nuke')}
-        onOpenClearChats={() => setDialog('clear')}
-        onOpenRecovery={() => setDialog('recovery')}
-      />
+      {dialog === 'settings' ? (
+        <Suspense fallback={
+          <Modal open onClose={() => setDialog(null)} title="Settings" wide className="tall">
+            <p className="muted" role="status">Loading settings…</p>
+          </Modal>
+        }>
+          <SettingsDialog
+            open
+            onClose={() => setDialog(null)}
+            initialSection={settingsSection}
+            engine={engine}
+            state={state}
+            settings={settings}
+            updateSettings={updateSettings}
+            onOpenNuke={() => setDialog('nuke')}
+            onOpenClearChats={() => setDialog('clear')}
+            onOpenRecovery={() => setDialog('recovery')}
+          />
+        </Suspense>
+      ) : null}
       <NukeDialog
         autoRun={panic}
         open={dialog === 'nuke'}

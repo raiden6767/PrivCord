@@ -21,7 +21,7 @@ import { formatBytes } from '../lib/format';
 import { DeliveryHealth, DevicesStrip, DiagLogCard, SupportTools, WhatsNew } from './Insights';
 import { AlertIcon, CheckIcon, KeyIcon, TrashIcon } from './Icons';
 import { MAX_LIVE_LINKS, MIN_BACKUP_PASSPHRASE, PANIC_PRESSES, PANIC_WINDOW_MS } from '../lib/limits';
-import { RECHECK_MS } from '../lib/updates';
+import { RECHECK_MS, supportsInAppUpdates } from '../lib/updates';
 import { useAppVersion } from '../lib/appVersion';
 
 export type SettingsSection = 'profile' | 'devices' | 'appearance' | 'notifications' | 'connection' | 'security' | 'backup' | 'about';
@@ -576,7 +576,7 @@ export function SettingsDialog({
                 Messages go straight from device to device. A device keeps at most {MAX_LIVE_LINKS} live connections, which
                 is plenty for groups of a few dozen.
               </p>
-              <NetworkTransparency engine={engine} updateChecks={isTauri() && settings.updateChecks} />
+              <NetworkTransparency engine={engine} updateChecks={supportsInAppUpdates() && settings.updateChecks} />
               <NetworkSettings engine={engine} state={state} />
             </details>
           </section>
@@ -685,12 +685,14 @@ export function SettingsDialog({
           <section className="settings-section">
             {isTauri() ? (
               <div className="card-box">
-                <Toggle
-                  checked={settings.updateChecks}
-                  onChange={(value) => updateSettings({ updateChecks: value })}
-                  label="Check for updates"
-                  description={`Looks for a new version when the app starts, when you come back to it, and about every ${RECHECK_MS / 3_600_000} hours while it is open, and offers to install it. This contacts GitHub, which can see your IP address, so it stays off while Hide my IP or Tor mode is on.`}
-                />
+                {supportsInAppUpdates() ? (
+                  <Toggle
+                    checked={settings.updateChecks}
+                    onChange={(value) => updateSettings({ updateChecks: value })}
+                    label="Check for updates"
+                    description={`Looks for a new version when the app starts, when you come back to it, and about every ${RECHECK_MS / 3_600_000} hours while it is open, and offers to install it. This contacts GitHub, which can see your IP address, so it stays off while Hide my IP or Tor mode is on.`}
+                  />
+                ) : null}
                 <UpdateCheck />
               </div>
             ) : null}

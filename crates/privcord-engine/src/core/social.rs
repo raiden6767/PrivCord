@@ -125,16 +125,9 @@ impl Core {
         }
         self.require_live()?;
         let me = self.uid.clone();
-        let ids: Vec<MessageId> = self
+        let ids = self
             .messages
-            .iter()
-            .filter(|(_, m)| {
-                &m.conversation == conversation
-                    && Some(&m.sender_id) != me.as_ref()
-                    && m.read_at.is_none()
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+            .unread_ids(conversation, |sender| Some(sender) != me.as_ref());
         let now = self.now();
         for id in ids {
             let state = self
@@ -146,9 +139,7 @@ impl Core {
                 state,
                 read_at: Some(now),
             }])?;
-            if let Some(m) = self.messages.meta_mut(&id) {
-                m.read_at = Some(now);
-            }
+            self.messages.set_delivery(&id, state, Some(now));
         }
         self.hub.publish(crate::EngineEvent::SettingsChanged);
         Ok(())
@@ -361,59 +352,9 @@ impl Core {
     /// The chat list: newest message and unread count per conversation, and who is still owed each message of ours.
     pub(super) fn summaries(&self) -> (Vec<ConversationSummary>, Vec<DeliveryDetail>) {
         let own = self.uid.as_ref();
-        // One pass over the index. Chats are found by a borrowed key (nothing is cloned per message), and consecutive
-        // messages of the same chat skip the lookup altogether.
-        struct Tally<'a> {
-            conversation: &'a ConversationId,
-            best: Option<(&'a MessageId, &'a super::message_store::Meta)>,
-            unread: usize,
-        }
-        let mut tallies: Vec<Tally<'_>> = Vec::new();
-        let mut index: BTreeMap<&ConversationId, usize> = BTreeMap::new();
-        let mut last: Option<usize> = None;
-        for (id, m) in self.messages.iter() {
-            let slot = match last.filter(|&i| {
-                tallies
-                    .get(i)
-                    .is_some_and(|t| t.conversation == &m.conversation)
-            }) {
-                Some(i) => i,
-                None => *index.entry(&m.conversation).or_insert_with(|| {
-                    tallies.push(Tally {
-                        conversation: &m.conversation,
-                        best: None,
-                        unread: 0,
-                    });
-                    tallies.len() - 1
-                }),
-            };
-            last = Some(slot);
-            let Some(entry) = tallies.get_mut(slot) else {
-                continue;
-            };
-            if Some(&m.sender_id) != own && m.read_at.is_none() {
-                entry.unread += 1;
-            }
-            let newer = entry.best.is_none_or(|best| {
-                super::message_store::compare(best, (id, m)) == std::cmp::Ordering::Less
-            });
-            if newer {
-                entry.best = Some((id, m));
-            }
-        }
-        let by_conv: Vec<(ConversationId, (Option<MessageId>, usize))> = index
-            .values()
-            .filter_map(|&i| tallies.get(i))
-            .map(|t| {
-                (
-                    t.conversation.clone(),
-                    (t.best.map(|(id, _)| id.clone()), t.unread),
-                )
-            })
-            .collect();
+        let by_conv: Vec<_> = self.messages.chat_previews(own).collect();
         // The newest message of each chat is read whole (its text is in memory, sealed, or comes back from storage).
-        let newest_ids: Vec<MessageId> =
-            by_conv.iter().filter_map(|(_, (b, _))| b.clone()).collect();
+        let newest_ids: Vec<MessageId> = by_conv.iter().map(|(_, id, _)| (*id).clone()).collect();
         let mut newest: std::collections::HashMap<MessageId, StoredMessage> = self
             .rows_for(&newest_ids)
             .into_iter()
@@ -421,8 +362,8 @@ impl Core {
             .collect();
         let summaries = by_conv
             .into_iter()
-            .map(|(conversation, (best, unread))| ConversationSummary {
-                last: best.and_then(|id| newest.remove(&id)).map(|m| LastMessage {
+            .map(|(conversation, best, unread)| ConversationSummary {
+                last: newest.remove(best).map(|m| LastMessage {
                     text: if self.deleted.contains(&m.message.message_id) {
                         "Message deleted".to_owned()
                     } else if m.message.kind == MessageKind::File {
@@ -434,7 +375,7 @@ impl Core {
                     own: Some(&m.message.sender_id) == own,
                     sender: m.message.sender_id.clone(),
                 }),
-                conversation,
+                conversation: conversation.clone(),
                 unread,
             })
             .collect();

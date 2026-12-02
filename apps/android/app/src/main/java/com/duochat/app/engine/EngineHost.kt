@@ -75,8 +75,8 @@ object EngineHost {
             val running = ensureStarted(app)
             startJob?.join()
             running.send(conversation, text).also { result ->
-                // The send is queued locally. Give a reply made from a notification time to reach the relay.
-                allowSendWindow = result.isSuccess && !screenStarted && !SettingsRepository(app).settings.value.keepRunning
+                // A background reply needs time to reach the relay even if Android stopped the runner.
+                allowSendWindow = result.isSuccess && !screenStarted
             }
         } finally {
             if (allowSendWindow) shutdownScope.launch {

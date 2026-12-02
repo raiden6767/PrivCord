@@ -6,9 +6,10 @@
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatLayout } from './ChatLayout';
 import { AddFriendDialog } from './AddFriendDialog';
+import { QuickSend } from './QuickSend';
 import { parseSettings } from '../lib/settings';
 import { baseState, contact, fakeEngine, group, message, type FakeEngine } from '../test/fakeEngine';
 import type { ChatState } from '../lib/chatTypes';
@@ -20,6 +21,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
 });
 
 const settings = { ...parseSettings(null), panicWipe: false };
@@ -44,6 +46,41 @@ const qa = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(se
 const click = (el: Element | null | undefined) => act(async () => { (el as HTMLElement).click(); });
 const byLabel = (label: string) => q(`[aria-label="${label}"]`);
 const chatRow = (name: string) => qa('.chat-row').find((r) => r.textContent?.includes(name));
+
+it('opens the deferred Settings dialog and restores focus on close', async () => {
+  await show(baseState());
+  const trigger = byLabel('Settings');
+  trigger?.focus();
+  await click(trigger);
+  await vi.waitFor(async () => {
+    await settle();
+    expect(byLabel('Settings sections')).not.toBeNull();
+  });
+  expect(q('[role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
+  await click(byLabel('Close dialog'));
+  expect(q('[role="dialog"][aria-label="Settings"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
+it('lists Quick Send recipients without asking the engine for any message bodies', async () => {
+  const invoke = vi.fn(async () => [
+    { id: 'group', name: 'Family', group: true },
+    { id: 'ann', name: 'Ann', group: false },
+  ]);
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root?.render(<QuickSend />));
+  await vi.waitFor(async () => {
+    await settle();
+    expect(qa('[role="option"]').map((option) => option.textContent)).toEqual(['Ann', 'Family group']);
+  });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('engine_invoke', {
+    command: 'send_recipients',
+    args: {},
+  }, undefined);
+});
 
 /** Type into a React-controlled field the way a person does. */
 function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {

@@ -7,8 +7,8 @@
 
 use crate::core::InvitePreview;
 use crate::{
-    api::{MessagePage, Snapshot},
-    core::{Core, LinkSecurity, Ports},
+    api::{MessagePage, SendRecipient, Snapshot},
+    core::{Core, LinkSecurity, Ports, Prefs},
     error::ErrorCode,
     events::EventStream,
 };
@@ -17,7 +17,7 @@ use privcord_domain::{
     MessageId, UserId,
 };
 use privcord_ports::StoredFile;
-use std::{sync::Mutex, thread::JoinHandle, time::Duration};
+use std::{collections::BTreeMap, sync::Mutex, thread::JoinHandle, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
@@ -120,6 +120,8 @@ enum Command {
     },
     Snapshot(Reply<Snapshot>),
     SnapshotRecent(usize, Reply<Snapshot>),
+    DesktopSnapshot(usize, BTreeMap<String, usize>, Reply<(Snapshot, Prefs)>),
+    SendRecipients(Reply<Vec<SendRecipient>>),
     MessagesBefore {
         conversation: ConversationId,
         before: Option<MessageId>,
@@ -626,6 +628,10 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
         Command::Frame { peer, text } => core.frame_received(&peer, &text),
         Command::Snapshot(r) => drop(r.send(Ok(core.snapshot()))),
         Command::SnapshotRecent(n, r) => drop(r.send(Ok(core.snapshot_recent(n)))),
+        Command::DesktopSnapshot(n, expanded, r) => {
+            drop(r.send(Ok(core.desktop_snapshot(n, &expanded))));
+        }
+        Command::SendRecipients(r) => drop(r.send(Ok(core.send_recipients()))),
         Command::MessagesBefore {
             conversation,
             before,
@@ -817,6 +823,20 @@ impl EngineHandle {
     pub async fn snapshot_recent(&self, per_chat: usize) -> Result<Snapshot, ErrorCode> {
         self.ask(|reply| Command::SnapshotRecent(per_chat, reply))
             .await
+    }
+
+    /// One engine turn supplies the current window, any requested older pages, and conversation preferences.
+    pub async fn desktop_snapshot(
+        &self,
+        per_chat: usize,
+        expanded: BTreeMap<String, usize>,
+    ) -> Result<(Snapshot, Prefs), ErrorCode> {
+        self.ask(|reply| Command::DesktopSnapshot(per_chat, expanded, reply))
+            .await
+    }
+
+    pub async fn send_recipients(&self) -> Result<Vec<SendRecipient>, ErrorCode> {
+        self.ask(Command::SendRecipients).await
     }
 
     /// Up to `limit` messages of a chat before `before` (the newest when `None`), oldest first.

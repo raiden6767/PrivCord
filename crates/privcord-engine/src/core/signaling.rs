@@ -861,9 +861,8 @@ impl Core {
                     }])
                     .is_ok()
             {
-                if let Some(m) = self.messages.meta_mut(&entry.message_id) {
-                    m.delivery_state = DeliveryState::Sent;
-                }
+                self.messages
+                    .set_delivery(&entry.message_id, DeliveryState::Sent, None);
                 self.hub.publish(EngineEvent::MessageStatusChanged {
                     message_id: entry.message_id,
                     status: DeliveryState::Sent,

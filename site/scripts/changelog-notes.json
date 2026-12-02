@@ -1,4 +1,153 @@
 {
+  "chat-refresh-and-notifications": [
+    {
+      "title": "Linked devices keep syncing after a message is removed",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "If you hide a message on one device and delete it for everyone on another, your linked devices keep receiving the messages that follow.",
+      "why": "A deletion could hold up later updates when one device had already removed the message."
+    },
+    {
+      "title": "Desktop loads fewer messages as you use it",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "PrivCord does less work to open older conversations and keep chats up to date. Settings loads when you open it.",
+      "why": "Long conversations could make everyday actions slower, even when you only needed to see a few messages."
+    },
+    {
+      "title": "Quick Send opens with less work",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "Pressing Ctrl+Alt+D loads the friends and groups you can message without fetching entire conversations.",
+      "why": "Looking up who to message should stay quick even when there is a lot of chat history."
+    },
+    {
+      "title": "Android clears old previews when you tighten privacy",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Turning off previews or turning on app lock clears message previews already in the notification shade. Turning off notifications also clears existing chat and request notifications.",
+      "why": "A preview that arrived before the setting changed could otherwise remain visible."
+    },
+    {
+      "title": "Android quick replies get time to send",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Replies you write from a notification can keep sending briefly when Android has already stopped PrivCord’s background connection.",
+      "why": "Android could close the connection before a reply left your phone."
+    },
+    {
+      "title": "Desktop gives clearer update information",
+      "areas": [
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Windows respects Tor mode when checking for new versions. Linux tells you where to download updates.",
+      "why": "The Windows check should respect your connection preferences, and Linux should make it clear where to get a newer version."
+    }
+  ],
+  "c18d5bf": [
+    {
+      "title": "Cleaner downloads and new chat previews",
+      "areas": [
+        "site"
+      ],
+      "changed": "The website shows PrivCord conversations and makes the Android, Windows, and Linux downloads easier to find.",
+      "why": "You can see what the app looks like before choosing an installer."
+    }
+  ],
+  "5f6d3c1": [
+    {
+      "title": "Linked devices catch up faster",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord moves missed messages between linked devices more efficiently.",
+      "why": "Opening PrivCord on another device should take less time to bring your chats up to date."
+    },
+    {
+      "title": "Android background checks follow your settings",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "PrivCord applies your background settings when Android starts its connection service.",
+      "why": "Background activity should follow the choices you made in the app."
+    }
+  ],
+  "71a2266": [
+    {
+      "title": "Watch a message make its way across the graph",
+      "areas": [
+        "site"
+      ],
+      "changed": "The architecture page lets you choose a platform and watch how it connects and delivers a message.",
+      "why": "You can follow one example at a time and see where the message goes."
+    }
+  ],
+  "7e08153": [
+    {
+      "title": "A smaller architecture graph includes Linux",
+      "areas": [
+        "site",
+        "linux"
+      ],
+      "changed": "The website’s architecture graph takes up less space and shows where Linux fits alongside Windows and Android.",
+      "why": "The whole picture is easier to follow on a smaller screen."
+    }
+  ],
+  "6055aed": [
+    {
+      "title": "The server guide matches the rest of the site",
+      "areas": [
+        "site"
+      ],
+      "changed": "The Server page uses the website’s colors and makes the Copy buttons easier to spot.",
+      "why": "The setup guide feels consistent with the rest of PrivCord’s website."
+    }
+  ],
+  "ec22601": [
+    {
+      "title": "Device removal and chat recovery are more reliable",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix",
+        "security"
+      ],
+      "changed": "PrivCord is better at applying device removals and recovering missing chat history on the devices you still use.",
+      "why": "Removing a device should take effect reliably, and your remaining devices should still be able to catch up."
+    }
+  ],
+  "6898452": [
+    {
+      "title": "Missing chats catch up and desktop animations behave more consistently",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord retries missing updates when linked devices reconnect and improves how animations run in the desktop app.",
+      "why": "A connection drop could leave a device behind, and desktop motion could behave differently across computers."
+    }
+  ],
   "96b0674": [
     {
       "title": "Fedora gets its own desktop package",

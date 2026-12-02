@@ -117,6 +117,68 @@ export interface SnapshotJson {
   older?: { conversation: string; count: number }[];
 }
 
+export type DesktopSnapshot = SnapshotJson & { prefs: unknown };
+
+export type ChatRefresh =
+  | { revision: string; snapshot: DesktopSnapshot }
+  | {
+    revision: string;
+    base: string;
+    fields: Partial<Omit<DesktopSnapshot, 'conversations'>>;
+    order?: string[];
+    chats: Array<{
+      id: string;
+      unread?: number;
+      last?: ConversationJson['last'];
+      removed?: string[];
+      messages?: Array<{ index: number; message: MessageJson }>;
+    }>;
+  };
+
+/** Apply a Rust update to the exact baseline used to create it. Keep unchanged chats and messages by reference. */
+export function applyChatRefresh(
+  current: DesktopSnapshot | null,
+  revision: string | null,
+  update: ChatRefresh,
+): DesktopSnapshot | null {
+  if ('snapshot' in update) return update.snapshot;
+  if (!current || revision !== update.base) return null;
+  if (!update.order && update.chats.length === 0) return { ...current, ...update.fields };
+
+  const chats = new Map(current.conversations.map((chat) => [chat.id, chat]));
+  for (const change of update.chats) {
+    const old = chats.get(change.id) ?? { id: change.id, messages: [], unread: 0, last: null };
+    let messages = old.messages;
+    if (change.messages || change.removed) {
+      const positions = new Map(change.messages?.map(({ index, message }) => [index, message]));
+      const replaced = new Set(change.messages?.map(({ message }) => message.id));
+      const removed = new Set(change.removed);
+      const unchanged = messages.filter(({ id }) => !replaced.has(id) && !removed.has(id));
+      const survivors = unchanged.values();
+      messages = [];
+      const length = unchanged.length + positions.size;
+      for (let index = 0; index < length; index++) {
+        const message = positions.get(index) ?? survivors.next().value;
+        if (!message) return null;
+        messages.push(message);
+      }
+    }
+    chats.set(change.id, {
+      id: change.id,
+      messages,
+      last: change.last === undefined ? old.last : change.last,
+      unread: change.unread ?? old.unread,
+    });
+  }
+  const conversations: ConversationJson[] = [];
+  for (const id of update.order ?? chats.keys()) {
+    const chat = chats.get(id);
+    if (!chat) return null;
+    conversations.push(chat);
+  }
+  return { ...current, ...update.fields, conversations };
+}
+
 /* ---- what the page knows that the engine does not ---- */
 
 export interface LinkFacts {

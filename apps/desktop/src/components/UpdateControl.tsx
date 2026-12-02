@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadNetworkConfig } from '../lib/network';
 import type { AppSettings } from '../lib/settings';
-import { RECHECK_MS, SNOOZE_MS, buildOf, checkForUpdate, dueForCheck, installUpdate, mayCheckForUpdates, shouldOffer, type FoundUpdate } from '../lib/updates';
+import { RECHECK_MS, SNOOZE_MS, buildOf, checkForUpdate, dueForCheck, installUpdate, mayCheckForUpdates, shouldOffer, supportsInAppUpdates, type FoundUpdate } from '../lib/updates';
 
 /** Installs a found update: the app closes and comes back as the new version. */
 function InstallButton({ found }: { found: FoundUpdate }) {
@@ -35,6 +35,9 @@ export function UpdateCheck() {
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [found, setFound] = useState<FoundUpdate | null>(null);
+  if (!supportsInAppUpdates()) {
+    return <p className="muted small">Download Linux updates from the PrivCord GitHub releases page.</p>;
+  }
   if (!allowed) {
     return <p className="muted small">Turn off Hide my IP and Tor mode to check for updates: a check contacts GitHub directly.</p>;
   }
@@ -74,23 +77,31 @@ export function UpdateCheck() {
  */
 export function UpdateBanner({ settings, updateSettings }: { settings: AppSettings; updateSettings: (patch: Partial<AppSettings>) => void }) {
   const [found, setFound] = useState<FoundUpdate | null>(null);
-  const wanted = settings.updateChecks;
+  const wanted = settings.updateChecks && supportsInAppUpdates();
   // Read when a build is found, not when the effect starts: "Later" must not restart the checking.
   const snooze = useRef({ until: settings.updateSnoozedUntil, for: settings.updateSnoozedFor });
   snooze.current = { until: settings.updateSnoozedUntil, for: settings.updateSnoozedFor };
   useEffect(() => {
-    if (!wanted) return;
+    if (!wanted) {
+      setFound(null);
+      return;
+    }
     let live = true;
+    let checking = false;
     let lastDone = 0;
     const look = () => {
-      if (!dueForCheck(lastDone) || !mayCheckForUpdates(loadNetworkConfig())) return;
+      if (checking || !dueForCheck(lastDone) || !mayCheckForUpdates(loadNetworkConfig())) return;
       const started = Date.now();
+      checking = true;
       checkForUpdate()
         .then((update) => {
           lastDone = started;
-          if (live && update && shouldOffer(update, snooze.current.until, snooze.current.for)) setFound(update);
+          if (live && mayCheckForUpdates(loadNetworkConfig())) {
+            setFound(update && shouldOffer(update, snooze.current.until, snooze.current.for) ? update : null);
+          }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => { checking = false; });
     };
     const back = () => {
       if (document.visibilityState === 'visible') look();
@@ -106,7 +117,7 @@ export function UpdateBanner({ settings, updateSettings }: { settings: AppSettin
       window.clearInterval(timer);
     };
   }, [wanted]);
-  if (!found) return null;
+  if (!wanted || !found || !mayCheckForUpdates(loadNetworkConfig())) return null;
   return (
     <div className="update-backdrop">
       <div className="update-dialog" role="alertdialog" aria-modal="true" aria-labelledby="update-title">

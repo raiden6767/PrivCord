@@ -471,7 +471,7 @@ impl From<ConnectionState> for LinkState {
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum Delivery {
     Queued,
     Sent,
@@ -511,7 +511,7 @@ pub struct ContactDto {
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct MessageDto {
     pub id: String,
     pub sender: String,
@@ -534,7 +534,7 @@ pub struct MessageDto {
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct ReactionChipDto {
     pub emoji: String,
     pub count: u32,
@@ -579,7 +579,7 @@ pub struct ConversationDto {
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct LastMessageDto {
     pub text: String,
     pub at: i64,
@@ -1841,6 +1841,24 @@ impl PrivcordEngine {
     /// Stop the engine and wait for it to finish. Safe to call more than once.
     pub fn shutdown(&self) -> Result<(), FfiError> {
         Ok(pollster::block_on(self.handle.shutdown())?)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl PrivcordEngine {
+    /// Read the desktop window and preferences together without changing the Android interface.
+    pub fn desktop_snapshot(
+        &self,
+        per_chat: u32,
+        expanded: std::collections::BTreeMap<String, usize>,
+    ) -> Result<(SnapshotDto, privcord_engine::core::Prefs), FfiError> {
+        let (snapshot, prefs) =
+            pollster::block_on(self.handle.desktop_snapshot(per_chat as usize, expanded))?;
+        Ok((snapshot_dto(snapshot), prefs))
+    }
+
+    pub fn send_recipients(&self) -> Result<Vec<privcord_engine::api::SendRecipient>, FfiError> {
+        Ok(pollster::block_on(self.handle.send_recipients())?)
     }
 }
 

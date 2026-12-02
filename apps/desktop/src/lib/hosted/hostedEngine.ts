@@ -20,7 +20,7 @@ import { HostedEngine, type EngineBridge } from '../engineBridge';
 import { uidMatchesKeys, type DeviceIdentity } from '../identity';
 import type { FileMeta, StoredMessage, WipeStore } from '../chatTypes';
 import { HostedRuntime, type RuntimeOptions } from './runtime';
-import { shapeState, type MessageJson, type SnapshotJson } from './shape';
+import { applyChatRefresh, shapeState, type ChatRefresh, type DesktopSnapshot } from './shape';
 
 export interface HostedDeps {
   bridge: EngineBridge;
@@ -105,7 +105,10 @@ function fromBase64(text: string): Uint8Array {
 export class HostedChatEngine implements ChatEngineApi {
   private readonly engine: HostedEngine;
   private runtime: HostedRuntime | null = null;
-  private snapshot: SnapshotJson | null = null;
+  private snapshot: DesktopSnapshot | null = null;
+  private revision: string | null = null;
+  private clearing = false;
+  private refreshEpoch = 0;
   private state: ChatState;
   private readonly listeners = new Set<(state: ChatState) => void>();
   private card = '';
@@ -121,7 +124,7 @@ export class HostedChatEngine implements ChatEngineApi {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private refreshing = false;
   private again = false;
-  /** Per chat: how many messages before the window the person has asked to see. Fetched again on every refresh, so the view stays in one piece as the window moves. */
+  /** Number of additional older messages to keep in view for each chat. */
   private extra = new Map<string, number>();
   private current: Promise<void> = Promise.resolve();
   private lookup: { resolve: (p: { uid: string; name: string; safetyNumber: string; already: boolean }) => void; reject: (e: Error) => void } | null = null;
@@ -145,7 +148,7 @@ export class HostedChatEngine implements ChatEngineApi {
     return () => this.listeners.delete(listener);
   }
 
-  private shape(s: SnapshotJson | null): ChatState {
+  private shape(s: DesktopSnapshot | null): ChatState {
     const net = this.deps.network();
     const r = this.runtime;
     if (!s) {
@@ -190,7 +193,7 @@ export class HostedChatEngine implements ChatEngineApi {
    * runs once more, and every caller gets its promise, so "await refresh()" means the screen state is up to date.
    */
   private refresh(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
+    if (this.stopped || this.clearing) return Promise.resolve();
     if (this.refreshing) {
       this.again = true;
       return this.current;
@@ -201,12 +204,26 @@ export class HostedChatEngine implements ChatEngineApi {
         do {
           this.again = false;
           try {
-            const next = await this.engine.snapshot<SnapshotJson>(WINDOW);
-            await this.addEarlier(next);
-            // Never go back to an older picture than the one on screen.
-            if (!this.snapshot || next.seq >= this.snapshot.seq) this.snapshot = next;
-            this.runtime?.setOwnUid(next.own_uid ?? '');
-            this.prefs = shapePrefs(await this.engine.call<unknown>('prefs').catch(() => null)) ?? this.prefs;
+            const epoch = this.refreshEpoch;
+            const read = (base: string | null) => this.engine.call<ChatRefresh>('chat_refresh', {
+              per_chat: WINDOW,
+              expanded: Object.fromEntries(this.extra),
+              base,
+            });
+            let update = await read(this.revision);
+            if (this.stopped || this.clearing || epoch !== this.refreshEpoch) return;
+            let next = applyChatRefresh(this.snapshot, this.revision, update);
+            if (!next) {
+              update = await read(null);
+              if (this.stopped || this.clearing || epoch !== this.refreshEpoch) return;
+              next = applyChatRefresh(null, null, update);
+            }
+            if (next) {
+              this.snapshot = next;
+              this.revision = update.revision;
+              this.runtime?.setOwnUid(next.own_uid ?? '');
+              this.prefs = shapePrefs(next.prefs) ?? this.prefs;
+            }
           } catch {
             // Keep the picture we have.
           }
@@ -217,23 +234,6 @@ export class HostedChatEngine implements ChatEngineApi {
       }
     })();
     return this.current;
-  }
-
-  /** Put the pages the person asked for in front of each chat's window, and say how many are still not loaded. */
-  private async addEarlier(next: SnapshotJson): Promise<void> {
-    for (const [id, limit] of this.extra) {
-      const conv = next.conversations.find((c) => c.id === id);
-      const first = conv?.messages[0]?.id;
-      if (!conv || !first) continue;
-      try {
-        const page = await this.engine.messagesBefore<{ messages: MessageJson[]; more: boolean }>(id, first, limit);
-        conv.messages = [...page.messages, ...conv.messages];
-        const left = next.older?.find((o) => o.conversation === id);
-        if (left) left.count = page.more ? Math.max(left.count - page.messages.length, 1) : 0;
-      } catch {
-        // The window alone is still a true picture.
-      }
-    }
   }
 
   /** Show another page of a chat's older messages. */
@@ -999,10 +999,18 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   async clearLocalData(): Promise<void> {
-    await this.localStore.clearAll();
-    this.snapshot = null;
-    this.extra.clear();
-    this.emit();
+    this.clearing = true;
+    this.refreshEpoch++;
+    try {
+      await this.localStore.clearAll();
+      this.snapshot = null;
+      this.revision = null;
+      this.prefs = NO_PREFS;
+      this.extra.clear();
+      this.emit();
+    } finally {
+      this.clearing = false;
+    }
   }
 
   async clearLocalChat(): Promise<void> {
