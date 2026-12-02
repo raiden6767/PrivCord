@@ -203,24 +203,53 @@ impl Core {
             },
         );
         self.save_json(KV_IN, &wanted);
-        self.diag("file", "a file from another device is wanted", id.as_str());
+        self.diag("file", "a file from another device is wanted", "");
     }
 
     fn save_json<T: Serialize>(&mut self, key: &str, value: &T) {
-        if let Ok(bytes) = serde_json::to_vec(value) {
-            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                key: key.into(),
-                value: bytes,
-            }]);
+        match serde_json::to_vec(value) {
+            Ok(bytes) => {
+                if self
+                    .ports
+                    .storage
+                    .apply(&[StorageOp::SetKv {
+                        key: key.into(),
+                        value: bytes,
+                    }])
+                    .is_err()
+                {
+                    self.diag(
+                        "error",
+                        "media state could not be saved",
+                        "storage write failed",
+                    );
+                }
+            }
+            Err(_) => self.diag(
+                "error",
+                "media state could not be saved",
+                "state encoding failed",
+            ),
         }
     }
 
     fn save_media_piece(&mut self, label: &str, index: Option<u32>, bytes: &[u8]) {
         let suffix = index.map_or_else(|| "leaves".to_owned(), |i| format!("chunk.{i}"));
-        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-            key: format!("{KV_PARTS}{label}.{suffix}"),
-            value: bytes.to_vec(),
-        }]);
+        if self
+            .ports
+            .storage
+            .apply(&[StorageOp::SetKv {
+                key: format!("{KV_PARTS}{label}.{suffix}"),
+                value: bytes.to_vec(),
+            }])
+            .is_err()
+        {
+            self.diag(
+                "error",
+                "media checkpoint could not be saved",
+                "storage write failed",
+            );
+        }
     }
 
     fn clear_partial_media(&mut self, label: &str, chunks: u32) {
@@ -235,7 +264,13 @@ impl Core {
                 value: Vec::new(),
             });
         }
-        let _ = self.ports.storage.apply(&ops);
+        if self.ports.storage.apply(&ops).is_err() {
+            self.diag(
+                "error",
+                "media checkpoint cleanup failed",
+                "storage write failed",
+            );
+        }
     }
 
     /// Whether bulk work may run now: what the shared background plan (`privcord_domain::background::plan`) says for
@@ -350,11 +385,7 @@ impl Core {
             for d in &others {
                 self.send_to_device(d, &payload);
             }
-            self.diag(
-                "file",
-                "asked the other devices to send a file again",
-                id.as_str(),
-            );
+            self.diag("file", "asked the other devices to send a file again", "");
         }
     }
 
@@ -453,7 +484,7 @@ impl Core {
                     self.diag(
                         "file",
                         "another device asked for a file: sending its pieces again",
-                        id.as_str(),
+                        "",
                     );
                 }
             }
@@ -469,7 +500,7 @@ impl Core {
                 self.diag(
                     "file",
                     "another device asked which file this is: told it and sending the pieces",
-                    id.as_str(),
+                    "",
                 );
             }
         }
@@ -521,7 +552,7 @@ impl Core {
         self.diag(
             "file",
             "a file from before this device was linked is on its way",
-            id.as_str(),
+            "",
         );
     }
 
@@ -574,7 +605,7 @@ impl Core {
                     self.diag(
                         "file",
                         "the relay did not take a file piece; will try again",
-                        id.as_str(),
+                        "",
                     );
                 }
                 return;
@@ -584,7 +615,7 @@ impl Core {
         self.diag(
             "file",
             "the pieces of a file were sent to the relay for your other devices",
-            id.as_str(),
+            "",
         );
         done(self, &mut out);
     }
@@ -766,7 +797,7 @@ impl Core {
         })]);
         if stored.is_ok() {
             self.save_json(KV_IN, &wanted);
-            self.diag("file", "a file arrived from another device", id.as_str());
+            self.diag("file", "a file arrived from another device", "");
             self.hub.publish(EngineEvent::FileProgress {
                 message_id: id.clone(),
                 percent: 100,
@@ -775,7 +806,7 @@ impl Core {
             self.diag(
                 "file",
                 "a file from another device could not be saved",
-                id.as_str(),
+                "storage write failed",
             );
         }
     }
