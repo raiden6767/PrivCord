@@ -17,6 +17,7 @@ pub(super) const KV_MUTE_UNTIL: &str = "pref.mute";
 pub(super) const KV_QUIET: &str = "pref.quiet";
 pub(super) const KV_SECURE: &str = "pref.secure";
 pub(super) const KV_SILENT: &str = "pref.silent";
+pub(super) const KV_SYNC_MEDIA: &str = "pref.sync_media";
 /// Every key above; anything starting with this is a synced preference.
 pub(super) const PREFIX: &str = "pref.";
 
@@ -60,7 +61,7 @@ impl QuietHours {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
     /// Conversation ids (a friend's uid, a group id, `chan:name`), in the order they were pinned.
     pub pins: Vec<String>,
@@ -72,6 +73,22 @@ pub struct Prefs {
     pub secure_screen: bool,
     /// Chats whose notifications arrive without sound or vibration (the app still gets them, flagged silent).
     pub silent_chats: Vec<String>,
+    /// Whether photos, files and voice messages are copied to this account's other devices.
+    pub sync_media: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            pins: Vec::new(),
+            archived: Vec::new(),
+            mute_until: BTreeMap::new(),
+            quiet: QuietHours::default(),
+            secure_screen: false,
+            silent_chats: Vec::new(),
+            sync_media: true,
+        }
+    }
 }
 
 impl Prefs {
@@ -148,6 +165,9 @@ impl Core {
         if let Some(v) = get(self, KV_SILENT) {
             next.silent_chats = serde_json::from_value(v).unwrap_or_default();
             next.silent_chats.truncate(MAX_LISTED);
+        }
+        if let Some(v) = get(self, KV_SYNC_MEDIA) {
+            next.sync_media = v.as_bool().unwrap_or(true);
         }
         self.prefs = next;
     }
@@ -253,6 +273,14 @@ impl Core {
         self.require_live()?;
         self.save_pref(KV_SECURE, serde_json::json!(on))?;
         self.prefs.secure_screen = on;
+        Ok(())
+    }
+
+    pub fn set_sync_media(&mut self, on: bool) -> Result<(), ErrorCode> {
+        self.require_live()?;
+        self.save_pref(KV_SYNC_MEDIA, serde_json::json!(on))?;
+        self.prefs.sync_media = on;
+        self.set_media_sync_allowed(on);
         Ok(())
     }
 

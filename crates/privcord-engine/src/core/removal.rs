@@ -38,7 +38,10 @@ impl Core {
             return Ok(());
         }
         let now = self.now();
-        self.append_items(vec![(kind::REMOVE, json!({ "device": device, "at": now }))]);
+        self.append_items(
+            vec![(kind::REMOVE, json!({ "device": device, "at": now }))],
+            &[],
+        );
         Ok(())
     }
 
@@ -51,10 +54,10 @@ impl Core {
         else {
             return Ok(());
         };
-        self.append_items(vec![(
-            kind::REMOVE_CANCEL,
-            json!({ "device": device, "at": at }),
-        )]);
+        self.append_items(
+            vec![(kind::REMOVE_CANCEL, json!({ "device": device, "at": at }))],
+            &[],
+        );
         Ok(())
     }
 

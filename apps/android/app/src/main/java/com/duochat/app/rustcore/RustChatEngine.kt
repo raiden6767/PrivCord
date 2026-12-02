@@ -1394,6 +1394,7 @@ class RustChatEngine(
     override suspend fun diagStatusJson(): String = call { diagStatusJson() }.getOrDefault("{}")
 
     override suspend fun setSecureScreen(on: Boolean) { call { setSecureScreen(on) }.also { requestRefresh() } }
+    override suspend fun setSyncMedia(on: Boolean) { call { setSyncMedia(on) }.also { requestRefresh() } }
 
     override suspend fun storageByChatJson(): String = call { storageByChatJson() }.getOrDefault("[]")
 

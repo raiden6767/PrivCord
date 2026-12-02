@@ -206,7 +206,7 @@ impl MediaBox {
 }
 
 /// Puts one file together from pieces in any order, keeping only what checks out against its root.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct MediaAssembler {
     reference: MediaRef,
     leaves: Option<Vec<[u8; 32]>>,
@@ -272,6 +272,10 @@ impl MediaAssembler {
         self.leaves.is_some()
     }
 
+    pub fn has_chunk(&self, index: u32) -> bool {
+        self.parts.contains_key(&index)
+    }
+
     pub fn complete(&self) -> bool {
         self.parts.len() == self.reference.chunks as usize
     }
@@ -324,6 +328,29 @@ mod tests {
             }
             assert_eq!(a.finish().unwrap(), bytes, "{size}");
         }
+    }
+
+    #[test]
+    fn an_assembler_can_resume_after_a_restart() {
+        let mut rng = SeededEntropy::new("media-resume");
+        let device = Identity::generate(&mut rng).unwrap();
+        let bytes = file(2 * CHUNK_BYTES + 17);
+        let sealed = seal_media(&bytes, &mut rng).unwrap();
+        let mbox = MediaBox::of(&sealed.reference).unwrap();
+        let mut assembler = MediaAssembler::new(sealed.reference.clone()).unwrap();
+        assert!(assembler.on_leaves(&sealed.leaves));
+        assert!(assembler.on_chunk(0, &sealed.chunks[0]));
+        let saved = serde_json::to_vec(&assembler).unwrap();
+        let mut resumed: MediaAssembler = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(resumed.reference(), &sealed.reference);
+        for (i, chunk) in sealed.chunks.iter().enumerate().skip(1) {
+            let blob = mbox.seal(&device, Some(i as u32), chunk, &mut rng).unwrap();
+            let (Some(index), ct) = mbox.open(&blob).unwrap() else {
+                panic!("expected chunk")
+            };
+            assert!(resumed.on_chunk(index, &ct));
+        }
+        assert_eq!(resumed.finish().unwrap(), bytes);
     }
 
     #[test]

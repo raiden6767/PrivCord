@@ -508,6 +508,10 @@ export class HostedChatEngine implements ChatEngineApi {
     void this.engine.call('set_secure_screen', { on }).then(() => this.refresh(), () => undefined);
   }
 
+  setSyncMedia(on: boolean): void {
+    void this.engine.call('set_sync_media', { on }).then(() => this.refresh(), () => undefined);
+  }
+
   async storageByChat(): Promise<Array<{ id: string; messages: number; files: number; bytes: number; fileBytes: number; fileIds: string[] }>> {
     const raw = await this.engine.call<unknown>('storage_by_chat').catch(() => []);
     if (!Array.isArray(raw)) return [];
@@ -1032,6 +1036,7 @@ export function shapePrefs(raw: unknown): PrefsView | null {
     quiet: { enabled: q.enabled === true, from: Number(q.from ?? 1320) || 0, to: Number(q.to ?? 420) || 0 },
     secureScreen: r.secure_screen === true,
     silentChats: strings(r.silent_chats),
+    syncMedia: r.sync_media !== false,
   };
 }
 

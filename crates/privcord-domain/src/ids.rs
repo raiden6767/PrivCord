@@ -63,7 +63,7 @@ opaque_id!(
 );
 
 /// The chat a message belongs to: a person, a group or a public channel. Keeps them from being mixed up.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ConversationId {
     Direct(UserId),
     Group(GroupId),

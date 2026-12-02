@@ -100,7 +100,7 @@ impl Core {
             let mine = replica.state().holders(id).contains(&me);
             if let Some(snap) = held {
                 if replica.covers(&snap) && !mine {
-                    self.append_items(vec![(kind::HAVE, json!({ "snapshot": id }))]);
+                    self.append_items(vec![(kind::HAVE, json!({ "snapshot": id }))], &[]);
                 }
             }
             let base_id = self
@@ -171,7 +171,7 @@ impl Core {
             }
         }
         if !rulings.is_empty() {
-            self.append_items(rulings);
+            self.append_items(rulings, &[]);
         }
     }
 
@@ -227,10 +227,10 @@ impl Core {
         }
         self.queue_upload(&format!("{SNAP_PREFIX}{sh}"));
         let upto = snap.upto.clone();
-        self.append_items(vec![(
-            kind::SNAPSHOT,
-            json!({ "id": id, "upto": upto, "ref": r }),
-        )]);
+        self.append_items(
+            vec![(kind::SNAPSHOT, json!({ "id": id, "upto": upto, "ref": r }))],
+            &[],
+        );
         if let Some(s) = self.sync.as_mut() {
             s.replica_mut().hold(snap);
         }

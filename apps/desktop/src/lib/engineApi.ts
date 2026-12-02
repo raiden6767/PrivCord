@@ -83,6 +83,7 @@ export interface ChatEngineApi {
   selfTest?(): Promise<Array<{ name: string; ok: boolean; detail: string }>>;
   /** Hide the app from screenshots and recording (a preference that follows the account). */
   setSecureScreen?(on: boolean): void;
+  setSyncMedia?(on: boolean): void;
   togglePin?(conversation: string): void;
   setArchived?(conversation: string, archived: boolean): void;
   /** Turn a chat's notifications off until a time in ms (0 turns them on again). */

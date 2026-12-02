@@ -1154,6 +1154,8 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1377,6 +1379,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_silent(`ptr`: Pointer,`conversation`: RustBuffer.ByValue,`silent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_store_forward(`ptr`: Pointer,`value`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_set_sync_media(`ptr`: Pointer,`on`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_utc_offset_minutes(`ptr`: Pointer,`minutes`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1782,6 +1786,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_store_forward(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_set_sync_media(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_utc_offset_minutes(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_should_notify(
@@ -2158,6 +2164,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_store_forward() != 53043.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_sync_media() != 39928.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_utc_offset_minutes() != 43156.toShort()) {
@@ -3975,6 +3984,11 @@ public interface PrivcordEngineInterface {
     fun `setStoreForward`(`value`: kotlin.Boolean)
     
     /**
+     * Copy photos, files and voice messages to this account's linked devices.
+     */
+    fun `setSyncMedia`(`on`: kotlin.Boolean)
+
+    /**
      * Tell the engine the person's time zone (minutes east of UTC) so quiet hours mean local time. Call it at start
      * and when the zone changes.
      */
@@ -5398,6 +5412,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     
 
     
+    /**
+     * Copy photos, files and voice messages to this account's linked devices.
+     */
+    @Throws(FfiException::class)override fun `setSyncMedia`(`on`: kotlin.Boolean)
+        =
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_set_sync_media(
+        it, FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+
+
+
+
     /**
      * Tell the engine the person's time zone (minutes east of UTC) so quiet hours mean local time. Call it at start
      * and when the zone changes.

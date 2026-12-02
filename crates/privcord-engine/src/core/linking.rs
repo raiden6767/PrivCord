@@ -345,6 +345,11 @@ impl Core {
             s.devices_changed(&list);
         }
         let sent = self.link_put(&mailbox, STEP_GRANT, &grant);
+        // This device list is the first authoritative indication that another install exists.
+        // Backfill now so a freshly linked install does not depend on a later device-list echo.
+        self.backfill();
+        self.backfill_channels();
+        self.record();
         self.end_link(&mailbox, if sent { "done" } else { "failed" });
         Ok(())
     }

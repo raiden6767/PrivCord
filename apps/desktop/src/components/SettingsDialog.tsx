@@ -33,7 +33,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; advanced?: boolean }
   { id: 'appearance', label: 'Appearance' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'backup', label: 'Backup' },
-  { id: 'devices', label: 'Devices', advanced: true },
+  { id: 'devices', label: 'Devices' },
   { id: 'connection', label: 'Connection', advanced: true },
   { id: 'about', label: 'About' },
 ];
@@ -348,7 +348,7 @@ export function SettingsDialog({
         </button>
         <div>
           <strong>Show advanced settings</strong>
-          <p className="muted small" id="adv-hint">Devices, connection options and power-user tools. Everything works without them.</p>
+          <p className="muted small" id="adv-hint">Connection options and power-user tools. Everyday features stay visible.</p>
         </div>
       </div>
 
@@ -631,6 +631,14 @@ export function SettingsDialog({
                 description="Other programs that capture the screen see a blank window. It applies on every device of the account."
                 checked={(state.prefs ?? NO_PREFS).secureScreen}
                 onChange={(on) => engine.setSecureScreen!(on)}
+              />
+            ) : null}
+            {engine?.setSyncMedia ? (
+              <Toggle
+                label="Sync files and voice messages"
+                description="Copies photos, files and voice messages to your linked devices. Turning this off pauses future media transfers; existing copies stay on each device."
+                checked={(state.prefs ?? NO_PREFS).syncMedia}
+                onChange={(on) => engine.setSyncMedia!(on)}
               />
             ) : null}
             {adv ? (

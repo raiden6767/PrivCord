@@ -356,7 +356,7 @@ fn ago(ms: i64) -> String {
     }
 }
 
-/// "2 devices, synced a minute ago": one line for the Settings strip.
+/// "2 devices, last heard from a minute ago": activity is not proof that every message was applied.
 fn devices_summary(i: &DevicesInput) -> Value {
     let others: Vec<&DeviceBrief> = i.devices.iter().filter(|d| !d.this_device).collect();
     let line = if others.is_empty() {
@@ -365,8 +365,8 @@ fn devices_summary(i: &DevicesInput) -> Value {
         let newest = others.iter().filter_map(|d| d.last_seen).max();
         let stale = others.iter().filter(|d| d.stale).count();
         let seen = match newest {
-            Some(t) => format!("synced {}", ago(i.now_ms - t)),
-            None => "not synced yet".to_owned(),
+            Some(t) => format!("last heard from {}", ago(i.now_ms - t)),
+            None => "not heard from yet".to_owned(),
         };
         let mut line = format!("{} devices, {seen}", i.devices.len());
         if stale > 0 {
@@ -619,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn the_devices_line_says_when_the_others_last_synced() {
+    fn the_devices_line_reports_activity_without_claiming_sync_completion() {
         let now = 1_000_000_000_000_i64;
         let one = run(
             "devices_summary",
@@ -632,7 +632,7 @@ mod tests {
             {"name": "Phone", "last_seen": null, "this_device": true, "stale": false},
             {"name": "Laptop", "last_seen": now - 3 * 60_000, "this_device": false, "stale": false}], "now_ms": now}),
         );
-        assert_eq!(two["line"], "2 devices, synced 3 min ago");
+        assert_eq!(two["line"], "2 devices, last heard from 3 min ago");
         let old = run(
             "devices_summary",
             json!({"devices": [

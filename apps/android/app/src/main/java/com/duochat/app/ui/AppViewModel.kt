@@ -292,6 +292,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { engine?.setSecureScreen(on) }
     }
 
+    fun setSyncMedia(on: Boolean) {
+        viewModelScope.launch { engine?.setSyncMedia(on) }
+    }
+
     suspend fun storageByChatJson(): String = engine?.storageByChatJson() ?: "[]"
 
     fun quickSendTimes(onResult: (List<Pair<String, Long>>) -> Unit) {

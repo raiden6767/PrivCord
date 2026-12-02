@@ -26,6 +26,7 @@ const KV_SECRET: &str = "media.secret";
 const KV_OUT: &str = "media.out";
 /// Files still to come down: `{ message id: Wanted }`.
 const KV_IN: &str = "media.in";
+const KV_PARTS: &str = "media.parts.";
 /// A file still missing is asked for again from the account's other devices this often (they put its pieces up again), and
 /// at most this many times in one run: a file that every device has deleted must not be asked for for ever.
 const ASK_AGAIN_MS: i64 = 6 * 3600 * 1000;
@@ -76,6 +77,16 @@ impl Default for MediaState {
 }
 
 impl Core {
+    pub(super) fn set_media_sync_allowed(&mut self, allowed: bool) {
+        if !allowed {
+            for label in std::mem::take(&mut self.media.subscribed) {
+                self.ports.transport.signal_unsubscribe(&label);
+            }
+            self.media.fetching.clear();
+            self.media.asked.clear();
+        }
+    }
+
     fn media_secret(&mut self) -> Option<Zeroizing<[u8; 32]>> {
         if let Some(b) = self.ports.storage.kv(KV_SECRET).ok().flatten() {
             if let Ok(a) = <[u8; 32]>::try_from(b.as_slice()) {
@@ -142,6 +153,9 @@ impl Core {
     /// The reference for a file message this install holds the bytes of, when other devices of the account need it;
     /// its pieces are queued to go up.
     pub(super) fn media_for_sync(&mut self, id: &MessageId) -> Option<MediaRef> {
+        if !self.prefs.sync_media {
+            return None;
+        }
         let several = self
             .device_list
             .as_ref()
@@ -160,6 +174,9 @@ impl Core {
 
     /// A file message arrived from another device without its bytes: fetch them.
     pub(super) fn want_media(&mut self, id: &MessageId, body: &Value) {
+        if !self.prefs.sync_media {
+            return;
+        }
         let (Some(reference), Some(file)) = (
             body.get("media")
                 .and_then(|m| serde_json::from_value::<MediaRef>(m.clone()).ok()),
@@ -198,6 +215,29 @@ impl Core {
         }
     }
 
+    fn save_media_piece(&mut self, label: &str, index: Option<u32>, bytes: &[u8]) {
+        let suffix = index.map_or_else(|| "leaves".to_owned(), |i| format!("chunk.{i}"));
+        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+            key: format!("{KV_PARTS}{label}.{suffix}"),
+            value: bytes.to_vec(),
+        }]);
+    }
+
+    fn clear_partial_media(&mut self, label: &str, chunks: u32) {
+        let mut ops = Vec::with_capacity(chunks as usize + 1);
+        ops.push(StorageOp::SetKv {
+            key: format!("{KV_PARTS}{label}.leaves"),
+            value: Vec::new(),
+        });
+        for i in 0..chunks {
+            ops.push(StorageOp::SetKv {
+                key: format!("{KV_PARTS}{label}.chunk.{i}"),
+                value: Vec::new(),
+            });
+        }
+        let _ = self.ports.storage.apply(&ops);
+    }
+
     /// Whether bulk work may run now: what the shared background plan (`privcord_domain::background::plan`) says for
     /// the device, as the platform reports it.
     pub fn set_bulk_allowed(&mut self, allowed: bool) {
@@ -218,7 +258,7 @@ impl Core {
     /// Bulk work for media, when allowed: one file's pieces go up per tick, and every file still to come down is
     /// listened for.
     pub(super) fn tick_media(&mut self) {
-        if !self.media.bulk {
+        if !self.media.bulk || !self.prefs.sync_media {
             return;
         }
         let relay = self.ports.transport.signal_available();
@@ -229,9 +269,25 @@ impl Core {
                 continue;
             };
             if !self.media.fetching.contains_key(&mbox.label) {
-                let Some(asm) = MediaAssembler::new(w.reference.clone()) else {
+                let Some(mut asm) = MediaAssembler::new(w.reference.clone()) else {
                     continue;
                 };
+                if let Ok(Some(leaves)) = self
+                    .ports
+                    .storage
+                    .kv(&format!("{KV_PARTS}{}.leaves", mbox.label))
+                {
+                    asm.on_leaves(&leaves);
+                }
+                for i in 0..w.reference.chunks {
+                    if let Ok(Some(chunk)) = self
+                        .ports
+                        .storage
+                        .kv(&format!("{KV_PARTS}{}.chunk.{i}", mbox.label))
+                    {
+                        asm.on_chunk(i, &chunk);
+                    }
+                }
                 self.media
                     .fetching
                     .insert(mbox.label.clone(), (mid.clone(), asm));
@@ -370,6 +426,9 @@ impl Core {
         from: &privcord_crypto::devices::DeviceEntry,
         payload: &Value,
     ) {
+        if !self.prefs.sync_media {
+            return;
+        }
         let Some(id) = payload
             .get("id")
             .and_then(Value::as_str)
@@ -537,7 +596,7 @@ impl Core {
     /// Another device of ours asks for a file over our direct link: if we hold its bytes, cut them with the key its
     /// reference names (the same pieces whoever cuts them) and send them, unless they do not match its root.
     pub(super) fn on_media_want(&mut self, peer: &UserId, frame: &Value) {
-        if !self.media.bulk {
+        if !self.media.bulk || !self.prefs.sync_media {
             return;
         }
         let (Some(id), Some(r)) = (
@@ -587,6 +646,9 @@ impl Core {
 
     /// A piece of a file from another device of ours over a direct link: checked against the root like any other.
     pub(super) fn on_media_piece(&mut self, frame: &Value) {
+        if !self.prefs.sync_media {
+            return;
+        }
         let (Some(root), Some(data)) = (
             frame.get("root").and_then(Value::as_str),
             frame
@@ -596,24 +658,36 @@ impl Core {
         ) else {
             return;
         };
-        let Some((label, (id, asm))) = self
-            .media
-            .fetching
-            .iter_mut()
-            .find(|(_, (_, a))| a.reference().root == root)
-        else {
-            return;
+        let index = frame
+            .get("i")
+            .and_then(Value::as_u64)
+            .and_then(|i| u32::try_from(i).ok());
+        let (label, id, complete, accepted, was_present) = {
+            let Some((label, (id, asm))) = self
+                .media
+                .fetching
+                .iter_mut()
+                .find(|(_, (_, a))| a.reference().root == root)
+            else {
+                return;
+            };
+            let was_present = index.map_or_else(|| asm.have_leaves(), |i| asm.has_chunk(i));
+            let accepted = match frame.get("i").and_then(Value::as_u64) {
+                None => asm.on_leaves(&data),
+                Some(i) => u32::try_from(i).is_ok_and(|i| asm.on_chunk(i, &data)),
+            };
+            (
+                label.clone(),
+                id.clone(),
+                asm.complete(),
+                accepted,
+                was_present,
+            )
         };
-        match frame.get("i").and_then(Value::as_u64) {
-            None => {
-                asm.on_leaves(&data);
-            }
-            Some(i) => {
-                asm.on_chunk(u32::try_from(i).unwrap_or(u32::MAX), &data);
-            }
+        if accepted && !was_present {
+            self.save_media_piece(&label, index, &data);
         }
-        if asm.complete() {
-            let (label, id) = (label.clone(), id.clone());
+        if complete {
             self.media_done(&label, &id);
         }
     }
@@ -621,6 +695,9 @@ impl Core {
     /// A piece of a file we are fetching. Only pieces posted by a device on the account's list, and only what checks
     /// out against the file's root, are kept.
     pub(super) fn media_blob(&mut self, mailbox: &str, blob: &privcord_domain::blob::SealedBlob) {
+        if !self.prefs.sync_media {
+            return;
+        }
         let signed = self.device_list.as_ref().is_some_and(|l| {
             l.active()
                 .any(|d| privcord_crypto::seal::verify_blob_signature(blob, &d.sign))
@@ -628,22 +705,32 @@ impl Core {
         if !signed {
             return;
         }
-        let Some((id, asm)) = self.media.fetching.get_mut(mailbox) else {
-            return;
+        let (id, complete, piece, was_present) = {
+            let Some((id, asm)) = self.media.fetching.get_mut(mailbox) else {
+                return;
+            };
+            let Ok(mbox) = MediaBox::of(asm.reference()) else {
+                return;
+            };
+            let piece: Option<(Option<u32>, Vec<u8>, bool)> = match mbox.open(blob) {
+                Some((None, leaves)) => {
+                    let present = asm.have_leaves();
+                    let accepted = asm.on_leaves(&leaves);
+                    accepted.then_some((None, leaves, present))
+                }
+                Some((Some(i), ct)) => {
+                    let present = asm.has_chunk(i);
+                    let accepted = asm.on_chunk(i, &ct);
+                    accepted.then_some((Some(i), ct, present))
+                }
+                None => return,
+            };
+            let (index, bytes, present) = piece.unwrap_or((None, Vec::new(), true));
+            (id.clone(), asm.complete(), (index, bytes), present)
         };
-        let Ok(mbox) = MediaBox::of(asm.reference()) else {
-            return;
-        };
-        match mbox.open(blob) {
-            Some((None, leaves)) => {
-                asm.on_leaves(&leaves);
-            }
-            Some((Some(i), ct)) => {
-                asm.on_chunk(i, &ct);
-            }
-            None => return,
+        if !was_present {
+            self.save_media_piece(mailbox, piece.0, &piece.1);
         }
-        let (id, complete) = (id.clone(), asm.complete());
         if complete {
             self.media_done(mailbox, &id);
         }
@@ -661,6 +748,7 @@ impl Core {
         let Some(w) = wanted.remove(id.as_str()) else {
             return;
         };
+        self.clear_partial_media(mailbox, w.reference.chunks);
         let Some(bytes) = asm.finish() else {
             return;
         };

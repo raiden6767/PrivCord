@@ -441,6 +441,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onDiagClear = viewModel::diagClear,
                     onSetDiagEnabled = viewModel::setDiagEnabled,
                     onSetSecureScreen = viewModel::setSecureScreen,
+                    onSetSyncMedia = viewModel::setSyncMedia,
                     storageByChatJson = viewModel::storageByChatJson,
                     onClearLocalData = viewModel::clearLocalData,
                     onDeleteMessages = { ids -> ids.forEach { viewModel.deleteMessage(it, false) } },

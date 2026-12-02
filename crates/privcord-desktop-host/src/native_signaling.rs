@@ -194,6 +194,8 @@ struct Worker {
     mux: SignalingMux,
     mailboxes: BTreeSet<String>,
     sockets: BTreeMap<String, Ws>,
+    /// Read sockets round-robin: a 2 ms timeout per socket made idle CPU grow with relay count.
+    next_socket: usize,
     handshakes: BTreeMap<String, u64>,
     handshake_tx: Sender<Handshake>,
     handshake_rx: Receiver<Handshake>,
@@ -238,6 +240,7 @@ impl Worker {
             socks: None,
             mailboxes: BTreeSet::new(),
             sockets: BTreeMap::new(),
+            next_socket: 0,
             handshakes: BTreeMap::new(),
             handshake_tx,
             handshake_rx,
@@ -463,45 +466,50 @@ impl Worker {
         busy
     }
 
-    /// Reads every socket once. Returns whether anything arrived.
+    /// Reads one socket per pass. The main loop revisits the rest after its short idle sleep.
     fn read_all(&mut self) -> bool {
-        let mut any = false;
         let urls: Vec<String> = self.sockets.keys().cloned().collect();
-        for url in urls {
-            let now = self.now();
-            let Some(sock) = self.sockets.get_mut(&url) else {
-                continue;
-            };
-            let out = match sock.read() {
-                Ok(Message::Text(t)) => {
-                    any = true;
-                    self.mux.socket_message(&url, t.as_str(), now)
-                }
-                Ok(Message::Close(_)) => {
-                    self.sockets.remove(&url);
-                    self.mux.socket_closed(&url, now)
-                }
-                Ok(_) => {
-                    // A pong, a ping, anything: the other end is there.
-                    self.mux.socket_alive(&url, now);
-                    continue;
-                }
-                Err(tungstenite::Error::Io(e))
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    continue
-                }
-                Err(_) => {
-                    self.sockets.remove(&url);
-                    self.mux.socket_closed(&url, now)
-                }
-            };
-            self.apply(out);
+        if urls.is_empty() {
+            self.next_socket = 0;
+            return false;
         }
-        any
+        let index = self.next_socket % urls.len();
+        self.next_socket = (index + 1) % urls.len();
+        let Some(url) = urls.get(index) else {
+            return false;
+        };
+        let url = url.clone();
+        let now = self.now();
+        let Some(sock) = self.sockets.get_mut(&url) else {
+            return false;
+        };
+        let out = match sock.read() {
+            Ok(Message::Text(t)) => self.mux.socket_message(&url, t.as_str(), now),
+            Ok(Message::Close(_)) => {
+                self.sockets.remove(&url);
+                self.mux.socket_closed(&url, now)
+            }
+            Ok(_) => {
+                // A pong, a ping, anything: the other end is there.
+                self.mux.socket_alive(&url, now);
+                return false;
+            }
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return false;
+            }
+            Err(_) => {
+                self.sockets.remove(&url);
+                self.mux.socket_closed(&url, now)
+            }
+        };
+        let received_text = matches!(out.events.as_slice(), [MuxEvent::Blob { .. }, ..]);
+        self.apply(out);
+        received_text
     }
 
     fn tick_all(&mut self) {
@@ -614,7 +622,7 @@ fn connect(url: &str, socks: Option<&str>) -> Result<Ws, String> {
         }
         tungstenite::client(request, MaybeTlsStream::Plain(tcp)).map_err(|e| e.to_string())?
     };
-    // From here on a read only waits a moment, so one quiet relay does not hold up the others.
+    // The worker reads sockets round-robin, so a short timeout on each keeps a slow relay from stalling others.
     let stream = match ws.get_ref() {
         MaybeTlsStream::Plain(s) => Some(s),
         #[cfg(feature = "tls")]
