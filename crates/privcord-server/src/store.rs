@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 use std::fs::File;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 pub struct Store {
@@ -17,7 +17,7 @@ pub struct Store {
     /// Records that could not be trusted when the log was read (skipped).
     corrupt: usize,
     /// Holds the folder for this server alone for as long as the store lives.
-    lock: File,
+    lock: Option<File>,
     /// Acknowledge a message only after the disk has it (slower; survives a power cut).
     durable: bool,
     /// An append or a rewrite went wrong in a way that is not repaired yet: nothing more is accepted.
@@ -46,7 +46,7 @@ impl Store {
         crate::fsutil::create_private_dir(dir)?;
         // One server per folder: two of them appending to and rewriting the same log would corrupt it.
         let lock_path = dir.join("queue.lock");
-        let lock = crate::fsutil::open_private_append(&lock_path)
+        let lock = crate::fsutil::open_private_writable(&lock_path)
             .map_err(|e| format!("could not open {}: {e}", lock_path.display()))?;
         match lock.try_lock() {
             Ok(()) => {}
@@ -73,14 +73,14 @@ impl Store {
                 path.display()
             ));
         }
-        let file = crate::fsutil::open_private_append(&path)
+        let file = crate::fsutil::open_private_writable(&path)
             .map_err(|e| format!("could not open {}: {e}", path.display()))?;
         Ok(Self {
             path,
             file: Some(file),
             codec,
             corrupt: 0,
-            lock,
+            lock: Some(lock),
             durable: false,
             broken: false,
             sync_errors: 0,
@@ -92,7 +92,7 @@ impl Store {
     pub fn close(&mut self) {
         let _ = self.sync();
         self.file = None;
-        let _ = self.lock.unlock();
+        self.lock = None;
     }
 
     /// Acknowledge a stored message only after it has reached the disk.
@@ -226,9 +226,11 @@ impl Store {
         let Some(f) = self.file.as_mut() else {
             return false;
         };
-        // One write, so a crash leaves either the whole line or a torn tail that the next start cuts off. A failed write is
-        // cut off again here (a part of a line would swallow the next message); if that fails too the store is broken.
-        let before = f.metadata().map(|m| m.len()).ok();
+        // This store owns the directory lock and serializes writes. Seeking rather than opening in append mode lets
+        // Windows flush the file and roll back a partial write. After a crash the next start cuts off any torn tail.
+        let Ok(before) = f.seek(SeekFrom::End(0)) else {
+            return false;
+        };
         match f.write_all(line.as_bytes()) {
             Ok(()) => {
                 if self.durable && f.sync_data().is_err() {
@@ -244,11 +246,11 @@ impl Store {
 
     /// Removes a part-written or unsynced record. Returns false (the put failed) either way; if the cut itself fails the
     /// store stops accepting anything until a rewrite repairs it.
-    fn cut_back(&mut self, before: Option<u64>) -> bool {
-        let cut_ok = match (self.file.as_mut(), before) {
-            (Some(f), Some(len)) => f.set_len(len).is_ok(),
-            _ => false,
-        };
+    fn cut_back(&mut self, before: u64) -> bool {
+        let cut_ok = self
+            .file
+            .as_mut()
+            .is_some_and(|f| f.set_len(before).is_ok());
         if !cut_ok {
             self.broken = true;
             eprintln!(
@@ -276,6 +278,9 @@ impl Store {
 
     /// Rewrites the log to hold exactly `live`. True when the new log is in place (the old one is kept when it is not).
     pub fn rewrite(&mut self, live: &[Held]) -> bool {
+        if self.lock.is_none() {
+            return false;
+        }
         let mut body = String::new();
         for (mailbox, id, blob, ts, exp) in live {
             body.push_str(&self.codec.encode(
@@ -290,7 +295,7 @@ impl Store {
             return false;
         }
         // The old handle points at the replaced file: appends must go to the new one, or they vanish at the next start.
-        match crate::fsutil::open_private_append(&self.path) {
+        match crate::fsutil::open_private_writable(&self.path) {
             Ok(f) => {
                 self.file = Some(f);
                 self.broken = false;

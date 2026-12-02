@@ -330,6 +330,26 @@ async fn durable_mode_acknowledges_only_after_the_disk_has_it() {
     r.stop().await;
 }
 
+#[test]
+fn a_closed_store_cannot_rewrite_the_queue_owned_by_its_replacement() {
+    use privcord_server::store::Store;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = Store::open(dir.path()).unwrap();
+    old.close();
+
+    let mut replacement = Store::open(dir.path()).unwrap();
+    assert!(replacement.append_put("bob", "new", "message", 1, 100));
+    assert!(replacement.sync());
+    assert!(!old.rewrite(&[]));
+
+    let live = replacement.load(2);
+    assert_eq!(
+        live,
+        vec![("bob".into(), "new".into(), "message".into(), 1, 100)]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_arriving_in_the_middle_of_a_compaction_is_not_lost() {
     // The exact moment the audit described: the snapshot is taken, then a put arrives, then the file is replaced. The put

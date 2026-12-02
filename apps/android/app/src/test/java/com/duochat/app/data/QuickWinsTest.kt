@@ -67,7 +67,8 @@ class QuickWinsTest {
 
     @Test
     fun `delivery states are put in words`() {
-        assertEquals("Read", deliveryWords(DeliveryState.READ))
+        assertEquals("Read on at least one of their devices", deliveryWords(DeliveryState.READ))
+        assertEquals("Delivered to at least one of their devices", deliveryWords(DeliveryState.DELIVERED))
         assertEquals("Waiting for them to come online", deliveryWords(DeliveryState.QUEUED))
     }
 

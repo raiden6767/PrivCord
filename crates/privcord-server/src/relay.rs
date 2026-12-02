@@ -728,7 +728,14 @@ impl Relay {
 
     /// Final compaction and release of the queue's folder (the server is stopping).
     pub fn close(&self, now: i64) {
-        self.compact(now);
+        if let Some(n) = &self.nostr {
+            n.compact();
+        }
+        let _alone = self
+            .barrier
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.rewrite_queue(now);
         if let Some(store) = &self.store {
             lock(store).close();
         }

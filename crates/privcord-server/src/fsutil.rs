@@ -38,20 +38,34 @@ pub fn create_private_dir(dir: &Path) -> Result<(), String> {
 
 /// Opens (creating if needed) a file for appending, mode 0600 (also when the file already existed with wider permissions).
 pub fn open_private_append(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut o = std::fs::OpenOptions::new();
-    o.create(true).append(true);
+    open_private(path, std::fs::OpenOptions::new().create(true).append(true))
+}
+
+/// Opens a private file with full write access, without truncating it. Windows needs this access for file locking,
+/// flushing and truncating, which an append-only handle does not grant.
+pub fn open_private_writable(path: &Path) -> std::io::Result<std::fs::File> {
+    open_private(
+        path,
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false),
+    )
+}
+
+fn open_private(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        o.mode(0o600);
-        let f = o.open(path)?;
+        options.mode(0o600);
+        let f = options.open(path)?;
         if f.metadata()?.permissions().mode() & 0o077 != 0 {
             f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
         Ok(f)
     }
     #[cfg(not(unix))]
-    o.open(path)
+    options.open(path)
 }
 
 /// Writes `data` to `path` so that it is never visible half-written or with wide permissions: a private temporary file in

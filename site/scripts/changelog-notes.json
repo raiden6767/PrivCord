@@ -1,4 +1,12 @@
 {
+  "windows-server-queue-reliability": [
+    {
+      "title": "Self-hosted relays can open their message queue on Windows",
+      "areas": ["server", "fix"],
+      "changed": "The server opens its queue and event log with the access Windows requires and protects queued messages through a restart.",
+      "why": "A file access error could stop the server from starting, and an old server instance could interfere with queued messages after a restart."
+    }
+  ],
   "self-hosted-server-tools": [
     {
       "title": "Hosting your own PrivCord server is easier to manage",

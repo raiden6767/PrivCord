@@ -5,7 +5,7 @@ use super::event::{Event, Id};
 use super::filter::Filter;
 use crate::record::{Codec, Decoded};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -401,7 +401,7 @@ impl MemStore {
                 }
                 rewrite = old > 0 && store.codec.frames();
             }
-            let file = crate::fsutil::open_private_append(&path)
+            let file = crate::fsutil::open_private_writable(&path)
                 .map_err(|e| format!("could not open {}: {e}", path.display()))?;
             store.log = Some(Mutex::new(file));
             store.path = Some(path);
@@ -461,30 +461,8 @@ impl MemStore {
         if self.max_bytes > 0 && e.size() > self.max_bytes {
             return Put::Full;
         }
-        if log {
-            if let Some(f) = &self.log {
-                if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
-                    return Put::Failed;
-                }
-                let mut line = self.codec.encode(LABEL, &e.json);
-                line.push('\n');
-                let mut file = lock(f);
-                let before = file.metadata().map(|m| m.len()).ok();
-                if file.write_all(line.as_bytes()).is_err() {
-                    // Whatever part of the line reached the file is cut off again, and the event is not kept: the
-                    // publisher is told, instead of being promised something that is not on disk. If it cannot be cut
-                    // off, nothing more is written until the log is rewritten.
-                    let cut = before.is_some_and(|len| file.set_len(len).is_ok());
-                    if !cut {
-                        self.broken
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
-                        eprintln!("privcord-server: a write to the event log failed and could not be undone; no more events are accepted until the log is rewritten");
-                    }
-                    return Put::Failed;
-                }
-                self.lines
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+        if log && !self.append_record(&e.json) {
+            return Put::Failed;
         }
         if let Some(old_id) = replaces {
             w.remove(&old_id);
@@ -521,6 +499,33 @@ impl MemStore {
         self.insert_inner(e, true)
     }
 
+    fn append_record(&self, record: &str) -> bool {
+        let Some(f) = &self.log else {
+            return true;
+        };
+        let mut file = lock(f);
+        if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        let Ok(before) = file.seek(SeekFrom::End(0)) else {
+            return false;
+        };
+        let mut line = self.codec.encode(LABEL, record);
+        line.push('\n');
+        if file.write_all(line.as_bytes()).is_err() {
+            // A partial record would swallow the next one. Stop accepting events if it cannot be cut off.
+            if file.set_len(before).is_err() {
+                self.broken
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                eprintln!("privcord-server: a write to the event log failed and could not be undone; no more events are accepted until the log is rewritten");
+            }
+            return false;
+        }
+        self.lines
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
     /// Asks the disk to keep what has been written so far (a power cut loses at most what came after the last call).
     pub fn sync(&self) -> bool {
         self.log
@@ -551,16 +556,7 @@ impl MemStore {
             .banned
             .remove(id);
         if was {
-            if let Some(f) = &self.log {
-                let mut line = self.codec.encode(
-                    LABEL,
-                    &format!("{{\"unban\":\"{}\"}}", super::event::hex(id)),
-                );
-                line.push('\n');
-                let _ = lock(f).write_all(line.as_bytes());
-                self.lines
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            self.append_record(&format!("{{\"unban\":\"{}\"}}", super::event::hex(id)));
         }
         was
     }
@@ -569,15 +565,7 @@ impl MemStore {
     pub fn ban_event(&self, id: &Id) -> bool {
         let had = self.ban_inner(*id);
         // Written to the log, so the ban survives a restart (and a crash, which would otherwise reload the event).
-        if let Some(f) = &self.log {
-            let mut line = self
-                .codec
-                .encode(LABEL, &format!("{{\"ban\":\"{}\"}}", super::event::hex(id)));
-            line.push('\n');
-            let _ = lock(f).write_all(line.as_bytes());
-            self.lines
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.append_record(&format!("{{\"ban\":\"{}\"}}", super::event::hex(id)));
         had
     }
 
@@ -798,7 +786,7 @@ impl MemStore {
         // Written to a temporary file, synced, renamed over the log, and the folder synced: a power cut leaves the old log or
         // the new one, never a half-written file.
         if crate::fsutil::write_private_atomic(path, text.as_bytes()).is_ok() {
-            match crate::fsutil::open_private_append(path) {
+            match crate::fsutil::open_private_writable(path) {
                 Ok(f) => {
                     *lock(log) = f;
                     self.lines.store(live, std::sync::atomic::Ordering::Relaxed);
