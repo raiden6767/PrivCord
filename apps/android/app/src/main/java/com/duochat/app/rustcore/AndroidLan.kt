@@ -168,8 +168,23 @@ class AndroidLan(
 
     fun isOpen(peer: String): Boolean = connections.containsKey(peer)
 
+    /** Stop existing LAN links as soon as the selected network policy disallows discovery. */
+    fun refreshPolicy() {
+        if (discover()) return
+        synchronized(connectionLock) {
+            for (socket in handshakes.toList()) runCatching { socket.close() }
+            for ((peer, connection) in connections.entries.toList()) {
+                if (connections.remove(peer, connection)) {
+                    runCatching { connection.socket.close() }
+                    onDown(peer)
+                }
+            }
+        }
+    }
+
     /** One frame to a device we are connected to; false when there is no connection (or it broke). */
     fun send(peer: String, frame: String): Boolean {
+        if (!discover()) return false
         val connection = connections[peer] ?: return false
         val w = connection.writer
         return runCatching { synchronized(w) { w.write(frame); w.write("\n"); w.flush() } }.isSuccess.also { ok ->

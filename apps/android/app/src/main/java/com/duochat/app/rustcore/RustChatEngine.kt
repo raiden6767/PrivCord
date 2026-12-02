@@ -349,7 +349,8 @@ class RustChatEngine(
             lan?.close(peer)
         }
 
-        override fun signalAvailable(): Boolean = networkConfig().signaling.isNotEmpty()
+        override fun signalAvailable(): Boolean =
+            networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY && networkConfig().signaling.isNotEmpty()
 
         override fun signalSubscribe(mailbox: String): Boolean = sockets.subscribe(mailbox)
 
@@ -422,7 +423,7 @@ class RustChatEngine(
             lan = AndroidLan(
                 app, scope,
                 beacon = { port -> runCatching { started.lanBeacon(port.toUShort()) }.getOrNull() },
-                discover = { !networkConfig().torMode },
+                discover = { !networkConfig().torMode && networkConfig().transportMode != com.duochat.app.data.TransportMode.BLUETOOTH_ONLY },
                 seen = { b -> runCatching { started.lanBeaconSeen(b) }.getOrNull() },
                 onUp = { peer ->
                     stopSender(peer)
@@ -433,7 +434,12 @@ class RustChatEngine(
                 onDown = { peer -> inbound.trySend(Inbound.Down(peer)) },
             )
             lan?.start()
-            runCatching { withContext(Dispatchers.IO) { started.setStoreForward(networkConfig().relaysMessages) } }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val network = networkConfig()
+                    started.setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY)
+                }
+            }
             requestRefresh()
         } catch (error: Throwable) {
             if (!stopped) _state.update { it.copy(phase = EnginePhase.ERROR, error = error.message ?: "Startup failed.") }
@@ -659,6 +665,10 @@ class RustChatEngine(
     }
 
     private fun newTransport(peer: String): WebRtcTransport {
+        check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) {
+            "WebRTC is disabled in Bluetooth-only mode."
+        }
+        check(!networkConfig().torMode) { "WebRTC is disabled in Tor mode." }
         stopSender(peer)
         // Closing the old link reports its closing a moment later, after this new one is already in place: that report says
         // nothing about the new link and must not take it down (the engine saw "link up" and at once "link down", and a
@@ -717,7 +727,7 @@ class RustChatEngine(
     }
 
     private suspend fun offer(peer: String) {
-        val t = newTransport(peer)
+        val t = runCatching { newTransport(peer) }.getOrNull() ?: return
         val sdp = runCatching { t.createOffer() }.onFailure {
             com.duochat.app.engine.Diag.log("link", "offer creation failed")
         }.getOrNull() ?: return
@@ -744,6 +754,7 @@ class RustChatEngine(
     }
 
     private suspend fun onSignal(peer: String, kind: SignalKindDto, sdp: String?) {
+        if (networkConfig().transportMode == TransportMode.BLUETOOTH_ONLY) return
         if (lan?.isOpen(peer) == true) return
         heardFrom[peer] = true
         when (kind) {
@@ -761,7 +772,7 @@ class RustChatEngine(
                 if (sdp == null) return
                 // Private mode (Tor): never answer. The answer carries this phone's addresses to the other side.
                 if (networkConfig().torMode) return
-                val t = newTransport(peer)
+                val t = runCatching { newTransport(peer) }.getOrNull() ?: return
                 val answer = runCatching { t.acceptOffer(sdp) }.getOrNull() ?: return
                 signal(peer, SignalKindDto.ANSWER, answer)
             }
@@ -786,6 +797,10 @@ class RustChatEngine(
 
     override suspend fun connectBluetooth(uid: String, manual: Boolean): Result<Unit> {
         val failure = { message: String -> Result.failure<Unit>(IllegalStateException(message)) }
+        val network = networkConfig()
+        if (network.transportMode == TransportMode.INTERNET_ONLY || !network.bluetooth) {
+            return failure("Bluetooth is disabled by the current connection settings.")
+        }
         val own = last?.ownUid ?: return failure("Identity is not ready yet.")
         // `uid` may name one of a friend's devices ("uid.device"), or another device of ours: the person is the part
         // before the dot.
@@ -1473,12 +1488,17 @@ class RustChatEngine(
 
     /** Settings changed: the sockets follow the new settings, so reopen every mailbox. */
     override fun reloadNetwork() {
-        scope.launch { call { setStoreForward(networkConfig().relaysMessages) } }
-        if (networkConfig().torMode) {
-            // Turning Tor mode on ends every internet link at once: they already show this phone's address.
+        val network = networkConfig()
+        scope.launch { call { setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY) } }
+        if (network.transportMode == com.duochat.app.data.TransportMode.BLUETOOTH_ONLY || network.torMode) {
+            // Bluetooth-only and Tor both forbid direct WebRTC links.
             for ((peer, link) in links.entries.toList()) if (links.remove(peer, link)) link.close()
             dialStartedAt.clear()
         }
+        if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
+            for ((peer, link) in bleLinks.entries.toList()) if (bleLinks.remove(peer, link)) link.close()
+        }
+        lan?.refreshPolicy()
         sockets.reconfigure()
     }
 
@@ -1534,6 +1554,7 @@ class RustChatEngine(
 
     private fun manualTransport(): WebRtcTransport {
         check(!networkConfig().torMode) { "Connection codes make a direct link, which Tor mode turns off. Turn Tor mode off in Settings > Connection to use them." }
+        check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) { "Connection codes use WebRTC, which Bluetooth-only mode turns off. Change the transport mode in Settings > Connection to use them." }
         manual.transport?.close()
         manual.pending.clear()
         manual.bound = null

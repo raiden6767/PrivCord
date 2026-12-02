@@ -23,7 +23,7 @@ use privcord_ffi::{
     TransportCallbacks,
 };
 use serde_json::{json, Value};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 /// What went wrong, as a short stable string the page can show or branch on.
 pub type HostError = String;
@@ -31,18 +31,24 @@ pub type HostError = String;
 pub struct DesktopHost {
     engine: Arc<PrivcordEngine>,
     /// Connections to the account's other devices on the local network, once started (`start_lan`).
-    lan: Arc<OnceLock<lan::Lan>>,
+    lan: Arc<Mutex<Option<lan::Lan>>>,
 }
 
 /// The shell's transport, with frames for a device we reach on the local network sent there instead.
 struct LanRouted {
     inner: Arc<dyn TransportCallbacks>,
-    lan: Arc<OnceLock<lan::Lan>>,
+    lan: Arc<Mutex<Option<lan::Lan>>>,
 }
 
 impl TransportCallbacks for LanRouted {
     fn send(&self, peer: String, frame: String) -> bool {
-        if self.lan.get().is_some_and(|l| l.send(&peer, &frame)) {
+        if self
+            .lan
+            .lock()
+            .ok()
+            .and_then(|lan| lan.as_ref().map(|l| l.send(&peer, &frame)))
+            .unwrap_or(false)
+        {
             return true;
         }
         self.inner.send(peer, frame)
@@ -51,8 +57,10 @@ impl TransportCallbacks for LanRouted {
         self.inner.send_raw(link, frame)
     }
     fn close(&self, peer: String) {
-        if let Some(l) = self.lan.get() {
-            l.close(&peer);
+        if let Ok(lan) = self.lan.lock() {
+            if let Some(l) = lan.as_ref() {
+                l.close(&peer);
+            }
         }
         self.inner.close(peer);
     }
@@ -220,7 +228,7 @@ impl DesktopHost {
         transport: Arc<dyn TransportCallbacks>,
         notifier: Arc<dyn NotifierCallbacks>,
     ) -> Result<Self, HostError> {
-        let lan = Arc::new(OnceLock::new());
+        let lan = Arc::new(Mutex::new(None));
         let transport = Arc::new(LanRouted {
             inner: transport,
             lan: lan.clone(),
@@ -238,13 +246,34 @@ impl DesktopHost {
 
     /// Find the account's other devices on the local network and link to them directly (no internet needed). Once.
     pub fn start_lan(&self, config: lan::LanConfig) -> Result<(), HostError> {
-        if self.lan.get().is_some() {
+        let mut lan = self
+            .lan
+            .lock()
+            .map_err(|_| "LAN state is poisoned".to_owned())?;
+        if lan.is_some() {
             return Ok(());
         }
         let started = lan::Lan::start(config, Arc::new(EngineLan(Arc::downgrade(&self.engine))))
             .map_err(failed)?;
-        let _ = self.lan.set(started);
+        *lan = Some(started);
         Ok(())
+    }
+
+    /// Turn local-network discovery on or off as the selected transport policy changes.
+    pub fn set_lan_enabled(&self, enabled: bool) -> Result<(), HostError> {
+        if enabled {
+            self.start_lan(lan::LanConfig::default())
+        } else {
+            let old = self
+                .lan
+                .lock()
+                .map_err(|_| "LAN state is poisoned".to_owned())?
+                .take();
+            if let Some(old) = old {
+                old.stop();
+            }
+            Ok(())
+        }
     }
 
     /// Run one command. Arguments are a JSON object; the result is JSON (`null` when there is nothing to return).
@@ -291,7 +320,13 @@ impl DesktopHost {
         ) && args
             .get("peer")
             .and_then(Value::as_str)
-            .is_some_and(|peer| self.lan.get().is_some_and(|lan| lan.connected(peer)))
+            .is_some_and(|peer| {
+                self.lan
+                    .lock()
+                    .ok()
+                    .and_then(|lan| lan.as_ref().map(|l| l.connected(peer)))
+                    .unwrap_or(false)
+            })
         {
             return Ok(Value::Null);
         }
@@ -627,8 +662,9 @@ impl DesktopHost {
 
     /// Stop the engine and wait for it to finish. Safe to call more than once.
     pub fn shutdown(&self) {
-        if let Some(l) = self.lan.get() {
-            l.stop();
+        let lan = self.lan.lock().ok().and_then(|mut lan| lan.take());
+        if let Some(lan) = lan {
+            lan.stop();
         }
         let _ = self.engine.shutdown();
     }

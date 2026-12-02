@@ -214,6 +214,17 @@ export class HostedRuntime {
 
   /** The network settings changed: reopen the relay sockets of every mailbox with the new settings. */
   reloadNetwork(): void {
+    const network = this.o.network();
+    if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode) {
+      for (const peer of [...this.links.keys()]) this.closeLink(peer, true);
+    }
+    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
+      for (const [peer, link] of [...this.ble]) {
+        this.ble.delete(peer);
+        link.close();
+        if (!this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+      }
+    }
     // With the shell's sockets, saving the settings already handed them over (network.ts).
     if (this.o.nativeSignaling) return;
     for (const mailbox of [...this.hubs.keys()]) this.subscribe(mailbox);
@@ -232,6 +243,10 @@ export class HostedRuntime {
 
   /** Search for one friend over Bluetooth (no internet needed, within radio range). The engine runs the encrypted handshake. */
   async connectBluetooth(peer: string): Promise<void> {
+    const network = this.o.network();
+    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
+      throw new Error('Bluetooth is disabled by the current connection settings.');
+    }
     if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
     if (this.bleBusy) throw new Error('Already searching over Bluetooth.');
     // Claim the single scan slot before the first await: simultaneous dial requests must not start concurrent scans.
@@ -240,6 +255,11 @@ export class HostedRuntime {
     const handlers: BleHandlers = {
       onOpen: () => {
         if (!link) return;
+        const currentNetwork = this.o.network();
+        if (currentNetwork.transportMode === 'INTERNET_ONLY' || !currentNetwork.bluetooth) {
+          link.close();
+          return;
+        }
         this.ble.set(peer, link);
         // Bluetooth is not encrypted: the engine does the secure-channel handshake itself ("layered").
         void this.o.engine.linkUp(peer, 'bluetooth', 'layered').catch(() => undefined);
@@ -271,7 +291,8 @@ export class HostedRuntime {
 
   /** The engine asked for a dial: try Bluetooth too (one search at a time, backing off), as the old engine did. */
   private maybeBluetooth(peer: string): void {
-    if (!this.o.network().bluetooth || this.bleBusy || this.ble.get(peer)?.isOpen || this.isOpen(peer)) return;
+    const network = this.o.network();
+    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth || this.bleBusy || this.ble.get(peer)?.isOpen || this.isOpen(peer)) return;
     const now = this.now();
     const next = this.bleNext.get(peer) ?? { at: 0, attempt: 0 };
     if (now < next.at) return;
@@ -390,8 +411,10 @@ export class HostedRuntime {
   }
 
   private async dial(peer: string, initiator: boolean): Promise<void> {
-    if (this.stopped || this.o.network().torMode) return; // private mode: messages go through the relays only
-    this.maybeBluetooth(peer);
+    if (this.stopped) return;
+    const network = this.o.network();
+    if (network.transportMode !== 'INTERNET_ONLY') this.maybeBluetooth(peer);
+    if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode) return; // radio-only or private mode: never start WebRTC
     const waiting = this.links.get(peer);
     if (waiting?.manual && !waiting.transport.isOpen) return; // a code is out: leave it alone
     if (!this.hubsOnline()) {
@@ -417,6 +440,9 @@ export class HostedRuntime {
   private newLink(peer: string): Link {
     // Private mode: a WebRTC connection would go around Tor and show our address, so there are none.
     if (this.o.network().torMode) throw new Error('Direct connections are off in private mode (Tor).');
+    if (this.o.network().transportMode === 'BLUETOOTH_ONLY') {
+      throw new Error('WebRTC is off in Bluetooth-only mode. Connect over Bluetooth while nearby.');
+    }
     this.closeLink(peer, false);
     // The old link reports its closing a moment after the new one is in place; that must not take the new one down.
     let mine: LinkTransport | undefined;
@@ -452,7 +478,8 @@ export class HostedRuntime {
 
   private async onSignal(peer: string, kind: string, sdp: string | null): Promise<void> {
     this.heard.add(peer);
-    if (this.o.network().torMode) return; // private mode: no direct connections, so nothing to answer
+    const network = this.o.network();
+    if (network.torMode || network.transportMode === 'BLUETOOTH_ONLY') return; // direct connections are disabled by this policy
     const manual = this.links.get(peer);
     if (manual?.manual && !manual.transport.isOpen && kind !== 'Answer') return;
     if (kind === 'Ready') {
