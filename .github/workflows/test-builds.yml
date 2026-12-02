@@ -1,14 +1,8 @@
 name: Test builds
 
-# Builds UNSIGNED installers you can try (Actions run > Artifacts). Every merge to main (except site/ and root .md
-# changes) also replaces the files on the Android and Windows releases, which the website links to. A manual run
-# publishes only if "publish" is ticked. Not a signed release: see docs/DEPLOYMENT.md.
+# Builds UNSIGNED installers you can try (Actions run > Artifacts). Run manually when packaging is intended; a manual
+# run publishes only if "publish" is ticked. Not a signed release: see docs/DEPLOYMENT.md.
 on:
-  push:
-    branches: [main]
-    # The self-hosted server is not part of the apps: changing only it does not rebuild or republish them.
-    paths-ignore: ['site/**', '*.md', '.gitignore', '.github/workflows/pages.yml', '.github/workflows/server-release.yml',
-                   'apps/android/app/src/test/**', 'crates/privcord-server/**', 'scripts/nat-lab.sh', 'scripts/bench-*.sh', 'docs/SERVER*.md']
   workflow_dispatch:
     inputs:
       publish:
