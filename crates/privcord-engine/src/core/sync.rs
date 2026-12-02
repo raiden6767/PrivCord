@@ -1238,7 +1238,11 @@ impl Core {
         }
         self.tick_link_sync();
         self.backfill_channels();
-        if self.internet_sync_allowed && !self.sync_projection_pending() {
+        let direct_sync_available = self.own_other_devices().iter().any(|peer| {
+            self.direct_sync_allowed(peer) && self.peers.get(peer).is_some_and(super::Peer::ready)
+        });
+        if (self.internet_sync_allowed || direct_sync_available) && !self.sync_projection_pending()
+        {
             self.tick_snapshots();
         }
         if !self.ports.transport.signal_available() {

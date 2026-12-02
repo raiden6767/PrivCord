@@ -293,12 +293,16 @@ impl Core {
     /// Bulk work for media, when allowed: one file's pieces go up per tick, and every file still to come down is
     /// listened for.
     pub(super) fn tick_media(&mut self) {
-        if !self.media.bulk || !self.prefs.sync_media {
+        if !self.media.bulk {
             return;
         }
         let relay = self.ports.transport.signal_available();
         let wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
         for (id, w) in &wanted {
+            let snapshot = id.starts_with(super::snapshots::SNAP_PREFIX);
+            if !snapshot && !self.prefs.sync_media {
+                continue;
+            }
             let (Ok(mid), Ok(mbox)) = (MessageId::new(id.as_str()), MediaBox::of(&w.reference))
             else {
                 continue;
@@ -346,9 +350,11 @@ impl Core {
             }
         }
         if relay {
-            self.ask_for_missing(&wanted);
-            self.ask_for_history_files(&wanted);
-            self.upload_one();
+            if self.prefs.sync_media {
+                self.ask_for_missing(&wanted);
+                self.ask_for_history_files(&wanted);
+            }
+            self.upload_one(self.prefs.sync_media);
         }
     }
 
@@ -568,13 +574,22 @@ impl Core {
         );
     }
 
-    fn upload_one(&mut self) {
+    fn upload_one(&mut self, sync_media: bool) {
         let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
-        let Some(id) = out.first().cloned() else {
+        let index = if sync_media {
+            (!out.is_empty()).then_some(0)
+        } else {
+            out.iter()
+                .position(|id| id.starts_with(super::snapshots::SNAP_PREFIX))
+        };
+        let Some(index) = index else {
+            return;
+        };
+        let Some(id) = out.get(index).cloned() else {
             return;
         };
         let done = |core: &mut Self, out: &mut Vec<String>| {
-            out.remove(0);
+            out.remove(index);
             core.save_json(KV_OUT, out);
         };
         let (Ok(mid), Some(device)) = (
@@ -639,7 +654,7 @@ impl Core {
     /// Another device of ours asks for a file over our direct link: if we hold its bytes, cut them with the key its
     /// reference names (the same pieces whoever cuts them) and send them, unless they do not match its root.
     pub(super) fn on_media_want(&mut self, peer: &UserId, frame: &Value) {
-        if !self.media.bulk || !self.prefs.sync_media {
+        if !self.media.bulk {
             return;
         }
         let (Some(id), Some(r)) = (
@@ -653,6 +668,9 @@ impl Core {
         ) else {
             return;
         };
+        if !self.prefs.sync_media && !id.as_str().starts_with(super::snapshots::SNAP_PREFIX) {
+            return;
+        }
         let bytes = match id.as_str().strip_prefix(super::snapshots::SNAP_PREFIX) {
             Some(sh) => match self.snapshot_piece_source(sh) {
                 Some((b, _)) => b,
@@ -689,9 +707,6 @@ impl Core {
 
     /// A piece of a file from another device of ours over a direct link: checked against the root like any other.
     pub(super) fn on_media_piece(&mut self, frame: &Value) {
-        if !self.prefs.sync_media {
-            return;
-        }
         let (Some(root), Some(data)) = (
             frame.get("root").and_then(Value::as_str),
             frame
@@ -714,6 +729,9 @@ impl Core {
             else {
                 return;
             };
+            if !self.prefs.sync_media && !id.as_str().starts_with(super::snapshots::SNAP_PREFIX) {
+                return;
+            }
             let was_present = index.map_or_else(|| asm.have_leaves(), |i| asm.has_chunk(i));
             let accepted = match frame.get("i").and_then(Value::as_u64) {
                 None => asm.on_leaves(&data),
@@ -738,7 +756,10 @@ impl Core {
     /// A piece of a file we are fetching. Only pieces posted by a device on the account's list, and only what checks
     /// out against the file's root, are kept.
     pub(super) fn media_blob(&mut self, mailbox: &str, blob: &privcord_domain::blob::SealedBlob) {
-        if !self.prefs.sync_media {
+        let Some((id, _)) = self.media.fetching.get(mailbox) else {
+            return;
+        };
+        if !self.prefs.sync_media && !id.as_str().starts_with(super::snapshots::SNAP_PREFIX) {
             return;
         }
         let signed = self.device_list.as_ref().is_some_and(|l| {

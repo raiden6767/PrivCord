@@ -2516,6 +2516,7 @@ fn a_snapshot_lets_every_device_prune_and_a_device_linked_later_gets_the_whole_h
         .add_contact(&card, ContactTrust::Verified)
         .unwrap();
     let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    laptop.core.set_sync_media(false).unwrap();
     for i in 0..6 {
         phone
             .core
