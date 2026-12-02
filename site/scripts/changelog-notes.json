@@ -1,4 +1,17 @@
 {
+  "retry-linked-attachments": [
+    {
+      "title": "Missing attachments can retry when linked devices reconnect",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord asks for missing attachments again after a direct connection between your devices is restored.",
+      "why": "A short connection drop could otherwise leave a file waiting after your devices reconnected."
+    }
+  ],
   "lighter-chat-startup-and-scrolling": [
     {
       "title": "PrivCord opens long message histories with less work",

@@ -971,6 +971,7 @@ impl Core {
     /// The adapter lost the link. Identity and message state are untouched; only the session ends.
     pub fn link_down(&mut self, peer: &UserId) {
         self.diag("link", "link down", peer.as_str());
+        self.media_link_down(peer);
         if let Some(p) = self.peers.get_mut(peer) {
             p.session = None;
             p.pq = None;
@@ -993,6 +994,7 @@ impl Core {
 
     fn fail(&mut self, peer: &UserId, reason: ConnectionFailure) {
         self.diag("link", "link failed", &format!("{peer} reason={reason:?}"));
+        self.media_link_down(peer);
         if let Some(p) = self.peers.get_mut(peer) {
             p.session = None;
             p.pq = None;

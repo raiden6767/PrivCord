@@ -394,6 +394,13 @@ impl Core {
         self.media.history_checked = 0;
     }
 
+    /// Let an incomplete direct transfer ask again after this device reconnects.
+    pub(super) fn media_link_down(&mut self, peer: &UserId) {
+        self.media
+            .asked
+            .retain(|(_, address)| address != peer.as_str());
+    }
+
     /// A file message this device has no bytes for and knows no reference for (it arrived in the history of a device linked
     /// before this one, written when that device was alone): the other devices are asked for it by message id. Looked at
     /// when this device has company, once after a start and then every few hours.
