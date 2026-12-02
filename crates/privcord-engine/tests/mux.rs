@@ -15,7 +15,7 @@ use privcord_crypto::{
 };
 use privcord_domain::{blob::SealedBlob, signaling::PutKind};
 use privcord_engine::signaling::{
-    mux::{MuxConfig, MuxEvent, SignalingMux},
+    mux::{MuxConfig, MuxEvent, SignalingMux, MAX_MAILBOXES},
     Action, PutRequest, SignalingStatus,
 };
 use serde_json::{json, Value};
@@ -490,4 +490,32 @@ fn nothing_connects_until_there_is_a_mailbox_and_stop_closes_everything() {
         2
     );
     assert_eq!(m.status(), SignalingStatus::Idle);
+}
+
+#[test]
+fn waiting_subscriptions_fill_slots_and_can_be_cancelled() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        nostr: vec![NOSTR.into()],
+        ..Default::default()
+    });
+    for i in 0..MAX_MAILBOXES {
+        m.subscribe(&format!("active-{i}"), 0);
+    }
+    m.socket_opened(NOSTR, 1);
+    assert!(m.subscribe("cancelled", 2).actions.is_empty());
+    assert!(m.subscribe("next", 2).actions.is_empty());
+    assert!(m.subscribe("next", 2).actions.is_empty());
+    assert!(m.subscribe("later", 2).actions.is_empty());
+    m.unsubscribe("cancelled");
+    m.unsubscribe("active-0");
+    let actions = m.tick(3).actions;
+    let requests = sends(&actions, NOSTR);
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].contains("next"));
+    assert_eq!(m.mailboxes().len(), MAX_MAILBOXES);
+
+    m.unsubscribe("active-1");
+    let requests = sends(&m.tick(4).actions, NOSTR);
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].contains("later"));
 }

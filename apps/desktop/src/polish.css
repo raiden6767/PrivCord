@@ -61,7 +61,9 @@
   padding: 1px;
   pointer-events: none;
   opacity: 0;
-  background: conic-gradient(from var(--shine-angle, 0deg), transparent 0 70%, var(--accent) 85%, transparent 100%);
+  background: linear-gradient(105deg, transparent 40%, var(--accent) 50%, transparent 60%);
+  background-size: 225% 100%;
+  background-position: 100% center;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -70,11 +72,6 @@
 }
 .composer:focus-within::after {
   opacity: 0.9;
-}
-@property --shine-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
 }
 
 /* New messages and dialogs ease in with a short blur-fade (Blur Fade / Animated List). */
@@ -96,12 +93,16 @@
     opacity: 0;
     transform: translateY(6px);
   }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .message-row {
-  animation: polish-rise 0.24s ease-out both;
+  animation: polish-rise 0.24s ease-out;
 }
 .modal {
-  animation: polish-in 0.22s ease-out both;
+  animation: polish-in 0.22s ease-out;
 }
 
 /* Settings tabs: a pill. The selected colours (ink on paper) belong to look.css; do not repaint the background here,
@@ -114,7 +115,7 @@
 @media (prefers-reduced-motion: no-preference) {
   @keyframes polish-shine {
     to {
-      --shine-angle: 360deg;
+      background-position: 0% center;
     }
   }
   .composer:focus-within::after {

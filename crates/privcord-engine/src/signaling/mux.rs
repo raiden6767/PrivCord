@@ -22,7 +22,7 @@ use privcord_domain::{
     signaling::{relay, socket_backoff_ms, SeenSet, SignalingStatus},
 };
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// A link that has said nothing for this long (not even to a ping) is dead, whatever the OS thinks.
 pub const DEAD_AFTER_MS: i64 = 55_000;
@@ -116,6 +116,7 @@ struct Put {
 pub struct SignalingMux {
     links: Vec<Link>,
     subs: BTreeMap<String, Sub>,
+    waiting_subs: VecDeque<String>,
     sub_to_mailbox: BTreeMap<String, String>,
     /// Nostr event ids, so a relay that sends one twice (or two that both hold it) counts once.
     events_seen: SeenSet,
@@ -150,6 +151,7 @@ impl SignalingMux {
         Self {
             links,
             subs: BTreeMap::new(),
+            waiting_subs: VecDeque::new(),
             sub_to_mailbox: BTreeMap::new(),
             events_seen: SeenSet::default(),
             nostr_puts: BTreeMap::new(),
@@ -215,10 +217,20 @@ impl SignalingMux {
     /// Listen on a mailbox. Connects the relays if they are not connected yet; a link that is already open just gets the
     /// subscription added.
     pub fn subscribe(&mut self, mailbox: &str, now_ms: i64) -> MuxOut {
-        let mut out = MuxOut::default();
-        if self.subs.contains_key(mailbox) || self.subs.len() >= MAX_MAILBOXES {
-            return out;
+        if self.subs.contains_key(mailbox)
+            || self.waiting_subs.iter().any(|waiting| waiting == mailbox)
+        {
+            return MuxOut::default();
         }
+        if self.subs.len() >= MAX_MAILBOXES || !self.waiting_subs.is_empty() {
+            self.waiting_subs.push_back(mailbox.to_owned());
+            return MuxOut::default();
+        }
+        self.activate_subscription(mailbox, now_ms)
+    }
+
+    fn activate_subscription(&mut self, mailbox: &str, now_ms: i64) -> MuxOut {
+        let mut out = MuxOut::default();
         let sub_id = Self::sub_id_for(mailbox);
         self.sub_to_mailbox
             .insert(sub_id.clone(), mailbox.to_owned());
@@ -262,6 +274,7 @@ impl SignalingMux {
     pub fn unsubscribe(&mut self, mailbox: &str) -> MuxOut {
         let mut out = MuxOut::default();
         let Some(sub) = self.subs.remove(mailbox) else {
+            self.waiting_subs.retain(|waiting| waiting != mailbox);
             return out;
         };
         self.sub_to_mailbox.remove(&sub.sub_id);
@@ -684,6 +697,12 @@ impl SignalingMux {
         for url in dead {
             out.actions.push(Action::Close { url: url.clone() });
             out.extend(self.socket_closed(&url, now_ms));
+        }
+        while self.subs.len() < MAX_MAILBOXES {
+            let Some(mailbox) = self.waiting_subs.pop_front() else {
+                break;
+            };
+            out.extend(self.activate_subscription(&mailbox, now_ms));
         }
         out.extend(self.connect_down_links(now_ms));
         out

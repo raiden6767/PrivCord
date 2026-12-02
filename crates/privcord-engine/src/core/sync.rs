@@ -72,11 +72,15 @@ const KIND_GROUP: &str = "group";
 const KV_BACKFILLED: &str = "sync.backfilled";
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
+/// The transport can accept a put before a relay stores it. Advertise the new head separately.
+const HELLO_AFTER_PUT_MS: i64 = 3 * 1000;
 /// Limit catch-up responses to each device independently.
 const ANSWER_GAP_MS: i64 = 20 * 1000;
 const RELAY_TTL_SEC: u32 = 7 * 24 * 3600;
 /// Plaintext per blob, below what relays accept.
 const BATCH_BYTES: usize = 24 * 1024;
+/// Leave room for the entry's signature and other fields.
+const GROUP_BATCH_BYTES: usize = 20 * 1024;
 /// Entries one answer carries at most; the rest follow on the next hello.
 const ANSWER_MAX: usize = 400;
 /// Leave room for padding, JSON and base64 expansion across both encryption layers of a direct link.
@@ -197,13 +201,16 @@ impl Storage for Recorder {
 pub(super) struct SyncState {
     device: Identity,
     writer: Writer,
+    pending_items: Vec<(&'static str, Value)>,
     replica: Replica,
     /// Other devices of this account seen so far.
     others: BTreeSet<String>,
     /// Device lists of other installs, as received (kept to vouch for them again after a restart).
     lists: Vec<String>,
     subscribed: Vec<String>,
+    resubscribe: bool,
     last_hello: i64,
+    hello_due_at: Option<i64>,
     last_answer: BTreeMap<String, i64>,
     pending_answers: BTreeMap<String, Summary>,
     /// Our own entries up to this number have been posted.
@@ -362,7 +369,15 @@ impl Core {
             }
         }
         // Every entry after the base is read and checked again at start (the pruned ones are in the base).
-        let index: BTreeMap<String, u64> = self.kv_json(KV_INDEX).unwrap_or_default();
+        let mut index: Summary = self.kv_json(KV_INDEX).unwrap_or_default();
+        // The writer and its entries are saved atomically. A crash before saving the
+        // replica index can leave the durable writer ahead of that index.
+        let own_stream = format!("{}/{}", writer.device, writer.series);
+        let journal_head = writer.next_seq.saturating_sub(1);
+        let recover_journal = journal_head > index.get(&own_stream).copied().unwrap_or_default();
+        if recover_journal {
+            index.insert(own_stream, journal_head);
+        }
         for (stream, have) in &index {
             let Some((dev, series)) = stream.rsplit_once('/') else {
                 continue;
@@ -422,11 +437,14 @@ impl Core {
         self.sync = Some(SyncState {
             device,
             writer,
+            pending_items: Vec::new(),
             replica,
             others,
             lists,
             subscribed: Vec::new(),
+            resubscribe: false,
             last_hello: i64::MIN / 2,
+            hello_due_at: None,
             last_answer: BTreeMap::new(),
             pending_answers: BTreeMap::new(),
             pushed,
@@ -440,6 +458,9 @@ impl Core {
             link_told: BTreeMap::new(),
             last_snapshot: 0,
         });
+        if recover_journal {
+            self.take_entries(Vec::new(), now);
+        }
         Ok(())
     }
 
@@ -553,11 +574,14 @@ impl Core {
     /// Turns what was stored since the last tick into entries of this device's log.
     fn record(&mut self) {
         let ops = self.recorder.take();
-        if ops.is_empty() || self.sync.is_none() {
+        if self.sync.is_none() {
             return;
         }
         let mut items: Vec<(&'static str, Value)> = Vec::new();
-        for op in ops {
+        let latest_groups = ops
+            .iter()
+            .rposition(|op| matches!(op, StorageOp::SetKv { key, .. } if key == super::KV_GROUPS));
+        for (index, op) in ops.into_iter().enumerate() {
             match op {
                 StorageOp::InsertMessage(row) => {
                     let mut v = self.row_json(&row);
@@ -603,6 +627,10 @@ impl Core {
                     }
                 }
                 StorageOp::SetKv { key, value } if key == super::KV_GROUPS => {
+                    // Each write contains all group histories, so the last write covers this tick.
+                    if Some(index) != latest_groups {
+                        continue;
+                    }
                     let groups: BTreeMap<String, Vec<Value>> =
                         serde_json::from_slice(&value).unwrap_or_default();
                     for (id, events) in groups {
@@ -617,7 +645,23 @@ impl Core {
                         if let Some(s) = self.sync.as_mut() {
                             s.group_counts.insert(id.clone(), events.len());
                         }
-                        items.push((KIND_GROUP, json!({ "id": id, "events": events })));
+                        let mut batch = Vec::new();
+                        let mut size = 0;
+                        for event in events {
+                            let bytes = event.to_string().len() + 1;
+                            if !batch.is_empty() && size + bytes > GROUP_BATCH_BYTES {
+                                items.push((
+                                    KIND_GROUP,
+                                    json!({ "id": id, "events": std::mem::take(&mut batch) }),
+                                ));
+                                size = 0;
+                            }
+                            batch.push(event);
+                            size += bytes;
+                        }
+                        if !batch.is_empty() {
+                            items.push((KIND_GROUP, json!({ "id": id, "events": batch })));
+                        }
                     }
                 }
                 StorageOp::SetKv { key, value } if key.starts_with(super::prefs::PREFIX) => {
@@ -667,27 +711,41 @@ impl Core {
         let Some(sync) = self.sync.as_mut() else {
             return;
         };
+        sync.pending_items.extend(items);
+        if sync.pending_items.is_empty() {
+            return;
+        }
+        let mut writer = sync.writer.clone();
         let mut batch = Vec::new();
-        for (k, body) in items {
-            sync.writer.observe(sync.replica.clock, now);
-            let Ok(e) = sync.writer.append(&sync.device, k, body, now) else {
+        let mut entries = Vec::new();
+        for (kind, body) in &sync.pending_items {
+            writer.observe(sync.replica.clock, now);
+            let Ok(entry) = writer.append(&sync.device, kind, body.clone(), now) else {
                 continue;
             };
             batch.push(StorageOp::SetKv {
-                key: entry_key(&e.device, e.series, e.seq),
-                value: serde_json::to_vec(&e).unwrap_or_default(),
+                key: entry_key(&entry.device, entry.series, entry.seq),
+                value: serde_json::to_vec(&entry).unwrap_or_default(),
             });
-            sync.replica.receive(e, now);
+            entries.push(entry);
         }
         if batch.is_empty() {
+            sync.pending_items.clear();
             return;
         }
-        // The counter is saved with the entries, before any of them leaves this device (risk 15).
+        // Save the entries and counter before advancing the in-memory log or advertising it.
         batch.push(StorageOp::SetKv {
             key: KV_WRITER.into(),
-            value: serde_json::to_vec(&sync.writer).unwrap_or_default(),
+            value: serde_json::to_vec(&writer).unwrap_or_default(),
         });
-        let _ = self.ports.storage.apply(&batch);
+        if self.ports.storage.apply(&batch).is_err() {
+            return;
+        }
+        sync.pending_items.clear();
+        sync.writer = writer;
+        for entry in entries {
+            sync.replica.receive(entry, now);
+        }
         // Our entries may have let others' through (a lost marker closing a gap): store and apply those, and the index
         // with them.
         self.take_entries(Vec::new(), now);
@@ -754,8 +812,8 @@ impl Core {
             let v = serde_json::to_value(&e).unwrap_or(Value::Null);
             let n = v.to_string().len();
             if n > BATCH_BYTES {
-                // Too big for one relay event (a very long message with a large card): it waits for a direct sync
-                // between the devices instead of holding up everything after it.
+                // This entry needs direct sync. Relay receivers hold later entries in
+                // this stream until the oversized entry arrives.
                 continue;
             }
             if !batch.is_empty() && size + n > BATCH_BYTES {
@@ -782,6 +840,7 @@ impl Core {
         if self.post_self(&payload) {
             if let Some(s) = self.sync.as_mut() {
                 s.last_hello = self.ports.clock.now_ms();
+                s.hello_due_at = None;
             }
         }
     }
@@ -803,12 +862,16 @@ impl Core {
         self.tick_snapshots();
         if !self.ports.transport.signal_available() {
             if let Some(s) = self.sync.as_mut() {
-                s.subscribed.clear();
-                s.inbox = None;
+                s.resubscribe = true;
             }
             return;
         }
         let now = self.now();
+        let Some(s) = self.sync.as_mut() else { return };
+        let resubscribe = std::mem::take(&mut s.resubscribe);
+        if resubscribe {
+            s.inbox = None;
+        }
         self.tick_inbox(now);
         let mut labels: Vec<String> = match self
             .sync
@@ -829,6 +892,9 @@ impl Core {
                 }
                 keep
             });
+            if resubscribe {
+                s.subscribed.clear();
+            }
         }
         let mut fresh = false;
         for label in &labels {
@@ -848,10 +914,9 @@ impl Core {
         // has a device).
         let joined = matches!(self.ports.storage.kv(KV_JOINED), Ok(Some(_)));
         let talk = joined || self.sync.as_ref().is_some_and(|s| !s.others.is_empty());
-        let due = self
-            .sync
-            .as_ref()
-            .is_some_and(|s| now - s.last_hello >= HELLO_EVERY_MS);
+        let due = self.sync.as_ref().is_some_and(|s| {
+            now - s.last_hello >= HELLO_EVERY_MS || s.hello_due_at.is_some_and(|at| now >= at)
+        });
         if talk && (fresh || due) {
             self.post_hello();
         }
@@ -877,6 +942,7 @@ impl Core {
         if self.post_entries(mine) {
             if let Some(s) = self.sync.as_mut() {
                 s.pushed = top;
+                s.hello_due_at.get_or_insert(now + HELLO_AFTER_PUT_MS);
             }
             let _ = self.ports.storage.apply(&[StorageOp::SetKv {
                 key: KV_PUSHED.into(),
@@ -1571,10 +1637,16 @@ impl Core {
         let has_more = ours
             .iter()
             .any(|(k, v)| theirs.get(k).copied().unwrap_or(0) < *v);
-        if may_answer && !missing.is_empty() && self.post_entries(missing) {
+        if may_answer && !missing.is_empty() {
+            let posted = self.post_entries(missing);
             if let Some(s) = self.sync.as_mut() {
+                // Back off even if the transport rejected the send, then retry with this summary.
                 s.last_answer.insert(device.to_owned(), now);
-                s.pending_answers.remove(device);
+                if posted {
+                    s.pending_answers.remove(device);
+                } else {
+                    s.pending_answers.insert(device.to_owned(), theirs.clone());
+                }
             }
         } else if !may_answer && (has_more || needs.is_some()) {
             if let Some(s) = self.sync.as_mut() {
@@ -1641,7 +1713,7 @@ impl Core {
         let mut with_media: Vec<Value> = Vec::new();
         let mut muted: Option<Value> = None;
         let mut pref_settings: BTreeSet<String> = BTreeSet::new();
-        let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+        let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for e in entries {
             match e.kind.as_str() {
                 kind::MESSAGE => {
@@ -1667,7 +1739,10 @@ impl Core {
                         e.body.get("id").and_then(Value::as_str),
                         e.body.get("events").and_then(Value::as_array),
                     ) {
-                        groups.push((id.to_owned(), events.clone()));
+                        groups
+                            .entry(id.to_owned())
+                            .or_default()
+                            .extend(events.iter().cloned());
                     }
                 }
                 kind::SEEN | kind::TICK => {

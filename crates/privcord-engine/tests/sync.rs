@@ -296,6 +296,89 @@ fn reconnect_requests_missing_messages_before_the_periodic_sync() {
 }
 
 #[test]
+fn an_idle_linked_device_catches_up_after_the_first_copy_of_a_friends_message_is_lost() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut phone, mut friend, _, mut relay) = chatting_pair(&clock);
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..4 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        friend.online(&mut relay);
+    }
+    // Let any catch-up work from pairing settle before the one-message scenario.
+    for _ in 0..2 {
+        clock.advance(40_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        friend.online(&mut relay);
+    }
+    relay.boxes.clear();
+    phone.read.clear();
+    laptop.read.clear();
+    friend.read.clear();
+    let (account, friend_addr, phone_addr) = link_friend_to_phone(&mut phone, &mut friend, true);
+    friend
+        .core
+        .send_message(&account, "one inbound message", None)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut friend, &friend_addr);
+    assert!(phone.texts().iter().any(|t| t == "one inbound message"));
+
+    // The phone got the chat message directly. Its first relay upload was lost after the
+    // adapter queued it, while both the friend and the laptop sent nothing else.
+    relay.lose = true;
+    phone.online(&mut relay);
+    relay.lose = false;
+    laptop.online(&mut relay);
+    assert!(!laptop.texts().iter().any(|t| t == "one inbound message"));
+
+    for _ in 0..10 {
+        clock.advance(3_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(laptop.texts().iter().any(|t| t == "one inbound message"));
+}
+
+#[test]
+fn catch_up_retries_if_the_transport_rejects_the_response() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("retry catchup", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, friend) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+
+    // The initial send was queued but never stored by the relay.
+    relay.lose = true;
+    phone
+        .core
+        .send_message(&friend, "retried catch-up", None)
+        .unwrap();
+    phone.online(&mut relay);
+    relay.lose = false;
+
+    clock.advance(21_000);
+    laptop.core.reset_dial_backoff(None);
+    laptop.online(&mut relay);
+    phone.transport.set_signal_fails(true);
+    phone.online(&mut relay);
+    phone.transport.set_signal_fails(false);
+    laptop.online(&mut relay);
+    assert!(!laptop.texts().iter().any(|t| t == "retried catch-up"));
+
+    // The laptop does not need to send another hello.
+    clock.advance(21_000);
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(laptop.texts().iter().any(|t| t == "retried catch-up"));
+}
+
+#[test]
 fn a_catch_up_request_cannot_block_another_device_with_a_different_gap() {
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();
@@ -398,6 +481,165 @@ fn weekly_sync_replaces_expired_mailboxes_without_leaking_subscriptions() {
         assert_eq!(current.intersection(&previous).count(), 1);
         previous = current;
     }
+}
+
+#[test]
+fn reconnect_after_weekly_rotation_unsubscribes_old_mailboxes() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut device = Device::new("offline rotation", &clock);
+    let mut relay = Relay::default();
+    device.core.create_identity().unwrap();
+    device.online(&mut relay);
+    let original = device.subscribed.clone();
+    device.transport.set_signaling(false);
+    device.core.tick();
+    clock.advance(3 * privcord_crypto::selfbox::EPOCH_MS);
+    device.core.tick();
+    device.transport.set_signaling(true);
+    device.online(&mut relay);
+    assert_eq!(
+        device
+            .subscribed
+            .iter()
+            .filter(|m| m.starts_with("self-"))
+            .count(),
+        2
+    );
+    assert!(device
+        .subscribed
+        .intersection(&original)
+        .all(|m| !m.starts_with("self-")));
+}
+
+#[test]
+fn a_large_group_history_and_later_messages_sync_through_relays() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let storage = MemoryStorage::new();
+    let mut device = Device::on(
+        "group history",
+        &clock,
+        storage.clone(),
+        MemorySecureStore::new(),
+    );
+    device.core.create_identity().unwrap();
+    let (card, friend) = friend(&clock);
+    device
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut relay = Relay::default();
+    let mut laptop = link_laptop(&mut device, &mut relay, &clock);
+    let group = device
+        .core
+        .create_group("Group history", std::slice::from_ref(&friend))
+        .unwrap();
+    let mut latest = String::new();
+    for number in 0..64 {
+        latest = format!("Group rename {number}");
+        clock.advance(1);
+        device.core.rename_group(&group, &latest).unwrap();
+    }
+    use privcord_ports::Storage;
+    let group_log = storage.kv("groups.v1").unwrap().unwrap();
+    assert!(
+        group_log.len() > 24 * 1024,
+        "test needs a history larger than one relay entry"
+    );
+    device
+        .core
+        .send_message(&friend, "after the large group history", None)
+        .unwrap();
+    device.online(&mut relay);
+    laptop.online(&mut relay);
+    let groups = laptop.core.snapshot().groups;
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.group_id == group && g.name == latest),
+        "{groups:?}"
+    );
+    assert!(laptop
+        .texts()
+        .contains(&"after the large group history".to_owned()));
+}
+
+#[test]
+fn local_log_write_failure_retries_before_the_entry_is_advertised() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let storage = MemoryStorage::new();
+    let mut device = Device::on(
+        "retry journal",
+        &clock,
+        storage.clone(),
+        MemorySecureStore::new(),
+    );
+    device.core.create_identity().unwrap();
+    let (card, friend) = friend(&clock);
+    device
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut relay = Relay::default();
+    let mut laptop = link_laptop(&mut device, &mut relay, &clock);
+    device
+        .core
+        .send_message(&friend, "retry the sync write", None)
+        .unwrap();
+    let before = device.core.sync_log_len();
+    storage.fail_next_applies(1);
+    device.core.tick();
+    assert_eq!(device.core.sync_log_len(), before);
+    laptop.online(&mut relay);
+    assert!(!laptop.texts().iter().any(|t| t == "retry the sync write"));
+
+    device.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(laptop.texts().iter().any(|t| t == "retry the sync write"));
+}
+
+#[test]
+fn restart_loads_local_entries_written_before_the_index_update() {
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let storage = MemoryStorage::new();
+    let secure = MemorySecureStore::new();
+    let mut device = Device::on("durable journal", &clock, storage.clone(), secure.clone());
+    device.core.create_identity().unwrap();
+    let (card, friend) = friend(&clock);
+    device
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut relay = Relay::default();
+    let mut laptop = link_laptop(&mut device, &mut relay, &clock);
+    device.transport.set_signaling(false);
+    let old_index = storage.kv("sync.index").unwrap().unwrap();
+    device
+        .core
+        .send_message(&friend, "written just before restart", None)
+        .unwrap();
+    // The journal write succeeds. The next write (its replica index) fails.
+    storage.fail_apply_at(2);
+    device.core.tick();
+    assert_eq!(storage.kv("sync.index").unwrap().unwrap(), old_index);
+    drop(device);
+
+    let mut device = Device::on("restart durable journal", &clock, storage.clone(), secure);
+    assert_ne!(storage.kv("sync.index").unwrap().unwrap(), old_index);
+    device
+        .core
+        .send_message(&friend, "written just after restart", None)
+        .unwrap();
+    device.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(laptop
+        .texts()
+        .iter()
+        .any(|t| t == "written just before restart"));
+    assert!(laptop
+        .texts()
+        .iter()
+        .any(|t| t == "written just after restart"));
 }
 
 #[test]
