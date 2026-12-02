@@ -73,6 +73,7 @@ import uniffi.privcord_ffi.SnapshotDto
 import uniffi.privcord_ffi.TransportCallbacks
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The chat engine for the "rust" build flavor: every rule (identity, contacts, delivery, groups, files, channels,
@@ -82,8 +83,7 @@ import java.util.concurrent.ConcurrentHashMap
  *    sockets for signaling ([hub]),
  *  * turns screen actions into engine calls.
  *
- * Not in this build yet (they say so on screen instead of failing silently): Bluetooth links, the Bluetooth mesh and the
- * manual connection codes.
+ * Bluetooth links and mesh, relay signaling, and manual connection codes are supplied by Android platform adapters.
  */
 class RustChatEngine(
     private val app: Application,
@@ -99,6 +99,8 @@ class RustChatEngine(
 ) : ChatEngineApi {
     private val _state = MutableStateFlow(ChatState(groupOnly = initialGroupOnly))
     override val state: StateFlow<ChatState> = _state.asStateFlow()
+    /** BLE discovery is shared hardware state: do not overlap scans for separate peers. */
+    private val bluetoothAttemptBusy = AtomicBoolean(false)
 
     private var engine: PrivcordEngine? = null
 
@@ -815,8 +817,18 @@ class RustChatEngine(
             BleAvailability.ADAPTER_OFF -> return failure("Bluetooth is off. Turn it on, then try again.")
             BleAvailability.READY -> Unit
         }
-        val secret = call { bleSecret(uid) }.getOrElse { return failure("Bluetooth could not start.") }
+        if (!bluetoothAttemptBusy.compareAndSet(false, true)) {
+            return failure("Already searching over Bluetooth. Wait for that search to finish.")
+        }
         return try {
+            val currentNetwork = networkConfig()
+            if (currentNetwork.transportMode == TransportMode.INTERNET_ONLY || !currentNetwork.bluetooth) {
+                return failure("Bluetooth is disabled by the current connection settings.")
+            }
+            if (bleLinks.isNotEmpty() && !bleLinks.containsKey(uid)) {
+                return failure("Bluetooth is already in use for another friend.")
+            }
+            val secret = call { bleSecret(uid) }.getOrElse { return failure("Bluetooth could not start.") }
             bleLinks.remove(uid)?.close()
             val created = BleTransport(
                 app, { secret },
@@ -861,6 +873,8 @@ class RustChatEngine(
         } catch (error: Exception) {
             bleLinks.remove(uid)?.close()
             failure("Bluetooth could not start: ${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            bluetoothAttemptBusy.set(false)
         }
     }
 
