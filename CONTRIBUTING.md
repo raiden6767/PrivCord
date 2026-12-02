@@ -14,6 +14,13 @@ app (Tauri + React) and an Android app (Kotlin + Compose).
   `crates/privcord-domain`). Those need test vectors, a fuzz target for any new parser, and a read of
   [docs/BUG_CLASSES.md](docs/BUG_CLASSES.md) and [docs/CRYPTO_BASELINE.md](docs/CRYPTO_BASELINE.md).
 
+## Changelog
+
+For changes users can see, add a plain-English entry to `site/scripts/changelog-notes.json` with a title, platform
+labels, what changed, and why. Add `Changelog-Note: your-note-key` to the commit message. For an internal change that
+touches app or website source, use `Changelog-Maintenance: reason`. The website build checks these entries before
+publishing. If an earlier commit missed its note, add it under that commit’s short ID in the same file.
+
 ## Set up
 
 You need Node.js 20+ and a recent stable Rust (the version is pinned in `rust-toolchain.toml`).
