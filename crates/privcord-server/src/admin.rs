@@ -107,6 +107,9 @@ struct Stored {
     /// Name, description and icon set through the management API.
     #[serde(default)]
     relay_info: Option<RelayInfo>,
+    /// One-time codes an admin made for someone to get an access token at `/join` (hashes only).
+    #[serde(default)]
+    join_invites: Vec<JoinInvite>,
     /// One-time setup codes made with `admin-invite`: hashes only, each for one named admin, until it expires.
     #[serde(default)]
     invites: Vec<Invite>,
@@ -117,6 +120,15 @@ struct RelayInfo {
     name: Option<String>,
     description: Option<String>,
     icon: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct JoinInvite {
+    id: String,
+    hash: String,
+    name: String,
+    /// Seconds since 1970.
+    expires: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -625,6 +637,109 @@ impl AdminState {
     }
 
     /// Pushes what is saved into the running server: the access tokens and the Nostr rules.
+    /// Hands out an access token for someone who signed up by themselves (`abuse.join`); at most `cap_total` such tokens exist.
+    pub fn issue_signup_token(&self, label: &str, cap_total: usize) -> Result<String, String> {
+        let mut g = lock(&self.inner);
+        if g.0
+            .access_tokens
+            .iter()
+            .filter(|t| t.name.starts_with("sign-up "))
+            .count()
+            >= cap_total
+        {
+            return Err("sign-ups are full for now".into());
+        }
+        let (secret, hash) = new_secret("pcs_");
+        g.0.access_tokens.push(AccessToken {
+            id: new_id(),
+            name: format!("sign-up {label}"),
+            hash,
+            created: now_ms() / 1000,
+        });
+        self.save(&mut g)?;
+        drop(g);
+        self.apply();
+        Ok(secret)
+    }
+
+    /// A one-time code for someone to get an access token at `/join` (shown once, kept as a hash).
+    pub fn make_join_invite(&self, name: &str, days: i64) -> Result<(String, String), String> {
+        let name = clean_name(Some(&json!(name)))?;
+        let mut g = lock(&self.inner);
+        let now = now_ms() / 1000;
+        g.0.join_invites.retain(|i| i.expires > now);
+        if g.0.join_invites.len() >= 200 {
+            return Err("that is plenty of invites; wait for some to be used or expire".into());
+        }
+        let (code, hash) = new_secret("pci_");
+        let id = new_id();
+        g.0.join_invites.push(JoinInvite {
+            id: id.clone(),
+            hash,
+            name,
+            expires: now + days.clamp(1, 30) * 86_400,
+        });
+        self.save(&mut g)?;
+        Ok((id, code))
+    }
+
+    /// Uses an invite up: it works once, and gives an access token.
+    pub fn redeem_join_invite(&self, code: &str, cap_total: usize) -> Result<String, String> {
+        let hash = sha_hex(code.trim());
+        let now = now_ms() / 1000;
+        let mut g = lock(&self.inner);
+        let Some(i) =
+            g.0.join_invites
+                .iter()
+                .position(|i| i.expires > now && ct_eq_hex(&i.hash, &hash))
+        else {
+            return Err("that invite is not valid (it may have been used or expired)".into());
+        };
+        if g.0
+            .access_tokens
+            .iter()
+            .filter(|t| t.name.starts_with("sign-up "))
+            .count()
+            >= cap_total
+        {
+            return Err("sign-ups are full for now".into());
+        }
+        let inv = g.0.join_invites.remove(i);
+        let (secret, thash) = new_secret("pcs_");
+        g.0.access_tokens.push(AccessToken {
+            id: new_id(),
+            name: format!("sign-up {}", inv.name),
+            hash: thash,
+            created: now,
+        });
+        self.save(&mut g)?;
+        drop(g);
+        self.apply();
+        Ok(secret)
+    }
+
+    pub fn list_join_invites(&self) -> Vec<Value> {
+        let now = now_ms() / 1000;
+        lock(&self.inner)
+            .0
+            .join_invites
+            .iter()
+            .filter(|i| i.expires > now)
+            .map(|i| json!({ "id": i.id, "name": i.name, "expires": i.expires }))
+            .collect()
+    }
+
+    pub fn remove_join_invite(&self, id: &str) -> Result<bool, String> {
+        let mut g = lock(&self.inner);
+        let before = g.0.join_invites.len();
+        g.0.join_invites.retain(|i| i.id != id);
+        let removed = g.0.join_invites.len() != before;
+        if removed {
+            self.save(&mut g)?;
+        }
+        Ok(removed)
+    }
+
     fn apply(&self) {
         let g = lock(&self.inner);
         let extra: Vec<[u8; 32]> =
@@ -1310,7 +1425,14 @@ async fn clear_messages(
     let Some(r) = a.state.app.relay.as_ref() else {
         return text(StatusCode::NOT_FOUND, "the relay is off");
     };
-    Json(json!({ "removed": r.clear_stored(now_ms()) })).into_response()
+    match r.clear_stored(now_ms()) {
+        Ok(n) => Json(json!({ "removed": n })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e })),
+        )
+            .into_response(),
+    }
 }
 
 async fn clear_nostr(
@@ -1440,6 +1562,614 @@ async fn del_token(
     drop(g);
     a.state.apply();
     Json(json!({ "ok": true })).into_response()
+}
+
+// ---- trust between servers (see `identity`) ----
+
+fn trust_view(app: &App) -> Value {
+    let me = app.identity.public_hex();
+    let now = now_ms() / 1000;
+    app.trust_view(|t| {
+        let roots: Vec<Value> = t
+            .roots
+            .iter()
+            .map(|r| {
+                json!({ "key": r.key, "fingerprint": crate::identity::fingerprint(&r.key), "name": r.name, "url": r.url, "added": r.added,
+                        "vouches": t.vouches.iter().filter(|v| v.issuer == r.key && v.expires > now).count() })
+            })
+            .collect();
+        let mine: Vec<Value> = t
+            .vouches
+            .iter()
+            .filter(|v| v.issuer == me && v.expires > now)
+            .map(|v| json!({ "subject": v.subject, "fingerprint": crate::identity::fingerprint(&v.subject), "name": v.name, "expires": v.expires }))
+            .collect();
+        let revoked: Vec<Value> = t
+            .revocations
+            .iter()
+            .filter(|r| r.issuer == me)
+            .map(|r| json!({ "subject": r.subject, "fingerprint": crate::identity::fingerprint(&r.subject), "reason": r.reason }))
+            .collect();
+        json!({
+            "key": me,
+            "fingerprint": crate::identity::fingerprint(&me),
+            "trusted": roots,
+            "vouched_by_me": mine,
+            "revoked_by_me": revoked,
+            "statements_known": { "vouches": t.vouches.len(), "revocations": t.revocations.len() },
+        })
+    })
+}
+
+async fn get_trust(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    Json(trust_view(&a.state.app)).into_response()
+}
+
+/// Is this key trusted? (`?key=`)
+async fn check_trust(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    let key = q.get("key").map(String::as_str).unwrap_or("");
+    let me = a.state.app.identity.public_hex();
+    let v = a
+        .state
+        .app
+        .trust_view(|t| t.evaluate(&me, key, now_ms() / 1000));
+    Json(match v {
+        crate::identity::Verdict::Trusted(path) => json!({ "verdict": "trusted", "path": path }),
+        crate::identity::Verdict::Revoked { by, reason } => {
+            json!({ "verdict": "revoked", "by": by, "reason": reason })
+        }
+        crate::identity::Verdict::Unknown => json!({ "verdict": "unknown" }),
+    })
+    .into_response()
+}
+
+/// Trusting a server takes its fingerprint typed in by the operator, who got it from the other operator out loud or on paper:
+/// that is what stops a fake server being added by pasting whatever a web page says.
+async fn add_trusted(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let s = |k: &str| {
+        body.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    let (key, name, url) = (s("key").to_lowercase(), s("name"), s("url"));
+    let typed: String = s("fingerprint")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    if typed.is_empty() || typed != crate::identity::fingerprint(&key).replace(' ', "") {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "type the fingerprint the other operator gave you (the first 20 characters of its key); it does not match this key",
+        );
+    }
+    if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "the address must start with http:// or https://",
+        );
+    }
+    let now = now_ms() / 1000;
+    if key == a.state.app.identity.public_hex() {
+        return text(StatusCode::BAD_REQUEST, "that is this server's own key");
+    }
+    match a
+        .state
+        .app
+        .trust_edit(|t| t.add_root(&key, &name, &url, now))
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn del_trusted(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    match a.state.app.trust_edit(|t| {
+        if t.remove_root(&key) {
+            Ok(())
+        } else {
+            Err("that server is not in the list".into())
+        }
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::NOT_FOUND, &e),
+    }
+}
+
+async fn vouch_for(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let subject = body
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let days = body
+        .get("days")
+        .and_then(Value::as_i64)
+        .unwrap_or(90)
+        .clamp(1, 365);
+    let now = now_ms() / 1000;
+    let app = &a.state.app;
+    match app.trust_edit(|t| {
+        let v = app.identity.vouch(&subject, &name, now, days * 86_400)?;
+        t.accept_vouch(v, now);
+        Ok(())
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn withdraw_vouch(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let me = a.state.app.identity.public_hex();
+    match a.state.app.trust_edit(|t| {
+        if t.withdraw_vouch(&me, &key) {
+            Ok(())
+        } else {
+            Err("you have not vouched for that server".into())
+        }
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::NOT_FOUND, &e),
+    }
+}
+
+async fn revoke_server(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let subject = body
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let now = now_ms() / 1000;
+    let app = &a.state.app;
+    match app.trust_edit(|t| {
+        let r = app.identity.revoke(&subject, &reason, now)?;
+        t.remove_root(&subject);
+        t.withdraw_vouch(&app.identity.public_hex(), &subject);
+        t.accept_revocation(r);
+        Ok(())
+    }) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn refresh_trust(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let reports = crate::peers::refresh(&a.state.app).await;
+    Json(json!({ "servers": reports.iter().map(|r| json!({ "key": r.key, "name": r.name, "ok": r.ok, "message": r.message })).collect::<Vec<_>>() }))
+        .into_response()
+}
+
+/// The tunnel, both ends: the home servers connected to this edge (if it is one), and this server's own tunnel to an edge.
+async fn get_edge(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    let app = &a.state.app;
+    let name = |k: &str| {
+        app.trust_view(|t| {
+            t.roots
+                .iter()
+                .find(|r| r.key == k)
+                .map(|r| r.name.clone())
+                .unwrap_or_default()
+        })
+    };
+    let t = &app.cfg.tunnel;
+    let status = app.tunnel.home();
+    // What to give friends: the edge's address with the port it assigned.
+    let host = t
+        .edge
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .rsplit_once(':')
+        .map_or_else(
+            || {
+                t.edge
+                    .split("://")
+                    .nth(1)
+                    .unwrap_or("")
+                    .split('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            },
+            |(h, _)| h.to_owned(),
+        );
+    Json(json!({
+        "enabled": app.cfg.edge.enabled,
+        "homes": app.tunnel.homes(name),
+        "tunnel": {
+            "configured": !t.edge.is_empty(),
+            "edge": t.edge,
+            "edge_fingerprint": crate::identity::fingerprint(&t.edge_key),
+            "status": status,
+            "public_address": status.port.map(|p| format!("{host}:{p}")),
+        },
+    }))
+    .into_response()
+}
+
+// ---- keeping bad actors out (see `abuse`) ----
+
+async fn get_abuse(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    let app = &a.state.app;
+    let c = &app.cfg.abuse;
+    let now = now_ms();
+    let signups = lock(&a.state.inner)
+        .0
+        .access_tokens
+        .iter()
+        .filter(|t| t.name.starts_with("sign-up "))
+        .count();
+    let blocks: Vec<Value> = app
+        .guard
+        .blocks(now)
+        .into_iter()
+        .map(|(ip, until, why)| json!({ "address": ip.to_string(), "minutes_left": ((until - now) / 60_000).max(1), "reason": why }))
+        .collect();
+    Json(json!({
+        "settings": { "join": c.join, "pow_bits": c.pow_bits, "join_per_hour": c.join_per_hour, "join_max_total": c.join_max_total,
+                      "auto_block": c.auto_block, "block_strikes": c.block_strikes, "block_minutes": c.block_minutes },
+        "signups": signups,
+        "invites": a.state.list_join_invites(),
+        "blocks": blocks,
+    }))
+    .into_response()
+}
+
+async fn make_invite(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+    let days = body.get("days").and_then(Value::as_i64).unwrap_or(7);
+    match a.state.make_join_invite(name, days) {
+        Ok((id, code)) => Json(
+            json!({ "id": id, "code": code, "note": "this is the only time the code is shown" }),
+        )
+        .into_response(),
+        Err(e) => text(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+async fn del_invite(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    match a.state.remove_join_invite(&id) {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => text(StatusCode::NOT_FOUND, "no such invite"),
+        Err(e) => text(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+async fn del_block(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(ip): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Change);
+    match ip.parse::<IpAddr>() {
+        Ok(ip) if a.state.app.guard.unblock(ip) => Json(json!({ "ok": true })).into_response(),
+        Ok(_) => text(StatusCode::NOT_FOUND, "that address is not blocked"),
+        Err(_) => text(StatusCode::BAD_REQUEST, "not an address"),
+    }
+}
+
+// ---- scheduled backups (see `backups`) ----
+
+fn backups_view(app: &App) -> Value {
+    let plan = crate::backups::Plan::load(&app.cfg.server.data_dir);
+    let targets: Vec<Value> = plan
+        .targets
+        .iter()
+        .map(|d| {
+            let detail = match d.kind.as_str() {
+                "folder" => d.path.clone(),
+                _ => {
+                    d.s3.as_ref()
+                        .map(|t| {
+                            format!(
+                                "{} / {}{}",
+                                t.endpoint,
+                                t.bucket,
+                                if t.prefix.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" / {}", t.prefix)
+                                }
+                            )
+                        })
+                        .unwrap_or_default()
+                }
+            };
+            json!({ "id": d.id, "name": d.name, "kind": d.kind, "detail": detail })
+        })
+        .collect();
+    json!({
+        "enabled": plan.enabled, "every_hours": plan.every_hours, "keep": plan.keep,
+        "passphrase_set": !plan.passphrase.is_empty(), "targets": targets, "last": plan.last,
+        "running": app.backups_running(),
+    })
+}
+
+async fn get_backups(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Read);
+    Json(backups_view(&a.state.app)).into_response()
+}
+
+/// Turns scheduled backups on or off and sets how often and how many are kept. The first time it is turned on a passphrase is made
+/// and shown once: it is needed to restore, and the server keeps it only so unattended runs work.
+async fn put_backups(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = &a.state.app.cfg.server.data_dir;
+    let mut plan = crate::backups::Plan::load(dir);
+    if let Some(v) = body.get("every_hours").and_then(Value::as_u64) {
+        if !(1..=24 * 90).contains(&v) {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "how often: between 1 hour and 90 days",
+            );
+        }
+        plan.every_hours = u32::try_from(v).unwrap_or(24);
+    }
+    if let Some(v) = body.get("keep").and_then(Value::as_u64) {
+        if !(1..=365).contains(&v) {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "how many to keep: between 1 and 365",
+            );
+        }
+        plan.keep = u32::try_from(v).unwrap_or(7);
+    }
+    let mut shown = None;
+    if let Some(on) = body.get("enabled").and_then(Value::as_bool) {
+        if on && plan.targets.is_empty() {
+            return text(
+                StatusCode::BAD_REQUEST,
+                "add a destination first (a folder or a storage bucket)",
+            );
+        }
+        if on && plan.passphrase.is_empty() {
+            plan.passphrase = crate::backups::new_passphrase();
+            shown = Some(plan.passphrase.clone());
+        }
+        plan.enabled = on;
+    }
+    if let Err(e) = plan.save(dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    let mut v = backups_view(&a.state.app);
+    if let (Some(p), Some(o)) = (shown, v.as_object_mut()) {
+        o.insert("passphrase_once".into(), json!(p));
+    }
+    Json(v).into_response()
+}
+
+async fn new_backup_passphrase(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = &a.state.app.cfg.server.data_dir;
+    let mut plan = crate::backups::Plan::load(dir);
+    plan.passphrase = crate::backups::new_passphrase();
+    if let Err(e) = plan.save(dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    Json(json!({ "passphrase_once": plan.passphrase, "note": "backups made before this one need the old passphrase" })).into_response()
+}
+
+async fn add_backup_target(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = a.state.app.cfg.server.data_dir.clone();
+    // A field that is not there is not made up: it stays `None`, and a destination that needs it is refused.
+    let s = |k: &str| {
+        body.get(k)
+            .and_then(Value::as_str)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let name = match clean_name(body.get("name")) {
+        Ok(n) => n,
+        Err(e) => return text(StatusCode::BAD_REQUEST, &e),
+    };
+    let mut dest = crate::backups::Dest {
+        id: crate::backups::new_id(),
+        name,
+        kind: s("kind").unwrap_or_default(),
+        path: String::new(),
+        s3: None,
+    };
+    match dest.kind.as_str() {
+        "folder" => {
+            let Some(path) = s("path") else {
+                return text(StatusCode::BAD_REQUEST, "give the folder's full path");
+            };
+            dest.path = path;
+            let (p, d) = (dest.path.clone(), dir.clone());
+            match tokio::task::spawn_blocking(move || crate::backups::check_folder(&p, &d)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return text(StatusCode::BAD_REQUEST, &e),
+                Err(e) => return text(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
+        "s3" => {
+            let (Some(endpoint), Some(region), Some(bucket), Some(access_key), Some(secret_key)) = (
+                s("endpoint"),
+                s("region"),
+                s("bucket"),
+                s("access_key"),
+                s("secret_key"),
+            ) else {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "the endpoint, region, bucket, access key and secret key are all needed",
+                );
+            };
+            let t = crate::s3::Target {
+                endpoint,
+                region,
+                bucket,
+                access_key,
+                secret_key,
+                prefix: s("prefix").unwrap_or_default(),
+            };
+            // The storage is tried with a small test object before it is accepted, so a wrong key is found now, not at 3 a.m.
+            if let Err(e) = crate::s3::test(&t).await {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    &format!("could not use that storage: {e}"),
+                );
+            }
+            dest.s3 = Some(t);
+        }
+        _ => return text(StatusCode::BAD_REQUEST, "kind must be \"folder\" or \"s3\""),
+    }
+    let mut plan = crate::backups::Plan::load(&dir);
+    if plan.targets.len() >= 10 {
+        return text(StatusCode::BAD_REQUEST, "ten destinations is plenty");
+    }
+    plan.targets.push(dest);
+    if let Err(e) = plan.save(&dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    Json(backups_view(&a.state.app)).into_response()
+}
+
+async fn del_backup_target(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    let dir = &a.state.app.cfg.server.data_dir;
+    let mut plan = crate::backups::Plan::load(dir);
+    let before = plan.targets.len();
+    plan.targets.retain(|d| d.id != id);
+    if plan.targets.len() == before {
+        return text(StatusCode::NOT_FOUND, "no such destination");
+    }
+    if plan.targets.is_empty() {
+        plan.enabled = false;
+    }
+    if let Err(e) = plan.save(dir) {
+        return text(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    Json(backups_view(&a.state.app)).into_response()
+}
+
+/// Makes a backup now, in the background; the panel reads the result from the same page.
+async fn backup_now(
+    State(a): State<AdminApp>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = admin_or_return!(a, headers, addr, Need::Owner);
+    if a.state.app.backups_running() {
+        return text(StatusCode::CONFLICT, "a backup is already running");
+    }
+    let app = a.state.app.clone();
+    tokio::spawn(async move {
+        let _ = crate::backups::run_now(&app).await;
+    });
+    (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
 async fn list_admins(
@@ -1610,6 +2340,24 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/admin/api/nostr/events/{id}", delete(ban_event))
         .route("/admin/api/access-tokens", get(list_tokens).post(add_token))
         .route("/admin/api/access-tokens/{id}", delete(del_token))
+        .route("/admin/api/edge", get(get_edge))
+        .route("/admin/api/backups", get(get_backups).put(put_backups))
+        .route("/admin/api/backups/passphrase", post(new_backup_passphrase))
+        .route("/admin/api/backups/targets", post(add_backup_target))
+        .route("/admin/api/backups/targets/{id}", delete(del_backup_target))
+        .route("/admin/api/backups/run", post(backup_now))
+        .route("/admin/api/abuse", get(get_abuse))
+        .route("/admin/api/abuse/invites", post(make_invite))
+        .route("/admin/api/abuse/invites/{id}", delete(del_invite))
+        .route("/admin/api/abuse/blocks/{ip}", delete(del_block))
+        .route("/admin/api/trust", get(get_trust))
+        .route("/admin/api/trust/check", get(check_trust))
+        .route("/admin/api/trust/servers", post(add_trusted))
+        .route("/admin/api/trust/servers/{key}", delete(del_trusted))
+        .route("/admin/api/trust/vouch", post(vouch_for))
+        .route("/admin/api/trust/vouch/{key}", delete(withdraw_vouch))
+        .route("/admin/api/trust/revoke", post(revoke_server))
+        .route("/admin/api/trust/refresh", post(refresh_trust))
         .route("/admin/api/admins", get(list_admins).post(add_admin))
         .route("/admin/api/admins/{id}", delete(del_admin))
         .layer(DefaultBodyLimit::max(64 * 1024))

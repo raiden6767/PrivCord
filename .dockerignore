@@ -1,0 +1,27 @@
+# The build context for crates/privcord-server/Dockerfile is the repository root: keep everything that is not source out
+# of it (history, build output, dependencies, local data, secrets, other apps' build products).
+.git
+.github
+target
+**/target
+node_modules
+**/node_modules
+dist
+**/dist
+apps/android/**/build
+apps/android/.gradle
+site
+docs
+fuzz/target
+data
+**/data
+*.toml.local
+.env
+**/.env
+*.keystore
+*.jks
+*.pem
+*.key
+privcord-server.toml
+admin.json
+.claude

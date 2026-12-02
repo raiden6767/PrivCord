@@ -236,7 +236,7 @@ pub(super) fn entry_key(device: &str, series: u32, seq: u64) -> String {
 /// The storage port, wrapped: changes worth syncing are queued for the sync log as they are stored.
 pub(crate) struct Recorder {
     inner: Arc<dyn Storage>,
-    queue: Mutex<Vec<StorageOp>>,
+    queue: Mutex<()>,
     quiet: AtomicBool,
 }
 
@@ -244,7 +244,7 @@ impl Recorder {
     pub(crate) fn new(inner: Arc<dyn Storage>) -> Self {
         Self {
             inner,
-            queue: Mutex::new(Vec::new()),
+            queue: Mutex::new(()),
             quiet: AtomicBool::new(false),
         }
     }
@@ -257,10 +257,8 @@ impl Recorder {
     }
 
     fn pending(&self) -> Result<Vec<StorageOp>, StorageError> {
-        let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
-        let pending = self.read_pending()?;
-        *queue = pending.clone();
-        Ok(pending)
+        let _guard = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        self.read_pending()
     }
 
     fn quiet(&self, on: bool) {
@@ -274,7 +272,7 @@ impl Recorder {
         marker: &str,
         marker_value: Vec<u8>,
     ) -> Result<(), StorageError> {
-        let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        let _guard = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
         let mut pending = self.read_pending()?;
         pending.extend(ops);
         if pending.len() > MAX_PENDING_OPS {
@@ -291,21 +289,17 @@ impl Recorder {
                 value: marker_value,
             },
         ])?;
-        *queue = pending;
         Ok(())
     }
 
     /// Write log entries and consume the represented operations in the same storage transaction.
     fn commit(&self, batch: &[StorageOp], consumed: &[StorageOp]) -> Result<(), StorageError> {
-        let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        let _guard = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
         let pending = self.read_pending()?;
-        if pending.get(..consumed.len()) != Some(consumed) {
-            return Err(StorageError::Rejected);
-        }
-        let Some(remaining) = pending.get(consumed.len()..) else {
-            return Err(StorageError::Rejected);
-        };
-        let remaining = remaining.to_vec();
+        let remaining = pending
+            .strip_prefix(consumed)
+            .ok_or(StorageError::Rejected)?
+            .to_vec();
         let value = encode_pending(&remaining)?;
         let mut atomic = batch.to_vec();
         atomic.push(StorageOp::SetKv {
@@ -313,7 +307,6 @@ impl Recorder {
             value,
         });
         self.inner.apply(&atomic)?;
-        *queue = remaining;
         Ok(())
     }
 }
@@ -348,31 +341,91 @@ impl Storage for Recorder {
             })
             .cloned()
             .collect();
-        if !worth.is_empty() {
-            let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
-            let mut pending = self.read_pending()?;
-            pending.extend(worth);
-            if pending.len() > MAX_PENDING_OPS {
-                return Err(StorageError::Rejected);
-            }
-            let value = encode_pending(&pending)?;
-            let mut atomic = batch.to_vec();
-            atomic.push(StorageOp::SetKv {
-                key: KV_PENDING.into(),
-                value,
-            });
-            self.inner.apply(&atomic)?;
-            *queue = pending;
-        } else {
-            self.inner.apply(batch)?;
+        use privcord_ports::EraseScope;
+        let erasures: Vec<_> = batch
+            .iter()
+            .filter_map(|op| {
+                if let StorageOp::Erase(scope) = op {
+                    Some(scope)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if worth.is_empty() && erasures.is_empty() {
+            return self.inner.apply(batch);
         }
-        Ok(())
+        let _guard = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        if erasures
+            .iter()
+            .any(|scope| matches!(scope, EraseScope::All))
+        {
+            return self.inner.apply(batch);
+        }
+        let mut pending = self.read_pending()?;
+        if !erasures.is_empty() {
+            let all_messages = erasures
+                .iter()
+                .any(|scope| matches!(scope, EraseScope::Messages));
+            let contacts = erasures
+                .iter()
+                .any(|scope| matches!(scope, EraseScope::Contacts));
+            let conversations: BTreeSet<_> = erasures
+                .iter()
+                .filter_map(|scope| {
+                    if let EraseScope::Conversation(chat) = scope {
+                        Some(chat)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let local_ids: BTreeSet<_> = if all_messages || conversations.is_empty() {
+                BTreeSet::new()
+            } else {
+                self.inner
+                    .message_metadata()?
+                    .into_iter()
+                    .filter(|row| conversations.contains(&row.conversation))
+                    .map(|row| row.id)
+                    .collect()
+            };
+            pending.retain(|op| match op {
+                StorageOp::InsertMessage(row) => {
+                    !all_messages
+                        && !conversations.contains(&row.conversation)
+                        && !local_ids.contains(&row.message.message_id)
+                }
+                StorageOp::Tombstone(id)
+                | StorageOp::DeleteMessage(id)
+                | StorageOp::SetDelivery { id, .. }
+                | StorageOp::SetReaction { message_id: id, .. } => {
+                    !all_messages && !local_ids.contains(id)
+                }
+                StorageOp::PutContact(_) => !contacts,
+                _ => true,
+            });
+        }
+        pending.extend(worth);
+        if pending.len() > MAX_PENDING_OPS {
+            return Err(StorageError::Rejected);
+        }
+        let value = encode_pending(&pending)?;
+        let mut atomic = batch.to_vec();
+        atomic.push(StorageOp::SetKv {
+            key: KV_PENDING.into(),
+            value,
+        });
+        self.inner.apply(&atomic)
     }
     fn contacts(&self) -> Result<Vec<StoredContact>, StorageError> {
         self.inner.contacts()
     }
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError> {
         self.inner.messages()
+    }
+    fn message_metadata(&self) -> Result<Vec<privcord_ports::StoredMessageMeta>, StorageError> {
+        self.inner.message_metadata()
     }
     fn messages_by_id(
         &self,
@@ -1517,7 +1570,11 @@ impl Core {
                     .get("summary")
                     .and_then(|s| serde_json::from_value(s.clone()).ok())
                     .unwrap_or_default();
-                self.answer_hello(device, &theirs, now);
+                // A relay drain can include both an old summary and that device's current one.
+                // Answer once on the next tick, after all summaries in the drain have arrived.
+                if let Some(sync) = self.sync.as_mut() {
+                    sync.pending_answers.insert(device.to_owned(), theirs);
+                }
             }
             Some("entries") => {
                 let entries: Vec<Entry> = payload
@@ -1944,24 +2001,13 @@ impl Core {
     /// Another device said how far it has each log: send what it lacks, and ask for what we lack.
     fn answer_hello(&mut self, device: &str, theirs: &Summary, now: i64) {
         let Some(s) = self.sync.as_ref() else { return };
-        let may_answer = s
-            .last_answer
-            .get(device)
-            .is_none_or(|at| now.saturating_sub(*at) >= ANSWER_GAP_MS);
         let needs = s.replica.needs_base(theirs).map(Snapshot::id);
-        let missing = if may_answer {
-            s.replica.missing_for(theirs, ANSWER_MAX)
-        } else {
-            Vec::new()
-        };
+        let missing = s.replica.missing_for(theirs, ANSWER_MAX);
         let ours = s.replica.summary();
         let behind = theirs
             .iter()
             .any(|(k, v)| ours.get(k).copied().unwrap_or(0) < *v);
-        let has_more = ours
-            .iter()
-            .any(|(k, v)| theirs.get(k).copied().unwrap_or(0) < *v);
-        if may_answer && !missing.is_empty() {
+        if !missing.is_empty() {
             let full_batch = missing.len() == ANSWER_MAX;
             let posted = self.post_entries(missing);
             if let Some(s) = self.sync.as_mut() {
@@ -1976,18 +2022,12 @@ impl Core {
                     s.pending_answers.insert(device.to_owned(), theirs.clone());
                 }
             }
-        } else if !may_answer && (has_more || needs.is_some()) {
-            if let Some(s) = self.sync.as_mut() {
-                s.pending_answers.insert(device.to_owned(), theirs.clone());
-            }
         }
         if behind {
             self.post_hello();
         }
-        if may_answer {
-            if let Some(id) = needs {
-                self.offer_base(&id);
-            }
+        if let Some(id) = needs {
+            self.offer_base(&id);
         }
     }
 
@@ -2386,6 +2426,18 @@ mod durable_queue_tests {
         assert!(recorder.commit(&[], std::slice::from_ref(&op)).is_err());
         assert_eq!(recorder.pending().unwrap(), vec![op.clone()]);
         recorder.commit(&[], std::slice::from_ref(&op)).unwrap();
+        assert!(recorder.pending().unwrap().is_empty());
+    }
+    #[test]
+    fn deletions_survive_restart_and_wiping_messages_clears_the_queue() {
+        let storage = MemoryStorage::new();
+        let recorder = Recorder::new(storage.clone());
+        let deletion = StorageOp::DeleteMessage(MessageId::new("old-message").unwrap());
+        recorder.apply(std::slice::from_ref(&deletion)).unwrap();
+        assert_eq!(Recorder::new(storage).pending().unwrap(), vec![deletion]);
+        recorder
+            .apply(&[StorageOp::Erase(privcord_ports::EraseScope::Messages)])
+            .unwrap();
         assert!(recorder.pending().unwrap().is_empty());
     }
 }

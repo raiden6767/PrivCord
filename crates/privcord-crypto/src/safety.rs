@@ -29,7 +29,9 @@ pub fn derive_safety_number(first: &PublicJwk, second: &PublicJwk) -> Result<Str
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
     let digest = crate::kdf::sha256(format!("{lo}|{hi}").as_bytes());
     let groups: Vec<String> = digest
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .take(6)
         .map(|c| {
             let v = c

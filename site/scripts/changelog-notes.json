@@ -1,4 +1,77 @@
 {
+  "windows-server-queue-reliability": [
+    {
+      "title": "Self-hosted relays can open their message queue on Windows",
+      "areas": ["server", "fix"],
+      "changed": "The server opens its queue and event log with the access Windows requires and protects queued messages through a restart.",
+      "why": "A file access error could stop the server from starting, and an old server instance could interfere with queued messages after a restart."
+    }
+  ],
+  "self-hosted-server-tools": [
+    {
+      "title": "Hosting your own PrivCord server is easier to manage",
+      "areas": ["server"],
+      "changed": "Your server can run scheduled backups, verify updates before installing them, and help you check that your apps are connecting to the right server.",
+      "why": "People who host their own server can recover from problems and manage updates with fewer manual steps."
+    }
+  ],
+  "retry-linked-attachments": [
+    {
+      "title": "Missing attachments can retry when linked devices reconnect",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord asks for missing attachments again after a direct connection between your devices is restored.",
+      "why": "A short connection drop could otherwise leave a file waiting after your devices reconnected."
+    }
+  ],
+  "lighter-chat-startup-and-scrolling": [
+    {
+      "title": "PrivCord opens long message histories with less work",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "PrivCord gets the chat list ready before reading the contents of older messages. On desktop, a new message only updates the conversations that changed.",
+      "why": "Large message histories should take less work to open and keep up to date."
+    },
+    {
+      "title": "Desktop loads previews as you scroll to them",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "Small photos, videos, and voice-note previews load when you get close to them in the conversation.",
+      "why": "Scrolling through a chat uses less work when most attachments are out of view."
+    }
+  ],
+  "sync-recovery-and-connections": [
+    {
+      "title": "Linked devices recover more reliably from interruptions",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord keeps track of changes through storage interruptions and can retry missing media and unfinished device setup.",
+      "why": "A brief storage or connection problem should be recoverable without losing chat updates."
+    },
+    {
+      "title": "Delivery details explain which devices received a message",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "The message details explain when a friend’s account has received or read a message and show what is known about their individual devices.",
+      "why": "A friend may use PrivCord on more than one device, and those devices can receive the message at different times."
+    }
+  ],
   "chat-refresh-and-notifications": [
     {
       "title": "Linked devices keep syncing after a message is removed",

@@ -1,51 +1,22 @@
-//! The desktop shell's own relay sockets against the real relay (`relay/server.js`, run by Node): a blob put by one
-//! install reaches another that listens on the mailbox, including one put while the listener was not there yet (stored
-//! on the relay). Needs Node and the relay's packages; set `PRIVCORD_SKIP_REAL_RELAY=1` to skip it where they are not
-//! installed.
+//! The desktop shell's own relay sockets against the real relay (`privcord-server`, started in this process): a blob
+//! put by one install reaches another that listens on the mailbox, including one put while the listener was not there
+//! yet (stored on the relay). Nothing to install.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use privcord_crypto::{identity::Identity, rng::SeededEntropy, seal::seal};
 use privcord_desktop_host::native_signaling::NativeSignaling;
 use privcord_domain::signaling::PutKind;
+use privcord_server::testing::TestRelay;
 use serde_json::json;
 use std::{
-    io::{BufRead, BufReader},
-    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-struct Server(Child);
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-    }
-}
-
-fn start_relay() -> Option<(Server, u16)> {
-    if std::env::var("PRIVCORD_SKIP_REAL_RELAY").is_ok_and(|v| !v.is_empty()) {
-        return None;
-    }
-    let script = format!(
-        "{}/../privcord-engine/tests/support/real_relay.mjs",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut child = Command::new("node")
-        .arg(script)
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("node is needed for this test (or set PRIVCORD_SKIP_REAL_RELAY=1)");
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let port = line
-        .trim()
-        .strip_prefix("PORT ")
-        .expect("the relay printed its port")
-        .parse()
-        .unwrap();
-    Some((Server(child), port))
+fn start_relay() -> (TestRelay, u16) {
+    let relay = TestRelay::start();
+    let port = relay.port;
+    (relay, port)
 }
 
 type Inbox = Arc<Mutex<Vec<(String, String)>>>;
@@ -75,9 +46,7 @@ fn wait(what: &str, mut ok: impl FnMut() -> bool) {
 
 #[test]
 fn blobs_cross_between_two_installs_through_the_real_relay() {
-    let Some((_server, port)) = start_relay() else {
-        return;
-    };
+    let (_server, port) = start_relay();
     let mut rng = SeededEntropy::new("native-signaling");
     let (ann, bob) = (
         Identity::generate(&mut rng).unwrap(),
@@ -146,9 +115,7 @@ fn blobs_cross_between_two_installs_through_the_real_relay() {
 
 #[test]
 fn it_is_online_with_no_mailbox_subscribed_so_a_fresh_install_can_start_linking() {
-    let Some((_server, port)) = start_relay() else {
-        return;
-    };
+    let (_server, port) = start_relay();
     // A new install has no contacts, so nothing is subscribed: the relay sockets must still be up, or "link to a device
     // you already use" (which needs a relay online before it subscribes its own mailbox) can never start.
     let (s, _) = install(port);
@@ -171,9 +138,7 @@ fn with_no_relay_configured_it_stays_offline_and_refuses_puts() {
 
 #[test]
 fn a_stalled_handshake_does_not_hold_up_other_relays() {
-    let Some((_server, healthy_port)) = start_relay() else {
-        return;
-    };
+    let (_server, healthy_port) = start_relay();
     // The kernel accepts TCP here, but the listener never answers the upgrade request.
     let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let stalled_port = stalled.local_addr().unwrap().port();

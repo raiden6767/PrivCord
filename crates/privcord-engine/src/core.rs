@@ -469,10 +469,16 @@ impl Core {
             }
         }
         self.outbox = self.ports.storage.outbox()?;
-        let history = self.ports.storage.messages()?;
-        let outbox = &self.outbox;
         self.messages
-            .load(history, &|id| outbox.iter().any(|o| &o.message_id == id));
+            .load_metadata(self.ports.storage.message_metadata()?);
+        let owed: BTreeSet<_> = self
+            .outbox
+            .iter()
+            .map(|entry| entry.message_id.clone())
+            .collect();
+        for row in self.ports.storage.messages_by_id(&owed)? {
+            self.messages.warm(row);
+        }
         for r in self.ports.storage.reactions()? {
             self.reactions
                 .entry(r.message_id)
@@ -2943,6 +2949,7 @@ impl Core {
             let id = ConversationId::Channel(name.clone()).storage_key();
             self.forget_chat_prefs(&id);
             self.forget_chat_prefs(&name);
+            self.record();
         }
         Ok(())
     }
@@ -3198,13 +3205,14 @@ impl Core {
     /* ---------------------------------------------------------------- state */
 
     pub fn snapshot(&self) -> Snapshot {
-        self.snapshot_window(None, &BTreeMap::new())
+        self.snapshot_window(None, &BTreeMap::new(), None).0
     }
 
     /// The snapshot with only the newest `per_chat` messages of each chat, so it stays the same size however long the
     /// history grows. What was left out is counted in `older` and comes by `messages_before`.
     pub fn snapshot_recent(&self, per_chat: usize) -> Snapshot {
-        self.snapshot_window(Some(per_chat), &BTreeMap::new())
+        self.snapshot_window(Some(per_chat), &BTreeMap::new(), None)
+            .0
     }
 
     /// Up to `limit` messages of a chat that came before `before` (the newest ones when `before` is `None`), oldest
@@ -3271,12 +3279,18 @@ impl Core {
         })
     }
 
-    pub(crate) fn desktop_snapshot(
+    pub fn desktop_snapshot(
         &self,
         per_chat: usize,
         expanded: &BTreeMap<String, usize>,
-    ) -> (Snapshot, Prefs) {
-        (self.snapshot_window(Some(per_chat), expanded), self.prefs())
+        known: &BTreeMap<String, u64>,
+    ) -> crate::api::DesktopWindow {
+        let (snapshot, versions) = self.snapshot_window(Some(per_chat), expanded, Some(known));
+        crate::api::DesktopWindow {
+            snapshot,
+            versions,
+            prefs: self.prefs(),
+        }
     }
 
     /// Quick Send needs only names and ids. Apply the same direct-chat and membership rules as the full view.
@@ -3306,7 +3320,8 @@ impl Core {
         &self,
         window: Option<usize>,
         expanded: &BTreeMap<String, usize>,
-    ) -> Snapshot {
+        known: Option<&BTreeMap<String, u64>>,
+    ) -> (Snapshot, Vec<(String, u64)>) {
         let removals = self.pending_removals();
         // Safety numbers cover the account key, which every device of the account knows.
         let own = self.account.as_ref().map(|(sign, _)| sign);
@@ -3328,15 +3343,6 @@ impl Core {
                 awaiting_acceptance: self.awaiting_acceptance(&c.stored.uid),
             })
             .collect();
-        let mut messages = Vec::new();
-        let mut older = Vec::new();
-        for (conv, skip, ids) in self.messages.chat_windows(window, expanded) {
-            if skip > 0 {
-                older.push((conv.clone(), skip));
-            }
-            let rows = self.rows_for(&ids);
-            messages.push((conv, rows.into_iter().map(|r| r.message).collect()));
-        }
         let groups = self.groups.as_ref().map_or_else(Vec::new, |g| {
             g.my_groups()
                 .into_iter()
@@ -3370,7 +3376,8 @@ impl Core {
                 .collect()
         });
         let (invite, requests, answer, lookup_pending) = self.invite_views();
-        let (summaries, deliveries) = self.summaries();
+        let deliveries = self.deliveries();
+        let reactions = self.reaction_views();
         let files: Vec<(MessageId, privcord_ports::FileInfo)> = self
             .messages
             .file_ids()
@@ -3383,6 +3390,36 @@ impl Core {
                     .map(|i| (id.clone(), i))
             })
             .collect();
+        let versions = known.map_or_else(Vec::new, |_| {
+            self.desktop_versions(
+                window.unwrap_or_default(),
+                expanded,
+                &deliveries,
+                &files,
+                &reactions,
+            )
+        });
+        let unchanged: BTreeSet<&str> = versions
+            .iter()
+            .filter_map(|(id, version)| {
+                (known.and_then(|k| k.get(id)) == Some(version)).then_some(id.as_str())
+            })
+            .collect();
+        let include = |chat: &ConversationId| {
+            unchanged.is_empty() || !unchanged.contains(chat.storage_key().as_str())
+        };
+        let mut messages = Vec::new();
+        let mut older = Vec::new();
+        for (conv, skip, ids) in self.messages.chat_windows(window, expanded, include) {
+            if skip > 0 {
+                older.push((conv.clone(), skip));
+            }
+            if let Some(ids) = ids {
+                let rows = self.rows_for(&ids);
+                messages.push((conv.clone(), rows.into_iter().map(|r| r.message).collect()));
+            }
+        }
+        let summaries = self.summaries(include);
         let usage = crate::api::UsageView {
             messages: self.messages.len() as u64,
             files: files.len() as u64,
@@ -3390,7 +3427,7 @@ impl Core {
             contacts: self.contacts.len() as u64,
             sync_entries: self.sync_log_len() as u64,
         };
-        Snapshot {
+        let snapshot = Snapshot {
             seq: self.hub.seq(),
             own_uid: self.uid.clone(),
             contacts,
@@ -3398,7 +3435,7 @@ impl Core {
             summaries,
             deliveries,
             channels: self.channels.keys().cloned().collect(),
-            reactions: self.reaction_views(),
+            reactions,
             deleted: self.deleted.iter().cloned().collect(),
             muted: self.muted.iter().cloned().collect(),
             invite,
@@ -3448,7 +3485,74 @@ impl Core {
             scheduled: self.scheduled(),
             usage,
             older,
+        };
+        (snapshot, versions)
+    }
+
+    /// Combine the row revision with metadata that can change independently of the message index.
+    fn desktop_versions(
+        &self,
+        window: usize,
+        expanded: &BTreeMap<String, usize>,
+        deliveries: &[crate::DeliveryDetail],
+        files: &[(MessageId, privcord_ports::FileInfo)],
+        reactions: &[(MessageId, Vec<(UserId, String)>)],
+    ) -> Vec<(String, u64)> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut by_chat: BTreeMap<&ConversationId, DefaultHasher> = self
+            .messages
+            .chat_versions()
+            .map(|(chat, version)| {
+                let mut hash = DefaultHasher::new();
+                (
+                    version,
+                    self.uid.as_ref(),
+                    window.saturating_add(message_store::extra_window(expanded, chat)),
+                )
+                    .hash(&mut hash);
+                (chat, hash)
+            })
+            .collect();
+        let mut add = |id, input: u64| {
+            if let Some(chat) = self
+                .messages
+                .meta(id)
+                .and_then(|meta| by_chat.get_mut(&meta.conversation))
+            {
+                input.hash(chat);
+            }
+        };
+        let fingerprint = |f: &dyn Fn(&mut DefaultHasher)| {
+            let mut h = DefaultHasher::new();
+            f(&mut h);
+            h.finish()
+        };
+        for delivery in deliveries {
+            add(
+                &delivery.message_id,
+                fingerprint(&|h| {
+                    (0u8, &delivery.message_id, delivery.pending, delivery.total).hash(h)
+                }),
+            );
         }
+        for (id, file) in files {
+            add(
+                id,
+                fingerprint(&|h| (1u8, id, &file.mime, file.size).hash(h)),
+            );
+        }
+        for (id, reactions) in reactions {
+            add(id, fingerprint(&|h| (2u8, id, reactions).hash(h)));
+        }
+        let mut deleted: Vec<_> = self.deleted.iter().collect();
+        deleted.sort_unstable();
+        for id in deleted {
+            add(id, fingerprint(&|h| (3u8, id).hash(h)));
+        }
+        by_chat
+            .into_iter()
+            .map(|(chat, hash)| (chat.storage_key(), hash.finish()))
+            .collect()
     }
 
     /// Stop accepting work and end every session. Durable state was written as it changed, so there is nothing to flush.

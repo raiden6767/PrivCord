@@ -18,11 +18,11 @@
 //! | `privcord://notify`            | `{ conversation, sender, preview, silent }` | show a notification                           |
 
 use privcord_desktop_host::{native_signaling::NativeSignaling, sealed_file, DesktopHost};
+use privcord_domain::network::{NetworkConfig, TransportMode};
 use privcord_domain::signaling::PutKind;
 use privcord_ffi::{
     DatabaseKeyRead, NotifierCallbacks, SecureStoreCallbacks, SignalKind, TransportCallbacks,
 };
-use privcord_domain::network::{NetworkConfig, TransportMode};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

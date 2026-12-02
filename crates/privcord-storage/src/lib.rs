@@ -17,7 +17,7 @@ use privcord_domain::{
 };
 use privcord_ports::{
     EraseScope, OutboxEntry, Storage, StorageError, StorageOp, StoredContact, StoredFile,
-    StoredMessage, StoredReaction,
+    StoredMessage, StoredMessageMeta, StoredReaction,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
@@ -719,6 +719,44 @@ impl Storage for SqliteStorage {
             ))
             .map_err(unavailable)?;
         read_messages(&mut stmt, [])
+    }
+
+    fn message_metadata(&self) -> Result<Vec<StoredMessageMeta>, StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(
+            "SELECT message_id, conversation, sender_id, client_created_at, kind, delivery_state, read_at FROM messages"
+        ).map_err(unavailable)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                ))
+            })
+            .map_err(unavailable)?;
+        rows.map(|row| {
+            let (id, conv, sender, at, kind, state, read_at) =
+                row.map_err(|_| StorageError::Corrupt)?;
+            Ok(StoredMessageMeta {
+                id: MessageId::new(id).map_err(|_| StorageError::Corrupt)?,
+                conversation: parse_conversation(&conv).ok_or(StorageError::Corrupt)?,
+                sender: UserId::new(sender).map_err(|_| StorageError::Corrupt)?,
+                at,
+                kind: if kind == "file" {
+                    MessageKind::File
+                } else {
+                    MessageKind::Text
+                },
+                delivery: parse_state(&state).ok_or(StorageError::Corrupt)?,
+                read_at,
+            })
+        })
+        .collect()
     }
 
     fn messages_by_id(

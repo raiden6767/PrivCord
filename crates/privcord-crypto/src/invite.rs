@@ -31,11 +31,10 @@ pub fn new_invite_words(entropy: &mut dyn Entropy) -> Result<Vec<String>, Crypto
     let bytes: [u8; INVITE_WORDS * 2] = random_array(entropy)?;
     let list = word_list();
     bytes
-        .chunks_exact(2)
-        .map(|c| {
-            let [hi, lo] = c else {
-                return Err(CryptoError::Invalid);
-            };
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[hi, lo]| {
             let index = ((usize::from(*hi) << 8) | usize::from(*lo)) & 0x7ff;
             list.get(index)
                 .map(|w| (*w).to_owned())

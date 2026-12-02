@@ -19,10 +19,15 @@ Turn on what you want in the settings file.
 ## Quick start
 
 ```sh
-privcord-server init --turn     # writes privcord-server.toml
-privcord-server doctor          # checks ports, your public address, NAT
+privcord-server init --turn     # writes privcord-server.toml: private (a random access token), with caps for a small machine
+privcord-server doctor          # checks ports, your public address, NAT, and tells you what is unsafe
 privcord-server serve
 ```
+
+`init` makes a **private** server by default: it prints an access token and only people who have it can connect (put it on the
+address as `ws://YOUR-ADDRESS:8787/?token=...`). Use `init --open` only for a server you mean to run publicly. The file also sets
+caps that suit a Raspberry Pi, a Chromebook or an old laptop on a home line (2 GB of disk, 100 GB of traffic a month, 2 Mbit/s
+per connection); raise them in `[limits]` if you have room.
 
 Then in the apps, add `ws://YOUR-ADDRESS:8787` as a relay. For `wss://`, put a certificate in `[tls]` (see below) or use a TLS
 proxy such as Caddy (`reverse_proxy 127.0.0.1:8787`, with `trust_proxy = true`). TURN is `turn:YOUR-IP:3478` with credentials from
@@ -106,7 +111,7 @@ noticed: a record whose check fails is skipped, counted (the panel's Home page w
 
 ```toml
 [storage]
-checksums = true        # false writes plain lines (the Node relay can read those)
+checksums = true        # false writes plain JSON lines
 encrypt = false         # true: AES-256-GCM on every record, and on turn-secret
 key_file = ""           # a file holding the key (64 hex characters), or ...
 key_env = "PRIVCORD_STORE_KEY"   # ... an environment variable
@@ -241,6 +246,96 @@ stops. It is off by default: opening a port is a decision.
 
 It cannot help when the provider shares one internet address between customers (carrier-grade NAT); the health report says so in
 words. Then the choices are a small rented server (about $3-5 a month) running this program, or a tunnel to one.
+
+## Reachable without a router change: edge and tunnel
+
+A home connection usually cannot be reached from outside. Instead of a port forward (see below), a **home server dials out** to an
+**edge**: a PrivCord server on a machine with a public address (a cheap VPS, a friend's server). The edge opens one public TCP port
+per home server and passes each visitor's connection back down the home server's one outgoing connection.
+
+* On the edge (panel, Settings, Reachable from the internet, "Act as an edge", or `[edge] enabled = true`): open the web port and
+  the range `port_min`-`port_max` (default 20000-20099, one port per home server). The home server must be trusted on the edge
+  (Settings, Advanced, Other servers: add its key and type its fingerprint). An untrusted server is turned away and told why.
+* On the home server (panel, same section, or `[tunnel] edge = "wss://edge.example.org/tunnel"` and `edge_key = "..."`): the edge's
+  key is checked at every connection, so a different server at that address is refused. Once connected the panel shows the address
+  to give friends (`ws://edge.example.org:20007`).
+* The tunnel carries any TCP service unchanged (the relay, Nostr, and what is added later) and does not look inside; put TLS on the
+  home server for `wss://`. Visitors are capped per address and per home server, a slow connection is cut off without slowing the
+  others, and the edge's traffic counts against its own monthly cap. UDP (TURN relaying) cannot go through a TCP tunnel: the
+  edge can run its own TURN role.
+* `tests/tunnel.rs` runs an edge and a home server and sends relay messages (including a 60 KB one) through a visitor's connection
+  to the edge's public port, and checks an untrusted home server and an imposter edge are both refused.
+
+Not done: UDP through the tunnel; the edge does not yet forward ACME challenges, so a certificate for the edge's name is made on
+the edge, and a home server's own `wss://` needs a certificate it can get itself.
+
+## Keeping bad actors out (beyond rate limits)
+
+Everything here is in the panel (Settings, Keeping bad actors out) and in `[abuse]`.
+
+* **Sign-up by themselves**, off by default. `join = "invite"`: an admin makes one-time codes (shown once, kept as hashes, work once,
+  expire in up to 30 days, can be withdrawn). `join = "pow"`: a visitor's browser does some computing (`pow_bits`; 20 is a few seconds
+  on a phone, each bit doubles it) and gets an access token. Either way people use the page `https://YOUR-SERVER/join` and paste the
+  address it shows into the app. A challenge is stateless, signed by the server, works once and for five minutes, so a flood of
+  sign-ups costs the attacker a great deal and the server one hash each. It is capped per hour (`join_per_hour`) and in total
+  (`join_max_total`); sign-up tokens are listed under People and can be removed one by one. Needs the admin panel, which keeps the tokens.
+* **Automatic blocking**: a wrong access token, a wrong sign-up proof or a wrong invite code counts as a strike against the address;
+  `block_strikes` of them within a minute block it for `block_minutes`. The panel lists the blocked addresses, the reason and the time
+  left, with an Unblock button. Blocks and strikes are in memory only (a restart clears them; nothing is logged or stored).
+* `tests/abuse.rs` runs the real endpoints: a token earned by work opens the relay, a proof works once, a made-up or reused one is
+  refused, sign-ups are capped, an invite works once and can be withdrawn, repeated wrong tokens block an address (even for its right
+  token) until the admin lifts it, and blocking can be turned off. `join.js` was checked in a real browser against the server.
+
+Not covered: an attacker with many addresses (a botnet) is slowed by the work and the caps but not stopped (that needs a provider
+or a proxy in front); a block counts the address the server sees, so behind a proxy set `trust_proxy` and `trusted_proxies`.
+
+## Scheduled backups to a folder, a USB drive or the cloud
+
+Settings, Backups in the panel (owner only), or `backup-plan.json` in the data folder (private to the server's user, never part of a backup).
+
+* **Destinations**: a folder (mount your USB drive first; the path may not be inside the data folder) and/or S3-compatible storage
+  (Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO: one implementation, requests signed with AWS Signature V4, checked against
+  Amazon's published example). A destination is **tried before it is accepted** (a small test file is written and removed), so a wrong
+  key or bucket is found when you add it, with the storage's own reason, not at 3 a.m.
+* **Always encrypted**: the server makes a long random passphrase when you first turn backups on and shows it **once**; write it down
+  somewhere other than this server. It is kept in the plan file so unattended runs work, which protects a cloud copy but not a stolen
+  machine. `privcord-server restore --in FILE --passphrase-env NAME` restores.
+* **Made while the server runs, without stopping it**: the event database is written out from one read snapshot into a fresh
+  database (not by copying the file, which is locked on Windows), so the copy is whole as of one moment and Nostr keeps working.
+  Other files are small and written whole or appended to.
+* **Every archive is checked**: before delivery it is restored into a scratch folder and the files are counted; one that would not
+  restore is reported as a failure and not delivered.
+* Each destination keeps the newest `keep` archives (default 7); other files in the folder are never touched. A failed run is tried
+  again an hour later; the panel shows the last result per destination and the health report turns red on a failure.
+* `tests/backups.rs`: a folder with retention and a restore of what was delivered (wrong passphrase refused, the plan not inside); an
+  S3 fake that rejects any request whose signature or payload hash is wrong; a disk-backed Nostr store backed up while events keep
+  arriving, restored, and opened.
+
+Not done: restoring from the panel (restore is a command, on purpose: it replaces data); other cloud APIs than S3-compatible ones
+(Google Drive, Dropbox, OneDrive: use rclone to push the folder destination there).
+
+## Trust between servers (no fake servers)
+
+Every server has a signing key, made on first start (`data/identity.key`, private to the server's user, included in a backup so a
+moved server keeps its identity). `GET /identity` shows its key and its **fingerprint** (the first 20 characters, in groups of
+four), `GET /identity/prove?nonce=...` signs a challenge (proof it holds the key now), and `GET /trust` lists the vouches and
+revocations it has itself signed.
+
+* To trust another server, an operator adds its key in the panel (Settings, Advanced, Other servers) and must **type the fingerprint
+  the other operator read out** or sent by another route. A pasted key alone is refused, so a fake server cannot be added by
+  showing a web page.
+* A trusted server may **vouch** for others ("this key is a real server, until this date"), and may **revoke** one. Each statement is
+  signed and proves itself, so it does not matter how it arrived. Trust spreads along vouches for at most three steps, only
+  while a vouch has not expired (at most 400 days), and a revocation from any trusted key ends it. A server nobody you trust has
+  vouched for is *unknown*, not trusted.
+* With an address added, this server asks each trusted server for its statements every six hours (and on "Ask them for news
+  now"), but only after that server signs a fresh challenge with the key you verified: an imposter at the same address is
+  refused. Only statements a server signed itself are taken from it.
+* The trust list is in `data/trust.json`. `tests/trust.rs` runs four servers against each other: fingerprint required, vouch,
+  refresh, fake server unknown, revocation, imposter at a trusted address.
+
+Not done yet: the apps do not check a server's key when you add it with "Use my server" (they should pin it and warn if it
+changes), and no traffic between servers uses this yet (the tunnel and federation will).
 
 ## Backup, restore, and moving to another server
 
@@ -396,6 +491,41 @@ scenarios fail, so that fix is what makes two phones on one port-forwarded serve
 What this does not show: a real ISP or carrier (some do odd things to UDP), a real phone, the real internet's latency and
 loss, IPv6. It shows the server's logic is right in the situations that make TURN hard.
 
+## What the numbers and guarantees mean (read before you rely on them)
+
+Written after an engineering audit of this server; each line is a guarantee as the code keeps it today.
+
+* **A stored message is acknowledged when the server has it in the queue file, not when the disk has it.** The disk is asked to
+  keep what was written about every second, so a power cut can lose the last second of messages. `relay.durable = true`
+  acknowledges only after the disk has it (slower). `/healthz` shows `storage.ok`, `storage.durable` and `storage.sync_errors`;
+  a write that cannot be undone, or a queue that cannot be reopened after a rewrite, stops new messages (they are refused with a
+  storage error) until the next rewrite repairs it. The queue is rewritten without what expired every ten minutes, alone: puts wait
+  for the rewrite, so an acknowledged message is never missing from the new file.
+* **A stored message is told apart by its id and its content.** The apps number their puts per process, so two senders (or one
+  sender after a restart) reuse ids for different messages; both are kept. Sending the very same message again is kept once and
+  is not announced to listeners a second time.
+* **`del` does not delete.** A mailbox name is not a deletion capability (anyone who can work it out could wipe the queue), so
+  messages leave by expiry. The reply is still `ok` for older apps, now with `"deleted": false`.
+* **Limits that count bytes count the message, not the memory or disk it takes.** `max_queued_bytes` and `nostr.max_store_bytes`
+  are caps on the content kept; the process, the index, the log before its next rewrite and any backup take more. Plan the disk
+  and memory with headroom, and read the real figures from `/healthz` and the admin panel.
+* **The monthly traffic limit is a gate for new connections** (and a hard stop for TURN packets), not a hard ceiling on connections
+  that are already open.
+* **`delivered` in `/healthz` counts messages handed to a connection's queue, not bytes confirmed on a socket.** A slow client that
+  is then cut off still counted. A TURN stream client that stops reading is disconnected, and a frame that could not be queued
+  is an error to the sender (never reported as sent).
+* **`/healthz` shows counters to anyone who can reach the server** (no message content, but how busy it is). Keep the port behind a
+  firewall or require access tokens if that matters to you.
+* **Only one server may use a data folder** (a lock file refuses the second). The first start tightens an existing data folder
+  and its files to your user only.
+* **Management requests (NIP-98) cannot be replayed**, also not after a restart inside their one-minute window (the recent ones
+  are kept in `nip98-seen.log`).
+* **Access tokens may travel in the URL (`?token=`)** because a browser's WebSocket cannot set a header. Those URLs appear in a
+  reverse proxy's access log unless you strip the query string there; prefer the `Authorization` header wherever the client can
+  send one.
+* **`blockip` and the automatic blocks cover everything**: the relay, Nostr, TURN credentials and TURN logins. An IPv6 address
+  blocks its whole /64 (the unit every limit counts as one visitor).
+
 ## Safety defaults
 
 * TURN refuses to relay to loopback, private, link-local, carrier-grade-NAT and multicast addresses, so it cannot be used
@@ -414,7 +544,10 @@ delivered, slowest 0.23 s. Run it on your own hardware:
 Raise the open-files limit (`ulimit -n 65536`, or `LimitNOFILE=` in systemd) for many thousands of connections. TURN
 capacity is bounded by your network bandwidth; use `max_kbps` to cap each relayed connection.
 
-### Against the Node relay
+### Against the Node relay (history)
+
+The Node relay this section compared against has since been removed from the repository (one Rust server is the only relay
+now); the figures are kept as they were measured, and `scripts/bench-relay.sh` now runs the Rust relay alone.
 
 `scripts/bench-relay.sh [pairs] [messages]` runs the same load (same limits, 2 KiB messages) against the Node relay and
 this one, and prints start-up time, memory, CPU time and throughput. One run on a shared 4-vCPU container, the load

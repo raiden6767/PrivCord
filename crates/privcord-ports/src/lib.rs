@@ -9,7 +9,7 @@
 //! Adapters map their platform errors to the error types here and never let one panic across the boundary.
 
 use privcord_domain::{
-    message::{ChatMessage, DeliveryState},
+    message::{ChatMessage, DeliveryState, MessageKind},
     privacy::ContactTrust,
     signaling::PutKind,
     state::ConnectionPath,
@@ -58,6 +58,32 @@ pub struct StoredContact {
 pub struct StoredMessage {
     pub conversation: ConversationId,
     pub message: ChatMessage,
+}
+
+/// The fields needed to index a stored message without loading its contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredMessageMeta {
+    pub id: MessageId,
+    pub conversation: ConversationId,
+    pub sender: UserId,
+    pub at: i64,
+    pub kind: MessageKind,
+    pub delivery: DeliveryState,
+    pub read_at: Option<i64>,
+}
+
+impl From<&StoredMessage> for StoredMessageMeta {
+    fn from(row: &StoredMessage) -> Self {
+        Self {
+            id: row.message.message_id.clone(),
+            conversation: row.conversation.clone(),
+            sender: row.message.sender_id.clone(),
+            at: row.message.client_created_at,
+            kind: row.message.kind,
+            delivery: row.message.delivery_state,
+            read_at: row.message.read_at,
+        }
+    }
 }
 
 /// The bytes of a file message, kept apart from the message row so lists stay cheap.
@@ -109,7 +135,7 @@ pub enum EraseScope {
 
 /// One change. A batch of these is applied all together or not at all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", content = "value", rename_all = "snake_case")]
 pub enum StorageOp {
     PutContact(StoredContact),
     DeleteContact(UserId),
@@ -160,6 +186,13 @@ pub trait Storage: Send + Sync {
     fn apply(&self, batch: &[StorageOp]) -> Result<(), StorageError>;
     fn contacts(&self) -> Result<Vec<StoredContact>, StorageError>;
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError>;
+    fn message_metadata(&self) -> Result<Vec<StoredMessageMeta>, StorageError> {
+        Ok(self
+            .messages()?
+            .iter()
+            .map(StoredMessageMeta::from)
+            .collect())
+    }
     /// Reads just the requested messages. Database-backed stores should use the message id index.
     fn messages_by_id(
         &self,

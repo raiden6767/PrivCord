@@ -967,6 +967,7 @@ async fn an_admin_ban_survives_a_crash_and_a_restart_and_nothing_accepts_odd_hex
     let k = key();
     let ev = make(&k, 1, now(), vec![], "to be banned");
     let id = ev["id"].as_str().unwrap().to_owned();
+    let after_crash;
     {
         let mut c = Config::default();
         c.server.listen = "127.0.0.1:0".into();
@@ -983,11 +984,19 @@ async fn an_admin_ban_survives_a_crash_and_a_restart_and_nothing_accepts_odd_hex
             log.contains(&format!("\"ban\":\"{id}\"")),
             "the ban was not written down"
         );
-        std::mem::forget(r); // as after a crash: no compaction at shutdown
+        // As after a crash: no compaction at shutdown, and what is on disk at this moment is all that is left. (The folder is
+        // copied rather than reused: a crashed process gives up its lock on the folder, a leaked server in this process
+        // would not.)
+        let crashed = tempfile::tempdir().unwrap();
+        let events = "nostr-events.jsonl";
+        std::fs::copy(dir.path().join(events), crashed.path().join(events)).unwrap();
+        std::mem::forget(r);
+        std::mem::forget(cl);
+        after_crash = crashed;
     }
     let mut c = Config::default();
     c.server.listen = "127.0.0.1:0".into();
-    c.server.data_dir = dir.path().into();
+    c.server.data_dir = after_crash.path().into();
     c.nostr.enabled = true;
     c.nostr.events_per_minute_per_ip = 0;
     let r = start(c).await.unwrap();

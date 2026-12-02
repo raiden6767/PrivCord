@@ -15,6 +15,14 @@ pub struct SendRecipient {
     pub group: bool,
 }
 
+/// A desktop refresh includes the order and revision of every chat, and the bodies of changed chats.
+#[derive(Debug)]
+pub struct DesktopWindow {
+    pub snapshot: Snapshot,
+    pub prefs: crate::core::Prefs,
+    pub versions: Vec<(String, u64)>,
+}
+
 /// A contact as shown to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContactView {

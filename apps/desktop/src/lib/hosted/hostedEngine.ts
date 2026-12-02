@@ -503,6 +503,14 @@ export class HostedChatEngine implements ChatEngineApi {
     return this.engine.call<{ enabled: boolean; entries: number }>('diag_status');
   }
 
+  async serverVerifyProof(key: string, nonce: string, sig: string): Promise<boolean> {
+    return this.engine.call<boolean>('server_verify_proof', { key, nonce, sig }).catch(() => false);
+  }
+
+  async serverFingerprint(key: string): Promise<string> {
+    return this.engine.call<string>('server_fingerprint', { key }).catch(() => '');
+  }
+
   async selfTest(): Promise<Array<{ name: string; ok: boolean; detail: string }>> {
     return this.engine.call<Array<{ name: string; ok: boolean; detail: string }>>('self_test');
   }

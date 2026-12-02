@@ -17,6 +17,8 @@ jobs:
         include:
           # Built on the oldest runner image we use, so the Linux program also runs on older distributions.
           - { os: ubuntu-22.04, name: linux-x86_64, file: privcord-server }
+          # A Raspberry Pi 4/5 or any 64-bit ARM board or server, built on a native ARM runner.
+          - { os: ubuntu-22.04-arm, name: linux-aarch64, file: privcord-server }
           - { os: macos-latest, name: macos-arm64, file: privcord-server }
           - { os: windows-latest, name: windows-x86_64, file: privcord-server.exe }
     runs-on: ${{ matrix.os }}
@@ -25,6 +27,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p privcord-server --bin privcord-server
+        env:
+          # The build number `privcord-server update` compares (each run of this workflow is one number up).
+          PRIVCORD_BUILD: ${{ github.run_number }}
       - name: Name and checksum the file
         shell: bash
         run: |
@@ -43,10 +48,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
+      - name: Sign the release
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::RELEASE_SIGNING_KEY is not set: this release is published without a signed manifest, so 'privcord-server update' cannot use it. See docs/SERVER_UPDATES.md."
+            exit 0
+          fi
+          chmod +x out/privcord-server-linux-x86_64
+          out/privcord-server-linux-x86_64 release-sign --dir out --build "${{ github.run_number }}"
       - name: Attach to the Server release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,4 +70,5 @@ jobs:
           gh release view Server --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create Server --repo "$GITHUB_REPOSITORY" --title "PrivCord server" \
                  --notes "The self-hosted relay, Nostr and TURN server. Download the file for your system, then run: privcord-server init --turn, privcord-server doctor, privcord-server serve. See crates/privcord-server/README.md. Whoever runs it is responsible for it." --latest=false
+          cp scripts/install-server.sh out/install.sh
           gh release upload Server out/* --clobber --repo "$GITHUB_REPOSITORY"

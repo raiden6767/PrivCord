@@ -7,8 +7,8 @@
 
 use crate::core::InvitePreview;
 use crate::{
-    api::{MessagePage, SendRecipient, Snapshot},
-    core::{Core, LinkSecurity, Ports, Prefs},
+    api::{DesktopWindow, MessagePage, SendRecipient, Snapshot},
+    core::{Core, LinkSecurity, Ports},
     error::ErrorCode,
     events::EventStream,
 };
@@ -120,7 +120,12 @@ enum Command {
     },
     Snapshot(Reply<Snapshot>),
     SnapshotRecent(usize, Reply<Snapshot>),
-    DesktopSnapshot(usize, BTreeMap<String, usize>, Reply<(Snapshot, Prefs)>),
+    DesktopSnapshot {
+        per_chat: usize,
+        expanded: BTreeMap<String, usize>,
+        known: BTreeMap<String, u64>,
+        reply: Reply<DesktopWindow>,
+    },
     SendRecipients(Reply<Vec<SendRecipient>>),
     MessagesBefore {
         conversation: ConversationId,
@@ -630,8 +635,13 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
         Command::Frame { peer, text } => core.frame_received(&peer, &text),
         Command::Snapshot(r) => drop(r.send(Ok(core.snapshot()))),
         Command::SnapshotRecent(n, r) => drop(r.send(Ok(core.snapshot_recent(n)))),
-        Command::DesktopSnapshot(n, expanded, r) => {
-            drop(r.send(Ok(core.desktop_snapshot(n, &expanded))));
+        Command::DesktopSnapshot {
+            per_chat,
+            expanded,
+            known,
+            reply,
+        } => {
+            drop(reply.send(Ok(core.desktop_snapshot(per_chat, &expanded, &known))));
         }
         Command::SendRecipients(r) => drop(r.send(Ok(core.send_recipients()))),
         Command::MessagesBefore {
@@ -832,9 +842,15 @@ impl EngineHandle {
         &self,
         per_chat: usize,
         expanded: BTreeMap<String, usize>,
-    ) -> Result<(Snapshot, Prefs), ErrorCode> {
-        self.ask(|reply| Command::DesktopSnapshot(per_chat, expanded, reply))
-            .await
+        known: BTreeMap<String, u64>,
+    ) -> Result<DesktopWindow, ErrorCode> {
+        self.ask(|reply| Command::DesktopSnapshot {
+            per_chat,
+            expanded,
+            known,
+            reply,
+        })
+        .await
     }
 
     pub async fn send_recipients(&self) -> Result<Vec<SendRecipient>, ErrorCode> {

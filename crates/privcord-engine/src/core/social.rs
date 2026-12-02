@@ -349,10 +349,17 @@ impl Core {
         Ok(())
     }
 
-    /// The chat list: newest message and unread count per conversation, and who is still owed each message of ours.
-    pub(super) fn summaries(&self) -> (Vec<ConversationSummary>, Vec<DeliveryDetail>) {
+    /// The chat list: newest message and unread count per requested conversation.
+    pub(super) fn summaries(
+        &self,
+        include: impl Fn(&ConversationId) -> bool,
+    ) -> Vec<ConversationSummary> {
         let own = self.uid.as_ref();
-        let by_conv: Vec<_> = self.messages.chat_previews(own).collect();
+        let by_conv: Vec<_> = self
+            .messages
+            .chat_previews(own)
+            .filter(|(conversation, _, _)| include(conversation))
+            .collect();
         // The newest message of each chat is read whole (its text is in memory, sealed, or comes back from storage).
         let newest_ids: Vec<MessageId> = by_conv.iter().map(|(_, id, _)| (*id).clone()).collect();
         let mut newest: std::collections::HashMap<MessageId, StoredMessage> = self
@@ -360,7 +367,7 @@ impl Core {
             .into_iter()
             .map(|r| (r.message.message_id.clone(), r))
             .collect();
-        let summaries = by_conv
+        by_conv
             .into_iter()
             .map(|(conversation, best, unread)| ConversationSummary {
                 last: newest.remove(best).map(|m| LastMessage {
@@ -378,12 +385,15 @@ impl Core {
                 conversation: conversation.clone(),
                 unread,
             })
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn deliveries(&self) -> Vec<DeliveryDetail> {
         let mut pending: BTreeMap<&MessageId, usize> = BTreeMap::new();
         for o in &self.outbox {
             *pending.entry(&o.message_id).or_default() += 1;
         }
-        let deliveries = pending
+        pending
             .into_iter()
             .filter_map(|(id, pending)| {
                 let m = self.messages.meta(id)?;
@@ -397,8 +407,7 @@ impl Core {
                     total,
                 })
             })
-            .collect();
-        (summaries, deliveries)
+            .collect()
     }
 
     pub(super) fn reaction_views(&self) -> Vec<(MessageId, Vec<(UserId, String)>)> {

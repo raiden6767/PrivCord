@@ -621,6 +621,14 @@ impl DesktopHost {
                         .to_owned(),
                 ),
             ),
+            "server_verify_proof" => Ok(json!(privcord_crypto::server_identity::verify_proof(
+                &text(args, "key")?,
+                &text(args, "nonce")?,
+                &text(args, "sig")?
+            ))),
+            "server_fingerprint" => Ok(json!(privcord_crypto::server_identity::fingerprint(
+                &text(args, "key")?
+            ))),
             "set_bulk_allowed" => unit(
                 e.set_bulk_allowed(args.get("allowed").and_then(Value::as_bool).unwrap_or(true)),
             ),
@@ -660,10 +668,15 @@ impl DesktopHost {
                     None => Default::default(),
                 };
                 let mut refresh = self.chat_refresh.lock().map_err(failed)?;
-                let (snapshot, prefs) = e
-                    .desktop_snapshot(number(args, "per_chat")?, expanded)
+                let base = args.get("base").and_then(Value::as_str);
+                let window = e
+                    .desktop_snapshot(
+                        number(args, "per_chat")?,
+                        expanded,
+                        refresh.known_versions(base),
+                    )
                     .map_err(failed)?;
-                refresh.update(args.get("base").and_then(Value::as_str), snapshot, &prefs)
+                refresh.update(base, window)
             }
             "messages_before" => json_of(
                 &e.messages_before(

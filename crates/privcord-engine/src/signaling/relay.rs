@@ -1,4 +1,4 @@
-//! A client for the self-hosted relay (`relayClient.ts`; the server is `relay/server.js`).
+//! A client for the self-hosted relay (`relayClient.ts`; the server is `crates/privcord-server/src/relay.rs`).
 
 use super::{Action, Event, Out, PutRequest, SignalingStatus, PUT_TIMEOUT_MS};
 use privcord_domain::{

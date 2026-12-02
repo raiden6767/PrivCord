@@ -4,7 +4,7 @@
 use crate::{
     Clock, EraseScope, IdentitySecrets, Notification, Notifier, OutboxEntry, SecureStore,
     SecureStoreError, Storage, StorageError, StorageOp, StoredContact, StoredFile, StoredMessage,
-    StoredReaction, Transport, TransportError,
+    StoredMessageMeta, StoredReaction, Transport, TransportError,
 };
 use privcord_domain::{signaling::PutKind, ConversationId, MessageId, UserId};
 use std::{
@@ -57,6 +57,7 @@ pub struct MemoryStorage {
     fail_at: AtomicUsize,
     applied: AtomicUsize,
     message_scans: AtomicUsize,
+    message_rows_read: AtomicUsize,
 }
 
 impl MemoryStorage {
@@ -80,6 +81,10 @@ impl MemoryStorage {
 
     pub fn message_scans(&self) -> usize {
         self.message_scans.load(Ordering::SeqCst)
+    }
+
+    pub fn message_rows_read(&self) -> usize {
+        self.message_rows_read.load(Ordering::SeqCst)
     }
 
     /// Everything kept under a name (not contacts, messages or files), as text: for tests that look for what a removal
@@ -295,18 +300,31 @@ impl Storage for MemoryStorage {
     }
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError> {
         self.message_scans.fetch_add(1, Ordering::SeqCst);
-        Ok(lock(&self.data).messages.clone())
+        let rows = lock(&self.data).messages.clone();
+        self.message_rows_read
+            .fetch_add(rows.len(), Ordering::SeqCst);
+        Ok(rows)
+    }
+    fn message_metadata(&self) -> Result<Vec<StoredMessageMeta>, StorageError> {
+        Ok(lock(&self.data)
+            .messages
+            .iter()
+            .map(StoredMessageMeta::from)
+            .collect())
     }
     fn messages_by_id(
         &self,
         ids: &std::collections::BTreeSet<MessageId>,
     ) -> Result<Vec<StoredMessage>, StorageError> {
-        Ok(lock(&self.data)
+        let rows: Vec<_> = lock(&self.data)
             .messages
             .iter()
             .filter(|row| ids.contains(&row.message.message_id))
             .cloned()
-            .collect())
+            .collect();
+        self.message_rows_read
+            .fetch_add(rows.len(), Ordering::SeqCst);
+        Ok(rows)
     }
     fn outbox(&self) -> Result<Vec<OutboxEntry>, StorageError> {
         Ok(lock(&self.data).outbox.clone())

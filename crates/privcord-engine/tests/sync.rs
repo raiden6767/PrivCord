@@ -4270,6 +4270,116 @@ fn one_side_removing_a_friend_and_adding_them_again_while_the_other_never_remove
     );
 }
 
+/// Ann shares her code; Ben enters it; Ann never enters Ben's code (she only accepts his request). They chat, then each app is
+/// closed and opened again (what a person does when they go back to the main menu or close the app). Reported on real phones:
+/// the connection broke until the person who had not entered a code entered it.
+fn one_sided_pair_after(restart_ann: bool, restart_ben: bool) -> (Vec<String>, Vec<String>) {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let (sa, ka) = (MemoryStorage::new(), MemorySecureStore::new());
+    let (sb, kb) = (MemoryStorage::new(), MemorySecureStore::new());
+    let mut ann = Device::on("ann", &clock, sa.clone(), ka.clone());
+    let mut ben = Device::on("ben", &clock, sb.clone(), kb.clone());
+    ann.core.create_identity().unwrap();
+    ben.core.create_identity().unwrap();
+    let (ann_uid, ben_uid) = (
+        ann.core.own_uid().unwrap().clone(),
+        ben.core.own_uid().unwrap().clone(),
+    );
+    ann.core.set_store_forward(true).unwrap();
+    ben.core.set_store_forward(true).unwrap();
+    // Ben enters Ann's code. Ann does not enter Ben's: she accepts the request that arrives.
+    ben.core
+        .accept_invite(&ann.core.own_card(Some("Ann")).unwrap())
+        .unwrap();
+    for _ in 0..6 {
+        ann.online(&mut relay);
+        ben.online(&mut relay);
+    }
+    ann.core.accept_request(&ben_uid).unwrap();
+    for _ in 0..8 {
+        ann.online(&mut relay);
+        ben.online(&mut relay);
+    }
+    ann.core.send_message(&ben_uid, "hello Ben", None).unwrap();
+    ben.core.send_message(&ann_uid, "hello Ann", None).unwrap();
+    for _ in 0..8 {
+        ann.online(&mut relay);
+        ben.online(&mut relay);
+    }
+    if !(ben.texts().contains(&"hello Ben".to_owned())
+        && ann.texts().contains(&"hello Ann".to_owned()))
+    {
+        eprintln!(
+            "ANN texts {:?} contacts {:?}",
+            ann.texts(),
+            ann.core
+                .snapshot()
+                .contacts
+                .iter()
+                .map(|c| (c.uid.to_string(), format!("{:?}", c.connection)))
+                .collect::<Vec<_>>()
+        );
+        eprintln!(
+            "BEN texts {:?} contacts {:?}",
+            ben.texts(),
+            ben.core
+                .snapshot()
+                .contacts
+                .iter()
+                .map(|c| (c.uid.to_string(), format!("{:?}", c.connection)))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        ben.texts().contains(&"hello Ben".to_owned())
+            && ann.texts().contains(&"hello Ann".to_owned()),
+        "they talk before any restart"
+    );
+    // The apps are closed and opened again, and a day passes.
+    clock.advance(24 * 3600 * 1000);
+    if restart_ann {
+        ann = Device::on("ann-2", &clock, sa, ka);
+    }
+    if restart_ben {
+        ben = Device::on("ben-2", &clock, sb, kb);
+    }
+    for _ in 0..12 {
+        ann.online(&mut relay);
+        ben.online(&mut relay);
+    }
+    ann.core
+        .send_message(&ben_uid, "after the restart, from Ann", None)
+        .unwrap();
+    ben.core
+        .send_message(&ann_uid, "after the restart, from Ben", None)
+        .unwrap();
+    for _ in 0..16 {
+        ann.online(&mut relay);
+        ben.online(&mut relay);
+    }
+    (ann.texts(), ben.texts())
+}
+
+#[test]
+fn when_only_one_person_entered_the_code_the_connection_survives_either_app_being_reopened() {
+    for (ra, rb, who) in [
+        (true, false, "Ann reopened"),
+        (false, true, "Ben reopened"),
+        (true, true, "both reopened"),
+    ] {
+        let (ann, ben) = one_sided_pair_after(ra, rb);
+        assert!(
+            ben.contains(&"after the restart, from Ann".to_owned()),
+            "{who}: Ben got Ann's message: {ben:?}"
+        );
+        assert!(
+            ann.contains(&"after the restart, from Ben".to_owned()),
+            "{who}: Ann got Ben's message: {ann:?}"
+        );
+    }
+}
+
 #[test]
 fn a_friend_reaches_an_account_with_two_devices_again_after_a_link_dropped() {
     // Seen on real phones: the friend's phone could not set up a new link after the first one dropped, until the connection

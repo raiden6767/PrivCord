@@ -77,30 +77,35 @@ cd apps/android
 * There is no push service: Android receives messages only while the app is running and
   connected. See [ANDROID_STATUS.md](ANDROID_STATUS.md) for what is implemented and untested.
 
-## 4. Relay (optional)
+## 4. Server (optional): `privcord-server`
 
-Use this if you do not want to depend on public Nostr relays for signaling, or if you want
-store-and-forward on infrastructure you control. Details: [`relay/README.md`](../relay/README.md).
-
-Quickest production setup, with automatic HTTPS:
+Use this if you do not want to depend on public Nostr relays for signaling, or if you want store-and-forward on
+infrastructure you control. It is **one Rust program** (no Node.js, no other runtime): the signaling relay, an optional
+Nostr relay, an optional TURN/STUN server for phones that cannot connect directly, automatic HTTPS and an admin panel.
+Full details: [`crates/privcord-server/README.md`](../crates/privcord-server/README.md).
 
 ```bash
-cd relay
-echo "RELAY_DOMAIN=relay.example.org" > .env
-docker compose up -d
+privcord-server init            # writes privcord-server.toml (private by default: an access token is generated)
+privcord-server serve
 ```
 
-Then enter `wss://relay.example.org` under *Settings > Network > your own relay*.
+Docker (runs as a non-root user; first create the settings file on the volume):
 
-* The relay is **not** STUN and **not** TURN and never carries live chat traffic.
-* It sees mailbox hashes, blob sizes and timing; it cannot read blobs (they are sealed to the
-  recipient and signed by the sender).
-* Store-and-forward is **off** unless you set `ALLOW_STORE_FORWARD=true`. When on, sealed
-  messages are kept on disk for up to 7 days; mount `/data` on a persistent volume.
-* Health check: `GET /healthz` (counters only). Back off exposure with a firewall or rate
-  limit at your proxy if you expect abuse.
-* The Docker image build and the compose setup were written but **not run** in the
-  environment where this was developed. Do a trial deploy before relying on it.
+```bash
+docker build -t privcord-server -f crates/privcord-server/Dockerfile .
+docker run --rm -v privcord-data:/data privcord-server init
+docker run -d --network host -v privcord-data:/data privcord-server
+```
+
+Then enter the server's address under *Settings > Network > your own relay*.
+
+* The relay is **not** a way to carry live chat traffic: it only passes sealed signaling blobs. TURN, when you enable it,
+  relays encrypted media/data for phones that cannot reach each other.
+* It sees mailbox hashes, blob sizes and timing; it cannot read blobs (they are sealed to the recipient and signed by
+  the sender).
+* Store-and-forward is a setting (`relay.store_and_forward`). When on, sealed messages are kept on disk for up to 7 days;
+  keep `/data` on a persistent volume.
+* Health check: `GET /healthz`. Put it behind a firewall or give it access tokens if you do not want it public.
 
 ## 5. TURN server (optional, recommended for strict networks)
 

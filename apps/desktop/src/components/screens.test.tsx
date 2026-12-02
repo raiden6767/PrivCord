@@ -82,6 +82,28 @@ it('lists Quick Send recipients without asking the engine for any message bodies
   }, undefined);
 });
 
+it('fetches a small attachment only when it approaches the visible chat', async () => {
+  let approach: (() => void) | undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) {
+      approach = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  const ann = contact('u-ann', 'Ann');
+  const photo = message('photo', ann.uid, 'photo.png', false, {
+    type: 'file',
+    file: { name: 'photo.png', mime: 'image/png', size: 50, sha256: '' },
+  });
+  const engine = await show(baseState({ contacts: [ann], messages: { [ann.uid]: [photo] } }));
+  await click(chatRow('Ann'));
+  expect(engine.calls.getFile).toBeUndefined();
+  expect(approach).toBeDefined();
+  await act(async () => approach?.());
+  expect(engine.calls.getFile).toHaveBeenCalledExactlyOnceWith('photo');
+});
+
 /** Type into a React-controlled field the way a person does. */
 function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   return act(async () => {

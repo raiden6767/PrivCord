@@ -1850,16 +1850,32 @@ impl PrivcordEngine {
 }
 
 #[cfg(feature = "serde")]
+#[derive(Debug)]
+pub struct DesktopWindowDto {
+    pub snapshot: SnapshotDto,
+    pub prefs: privcord_engine::core::Prefs,
+    pub versions: Vec<(String, u64)>,
+}
+
+#[cfg(feature = "serde")]
 impl PrivcordEngine {
     /// Read the desktop window and preferences together without changing the Android interface.
     pub fn desktop_snapshot(
         &self,
         per_chat: u32,
         expanded: std::collections::BTreeMap<String, usize>,
-    ) -> Result<(SnapshotDto, privcord_engine::core::Prefs), FfiError> {
-        let (snapshot, prefs) =
-            pollster::block_on(self.handle.desktop_snapshot(per_chat as usize, expanded))?;
-        Ok((snapshot_dto(snapshot), prefs))
+        known: std::collections::BTreeMap<String, u64>,
+    ) -> Result<DesktopWindowDto, FfiError> {
+        let window = pollster::block_on(self.handle.desktop_snapshot(
+            per_chat as usize,
+            expanded,
+            known,
+        ))?;
+        Ok(DesktopWindowDto {
+            snapshot: snapshot_dto(window.snapshot),
+            prefs: window.prefs,
+            versions: window.versions,
+        })
     }
 
     pub fn send_recipients(&self) -> Result<Vec<privcord_engine::api::SendRecipient>, FfiError> {
@@ -2322,6 +2338,19 @@ fn chips(
 }
 
 /* ------------------------------------------------------------------ on-device self-test */
+
+/// The short form of a server's key that two people compare (`8ff5 0c40 4d93 a789 b75d`); empty if `key` is not a server key.
+#[uniffi::export]
+pub fn server_fingerprint(key: String) -> String {
+    privcord_crypto::server_identity::fingerprint(&key)
+}
+
+/// Whether the holder of the server key `key` signed the challenge `nonce` (what `GET /identity/prove?nonce=` answers). An app
+/// pins a server's key when it is added and refuses a server that cannot prove the same key later.
+#[uniffi::export]
+pub fn server_verify_proof(key: String, nonce: String, sig: String) -> bool {
+    privcord_crypto::server_identity::verify_proof(&key, &nonce, &sig)
+}
 
 /// Version of the Rust core inside this build.
 #[uniffi::export]

@@ -1743,6 +1743,184 @@ fn a_link_that_dropped_after_keys_were_exchanged_is_set_up_again_through_the_rel
     }
 }
 
+/// Brings a link up again between two friends the way the apps do: "ready" from the answerer, the offer from the offerer, the
+/// answer back, all through the relay. Returns what went wrong, if anything.
+fn reestablish_through_the_relay(a: &mut Node, b: &mut Node) -> Result<(), String> {
+    use privcord_engine::SignalMessage;
+    a.core.link_down(&b.uid);
+    b.core.link_down(&a.uid);
+    a.transport.set_connected(&b.uid, false);
+    b.transport.set_connected(&a.uid, false);
+    a.clock.advance(20_000);
+    a.core.tick();
+    b.core.tick();
+    put_blobs(a);
+    put_blobs(b);
+    drain_events(a);
+    drain_events(b);
+    let (offerer, answerer) = if a.uid.as_str() < b.uid.as_str() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let heard = |n: &mut Node, want: fn(&SignalMessage) -> bool| {
+        drain_events(n)
+            .iter()
+            .any(|e| matches!(e, EngineEvent::SignalReceived { message, .. } if want(message)))
+    };
+    answerer
+        .core
+        .send_signal(&offerer.uid, &SignalMessage::Ready)
+        .map_err(|e| format!("ready: {e:?}"))?;
+    relay_between(answerer, offerer);
+    if !heard(offerer, |m| matches!(m, SignalMessage::Ready)) {
+        return Err("the offerer could not open the answerer's ready".into());
+    }
+    offerer
+        .core
+        .send_signal(&answerer.uid, &SignalMessage::Offer("o".into()))
+        .map_err(|e| format!("offer: {e:?}"))?;
+    relay_between(offerer, answerer);
+    if !heard(answerer, |m| matches!(m, SignalMessage::Offer(_))) {
+        return Err("the answerer could not open the offer".into());
+    }
+    answerer
+        .core
+        .send_signal(&offerer.uid, &SignalMessage::Answer("a".into()))
+        .map_err(|e| format!("answer: {e:?}"))?;
+    relay_between(answerer, offerer);
+    if !heard(offerer, |m| matches!(m, SignalMessage::Answer(_))) {
+        return Err("the offerer could not open the answer".into());
+    }
+    connect(offerer, answerer);
+    Ok(())
+}
+
+/// Reported on real phones: one person enters the other's code, the other only accepts. They talk, then one app is closed and
+/// opened again, and the connection is gone until the person who had not entered a code enters it. Both ways of sharing a code
+/// are tried: the card (a QR code) and the six words.
+#[test]
+fn when_only_one_person_entered_the_code_the_connection_comes_back_after_either_app_is_reopened() {
+    for (by_words, away_ms) in [(false, 0), (true, 0), (true, 24 * 3600 * 1000)] {
+        for store_forward in [false, true] {
+            for (restart_a, restart_b, who) in [
+                (true, false, "the code's owner reopened"),
+                (false, true, "the one who entered it reopened"),
+                (true, true, "both reopened"),
+            ] {
+                let label = format!(
+                    "by_words={by_words} away={away_ms} store_forward={store_forward}, {who}"
+                );
+                let clock = FakeClock::at(1_700_000_000_000);
+                let (mut owner, mut entered) = (node("owner", &clock), node("entered", &clock));
+                owner.transport.set_signaling(true);
+                entered.transport.set_signaling(true);
+                owner.core.set_store_forward(store_forward).unwrap();
+                entered.core.set_store_forward(store_forward).unwrap();
+                if by_words {
+                    // The owner shows six words; the other types them, sees who it is, and accepts.
+                    let (words, _) = owner.core.create_invite().unwrap();
+                    let ops = owner.transport.drain_signals();
+                    let mailbox = ops
+                        .iter()
+                        .find_map(|o| match o {
+                            SignalOp::Subscribe(m) => Some(m.clone()),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let live: Vec<String> = ops
+                        .iter()
+                        .filter_map(|o| match o {
+                            SignalOp::Put { blob, .. } => Some(blob.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    entered.core.preview_invite(&words).unwrap();
+                    entered.transport.drain_signals();
+                    entered.core.signal_blob(&mailbox, &live[0]);
+                    assert_eq!(
+                        entered.core.accept_invite(&words).unwrap(),
+                        owner.uid,
+                        "{label}"
+                    );
+                    let reply: Vec<String> = entered
+                        .transport
+                        .drain_signals()
+                        .into_iter()
+                        .filter_map(|o| match o {
+                            SignalOp::Put { blob, .. } => Some(blob),
+                            _ => None,
+                        })
+                        .collect();
+                    owner.core.signal_blob(&mailbox, &reply[0]);
+                } else {
+                    // The other scans the owner's card; the owner has scanned nothing and gets a request.
+                    entered
+                        .core
+                        .accept_invite(&owner.core.own_card(Some("Owner")).unwrap())
+                        .unwrap();
+                    entered
+                        .core
+                        .send_message(&owner.uid, "first", None)
+                        .unwrap();
+                    entered.core.tick();
+                    relay_between(&entered, &mut owner);
+                }
+                owner.core.accept_request(&entered.uid).unwrap();
+                connect(&mut owner, &mut entered);
+                owner
+                    .core
+                    .send_message(&entered.uid, "hello from the owner", None)
+                    .unwrap();
+                entered
+                    .core
+                    .send_message(&owner.uid, "hello from the other", None)
+                    .unwrap();
+                pass_time(&mut owner, &mut entered, 10_000);
+                assert!(
+                    texts(&entered).contains(&"hello from the owner".to_owned()),
+                    "{label}: before the restart"
+                );
+                assert!(
+                    texts(&owner).contains(&"hello from the other".to_owned()),
+                    "{label}: before the restart"
+                );
+                // The apps are closed and opened again (at once, or after a while).
+                clock.advance(away_ms);
+                if restart_a {
+                    owner = restart(owner, "owner-2");
+                    owner.transport.set_signaling(true);
+                }
+                if restart_b {
+                    entered = restart(entered, "entered-2");
+                    entered.transport.set_signaling(true);
+                }
+                let result = reestablish_through_the_relay(&mut owner, &mut entered);
+                assert_eq!(result, Ok(()), "{label}");
+                owner
+                    .core
+                    .send_message(&entered.uid, "after, from the owner", None)
+                    .unwrap();
+                entered
+                    .core
+                    .send_message(&owner.uid, "after, from the other", None)
+                    .unwrap();
+                pass_time(&mut owner, &mut entered, 10_000);
+                assert!(
+                    texts(&entered).contains(&"after, from the owner".to_owned()),
+                    "{label}: {:?}",
+                    texts(&entered)
+                );
+                assert!(
+                    texts(&owner).contains(&"after, from the other".to_owned()),
+                    "{label}: {:?}",
+                    texts(&owner)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn after_both_removed_each_other_and_added_again_a_dropped_link_is_set_up_again_through_the_relay()
 {

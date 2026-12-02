@@ -424,8 +424,9 @@ impl FileAssembler {
         bytes: Vec<u8>,
         store: Box<dyn ChunkStore>,
     ) -> BeginOutcome {
-        let usable =
-            !bytes.is_empty() && bytes.len() < offer.size && bytes.len() % FILE_CHUNK_BYTES == 0;
+        let usable = !bytes.is_empty()
+            && bytes.len() < offer.size
+            && bytes.len().is_multiple_of(FILE_CHUNK_BYTES);
         let key = offer.message_id.to_string();
         let outcome = self.begin(offer);
         if outcome == BeginOutcome::Ok {
