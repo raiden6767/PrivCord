@@ -37,6 +37,7 @@ class WebRtcTransport(
     private var peerConnection: PeerConnection? = null
     private var dataChannel: DataChannel? = null
     private var closedByUs = false
+    private val iceGatherLock = Any()
     private var iceGatherContinuation: kotlinx.coroutines.CancellableContinuation<Unit>? = null
 
     /** What the last offer or answer contained and how ICE ended up; used only to explain failures. */
@@ -58,9 +59,12 @@ class WebRtcTransport(
         bindChannel(channel)
         val offer = pc.createOfferSuspending()
         pc.setLocalDescriptionSuspending(offer)
-        waitForIceGathering(pc)
+        val gathered = waitForIceGathering(pc)
         return (pc.localDescription?.description
-            ?: throw IllegalStateException("Failed to create a connection offer.")).also { lastCandidates = com.duochat.app.data.countSdpCandidates(it) }
+            ?: throw IllegalStateException("Failed to create a connection offer.")).also {
+            lastCandidates = com.duochat.app.data.countSdpCandidates(it)
+            if (!gathered) logIceGatherTimeout(lastCandidates)
+        }
     }
 
     suspend fun acceptOffer(offerSdp: String): String {
@@ -72,9 +76,12 @@ class WebRtcTransport(
         )
         val answer = pc.createAnswerSuspending()
         pc.setLocalDescriptionSuspending(answer)
-        waitForIceGathering(pc)
+        val gathered = waitForIceGathering(pc)
         return (pc.localDescription?.description
-            ?: throw IllegalStateException("Failed to create a connection answer.")).also { lastCandidates = com.duochat.app.data.countSdpCandidates(it) }
+            ?: throw IllegalStateException("Failed to create a connection answer.")).also {
+            lastCandidates = com.duochat.app.data.countSdpCandidates(it)
+            if (!gathered) logIceGatherTimeout(lastCandidates)
+        }
     }
 
     suspend fun applyAnswer(answerSdp: String) {
@@ -149,8 +156,10 @@ class WebRtcTransport(
     override fun close() {
         closedByUs = true
         isOpen = false
-        iceGatherContinuation?.cancel()
-        iceGatherContinuation = null
+        val gather = synchronized(iceGatherLock) {
+            iceGatherContinuation.also { iceGatherContinuation = null }
+        }
+        gather?.cancel()
         dataChannel?.let { channel ->
             try {
                 channel.unregisterObserver()
@@ -198,19 +207,13 @@ class WebRtcTransport(
 
                 override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
                     if (state == PeerConnection.IceGatheringState.COMPLETE) {
-                        iceGatherContinuation?.let { continuation ->
-                            iceGatherContinuation = null
-                            if (continuation.isActive) continuation.resume(Unit)
-                        }
+                        finishIceGathering()
                     }
                 }
 
                 override fun onIceCandidate(candidate: IceCandidate?) {
                     if (candidate == null) {
-                        iceGatherContinuation?.let { continuation ->
-                            iceGatherContinuation = null
-                            if (continuation.isActive) continuation.resume(Unit)
-                        }
+                        finishIceGathering()
                     }
                 }
 
@@ -276,16 +279,36 @@ class WebRtcTransport(
         )
     }
 
-    private suspend fun waitForIceGathering(pc: PeerConnection) {
-        if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) return
-        withTimeoutOrNull(4_000) {
+    private suspend fun waitForIceGathering(pc: PeerConnection): Boolean {
+        if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) return true
+        return withTimeoutOrNull(ICE_GATHER_TIMEOUT_MS) {
             suspendCancellableCoroutine<Unit> { continuation ->
-                iceGatherContinuation = continuation
+                synchronized(iceGatherLock) { iceGatherContinuation = continuation }
                 continuation.invokeOnCancellation {
-                    if (iceGatherContinuation === continuation) iceGatherContinuation = null
+                    synchronized(iceGatherLock) {
+                        if (iceGatherContinuation === continuation) iceGatherContinuation = null
+                    }
                 }
+                // Gathering may finish between the first state check and installing the continuation.
+                if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) finishIceGathering()
             }
+            true
+        } ?: false
+    }
+
+    private fun finishIceGathering() {
+        val continuation = synchronized(iceGatherLock) {
+            iceGatherContinuation.also { iceGatherContinuation = null }
         }
+        if (continuation?.isActive == true) continuation.resume(Unit)
+    }
+
+    private fun logIceGatherTimeout(candidates: com.duochat.app.data.CandidateCounts?) {
+        com.duochat.app.engine.Diag.log(
+            "link",
+            "ICE candidate gathering timed out",
+            candidates?.let { "host=${it.host} srflx=${it.srflx} relay=${it.relay}" } ?: "no local description",
+        )
     }
 
     private suspend fun PeerConnection.createOfferSuspending(): SessionDescription =
@@ -414,5 +437,7 @@ object PeerConnectionFactoryHolder {
 
 /** How long a link may stay ICE-disconnected before it is given up (a short blip recovers well within this). */
 private const val DISCONNECTED_GRACE_MS = 4_000L
+/** Give STUN and TURN allocations enough time to finish before sending a non-trickle SDP offer or answer. */
+private const val ICE_GATHER_TIMEOUT_MS = 12_000L
 private const val HIGH_WATER_BYTES = 1_000_000L
 private const val STALL_LIMIT_MS = 60_000L
