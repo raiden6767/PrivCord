@@ -160,10 +160,13 @@ impl Recorder {
     fn commit(&self, batch: &[StorageOp], consumed: &[StorageOp]) -> Result<(), StorageError> {
         let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
         let pending = self.read_pending()?;
-        if pending.len() < consumed.len() || pending[..consumed.len()] != *consumed {
+        if pending.get(..consumed.len()) != Some(consumed) {
             return Err(StorageError::Rejected);
         }
-        let remaining = pending[consumed.len()..].to_vec();
+        let Some(remaining) = pending.get(consumed.len()..) else {
+            return Err(StorageError::Rejected);
+        };
+        let remaining = remaining.to_vec();
         let value = serde_json::to_vec(&remaining).map_err(|_| StorageError::Rejected)?;
         let mut atomic = batch.to_vec();
         atomic.push(StorageOp::SetKv {
@@ -348,43 +351,6 @@ impl Core {
                 _ => None,
             })
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod durable_queue_tests {
-    use super::*;
-    use privcord_ports::testing::MemoryStorage;
-
-    #[test]
-    fn queued_operations_survive_recorder_reconstruction() {
-        let storage = MemoryStorage::new();
-        let recorder = Recorder::new(storage.clone());
-        let op = StorageOp::SetKv {
-            key: super::super::social::KV_MUTED.into(),
-            value: b"[]".to_vec(),
-        };
-
-        recorder.apply(std::slice::from_ref(&op)).unwrap();
-        let restarted = Recorder::new(storage);
-        assert_eq!(restarted.pending().unwrap(), vec![op]);
-    }
-
-    #[test]
-    fn failed_sync_commit_keeps_the_pending_operations() {
-        let storage = MemoryStorage::new();
-        let recorder = Recorder::new(storage.clone());
-        let op = StorageOp::SetKv {
-            key: super::super::social::KV_MUTED.into(),
-            value: b"[]".to_vec(),
-        };
-
-        recorder.apply(std::slice::from_ref(&op)).unwrap();
-        storage.fail_next_applies(1);
-        assert!(recorder.commit(&[], std::slice::from_ref(&op)).is_err());
-        assert_eq!(recorder.pending().unwrap(), vec![op.clone()]);
-        recorder.commit(&[], std::slice::from_ref(&op)).unwrap();
-        assert!(recorder.pending().unwrap().is_empty());
     }
 }
 
@@ -2237,5 +2203,43 @@ impl Core {
         self.sync_storage_status(true);
         self.hub.publish(EngineEvent::Restored);
         true
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod durable_queue_tests {
+    use super::*;
+    use privcord_ports::testing::MemoryStorage;
+
+    #[test]
+    fn queued_operations_survive_recorder_reconstruction() {
+        let storage = MemoryStorage::new();
+        let recorder = Recorder::new(storage.clone());
+        let op = StorageOp::SetKv {
+            key: super::super::social::KV_MUTED.into(),
+            value: b"[]".to_vec(),
+        };
+
+        recorder.apply(std::slice::from_ref(&op)).unwrap();
+        let restarted = Recorder::new(storage);
+        assert_eq!(restarted.pending().unwrap(), vec![op]);
+    }
+
+    #[test]
+    fn failed_sync_commit_keeps_the_pending_operations() {
+        let storage = MemoryStorage::new();
+        let recorder = Recorder::new(storage.clone());
+        let op = StorageOp::SetKv {
+            key: super::super::social::KV_MUTED.into(),
+            value: b"[]".to_vec(),
+        };
+
+        recorder.apply(std::slice::from_ref(&op)).unwrap();
+        storage.fail_next_applies(1);
+        assert!(recorder.commit(&[], std::slice::from_ref(&op)).is_err());
+        assert_eq!(recorder.pending().unwrap(), vec![op.clone()]);
+        recorder.commit(&[], std::slice::from_ref(&op)).unwrap();
+        assert!(recorder.pending().unwrap().is_empty());
     }
 }
