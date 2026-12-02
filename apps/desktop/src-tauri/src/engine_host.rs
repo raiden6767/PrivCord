@@ -108,8 +108,8 @@ fn host_of(app: &AppHandle) -> Option<Arc<DesktopHost>> {
 
 fn native(app: &AppHandle) -> &'static NativeSignaling {
     NATIVE.get_or_init(|| {
-        let (blobs, status) = (app.clone(), app.clone());
-        NativeSignaling::start(
+        let (blobs, status, diagnostics) = (app.clone(), app.clone(), app.clone());
+        NativeSignaling::start_with_diagnostics(
             Arc::new(move |mailbox, blob| {
                 if let Some(host) = host_of(&blobs) {
                     let _ =
@@ -120,6 +120,15 @@ fn native(app: &AppHandle) -> &'static NativeSignaling {
                 SIGNAL_ONLINE.store(online, Ordering::Relaxed);
                 let _ = status.emit("privcord://signal-status", json!({ "online": online }));
             }),
+            Arc::new(move |event, detail| {
+                if let Some(host) = host_of(&diagnostics) {
+                    let _ = host.invoke(
+                        "diag_log",
+                        &json!({ "category": "relay", "event": event, "detail": detail }),
+                    );
+                }
+            }),
+            privcord_desktop_host::native_signaling::Timing::default(),
         )
     })
 }

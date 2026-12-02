@@ -39,6 +39,8 @@ type Handshake = (String, u64, Result<Ws, String>);
 pub type BlobSink = Arc<dyn Fn(String, String) + Send + Sync>;
 /// Called when the relays as a whole go online or offline.
 pub type StatusSink = Arc<dyn Fn(bool) + Send + Sync>;
+/// A safe relay lifecycle event and a broad failure class; never includes relay URLs or raw socket errors.
+pub type DiagnosticSink = Arc<dyn Fn(&'static str, &'static str) + Send + Sync>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long one read waits on an idle socket.
@@ -115,12 +117,21 @@ impl NativeSignaling {
     }
 
     pub fn start_with(sink: BlobSink, status: StatusSink, timing: Timing) -> Self {
+        Self::start_with_diagnostics(sink, status, Arc::new(|_, _| {}), timing)
+    }
+
+    pub fn start_with_diagnostics(
+        sink: BlobSink,
+        status: StatusSink,
+        diagnostic: DiagnosticSink,
+        timing: Timing,
+    ) -> Self {
         let (tx, rx) = channel();
         let online = Arc::new(AtomicBool::new(false));
         let flag = online.clone();
         let worker = std::thread::Builder::new()
             .name("relay-sockets".into())
-            .spawn(move || Worker::new(sink, status, flag, timing).run(&rx))
+            .spawn(move || Worker::new(sink, status, diagnostic, flag, timing).run(&rx))
             .ok();
         Self { tx, online, worker }
     }
@@ -207,6 +218,7 @@ struct Worker {
     in_flight: BTreeMap<String, PendingPut>,
     sink: BlobSink,
     status: StatusSink,
+    diagnostic: DiagnosticSink,
     online: Arc<AtomicBool>,
     began: Instant,
     last_tick: Instant,
@@ -227,7 +239,13 @@ fn mux_for(config: &NetworkConfig, timing: Timing) -> SignalingMux {
 }
 
 impl Worker {
-    fn new(sink: BlobSink, status: StatusSink, online: Arc<AtomicBool>, timing: Timing) -> Self {
+    fn new(
+        sink: BlobSink,
+        status: StatusSink,
+        diagnostic: DiagnosticSink,
+        online: Arc<AtomicBool>,
+        timing: Timing,
+    ) -> Self {
         let mut raw = [0u8; 16];
         let _ = OsEntropy.fill(&mut raw);
         let config = NetworkConfig {
@@ -251,6 +269,7 @@ impl Worker {
             in_flight: BTreeMap::new(),
             sink,
             status,
+            diagnostic,
             online,
             began: Instant::now(),
             last_tick: Instant::now(),
@@ -461,9 +480,13 @@ impl Worker {
             let out = match result {
                 Ok(ws) => {
                     self.sockets.insert(url.clone(), ws);
+                    (self.diagnostic)("connected", "");
                     self.mux.socket_opened(&url, now)
                 }
-                Err(_) => self.mux.socket_closed(&url, now),
+                Err(error) => {
+                    (self.diagnostic)("connection failed", connect_error_class(&error));
+                    self.mux.socket_closed(&url, now)
+                }
             };
             self.apply(out);
             busy = true;
@@ -491,6 +514,7 @@ impl Worker {
         let out = match sock.read() {
             Ok(Message::Text(t)) => self.mux.socket_message(&url, t.as_str(), now),
             Ok(Message::Close(_)) => {
+                (self.diagnostic)("connection closed", "relay closed the socket");
                 self.sockets.remove(&url);
                 self.mux.socket_closed(&url, now)
             }
@@ -508,6 +532,7 @@ impl Worker {
                 return false;
             }
             Err(_) => {
+                (self.diagnostic)("connection closed", "socket read failed");
                 self.sockets.remove(&url);
                 self.mux.socket_closed(&url, now)
             }
@@ -577,6 +602,23 @@ impl Worker {
         if self.online.swap(online, Ordering::SeqCst) != online {
             (self.status)(online);
         }
+    }
+}
+
+fn connect_error_class(error: &str) -> &'static str {
+    let error = error.to_ascii_lowercase();
+    if error.contains("timeout") || error.contains("timed out") {
+        "timeout"
+    } else if error.contains("dns") || error.contains("resolve") || error.contains("lookup") {
+        "DNS lookup"
+    } else if error.contains("tls") || error.contains("certificate") {
+        "TLS handshake"
+    } else if error.contains("proxy") || error.contains("socks") {
+        "proxy connection"
+    } else if error.contains("refused") {
+        "connection refused"
+    } else {
+        "network or socket error"
     }
 }
 
