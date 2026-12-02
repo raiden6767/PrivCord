@@ -569,11 +569,13 @@ class RustChatEngine(
         when (event) {
             is EventDto.DialRequested -> {
                 android.util.Log.i("RustEngine", "dial initiator=${event.initiator} signaling=${hubStatus()}")
+                com.duochat.app.engine.Diag.log("link", "dial requested", if (event.initiator) "offer side" else "answer side")
                 initiatorOf[event.peer] = event.initiator
                 dial(event.peer, event.initiator)
             }
             is EventDto.SignalReceived -> {
                 android.util.Log.i("RustEngine", "signal ${event.kind}")
+                com.duochat.app.engine.Diag.log("link", "signaling message received", event.kind.name.lowercase())
                 onSignal(event.peer, event.kind, event.sdp)
             }
             is EventDto.MessageAdded -> {
@@ -668,6 +670,7 @@ class RustChatEngine(
             object : WebRtcTransport.Handlers {
                 override fun onOpen() {
                     if (links[peer] !== mine[0] || lan?.isOpen(peer) == true) return
+                    com.duochat.app.engine.Diag.log("link", "secure data channel open")
                     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background and
                     // corrected afterwards, so connecting never waits for the statistics.
                     inbound.trySend(Inbound.Up(peer, PathKind.UNKNOWN, LinkKind.ENCRYPTED))
@@ -692,6 +695,7 @@ class RustChatEngine(
                 override fun onClose() {
                     val current = links[peer]
                     if (lan?.isOpen(peer) == true || current != null && current !== mine[0]) return
+                    com.duochat.app.engine.Diag.log("link", "connection closed")
                     stopSender(peer)
                     inbound.trySend(Inbound.Down(peer))
                     scope.launch { requestRefresh() }
@@ -702,6 +706,7 @@ class RustChatEngine(
                 }
 
                 override fun onError(message: String) {
+                    com.duochat.app.engine.Diag.log("link", "WebRTC transport error")
                     scope.launch { requestRefresh() }
                 }
             },
@@ -713,7 +718,9 @@ class RustChatEngine(
 
     private suspend fun offer(peer: String) {
         val t = newTransport(peer)
-        val sdp = runCatching { t.createOffer() }.getOrNull() ?: return
+        val sdp = runCatching { t.createOffer() }.onFailure {
+            com.duochat.app.engine.Diag.log("link", "offer creation failed")
+        }.getOrNull() ?: return
         if (!signal(peer, SignalKindDto.OFFER, sdp)) {
             // Nothing carried it: drop this half-made connection, so the engine's next try is not held back by it.
             if (links.remove(peer, t)) t.close()
@@ -729,7 +736,10 @@ class RustChatEngine(
     private suspend fun signal(peer: String, kind: SignalKindDto, sdp: String?): Boolean = io {
         val e = engine ?: return@io false
         runCatching { e.sendSignal(peer, kind, sdp) }
-            .onFailure { android.util.Log.w("RustEngine", "signal ${kind.name.lowercase()} not sent: ${it.javaClass.simpleName}") }
+            .onFailure {
+                android.util.Log.w("RustEngine", "signal ${kind.name.lowercase()} not sent: ${it.javaClass.simpleName}")
+                com.duochat.app.engine.Diag.log("link", "signaling message could not be sent", kind.name.lowercase())
+            }
             .isSuccess
     }
 

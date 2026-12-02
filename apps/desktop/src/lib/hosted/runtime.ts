@@ -326,9 +326,13 @@ export class HostedRuntime {
       const e = event as Record<string, Record<string, unknown>>;
       if (e.DialRequested) {
         this.initiatorOf.set(String(e.DialRequested.peer), e.DialRequested.initiator === true);
+        diag('link', 'dial requested', e.DialRequested.initiator === true ? 'offer side' : 'answer side');
         void this.dial(String(e.DialRequested.peer), e.DialRequested.initiator === true);
       }
-      else if (e.SignalReceived) void this.onSignal(String(e.SignalReceived.peer), String(e.SignalReceived.kind), (e.SignalReceived.sdp as string | null) ?? null);
+      else if (e.SignalReceived) {
+        diag('link', 'signaling message received', String(e.SignalReceived.kind));
+        void this.onSignal(String(e.SignalReceived.peer), String(e.SignalReceived.kind), (e.SignalReceived.sdp as string | null) ?? null);
+      }
       else if (e.FileProgress) {
         const id = String(e.FileProgress.message_id);
         const percent = Number(e.FileProgress.percent);
@@ -405,7 +409,9 @@ export class HostedRuntime {
   }
 
   private async send_signal(peer: string, kind: 'ready' | 'offer' | 'answer', sdp?: string): Promise<void> {
-    await this.o.engine.call('send_signal', { peer, kind, sdp }).catch(() => undefined);
+    await this.o.engine.call('send_signal', { peer, kind, sdp }).catch(() => {
+      diag('link', 'signaling message could not be sent', kind);
+    });
   }
 
   private newLink(peer: string): Link {
@@ -423,7 +429,7 @@ export class HostedRuntime {
       },
       onFrame: (data) => void this.o.engine.frameReceived(peer, data).catch(() => undefined),
       onStateChange: () => this.o.changed(),
-      onError: () => undefined,
+      onError: () => diag('link', 'WebRTC transport error'),
     };
     const rtc = this.o.rtcConfig();
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
@@ -439,6 +445,7 @@ export class HostedRuntime {
       const sdp = await link.transport.createOffer();
       await this.send_signal(peer, 'offer', sdp);
     } catch {
+      diag('link', 'offer creation failed');
       this.closeLink(peer, false);
     }
   }
@@ -459,10 +466,13 @@ export class HostedRuntime {
       try {
         await this.send_signal(peer, 'answer', await link.transport.acceptOffer(sdp));
       } catch {
+        diag('link', 'offer could not be answered');
         this.closeLink(peer, false);
       }
     } else if (kind === 'Answer' && sdp) {
-      await this.links.get(peer)?.transport.applyAnswer(sdp).catch(() => undefined);
+      await this.links.get(peer)?.transport.applyAnswer(sdp).catch(() => {
+        diag('link', 'answer could not be applied');
+      });
     }
   }
 
@@ -472,7 +482,10 @@ export class HostedRuntime {
     this.attempts.delete(peer);
     link.manual = false;
     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background.
-    await this.o.engine.linkUp(peer, 'unknown', 'encrypted').catch(() => undefined);
+    await this.o.engine.linkUp(peer, 'unknown', 'encrypted').catch(() => {
+      diag('link', 'secure link could not be registered');
+    });
+    diag('link', 'secure data channel open');
     this.o.changed();
     void this.measurePath(peer, link);
   }
@@ -507,6 +520,7 @@ export class HostedRuntime {
       this.progress.delete(id);
     }
     if (tellEngine && !this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+    if (tellEngine) diag('link', 'connection closed');
     this.o.changed();
   }
 
@@ -531,11 +545,13 @@ export class HostedRuntime {
     try {
       while (link.outbound.length > 0 && !link.closing) {
         if (!(await link.transport.drain(1_000_000, 60_000))) {
+          diag('link', 'data channel stayed backed up');
           this.closeLink(peer, true);
           return;
         }
         const frame = link.outbound.shift() as string;
         if (!link.transport.sendText(frame)) {
+          diag('link', 'data channel rejected a frame');
           this.closeLink(peer, true);
           return;
         }
