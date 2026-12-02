@@ -3,7 +3,7 @@ message: "If you use PrivCord in research or software, please cite it as below."
 title: "PrivCord: private, end-to-end encrypted, peer-to-peer messenger with no account or phone number"
 type: software
 authors:
-  - alias: "anandkrishna1900"
+  - alias: "raiden6767"
 repository-code: "https://github.com/raiden6767/PrivCord"
 license-url: "https://github.com/raiden6767/PrivCord/blob/main/LICENSE"
 keywords:
