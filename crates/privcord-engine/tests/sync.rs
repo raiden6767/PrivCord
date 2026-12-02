@@ -14,6 +14,7 @@ use privcord_engine::{Core, Ports};
 use privcord_ports::testing::{
     FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport, SignalOp,
 };
+use privcord_ports::{Storage, StorageOp};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -127,6 +128,39 @@ fn friend(clock: &Arc<FakeClock>) -> (String, UserId) {
         f.core.own_card(Some("Fran")).unwrap(),
         f.core.own_uid().unwrap().clone(),
     )
+}
+
+#[test]
+fn existing_account_backfills_contacts_after_the_old_history_marker_was_set() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-contacts-upgrade", &clock);
+    let phrase = phone.core.create_identity().unwrap();
+    let (card, uid) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    // Simulate an install whose old all-history backfill already ran before contact migration existed.
+    phone
+        .storage
+        .apply(&[StorageOp::SetKv {
+            key: "sync.backfilled".into(),
+            value: b"1".to_vec(),
+        }])
+        .unwrap();
+    let mut laptop = Device::new("laptop-contacts-upgrade", &clock);
+    laptop.core.recover_identity(&phrase, "").unwrap();
+
+    for _ in 0..3 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+
+    assert!(
+        laptop.core.snapshot().contacts.iter().any(|c| c.uid == uid),
+        "existing contacts are re-announced after upgrading"
+    );
 }
 
 #[test]

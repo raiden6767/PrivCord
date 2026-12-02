@@ -71,6 +71,8 @@ const KIND_CONTACT: &str = "contact";
 const KIND_GROUP: &str = "group";
 /// Set once this install has put the history it had before sync into its log.
 const KV_BACKFILLED: &str = "sync.backfilled";
+/// Existing installs may have marked history backfilled before contacts were included.
+const KV_CONTACTS_BACKFILLED: &str = "sync.backfilled.contacts.v1";
 const MAX_PENDING_OPS: usize = 100_000;
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
@@ -1224,6 +1226,7 @@ impl Core {
             self.finish_pending_snapshot();
             self.take_entries(Vec::new(), self.now());
         }
+        self.backfill_contacts();
         self.record();
         if self.sync.is_none() {
             return;
@@ -1682,6 +1685,24 @@ impl Core {
         let _ = self
             .recorder
             .push_and_mark(ops, KV_BACKFILLED, b"1".to_vec());
+    }
+
+    /// Upgrade older account-key installs by putting their current roster into the sync log once.
+    pub(super) fn backfill_contacts(&mut self) {
+        if self.identity.is_none()
+            || self.sync.is_none()
+            || matches!(self.ports.storage.kv(KV_CONTACTS_BACKFILLED), Ok(Some(_)))
+        {
+            return;
+        }
+        let ops = self
+            .contacts
+            .values()
+            .map(|c| StorageOp::PutContact(c.stored.clone()))
+            .collect();
+        let _ = self
+            .recorder
+            .push_and_mark(ops, KV_CONTACTS_BACKFILLED, b"1".to_vec());
     }
 
     /// Marks this install as joining an account that already exists (restored from the recovery phrase).
