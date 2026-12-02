@@ -325,33 +325,42 @@ impl Core {
             self.end_link(&mailbox, "cancelled");
             return Ok(());
         }
-        let card = self.own_card(self.display_name.clone().as_deref())?;
-        let (Some(account), Some(current)) = (self.identity.as_ref(), self.device_list.as_ref())
-        else {
-            return Err(ErrorCode::NeedsAccountKey);
+        let outcome = (|| -> Result<bool, ErrorCode> {
+            let card = self.own_card(self.display_name.clone().as_deref())?;
+            let (Some(account), Some(current)) =
+                (self.identity.as_ref(), self.device_list.as_ref())
+            else {
+                return Err(ErrorCode::NeedsAccountKey);
+            };
+            let (list, grant) = host
+                .grant(account, current, &card, &mut *self.ports.entropy)
+                .map_err(|e| match e {
+                    privcord_crypto::devices::DeviceError::TooMany => ErrorCode::GroupFull,
+                    _ => ErrorCode::Crypto,
+                })?;
+            self.ports.storage.apply(&[StorageOp::SetKv {
+                key: super::devices::KV_DEVICE_LIST.into(),
+                value: list.to_json().into_bytes(),
+            }])?;
+            self.device_list = Some(list.clone());
+            if let Some(s) = self.sync.as_mut() {
+                s.devices_changed(&list);
+            }
+            let sent = self.link_put(&mailbox, STEP_GRANT, &grant);
+            // This device list is the first authoritative indication that another install exists.
+            // Backfill now so a freshly linked install does not depend on a later device-list echo.
+            self.backfill();
+            self.backfill_channels();
+            self.record();
+            Ok(sent)
+        })();
+        let stage = if outcome.as_ref().is_ok_and(|sent| *sent) {
+            "done"
+        } else {
+            "failed"
         };
-        let (list, grant) = host
-            .grant(account, current, &card, &mut *self.ports.entropy)
-            .map_err(|e| match e {
-                privcord_crypto::devices::DeviceError::TooMany => ErrorCode::GroupFull,
-                _ => ErrorCode::Crypto,
-            })?;
-        self.ports.storage.apply(&[StorageOp::SetKv {
-            key: super::devices::KV_DEVICE_LIST.into(),
-            value: list.to_json().into_bytes(),
-        }])?;
-        self.device_list = Some(list.clone());
-        if let Some(s) = self.sync.as_mut() {
-            s.devices_changed(&list);
-        }
-        let sent = self.link_put(&mailbox, STEP_GRANT, &grant);
-        // This device list is the first authoritative indication that another install exists.
-        // Backfill now so a freshly linked install does not depend on a later device-list echo.
-        self.backfill();
-        self.backfill_channels();
-        self.record();
-        self.end_link(&mailbox, if sent { "done" } else { "failed" });
-        Ok(())
+        self.end_link(&mailbox, stage);
+        outcome.map(|_| ())
     }
 
     /// Stop linking (either side).
@@ -367,6 +376,7 @@ impl Core {
     fn end_link(&mut self, mailbox: &str, stage: &str) {
         self.ports.transport.signal_unsubscribe(mailbox);
         self.link = None;
+        self.diag("sync", "device linking ended", stage);
         self.hub.publish(EngineEvent::DeviceLink {
             stage: stage.into(),
             code: None,
