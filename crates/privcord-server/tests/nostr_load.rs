@@ -185,25 +185,33 @@ async fn nostr_load() {
     for batch in jobs {
         let url = url.clone();
         tasks.push(tokio::spawn(async move {
-            let (mut ws, _) = connect_async(&url).await.unwrap();
+            let (ws, _) = connect_async(&url).await.unwrap();
+            let (mut sink, mut stream) = ws.split();
+            // Replies are read while sending: a client that sends everything first and reads later deadlocks against any
+            // server that stops reading from a socket whose replies are not being taken (this one does, on purpose).
+            let want = batch.len();
+            let reader = tokio::spawn(async move {
+                let mut accepted = 0;
+                let mut seen = 0;
+                while seen < want {
+                    let Ok(Some(Ok(Message::Text(t)))) =
+                        tokio::time::timeout(Duration::from_secs(30), stream.next()).await
+                    else {
+                        break;
+                    };
+                    if t.starts_with("[\"OK\"") {
+                        seen += 1;
+                        accepted += usize::from(t.contains(",true"));
+                    }
+                }
+                accepted
+            });
             for ev in &batch {
-                ws.send(Message::Text(format!("[\"EVENT\",{ev}]").into()))
+                sink.send(Message::Text(format!("[\"EVENT\",{ev}]").into()))
                     .await
                     .unwrap();
             }
-            let mut accepted = 0;
-            let mut seen = 0;
-            while seen < batch.len() {
-                let Ok(Some(Ok(Message::Text(t)))) =
-                    tokio::time::timeout(Duration::from_secs(30), ws.next()).await
-                else {
-                    break;
-                };
-                if t.starts_with("[\"OK\"") {
-                    seen += 1;
-                    accepted += usize::from(t.contains(",true"));
-                }
-            }
+            let accepted = reader.await.unwrap();
             accepted
         }));
     }

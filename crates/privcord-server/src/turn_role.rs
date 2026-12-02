@@ -125,6 +125,88 @@ mod tests {
         );
         assert_ne!(password_if_valid(secret, &stretched, 1_000), Some(pass));
     }
+
+    /// Where a TURN client must never be able to make the server send: one table, written from the IANA special-purpose
+    /// address registries and the metadata services of the large clouds.
+    #[test]
+    fn the_destination_filter_refuses_every_special_purpose_and_metadata_address() {
+        let refused = [
+            // IPv4
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.9",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.100.100.200",
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "255.255.255.255",
+            "192.0.0.8",
+            "192.0.2.7",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.5",
+            "192.88.99.1",
+            "240.0.0.1",
+            "168.63.129.16",
+            // IPv6, and IPv4 dressed as IPv6
+            "::1",
+            "::",
+            "fe80::1",
+            "fc00::1",
+            "fd00:ec2::254",
+            "fec0::1",
+            "feff::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.169.254",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::1",
+            "2002:7f00:1::1",
+            "2002:a9fe:a9fe::1",
+            "2001::1",
+            "2001:db8::1",
+            "3fff::1",
+            "2001:2::1",
+            "2001:10::1",
+            "100::1",
+            "5f00::1",
+        ];
+        for a in refused {
+            let ip: std::net::IpAddr = a.parse().unwrap();
+            assert!(is_blocked(ip), "{a} must not be reachable through TURN");
+        }
+        let allowed = [
+            "8.8.8.8",
+            "1.1.1.1",
+            "93.184.216.34",
+            "100.63.255.255",
+            "100.128.0.1",
+            "172.15.0.1",
+            "172.32.0.1",
+            "198.17.0.1",
+            "198.20.0.1",
+            "168.63.129.15",
+            "168.63.129.17",
+            "2606:4700:4700::1111",
+            "2a00:1450:4001::1",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+        ];
+        for a in allowed {
+            let ip: std::net::IpAddr = a.parse().unwrap();
+            assert!(
+                !is_blocked(ip),
+                "{a} is an ordinary public address and must stay reachable"
+            );
+        }
+    }
 }
 
 /// Whether a relayed packet may go to this address. A TURN server that relays to anywhere can be used to reach the
@@ -145,6 +227,11 @@ pub fn is_blocked(ip: std::net::IpAddr) -> bool {
                 || (o[0] == 100 && (64..128).contains(&o[1])) // carrier-grade NAT
                 || (o[0] == 192 && o[1] == 0 && o[2] == 0) // protocol assignments
                 || (o[0] == 198 && (18..20).contains(&o[1])) // benchmarking
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2) // documentation (TEST-NET-1)
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100) // documentation (TEST-NET-2)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113) // documentation (TEST-NET-3)
+                || (o[0] == 192 && o[1] == 88 && o[2] == 99) // 6to4 relay anycast (deprecated)
+                || o == [168, 63, 129, 16] // Azure's platform service (its metadata and wire server)
                 || o[0] >= 240 // reserved
         }
         IpAddr::V6(v6) => {
@@ -173,6 +260,20 @@ pub fn is_blocked(ip: std::net::IpAddr) -> bool {
             if seg[0] == 0x2001 && seg[1] == 0x0db8 {
                 return true; // documentation
             }
+            if seg[0] == 0x3fff && seg[1] < 0x1000 {
+                return true; // documentation (3fff::/20)
+            }
+            if seg[0] == 0x2001
+                && (seg[1] == 2 || (seg[1] & 0xfff0) == 0x0010 || (seg[1] & 0xfff0) == 0x0020)
+            {
+                return true; // benchmarking (2001:2::/48), ORCHID (2001:10::/28) and ORCHIDv2 (2001:20::/28)
+            }
+            if seg[0] == 0x0100 && seg[1..4].iter().all(|s| *s == 0) {
+                return true; // discard-only (100::/64)
+            }
+            if seg[0] == 0x5f00 {
+                return true; // segment-routing SIDs
+            }
             if seg[..6].iter().all(|s| *s == 0) {
                 // ::a.b.c.d (deprecated IPv4-compatible)
                 return is_blocked(IpAddr::V4(v4_of(seg[6], seg[7])));
@@ -182,6 +283,7 @@ pub fn is_blocked(ip: std::net::IpAddr) -> bool {
                 || v6.is_multicast()
                 || (seg[0] & 0xfe00) == 0xfc00 // unique local
                 || (seg[0] & 0xffc0) == 0xfe80 // link local
+                || (seg[0] & 0xffc0) == 0xfec0 // site local (deprecated, but still routed inside some networks)
         }
     }
 }
@@ -203,7 +305,12 @@ pub mod server {
     use webrtc_util::vnet::net::Net;
     use webrtc_util::Conn;
 
+    /// Whether the server's block list covers an address. Set once the web side exists (it owns the list).
+    pub type BlockCheck =
+        Arc<std::sync::OnceLock<Arc<dyn Fn(std::net::IpAddr) -> bool + Send + Sync>>>;
+
     struct Auth {
+        blocked: BlockCheck,
         usage: Arc<crate::limits::Usage>,
         /// STUN-only: nobody gets a login, so nobody can allocate a relay (Binding needs none).
         stun_only: bool,
@@ -216,8 +323,11 @@ pub mod server {
             &self,
             username: &str,
             realm: &str,
-            _src: SocketAddr,
+            src: SocketAddr,
         ) -> Result<Vec<u8>, turn::Error> {
+            if self.blocked.get().is_some_and(|f| f(src.ip())) {
+                return Err(turn::Error::Other("this address is blocked".into()));
+            }
             if self.stun_only {
                 return Err(turn::Error::Other("this server only answers STUN".into()));
             }
@@ -248,6 +358,9 @@ pub mod server {
         public_ip: std::net::IpAddr,
         allow_private: bool,
         bucket: Option<Mutex<Bucket>>,
+        /// One speed limit shared by every allocation (`max_total_kbps`): the per-allocation one can be multiplied by opening
+        /// more allocations.
+        total: Option<Arc<Mutex<Bucket>>>,
         usage: Arc<crate::limits::Usage>,
     }
 
@@ -280,20 +393,41 @@ pub mod server {
             if !self.allow_private && is_blocked(target.ip()) {
                 return false;
             }
+            if let Some(total) = &self.total {
+                if !take(total, len) {
+                    return false;
+                }
+            }
             let Some(b) = &self.bucket else {
                 return true;
             };
-            let mut b = b.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let now = Instant::now();
-            let burst = b.per_sec; // a second's worth
-            b.tokens = (b.tokens + now.duration_since(b.last).as_secs_f64() * b.per_sec).min(burst);
-            b.last = now;
-            if b.tokens >= len as f64 {
-                b.tokens -= len as f64;
-                true
-            } else {
-                false
-            }
+            take(b, len)
+        }
+    }
+
+    /// A shared speed limit for a test: every call takes from the same allowance.
+    #[cfg(test)]
+    pub fn test_total_limit(kbps: u64) -> impl Fn(usize) -> bool {
+        let b = Mutex::new(Bucket {
+            tokens: kbps as f64 * 125.0,
+            last: Instant::now(),
+            per_sec: kbps as f64 * 125.0,
+        });
+        move |len| take(&b, len)
+    }
+
+    /// Takes `len` bytes from a speed limit (a second's worth may be used at once); false when it is used up.
+    fn take(b: &Mutex<Bucket>, len: usize) -> bool {
+        let mut b = b.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Instant::now();
+        let burst = b.per_sec;
+        b.tokens = (b.tokens + now.duration_since(b.last).as_secs_f64() * b.per_sec).min(burst);
+        b.last = now;
+        if b.tokens >= len as f64 {
+            b.tokens -= len as f64;
+            true
+        } else {
+            false
         }
     }
 
@@ -351,6 +485,7 @@ pub mod server {
         inner: RelayAddressGeneratorRanges,
         allow_private: bool,
         kbps: u64,
+        total: Option<Arc<Mutex<Bucket>>>,
         live: LivePorts,
         usage: Arc<crate::limits::Usage>,
     }
@@ -388,6 +523,7 @@ pub mod server {
                     public_ip: self.inner.relay_address,
                     allow_private: self.allow_private,
                     bucket,
+                    total: self.total.clone(),
                     usage: self.usage.clone(),
                 }),
                 addr,
@@ -471,6 +607,7 @@ pub mod server {
             public_ip: public_ip.parse().unwrap(),
             allow_private: false,
             bucket: None,
+            total: None,
             usage: crate::limits::Usage::unlimited(),
         }
     }
@@ -514,6 +651,7 @@ pub mod server {
         public_ip: std::net::IpAddr,
         tls: Option<&crate::tls::Tls>,
         usage: Arc<crate::limits::Usage>,
+        blocked: BlockCheck,
     ) -> Result<TurnServer, String> {
         let socket = tokio::net::UdpSocket::bind(&cfg.listen)
             .await
@@ -526,6 +664,13 @@ pub mod server {
             .collect();
         // Every transport relays the same way: its own generator (they share the port range; a taken port is retried).
         let live: LivePorts = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let total = (cfg.max_total_kbps > 0).then(|| {
+            Arc::new(Mutex::new(Bucket {
+                tokens: cfg.max_total_kbps as f64 * 125.0,
+                last: Instant::now(),
+                per_sec: cfg.max_total_kbps as f64 * 125.0,
+            }))
+        });
         let generator = || -> Box<dyn RelayAddressGenerator + Send + Sync> {
             Box::new(Gen {
                 inner: RelayAddressGeneratorRanges {
@@ -539,6 +684,7 @@ pub mod server {
                 },
                 allow_private: cfg.allow_private_peers,
                 kbps: cfg.max_kbps,
+                total: total.clone(),
                 live: live.clone(),
                 usage: usage.clone(),
             })
@@ -587,6 +733,7 @@ pub mod server {
             conn_configs,
             realm: cfg.realm.clone(),
             auth_handler: Arc::new(Auth {
+                blocked,
                 usage: usage.clone(),
                 stun_only: cfg.stun_only,
                 secret,
@@ -663,9 +810,21 @@ mod block_tests {
 #[cfg(all(test, feature = "turn"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod local_delivery_tests {
-    use super::server::{test_guard, MockConn};
+    use super::server::{test_guard, test_total_limit, MockConn};
     use std::net::SocketAddr;
     use webrtc_util::Conn;
+
+    #[test]
+    fn one_allowance_is_shared_by_everything_that_takes_from_it() {
+        // 8 kbit/s is 1000 bytes a second, once: however many allocations send, together they get no more.
+        let allowance = test_total_limit(8);
+        assert!(allowance(600));
+        assert!(
+            !allowance(600),
+            "a second allocation cannot have its own 1000 bytes"
+        );
+        assert!(allowance(400));
+    }
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
@@ -674,16 +833,16 @@ mod local_delivery_tests {
     #[tokio::test]
     async fn a_packet_to_our_own_public_address_goes_to_loopback_only_for_a_live_relay_port() {
         let mock = MockConn::default();
-        let g = test_guard(mock.clone(), "203.0.113.10", &[49300]);
-        g.send_to(b"x", addr("203.0.113.10:49300")).await.unwrap();
-        g.send_to(b"y", addr("203.0.113.10:53")).await.unwrap(); // not an allocation: must not become 127.0.0.1:53
+        let g = test_guard(mock.clone(), "34.96.1.10", &[49300]);
+        g.send_to(b"x", addr("34.96.1.10:49300")).await.unwrap();
+        g.send_to(b"y", addr("34.96.1.10:53")).await.unwrap(); // not an allocation: must not become 127.0.0.1:53
         g.send_to(b"z", addr("8.8.8.8:53")).await.unwrap();
         g.send_to(b"w", addr("127.0.0.1:53")).await.unwrap(); // loopback itself is refused outright
         assert_eq!(
             mock.sent(),
             vec![
                 addr("127.0.0.1:49300"),
-                addr("203.0.113.10:53"),
+                addr("34.96.1.10:53"),
                 addr("8.8.8.8:53")
             ]
         );
@@ -692,14 +851,14 @@ mod local_delivery_tests {
     #[tokio::test]
     async fn only_a_live_relay_port_on_loopback_is_shown_as_coming_from_the_public_address() {
         let mock = MockConn::default();
-        let g = test_guard(mock.clone(), "203.0.113.10", &[49300]);
+        let g = test_guard(mock.clone(), "34.96.1.10", &[49300]);
         mock.queue_incoming(addr("127.0.0.1:49300"));
         mock.queue_incoming(addr("127.0.0.1:53")); // some other program on this machine
         mock.queue_incoming(addr("198.51.100.7:4000"));
         let mut buf = [0u8; 8];
         assert_eq!(
             g.recv_from(&mut buf).await.unwrap().1,
-            addr("203.0.113.10:49300")
+            addr("34.96.1.10:49300")
         );
         assert_eq!(
             g.recv_from(&mut buf).await.unwrap().1,

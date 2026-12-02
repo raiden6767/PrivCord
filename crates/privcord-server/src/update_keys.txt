@@ -1,0 +1,2 @@
+# Public release keys this program trusts for `update`, one per line (64 hexadecimal characters). `#` starts a comment.
+# Make a key pair with `privcord-server release-key --out FILE`; keep the secret in the release workflow's secret store, never here.

@@ -108,11 +108,9 @@ Read this before trusting the Android app.
   * Kotlin-signed events are written to `app/build/interop/kotlin-group-events.json`;
     `packages/protocol/test/groupInterop.test.ts` loads them into the TypeScript `GroupLog` and every one is
     accepted and effective (skipped when the file is absent).
-* **Real relay interop** (`RelayInteropTest`, 5 tests) starts `node relay/index.js` and a small NIP-01 relay
-  (`src/test/resources/nostr-relay.mjs`) and runs two Kotlin clients through them: a sealed offer is
-  delivered, store-and-forward holds a sealed message for an offline friend and replays it, an instance with
-  store-and-forward disabled refuses `msg` but still relays `sig`, Nostr delivers a sealed blob. The test
-  skips with a message if `node` or `relay/node_modules` is missing.
+* **Real relay interop** is now tested in Rust, against the real `privcord-server` started in the test process
+  (`crates/privcord-engine/tests/real_relay.rs`, `crates/privcord-desktop-host/tests/native_signaling.rs`); the old Node-based
+  Kotlin test was removed with the Node relay.
 * **Kotlin to TypeScript**: the same test class writes `app/build/interop/kotlin-vectors.json`;
   `packages/protocol/test/androidInterop.test.ts` verifies the card, the sealed blob and the Nostr event with the
   TypeScript implementation (skipped when the file is absent).

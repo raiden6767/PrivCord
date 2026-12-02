@@ -33,6 +33,10 @@ enum Cmd {
         /// Also run the TURN role.
         #[arg(long)]
         turn: bool,
+        /// Let anyone use the server. Without this the file is private: a random access token is made and only people who
+        /// have it can connect (the safe choice for a home machine, a Raspberry Pi or a spare laptop).
+        #[arg(long)]
+        open: bool,
     },
     /// Check this machine and network for what would stop the server working.
     Doctor,
@@ -70,6 +74,39 @@ enum Cmd {
         #[arg(long)]
         replace: bool,
     },
+    /// Look for a newer program, check its signature, keep the one running now beside it and put the new one in its place.
+    /// Nothing updates by itself. Restart the server afterwards.
+    Update {
+        /// Where releases are published (a folder URL holding server-manifest.json).
+        #[arg(long, env = "PRIVCORD_UPDATE_BASE")]
+        base: Option<String>,
+        /// Only say whether a newer program exists.
+        #[arg(long)]
+        check: bool,
+        /// Install even if it is not newer.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Go back to the program that was running before the last `update` (run it again to go forward). Restart afterwards.
+    Rollback,
+    /// Make a release signing key pair. The secret is written to a new private file (it is never printed) for you to put in the
+    /// release workflow's secrets and then delete; the public key is printed for update_keys.txt.
+    ReleaseKey {
+        /// The file for the secret key (it must not exist).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// For the release workflow: write a signed manifest for the privcord-server-* files in a folder.
+    ReleaseSign {
+        #[arg(long)]
+        dir: PathBuf,
+        /// The build number of this release.
+        #[arg(long)]
+        build: u64,
+        /// The environment variable holding the release secret key.
+        #[arg(long, default_value = "RELEASE_SIGNING_KEY")]
+        key_env: String,
+    },
     AdminInvite {
         /// A name for this admin.
         #[arg(long, default_value = "admin")]
@@ -88,7 +125,7 @@ data_dir = "./data"
 trust_proxy = false             # true only behind a proxy you control that sets the header below
 # real_ip_header = "x-forwarded-for"   # e.g. "cf-connecting-ip" behind Cloudflare
 # metrics = false               # Prometheus counters at /metrics (needs a token if tokens are set)
-access_tokens = []              # empty: anyone can use it; otherwise clients must send one of these
+access_tokens = [ACCESS_TOKENS]   # empty: anyone can use it; otherwise clients must send one of these (add it to the address as ?token=...)
 admin_contact = ""              # shown on the discovery page
 
 [relay]
@@ -137,10 +174,10 @@ max_port = 49400
 max_kbps = 0                    # per relayed connection, 0 = no limit
 # stun_only = true              # only answer STUN: no relaying, no logins, no port range to open
 
-# [limits]                      # all 0 = no limit
-# monthly_traffic_gb = 500
-# connection_kbps = 2000
-# disk_quota_mb = 20000
+[limits]                        # what this server may use; all 0 = no limit. These suit a Pi or an old laptop on a home line.
+monthly_traffic_gb = 100        # relay, Nostr and TURN together; at the cap new connections wait for next month
+connection_kbps = 2000          # per connection, both directions
+disk_quota_mb = 2000            # shared out as the Nostr and waiting-message caps
 "#;
 
 /// A minimal logger to stderr. Quiet by default (warnings and errors only); `PRIVCORD_LOG=info|debug|trace` turns it up. At
@@ -183,7 +220,7 @@ fn main() -> std::process::ExitCode {
         Err(e) => return fail(&e.to_string()),
     };
     let result = match cli.cmd.unwrap_or(Cmd::Serve) {
-        Cmd::Init { turn } => init(&cli.config, turn),
+        Cmd::Init { turn, open } => init(&cli.config, turn, open),
         Cmd::Serve => rt.block_on(serve(&cli.config)),
         Cmd::Doctor => rt.block_on(doctor(&cli.config)),
         Cmd::StoreKey { out } => store_key(&out),
@@ -197,6 +234,14 @@ fn main() -> std::process::ExitCode {
             passphrase_env,
             replace,
         } => restore(&cli.config, &input, passphrase_env.as_deref(), replace),
+        Cmd::Update { base, check, force } => rt.block_on(update_cmd(base, check, force)),
+        Cmd::Rollback => rollback_cmd(),
+        Cmd::ReleaseKey { out } => release_key(&out),
+        Cmd::ReleaseSign {
+            dir,
+            build,
+            key_env,
+        } => release_sign(&dir, build, &key_env),
         Cmd::AdminInvite { name, role } => admin_invite(&cli.config, &name, &role),
     };
     match result {
@@ -271,27 +316,108 @@ fn restore(
     Ok(())
 }
 
+async fn update_cmd(base: Option<String>, check: bool, force: bool) -> Result<(), String> {
+    use privcord_server::update as u;
+    let base = base.unwrap_or_else(|| u::DEFAULT_BASE.to_owned());
+    let keys = u::release_keys();
+    let now = u::build_number();
+    if check {
+        let l = u::check(&base, &keys, now).await?;
+        if l.newer {
+            println!("a newer program is available: build {} (this is build {now}). Run `privcord-server update`.", l.manifest.build);
+        } else {
+            println!("this program (build {now}) is the newest.");
+        }
+        return Ok(());
+    }
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot tell where this program is: {e}"))?;
+    let m = u::apply(&exe, &base, &keys, now, u::platform(), force).await?;
+    println!("updated to build {} (was {now}). The earlier program is kept as {}.prev; `privcord-server rollback` goes back.", m.build, exe.display());
+    println!("restart the server to use it.");
+    Ok(())
+}
+
+fn release_key(out: &std::path::Path) -> Result<(), String> {
+    let (secret, public) = privcord_server::update::make_release_key();
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(out).map_err(|e| {
+        format!(
+            "cannot create {} (it must not exist yet): {e}",
+            out.display()
+        )
+    })?;
+    std::io::Write::write_all(&mut f, secret.as_bytes()).map_err(|e| e.to_string())?;
+    println!("the secret key is in {} (private to you): put it in the release workflow's secrets as RELEASE_SIGNING_KEY, then delete the file", out.display());
+    println!("public (add this line to crates/privcord-server/src/update_keys.txt): {public}");
+    Ok(())
+}
+
+fn rollback_cmd() -> Result<(), String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot tell where this program is: {e}"))?;
+    privcord_server::update::rollback(&exe)?;
+    println!("went back to the earlier program. Restart the server to use it. Run `rollback` again to go forward.");
+    Ok(())
+}
+
+fn release_sign(dir: &std::path::Path, build: u64, key_env: &str) -> Result<(), String> {
+    use privcord_server::update as u;
+    let secret = std::env::var(key_env).map_err(|_| format!("{key_env} is not set"))?;
+    let m = u::make_manifest(dir, build)?;
+    let bytes = serde_json::to_vec(&m).map_err(|e| e.to_string())?;
+    let sig = u::sign(&secret, &bytes)?;
+    // Refuse to publish something this program's own keys would not accept (a wrong secret, or a key not yet in update_keys.txt).
+    if !u::verify(&u::release_keys(), &bytes, &sig) {
+        return Err("the signature is not valid for any key in update_keys.txt: add the public key that goes with this secret first".into());
+    }
+    std::fs::write(dir.join("server-manifest.json"), &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("server-manifest.json.sig"), sig.as_bytes())
+        .map_err(|e| e.to_string())?;
+    println!("signed {} files for build {build}", m.files.len());
+    Ok(())
+}
+
 fn fail(msg: &str) -> std::process::ExitCode {
     eprintln!("error: {msg}");
     std::process::ExitCode::FAILURE
 }
 
-fn init(path: &std::path::Path, turn: bool) -> Result<(), String> {
+fn init(path: &std::path::Path, turn: bool, open: bool) -> Result<(), String> {
     if path.exists() {
         return Err(format!(
             "{} already exists; not overwriting it",
             path.display()
         ));
     }
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| format!("no randomness: {e}"))?;
+    let token: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let tokens = if open {
+        String::new()
+    } else {
+        format!("\"{token}\"")
+    };
     std::fs::write(
         path,
-        TEMPLATE.replace("TURN_ENABLED", if turn { "true" } else { "false" }),
+        TEMPLATE
+            .replace("TURN_ENABLED", if turn { "true" } else { "false" })
+            .replace("ACCESS_TOKENS", &tokens),
     )
     .map_err(|e| format!("could not write {}: {e}", path.display()))?;
-    println!(
-        "wrote {}. Edit it, then run: privcord-server doctor",
-        path.display()
-    );
+    println!("wrote {}.", path.display());
+    if open {
+        println!("this server is OPEN: anyone who finds its address can use it (within the limits in the file).");
+    } else {
+        println!("this server is PRIVATE: people need this access token (it is also in the file): {token}");
+        println!(
+            "give friends the address with it, for example ws://YOUR-ADDRESS:8787/?token={token}"
+        );
+    }
+    println!("next: privcord-server doctor");
     Ok(())
 }
 
@@ -438,6 +564,27 @@ async fn doctor(path: &std::path::Path) -> Result<(), String> {
             println!("note: also forward the TCP port(s) you set for TURN over TCP / TLS; relayed traffic still leaves over UDP.");
         }
         println!("note: from inside your own network, test with a phone on mobile data, not Wi-Fi (many routers cannot loop back to their own public address).");
+    }
+    if !cfg.tunnel.edge.is_empty() {
+        println!("note: a tunnel to {} is set: no router change is needed, friends use the edge's address (the panel shows it once connected).", cfg.tunnel.edge);
+    }
+    if cfg.edge.enabled {
+        println!("note: this server is an edge: open the web port ({}) and TCP {}-{} (one public port per home server) in the firewall.", cfg.server.listen, cfg.edge.port_min, cfg.edge.port_max);
+    }
+    let open_to_world = cfg.server.access_tokens.is_empty()
+        && !cfg.server.listen.starts_with("127.")
+        && !cfg.server.listen.starts_with("[::1]");
+    if open_to_world && !cfg.server.trust_proxy {
+        println!("note: no access token is set and the server listens on {}: anyone who finds the address can use it (and your bandwidth). `init` makes a private file by default; add access_tokens, or keep this only for a server you mean to run publicly.", cfg.server.listen);
+    }
+    if cfg.limits.disk_quota_mb == 0 && cfg.limits.monthly_traffic_gb == 0 {
+        println!("note: [limits] sets no disk or traffic cap. On a small machine or a metered line set disk_quota_mb and monthly_traffic_gb.");
+    }
+    if std::fs::read_to_string("/proc/self/status").is_ok_and(|s| {
+        s.lines()
+            .any(|l| l.starts_with("Uid:") && l.split_whitespace().nth(1) == Some("0"))
+    }) {
+        println!("note: running as root. Run it as its own user (contrib/privcord-server.service does this), so a flaw in the server cannot touch the rest of the machine.");
     }
     if bad == 0 {
         println!("all checks passed.");

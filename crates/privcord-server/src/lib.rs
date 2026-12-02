@@ -2,26 +2,35 @@
 //!
 //! The server carries sealed messages and cannot read them. Whoever runs it is responsible for it.
 
+pub mod abuse;
 pub mod acme;
 pub mod admin;
 pub mod backup;
+pub mod backups;
 pub mod config;
 pub mod fsutil;
 pub mod health;
+pub mod identity;
 pub mod limits;
 pub mod nat;
 pub mod net;
 pub mod nostr;
+pub mod peers;
 pub mod portmap;
 pub mod protocols;
 pub mod record;
 pub mod relay;
+pub mod s3;
 pub mod serve;
 pub mod store;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod tls;
+pub mod tunnel;
 pub mod turn_role;
 #[cfg(feature = "turn")]
 pub mod turn_stream;
+pub mod update;
 
 use axum::serve::ListenerExt;
 use config::Config;
@@ -58,6 +67,11 @@ impl Running {
         move || app.restart.notify_one()
     }
 
+    /// How the tunnel to the edge stands (home end), for tests and the health page.
+    pub fn tunnel_status(&self) -> tunnel::HomeStatus {
+        self.app.tunnel.home()
+    }
+
     /// The settings this run started with (the file with the panel's choices laid over it).
     pub fn config(&self) -> &Config {
         &self.app.cfg
@@ -72,7 +86,7 @@ impl Running {
         let _ = self.stop.send(true);
         let _ = self.done.await;
         if let Some(r) = &self.relay {
-            r.compact(net::now_ms());
+            r.close(net::now_ms());
             // Connections may still hold the relay for a moment; the event database is let go now, so the next start in
             // this process (or the next process) can open it.
             if let Some(store) = r.nostr().and_then(|n| n.store()) {
@@ -159,6 +173,9 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     } else {
         None
     };
+    // TURN logins are refused for blocked addresses too; the list lives in the web side, which is built after TURN starts.
+    #[cfg(feature = "turn")]
+    let block_check: turn_role::server::BlockCheck = Arc::default();
     #[cfg(feature = "turn")]
     let turn = if cfg.turn.enabled {
         let secret = turn_role::load_or_make_secret_with(&cfg.server.data_dir, &codec)?;
@@ -171,9 +188,15 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
                 .parse()
                 .map_err(|_| "bad turn.public_ip".to_owned())?
         };
-        let server =
-            turn_role::server::start(&cfg.turn, secret.clone(), ip, tls.as_deref(), usage.clone())
-                .await?;
+        let server = turn_role::server::start(
+            &cfg.turn,
+            secret.clone(),
+            ip,
+            tls.as_deref(),
+            usage.clone(),
+            block_check.clone(),
+        )
+        .await?;
         // What phones are told: UDP first, then the ways through a network that blocks it.
         let mut urls = vec![format!("turn:{ip}:{}", server.addr.port())];
         if let Some(a) = server.tcp_addr {
@@ -252,8 +275,16 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
         usage.clone(),
         portmap_status.clone(),
     ));
+    #[cfg(feature = "turn")]
+    {
+        let for_turn = app.clone();
+        let _ = block_check.set(Arc::new(move |ip| for_turn.ip_blocked(ip)));
+    }
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let router = net::router(app.clone());
+    peers::keep_fresh(app.clone(), stopped.clone());
+    tunnel::keep_up(app.clone(), stopped.clone());
+    backups::keep_backing_up(app.clone(), stopped.clone());
     let mut for_server = stopped.clone();
     // HTTPS: the same web side, over TLS, on its own port.
     let (tls_addr, tls_server) = match (&tls, https_listen.is_empty()) {
@@ -384,11 +415,31 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
             let mut sweep = tokio::time::interval(Duration::from_millis(500));
             let mut compact = tokio::time::interval(Duration::from_secs(600));
             compact.tick().await;
+            #[derive(Clone, Copy)]
+            enum Tick {
+                Sweep,
+                Compact,
+                Stop,
+            }
             loop {
-                tokio::select! {
-                    _ = sweep.tick() => r.sweep(net::now_ms()),
-                    _ = compact.tick() => r.compact(net::now_ms()),
-                    _ = stopped.wait_for(|s| *s) => break,
+                let tick = tokio::select! {
+                    _ = sweep.tick() => Tick::Sweep,
+                    _ = compact.tick() => Tick::Compact,
+                    _ = stopped.wait_for(|s| *s) => Tick::Stop,
+                };
+                // Disk work (an fsync, a rewrite of the queue) runs on its own thread, never on a network worker.
+                let r = r.clone();
+                match tick {
+                    Tick::Sweep => {
+                        let _ = tokio::task::spawn_blocking(move || r.sweep(net::now_ms())).await;
+                    }
+                    Tick::Compact => {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            r.compact(net::now_ms());
+                        })
+                        .await;
+                    }
+                    Tick::Stop => break,
                 }
             }
         })

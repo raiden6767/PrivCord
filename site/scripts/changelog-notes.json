@@ -1,4 +1,12 @@
 {
+  "self-hosted-server-tools": [
+    {
+      "title": "Hosting your own PrivCord server is easier to manage",
+      "areas": ["server"],
+      "changed": "Your server can run scheduled backups, verify updates before installing them, and help you check that your apps are connecting to the right server.",
+      "why": "People who host their own server can recover from problems and manage updates with fewer manual steps."
+    }
+  ],
   "retry-linked-attachments": [
     {
       "title": "Missing attachments can retry when linked devices reconnect",

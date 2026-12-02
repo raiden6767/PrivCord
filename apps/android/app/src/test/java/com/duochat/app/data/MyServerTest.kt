@@ -12,10 +12,11 @@ class MyServerTest {
     private val about = """{"name":"privcord-server","requires_token":true,"relay":{"path":"/"},"turn":{"urls":["turn:203.0.113.7:13578","turn:203.0.113.7:13579?transport=tcp"],"credentials":"/turn","ttl_secs":3600}}"""
     private val turn = """{"urls":["turn:203.0.113.7:13578","turn:203.0.113.7:13579?transport=tcp"],"username":"1795810950:48e2296c","credential":"c2VjcmV0","ttl":3600}"""
 
+    // What the server offers is public, as on the real server; only the TURN login needs the token.
     private fun server(token: String = "tok"): Fetch = { url, given ->
         when {
-            given != token -> 401 to "{}"
             url.endsWith("/.well-known/privcord-server") -> 200 to about
+            given != token -> 401 to "{}"
             url.endsWith("/turn") -> 200 to turn
             else -> 404 to "{}"
         }
@@ -100,5 +101,133 @@ class MyServerTest {
         val list = listOf(SavedServer("https://r.example.com", "t", "r.example.com"))
         assertEquals(list, MyServer.fromJson(MyServer.toJson(list)))
         assertTrue(MyServer.fromJson(null).isEmpty())
+    }
+
+    // ---- who is answering: the key is pinned when the server is added and checked before anything is sent to it ----
+
+    private val keyA = "aa".repeat(32)
+    private val keyB = "bb".repeat(32)
+    private fun fp(k: String) = k.take(20).chunked(4).joinToString(" ")
+
+    /** The real check is the Rust crypto; here a signature is "sig:<key>:<nonce>" so a test can make a good or a bad one. */
+    private val checker = object : IdentityChecker {
+        override fun verify(key: String, nonce: String, sig: String) = sig == "sig:$key:$nonce"
+        override fun fingerprint(key: String) = fp(key)
+    }
+
+    private class Spy(val fetch: Fetch, val log: MutableList<Pair<String, String>>)
+
+    private fun identified(key: String?, proveWith: String? = key, noIdentity: Boolean = false, token: String = "tok"): Spy {
+        val log = mutableListOf<Pair<String, String>>()
+        val inner = server(token)
+        val fetch: Fetch = { url, given ->
+            log.add(url to given)
+            when {
+                url.endsWith("/identity") -> if (noIdentity) 404 to "{}" else 200 to """{"key":"$key","fingerprint":"${fp(key ?: "")}"}"""
+                url.contains("/identity/prove") -> {
+                    val nonce = url.substringAfter("nonce=")
+                    200 to """{"key":"$key","nonce":"$nonce","sig":"sig:$proveWith:$nonce"}"""
+                }
+                else -> inner(url, given)
+            }
+        }
+        return Spy(fetch, log)
+    }
+
+    private fun kindOf(block: () -> Unit): MyServerException.Kind? = try {
+        block(); null
+    } catch (e: MyServerException) {
+        e.kind
+    }
+
+    @Test
+    fun `the key is pinned the first time and the token is sent only after the server proved it holds it`() {
+        MyServer.checker = checker
+        try {
+            val spy = identified(keyA)
+            val (saved, info) = MyServer.discover("r.example.com", "tok", spy.fetch, 1000)
+            assertEquals(ServerIdentity(ServerIdentity.State.NEW, keyA, fp(keyA)), info.identity)
+            assertEquals(keyA, saved.key)
+            val proved = spy.log.indexOfFirst { it.first.contains("/identity/prove") }
+            val firstWithToken = spy.log.indexOfFirst { it.second.isNotEmpty() }
+            assertTrue(proved >= 0)
+            assertTrue(firstWithToken > proved)
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
+    fun `the same server is verified and a different one is refused without being sent the token`() {
+        MyServer.checker = checker
+        try {
+            val same = identified(keyA)
+            assertEquals(ServerIdentity.State.VERIFIED, MyServer.discover("r.example.com", "tok", same.fetch, 1000, keyA).second.identity?.state)
+            val other = identified(keyB)
+            assertEquals(MyServerException.Kind.IDENTITY_CHANGED, kindOf { MyServer.discover("r.example.com", "tok", other.fetch, 1000, keyA) })
+            assertTrue(other.log.all { it.second.isEmpty() })
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
+    fun `a server that shows the pinned key but cannot sign for it, or stops showing a key, is refused`() {
+        MyServer.checker = checker
+        try {
+            val faker = identified(keyA, proveWith = keyB)
+            assertEquals(MyServerException.Kind.IDENTITY_CHANGED, kindOf { MyServer.discover("r.example.com", "tok", faker.fetch, 1000, keyA) })
+            assertTrue(faker.log.all { it.second.isEmpty() })
+            val silent = identified(null, noIdentity = true)
+            assertEquals(MyServerException.Kind.IDENTITY_CHANGED, kindOf { MyServer.discover("r.example.com", "tok", silent.fetch, 1000, keyA) })
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
+    fun `a build that cannot check still talks to a pinned server, unverified, and keeps the pin`() {
+        MyServer.checker = null
+        val (saved, info) = MyServer.discover("r.example.com", "tok", identified(keyA).fetch, 1000, keyA)
+        assertEquals(ServerIdentity.State.UNVERIFIED, info.identity?.state)
+        assertEquals(keyA, saved.key)
+        assertNotNull(info.turn)
+    }
+
+    @Test
+    fun `an older server with no identity still works and is shown as unverified`() {
+        MyServer.checker = checker
+        try {
+            val old = identified(null, noIdentity = true)
+            val (saved, info) = MyServer.discover("r.example.com", "tok", old.fetch, 1000)
+            assertEquals(ServerIdentity.State.UNVERIFIED, info.identity?.state)
+            assertEquals("", saved.key)
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
+    fun `a refresh that finds a different server marks it changed and nothing of it is used`() {
+        MyServer.checker = checker
+        try {
+            val saved = SavedServer("https://r.example.com", "tok", "r.example.com", keyA)
+            val info = MyServer.refresh(saved, null, identified(keyB).fetch, 5000)
+            assertEquals(ServerIdentity.State.CHANGED, info.identity?.state)
+            assertEquals(null, info.turn)
+            val merged = MyServer.overlay(NetworkConfig(), listOf(saved to info))
+            assertFalse(merged.signaling.contains(SignalingConfig.Relay(saved.relayUrl())))
+            assertEquals(NetworkConfig().turn.size, merged.turn.size)
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
+    fun `a pinned key survives a round trip and junk keys are dropped`() {
+        val list = listOf(SavedServer("https://r.example.com", "t", "r.example.com", keyA))
+        assertEquals(list, MyServer.fromJson(MyServer.toJson(list)))
+        val junk = org.json.JSONArray("""[{"base":"https://b.example","token":"","name":"b","key":"not a key"}]""")
+        assertEquals("", MyServer.fromJson(junk).first().key)
     }
 }

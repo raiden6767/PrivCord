@@ -1,6 +1,5 @@
-//! The relay client against the real relay (`relay/server.js`, run by Node), so the wire protocol is checked against the
-//! server the apps actually use, not against a copy of it. Needs Node and the relay's `ws` package (`npm ci`). Set
-//! `PRIVCORD_SKIP_REAL_RELAY=1` to skip it where they are not installed.
+//! The relay client against the real relay (`privcord-server`, started in this process), so the wire protocol is
+//! checked against the server the apps actually use, not against a copy of it. Nothing to install.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -19,47 +18,19 @@ use privcord_engine::signaling::{
     relay::RelayClient,
     Action, Event, Out, PutRequest,
 };
+use privcord_server::testing::TestRelay;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
-    io::{BufRead, BufReader},
     net::TcpStream,
-    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
 
-struct Server(Child);
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-    }
-}
-
-fn start_relay() -> Option<(Server, u16)> {
-    if std::env::var("PRIVCORD_SKIP_REAL_RELAY").is_ok_and(|v| !v.is_empty()) {
-        return None;
-    }
-    let script = format!(
-        "{}/tests/support/real_relay.mjs",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut child = Command::new("node")
-        .arg(script)
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("node is needed for this test (or set PRIVCORD_SKIP_REAL_RELAY=1)");
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let port: u16 = line
-        .trim()
-        .strip_prefix("PORT ")
-        .expect("the relay printed its port")
-        .parse()
-        .unwrap();
-    Some((Server(child), port))
+fn start_relay() -> (TestRelay, u16) {
+    let relay = TestRelay::start();
+    let port = relay.port;
+    (relay, port)
 }
 
 /// Carries out a hub's socket actions over real WebSockets.
@@ -151,9 +122,7 @@ impl Driver {
 
 #[test]
 fn the_client_talks_to_the_real_relay_live_stored_and_refused() {
-    let Some((_server, port)) = start_relay() else {
-        return;
-    };
+    let (_server, port) = start_relay();
     let url = format!("ws://127.0.0.1:{port}");
     let mut rng = SeededEntropy::new("real-relay");
     let (ann, bob) = (

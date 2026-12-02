@@ -1,0 +1,767 @@
+//! Reachability without a router change: a home server dials *out* to an edge server on a machine with a public address, and
+//! the edge hands each of its visitors' connections back down that one connection. Nothing is opened on the home router.
+//!
+//! * The two ends know each other by key (see `identity`). The edge accepts a home server only if its key is trusted in the edge's
+//!   own trust list (the operator typed its fingerprint); the home server accepts only the edge key written in its settings.
+//!   Each proves it holds its key by signing the other's fresh challenge, for this purpose only (`prove_for`).
+//! * One WebSocket carries many TCP connections, each a numbered stream. The tunnel does not look inside them: the relay, Nostr
+//!   and anything added later work through it unchanged, and TLS, if used, is between the visitor and the home server.
+//! * A slow stream is cut off rather than slowing the others, a visitor address and a home server have caps, and the edge counts
+//!   the traffic against its own monthly cap.
+//! * UDP (TURN relaying) cannot go through a TCP tunnel; the edge can run its own TURN role for that.
+
+use crate::net::App;
+use axum::extract::ws::{Message as AxMessage, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, watch};
+
+const OPEN: u8 = 1;
+const DATA: u8 = 2;
+const CLOSE: u8 = 3;
+const CHUNK: usize = 16 * 1024;
+const STREAM_BACKLOG: usize = 64;
+const OUT_BACKLOG: usize = 256;
+const PING_EVERY: Duration = Duration::from_secs(25);
+const DEAD_AFTER: Duration = Duration::from_secs(75);
+const HANDSHAKE: Duration = Duration::from_secs(10);
+const PORTS_FILE: &str = "edge-ports.json";
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ---- a connection that carries text (the handshake) and binary frames (the streams) ----
+
+#[derive(Debug)]
+pub enum Frame {
+    Text(String),
+    Bin(Vec<u8>),
+}
+
+pub struct Duplex {
+    pub tx: mpsc::Sender<Frame>,
+    pub rx: mpsc::Receiver<Frame>,
+}
+
+impl std::fmt::Debug for Duplex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("tunnel::Duplex")
+    }
+}
+
+/// Wraps the edge's end (an upgraded request).
+pub fn from_axum(ws: WebSocket) -> Duplex {
+    let (mut sink, mut stream) = ws.split();
+    let (out_tx, mut out_rx) = mpsc::channel::<Frame>(OUT_BACKLOG);
+    let (in_tx, in_rx) = mpsc::channel::<Frame>(OUT_BACKLOG);
+    tokio::spawn(async move {
+        while let Some(f) = out_rx.recv().await {
+            let m = match f {
+                Frame::Text(t) => AxMessage::Text(t.into()),
+                Frame::Bin(b) => AxMessage::Binary(b.into()),
+            };
+            if sink.send(m).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    tokio::spawn(async move {
+        while let Some(Ok(m)) = stream.next().await {
+            let f = match m {
+                AxMessage::Text(t) => Frame::Text(t.as_str().to_owned()),
+                AxMessage::Binary(b) => Frame::Bin(b.to_vec()),
+                AxMessage::Close(_) => break,
+                _ => continue,
+            };
+            if in_tx.send(f).await.is_err() {
+                break;
+            }
+        }
+    });
+    Duplex {
+        tx: out_tx,
+        rx: in_rx,
+    }
+}
+
+/// Connects to an edge (the home server's end).
+pub async fn dial(url: &str) -> Result<Duplex, String> {
+    use tokio_tungstenite::tungstenite::Message as TMessage;
+    let (tls, rest) = if let Some(r) = url.strip_prefix("wss://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("ws://") {
+        (false, r)
+    } else {
+        return Err("the tunnel address must start with wss:// or ws://".into());
+    };
+    let hostport = rest.split('/').next().unwrap_or("");
+    let (host, port) = match hostport.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => {
+            (h.trim_matches(['[', ']']), p.parse::<u16>().unwrap_or(0))
+        }
+        _ => (hostport, if tls { 443 } else { 80 }),
+    };
+    let tcp = tokio::time::timeout(HANDSHAKE, TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| format!("{host}:{port} did not answer in time"))?
+        .map_err(|e| format!("could not connect to {host}:{port}: {e}"))?;
+    let _ = tcp.set_nodelay(true);
+    type Boxed = Box<dyn AsyncStream>;
+    let io: Boxed = if tls {
+        let cfg = crate::peers::tls_config()
+            .ok_or("secure connections are not available on this machine")?;
+        let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+            .map_err(|_| "bad server name".to_owned())?;
+        Box::new(
+            tokio_rustls::TlsConnector::from(cfg)
+                .connect(name, tcp)
+                .await
+                .map_err(|e| format!("the secure connection to {host} failed: {e}"))?,
+        )
+    } else {
+        Box::new(tcp)
+    };
+    let (ws, _) = tokio::time::timeout(HANDSHAKE, tokio_tungstenite::client_async(url, io))
+        .await
+        .map_err(|_| "the tunnel handshake timed out".to_owned())?
+        .map_err(|e| format!("the edge refused the tunnel: {e}"))?;
+    let (mut sink, mut stream) = ws.split();
+    let (out_tx, mut out_rx) = mpsc::channel::<Frame>(OUT_BACKLOG);
+    let (in_tx, in_rx) = mpsc::channel::<Frame>(OUT_BACKLOG);
+    tokio::spawn(async move {
+        while let Some(f) = out_rx.recv().await {
+            let m = match f {
+                Frame::Text(t) => TMessage::Text(t.into()),
+                Frame::Bin(b) => TMessage::Binary(b.into()),
+            };
+            if sink.send(m).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    tokio::spawn(async move {
+        while let Some(Ok(m)) = stream.next().await {
+            let f = match m {
+                TMessage::Text(t) => Frame::Text(t.as_str().to_owned()),
+                TMessage::Binary(b) => Frame::Bin(b.to_vec()),
+                TMessage::Close(_) => break,
+                _ => continue,
+            };
+            if in_tx.send(f).await.is_err() {
+                break;
+            }
+        }
+    });
+    Ok(Duplex {
+        tx: out_tx,
+        rx: in_rx,
+    })
+}
+
+pub trait AsyncStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> AsyncStream for T {}
+
+// ---- streams ----
+
+fn encode(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(5 + payload.len());
+    v.push(kind);
+    v.extend_from_slice(&id.to_be_bytes());
+    v.extend_from_slice(payload);
+    v
+}
+
+fn decode(b: &[u8]) -> Option<(u8, u32, &[u8])> {
+    let kind = *b.first()?;
+    let id = u32::from_be_bytes(b.get(1..5)?.try_into().ok()?);
+    Some((kind, id, b.get(5..)?))
+}
+
+/// Many TCP connections over one tunnel.
+struct Mux {
+    out: mpsc::Sender<Frame>,
+    streams: Mutex<HashMap<u32, mpsc::Sender<Vec<u8>>>>,
+    next: AtomicU32,
+    open: Arc<AtomicUsize>,
+    max: usize,
+    app: Arc<App>,
+    /// The home end connects each OPEN to this address; the edge end never gets an OPEN.
+    forward: Option<String>,
+}
+
+impl Mux {
+    fn new(
+        app: Arc<App>,
+        out: mpsc::Sender<Frame>,
+        max: usize,
+        forward: Option<String>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            out,
+            streams: Mutex::new(HashMap::new()),
+            next: AtomicU32::new(1),
+            open: Arc::new(AtomicUsize::new(0)),
+            max,
+            app,
+            forward,
+        })
+    }
+
+    fn register(&self, id: u32) -> Option<mpsc::Receiver<Vec<u8>>> {
+        let mut g = lock(&self.streams);
+        if g.len() >= self.max || g.contains_key(&id) {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel(STREAM_BACKLOG);
+        g.insert(id, tx);
+        self.open.store(g.len(), Ordering::Relaxed);
+        Some(rx)
+    }
+
+    fn forget(&self, id: u32) {
+        let mut g = lock(&self.streams);
+        g.remove(&id);
+        self.open.store(g.len(), Ordering::Relaxed);
+    }
+
+    /// A visitor connected to the edge: tell the home server and carry the bytes.
+    async fn open_visitor(self: &Arc<Self>, tcp: TcpStream, hold: IpGuard) {
+        if self.app.usage.over_cap() {
+            return;
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let Some(rx) = self.register(id) else {
+            return;
+        };
+        if self
+            .out
+            .send(Frame::Bin(encode(OPEN, id, &[])))
+            .await
+            .is_err()
+        {
+            self.forget(id);
+            return;
+        }
+        self.clone().pump(id, tcp, rx, Some(hold));
+    }
+
+    fn pump(
+        self: Arc<Self>,
+        id: u32,
+        tcp: TcpStream,
+        mut rx: mpsc::Receiver<Vec<u8>>,
+        hold: Option<IpGuard>,
+    ) {
+        let _ = tcp.set_nodelay(true);
+        let (mut r, mut w) = tcp.into_split();
+        tokio::spawn(async move {
+            let _hold = hold;
+            let reading = async {
+                let mut buf = vec![0u8; CHUNK];
+                loop {
+                    match r.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            self.app.usage.web(n, 0);
+                            if self
+                                .out
+                                .send(Frame::Bin(encode(
+                                    DATA,
+                                    id,
+                                    buf.get(..n).unwrap_or_default(),
+                                )))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            };
+            let writing = async {
+                while let Some(chunk) = rx.recv().await {
+                    self.app.usage.web(0, chunk.len());
+                    if w.write_all(&chunk).await.is_err() {
+                        break;
+                    }
+                }
+                let _ = w.shutdown().await;
+            };
+            tokio::select! { () = reading => {}, () = writing => {} }
+            self.forget(id);
+            let _ = self.out.send(Frame::Bin(encode(CLOSE, id, &[]))).await;
+        });
+    }
+
+    /// A binary frame from the other end.
+    fn dispatch(self: &Arc<Self>, bytes: &[u8]) {
+        let Some((kind, id, payload)) = decode(bytes) else {
+            return;
+        };
+        match kind {
+            OPEN => {
+                let Some(target) = self.forward.clone() else {
+                    return;
+                };
+                let me = self.clone();
+                match self.register(id) {
+                    Some(rx) => {
+                        tokio::spawn(async move {
+                            match tokio::time::timeout(
+                                Duration::from_secs(5),
+                                TcpStream::connect(&target),
+                            )
+                            .await
+                            {
+                                Ok(Ok(tcp)) => me.pump(id, tcp, rx, None),
+                                _ => {
+                                    me.forget(id);
+                                    let _ = me.out.send(Frame::Bin(encode(CLOSE, id, &[]))).await;
+                                }
+                            }
+                        });
+                    }
+                    None => {
+                        let out = self.out.clone();
+                        tokio::spawn(async move {
+                            let _ = out.send(Frame::Bin(encode(CLOSE, id, &[]))).await;
+                        });
+                    }
+                }
+            }
+            DATA => {
+                let tx = lock(&self.streams).get(&id).cloned();
+                if let Some(tx) = tx {
+                    // A stream whose reader cannot keep up is cut off: it must not slow the others down.
+                    if tx.try_send(payload.to_vec()).is_err() {
+                        self.forget(id);
+                        let out = self.out.clone();
+                        tokio::spawn(async move {
+                            let _ = out.send(Frame::Bin(encode(CLOSE, id, &[]))).await;
+                        });
+                    }
+                }
+            }
+            CLOSE => self.forget(id),
+            _ => {}
+        }
+    }
+
+    fn close_all(&self) {
+        let mut g = lock(&self.streams);
+        g.clear();
+        self.open.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Closes every stream when dropped, so a tunnel that is abandoned (the server is stopping) really goes away.
+struct CloseOnDrop(Arc<Mux>);
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close_all();
+    }
+}
+
+/// Reads frames until the other end goes quiet for too long or closes; sends a ping now and then.
+async fn drive(mux: &Arc<Mux>, mut rx: mpsc::Receiver<Frame>, mut cancel: watch::Receiver<bool>) {
+    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut last = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            f = rx.recv() => match f {
+                Some(Frame::Bin(b)) => { last = tokio::time::Instant::now(); mux.dispatch(&b); }
+                Some(Frame::Text(_)) => { last = tokio::time::Instant::now(); }
+                None => break,
+            },
+            _ = ping.tick() => {
+                if last.elapsed() > DEAD_AFTER { break; }
+                let _ = mux.out.send(Frame::Text("ping".into())).await;
+            }
+            _ = cancel.changed() => break,
+        }
+    }
+    mux.close_all();
+}
+
+// ---- state shown to the operator ----
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct HomeStatus {
+    /// `off`, `connecting`, `up` or `refused`.
+    pub state: String,
+    pub detail: String,
+    /// The public port on the edge, when up.
+    pub port: Option<u16>,
+    pub since: i64,
+}
+
+struct Online {
+    session: u64,
+    since: i64,
+    streams: Arc<AtomicUsize>,
+    cancel: watch::Sender<bool>,
+}
+
+#[derive(Default)]
+pub struct State {
+    home: Mutex<HomeStatus>,
+    ports: Mutex<BTreeMap<String, u16>>,
+    online: Mutex<HashMap<String, Online>>,
+    sessions: std::sync::atomic::AtomicU64,
+}
+
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("tunnel::State")
+    }
+}
+
+impl State {
+    pub fn load(dir: &Path) -> Self {
+        let ports: BTreeMap<String, u16> = std::fs::read_to_string(dir.join(PORTS_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        Self {
+            ports: Mutex::new(ports),
+            ..Self::default()
+        }
+    }
+
+    pub fn home(&self) -> HomeStatus {
+        lock(&self.home).clone()
+    }
+
+    fn set_home(&self, state: &str, detail: &str, port: Option<u16>) {
+        let mut h = lock(&self.home);
+        h.state = state.into();
+        h.detail = detail.into();
+        h.port = port;
+        h.since = crate::net::now_ms() / 1000;
+    }
+
+    /// The home servers that have a port here, and whether each is connected now.
+    pub fn homes(&self, trust_name: impl Fn(&str) -> String) -> Vec<Value> {
+        let online = lock(&self.online);
+        lock(&self.ports)
+            .iter()
+            .map(|(k, p)| {
+                let o = online.get(k);
+                json!({
+                    "key": k, "fingerprint": crate::identity::fingerprint(k), "name": trust_name(k), "port": p,
+                    "online": o.is_some(), "since": o.map(|x| x.since), "streams": o.map(|x| x.streams.load(Ordering::Relaxed)),
+                })
+            })
+            .collect()
+    }
+
+    fn port_for(&self, dir: &Path, key: &str, min: u16, max: u16) -> Result<u16, String> {
+        let mut g = lock(&self.ports);
+        if let Some(p) = g.get(key) {
+            return Ok(*p);
+        }
+        let used: std::collections::HashSet<u16> = g.values().copied().collect();
+        let port = (min..=max)
+            .find(|p| !used.contains(p))
+            .ok_or("this edge has no free port left for another home server")?;
+        g.insert(key.to_owned(), port);
+        let text = serde_json::to_string_pretty(&*g).map_err(|e| e.to_string())?;
+        crate::fsutil::write_private_atomic(&dir.join(PORTS_FILE), text.as_bytes())?;
+        Ok(port)
+    }
+}
+
+fn nonce() -> String {
+    let mut n = [0u8; 16];
+    crate::fsutil::random(&mut n);
+    crate::nostr::event::hex(&n)
+}
+
+async fn next_text(rx: &mut mpsc::Receiver<Frame>) -> Result<Value, String> {
+    match tokio::time::timeout(HANDSHAKE, rx.recv()).await {
+        Ok(Some(Frame::Text(t))) => {
+            serde_json::from_str(&t).map_err(|_| "not understood".to_owned())
+        }
+        Ok(_) => Err("the other end closed during the handshake".into()),
+        Err(_) => Err("the handshake timed out".into()),
+    }
+}
+
+// ---- the edge ----
+
+/// A visitor address's open connections, released when the connection ends.
+struct IpGuard(Arc<Mutex<HashMap<IpAddr, usize>>>, IpAddr);
+impl IpGuard {
+    fn take(map: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr, max: usize) -> Option<Self> {
+        let mut g = lock(map);
+        let n = g.entry(ip).or_insert(0);
+        if *n >= max {
+            return None;
+        }
+        *n += 1;
+        Some(Self(map.clone(), ip))
+    }
+}
+impl Drop for IpGuard {
+    fn drop(&mut self) {
+        let mut g = lock(&self.0);
+        if let Some(n) = g.get_mut(&self.1) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                g.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// One home server connected to this edge.
+pub async fn edge_session(app: Arc<App>, mut d: Duplex) {
+    let cfg = app.cfg.edge.clone();
+    let me = app.identity.public_hex();
+    let ne = nonce();
+    let refuse = |why: &str| json!({ "t": "refused", "why": why }).to_string();
+    if d.tx
+        .send(Frame::Text(
+            json!({ "t": "challenge", "key": me, "nonce": ne }).to_string(),
+        ))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let auth = match next_text(&mut d.rx).await {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let key = auth
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let proof = auth.get("proof").and_then(Value::as_str).unwrap_or("");
+    // The home server's own challenge for us: a text it chose, answered below. No default is made up for a missing one.
+    let Some(nh) = auth
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|n| (16..=64).contains(&n.len()))
+    else {
+        let _ = d.tx.send(Frame::Text(refuse("it sent no challenge"))).await;
+        return;
+    };
+    if !crate::identity::verify_proof_for(&key, "tunnel-home", &ne, proof) {
+        let _ =
+            d.tx.send(Frame::Text(refuse("it did not prove it holds its key")))
+                .await;
+        return;
+    }
+    let now = crate::net::now_ms() / 1000;
+    let verdict = app.trust_view(|t| t.evaluate(&me, &key, now));
+    if !matches!(verdict, crate::identity::Verdict::Trusted(_)) {
+        let _ = d
+            .tx
+            .send(Frame::Text(refuse("this edge does not trust that server: its operator must add its key, with its fingerprint, under Other servers")))
+            .await;
+        return;
+    }
+    let dir = app.cfg.server.data_dir.clone();
+    let port = match app.tunnel.port_for(&dir, &key, cfg.port_min, cfg.port_max) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = d.tx.send(Frame::Text(refuse(&e))).await;
+            return;
+        }
+    };
+    let bind = format!("{}:{port}", cfg.public_bind);
+    // A second connection from the same home server replaces the first (it has probably lost its network and come back).
+    let old = lock(&app.tunnel.online).remove(&key);
+    if let Some(old) = old {
+        let _ = old.cancel.send(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let listener = match TcpListener::bind(&bind).await {
+        Ok(l) => l,
+        Err(e) => {
+            let _ =
+                d.tx.send(Frame::Text(refuse(&format!(
+                    "the edge could not open port {port}: {e}"
+                ))))
+                .await;
+            return;
+        }
+    };
+    let ready =
+        json!({ "t": "ready", "port": port, "proof": app.identity.prove_for("tunnel-edge", nh) });
+    if d.tx.send(Frame::Text(ready.to_string())).await.is_err() {
+        return;
+    }
+    let mux = Mux::new(app.clone(), d.tx.clone(), cfg.max_streams_per_home, None);
+    let _close = CloseOnDrop(mux.clone());
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let session = app.tunnel.sessions.fetch_add(1, Ordering::Relaxed);
+    lock(&app.tunnel.online).insert(
+        key.clone(),
+        Online {
+            session,
+            since: now,
+            streams: mux.open.clone(),
+            cancel: cancel_tx,
+        },
+    );
+    let per_ip: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::default();
+    let accept_mux = mux.clone();
+    let max_ip = cfg.max_conns_per_ip;
+    let mut stop = cancel_rx.clone();
+    let acceptor = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                a = listener.accept() => {
+                    let Ok((tcp, peer)) = a else { continue };
+                    let Some(guard) = IpGuard::take(&per_ip, peer.ip(), max_ip) else { continue };
+                    let m = accept_mux.clone();
+                    tokio::spawn(async move { m.open_visitor(tcp, guard).await; });
+                }
+                _ = stop.changed() => break,
+            }
+        }
+    });
+    drive(&mux, d.rx, cancel_rx).await;
+    acceptor.abort();
+    // Only remove our own entry: a replacement session may already be registered.
+    let mut g = lock(&app.tunnel.online);
+    if g.get(&key).is_some_and(|o| o.session == session) {
+        g.remove(&key);
+    }
+}
+
+// ---- the home server ----
+
+/// Keeps a tunnel to the edge up while the server runs.
+pub fn keep_up(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    if app.cfg.tunnel.edge.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut wait = Duration::from_secs(2);
+        loop {
+            app.tunnel.set_home("connecting", "", None);
+            let result = tokio::select! {
+                r = connect_once(&app) => r,
+                _ = stop.changed() => return,
+            };
+            match result {
+                Ok(()) => {
+                    // It was up and then dropped: try again soon.
+                    app.tunnel
+                        .set_home("connecting", "the connection dropped; trying again", None);
+                    wait = Duration::from_secs(2);
+                }
+                Err(e) => {
+                    log::warn!("tunnel: {e}");
+                    app.tunnel.set_home("refused", &e, None);
+                    wait = (wait * 2).min(Duration::from_secs(300));
+                }
+            }
+            let jitter =
+                Duration::from_millis(u64::from(crate::net::now_ms().unsigned_abs() as u32 % 1000));
+            tokio::select! {
+                () = tokio::time::sleep(wait + jitter) => {}
+                _ = stop.changed() => return,
+            }
+        }
+    });
+}
+
+fn forward_address(app: &App) -> String {
+    let f = app.cfg.tunnel.forward.trim();
+    if !f.is_empty() {
+        return f.to_owned();
+    }
+    app.cfg
+        .server
+        .listen
+        .replace("0.0.0.0", "127.0.0.1")
+        .replace("[::]", "[::1]")
+}
+
+async fn connect_once(app: &Arc<App>) -> Result<(), String> {
+    let cfg = &app.cfg.tunnel;
+    let mut d = dial(&cfg.edge).await?;
+    let challenge = next_text(&mut d.rx).await?;
+    let claimed = challenge
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    if claimed != cfg.edge_key.to_lowercase() {
+        return Err(format!(
+            "the server at that address is not the edge you set: it has key {}, you set {}",
+            crate::identity::fingerprint(&claimed),
+            crate::identity::fingerprint(&cfg.edge_key)
+        ));
+    }
+    let Some(ne) = challenge
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|n| (16..=64).contains(&n.len()))
+    else {
+        return Err("the edge sent a bad challenge".into());
+    };
+    let nh = nonce();
+    d.tx.send(Frame::Text(
+        json!({ "t": "auth", "key": app.identity.public_hex(), "nonce": nh, "proof": app.identity.prove_for("tunnel-home", ne) }).to_string(),
+    ))
+    .await
+    .map_err(|_| "the connection closed".to_owned())?;
+    let reply = next_text(&mut d.rx).await?;
+    if reply.get("t").and_then(Value::as_str) == Some("refused") {
+        return Err(format!(
+            "the edge refused this server: {}",
+            reply
+                .get("why")
+                .and_then(Value::as_str)
+                .unwrap_or("no reason given")
+        ));
+    }
+    let proof = reply.get("proof").and_then(Value::as_str).unwrap_or("");
+    if !crate::identity::verify_proof_for(&claimed, "tunnel-edge", &nh, proof) {
+        return Err("the edge did not prove it holds its key".into());
+    }
+    let port = reply
+        .get("port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok());
+    app.tunnel.set_home("up", "", port);
+    let mux = Mux::new(app.clone(), d.tx.clone(), 1000, Some(forward_address(app)));
+    let _close = CloseOnDrop(mux.clone());
+    let (_keep, cancel) = watch::channel(false);
+    drive(&mux, d.rx, cancel).await;
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_round_trip_and_junk_is_ignored() {
+        let f = encode(DATA, 7, b"hello");
+        assert_eq!(decode(&f), Some((DATA, 7, &b"hello"[..])));
+        assert_eq!(decode(&encode(CLOSE, 9, &[])), Some((CLOSE, 9, &b""[..])));
+        assert_eq!(decode(&[1, 0, 0]), None);
+        assert_eq!(decode(&[]), None);
+    }
+}

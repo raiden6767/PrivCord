@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::sync::{mpsc, watch, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::TlsAcceptor;
 use webrtc_util::{Conn, Error as UtilError};
 
@@ -23,11 +23,30 @@ const MAX_FRAME: usize = 8192;
 const IDLE: Duration = Duration::from_secs(15 * 60);
 const MAX_STREAMS: usize = 8192;
 const MAX_PER_IP: usize = 100;
+/// Frames one client may have waiting before it is cut off as a client that does not read.
+const QUEUE_FRAMES: usize = 256;
+/// Everything waiting to be written to all stream clients together, in KiB (64 MiB). A client that cannot take its
+/// frames cannot make the server hold more than this, however many of them there are.
+const DEFAULT_BUDGET_KIB: usize = 64 * 1024;
+
+/// A queued frame holds a share of the global budget until it is written or thrown away (dropping the frame, in any
+/// way, gives the share back: there is no counter that could go wrong).
+type Queued = (Vec<u8>, OwnedSemaphorePermit);
+
+struct Writer {
+    tx: mpsc::Sender<Queued>,
+    /// Told to hang up on this client (it is not reading what it is sent).
+    kick: Arc<Notify>,
+}
 
 pub struct StreamMux {
     inbound: tokio::sync::Mutex<mpsc::Receiver<(Vec<u8>, SocketAddr)>>,
     inbound_tx: mpsc::Sender<(Vec<u8>, SocketAddr)>,
-    writers: Mutex<HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>>,
+    writers: Mutex<HashMap<SocketAddr, Writer>>,
+    budget: Arc<Semaphore>,
+    budget_kib: usize,
+    /// Frames that were refused or that cost a client its connection (a slow reader or an used-up budget).
+    dropped: std::sync::atomic::AtomicU64,
     per_ip: Mutex<HashMap<IpAddr, usize>>,
     local: SocketAddr,
     closed: AtomicBool,
@@ -41,18 +60,26 @@ impl std::fmt::Debug for StreamMux {
 
 impl StreamMux {
     pub fn new(local: SocketAddr) -> Arc<Self> {
+        Self::with_budget(local, DEFAULT_BUDGET_KIB)
+    }
+
+    /// As [`Self::new`] with another global limit on what may wait to be written (in KiB).
+    pub fn with_budget(local: SocketAddr, budget_kib: usize) -> Arc<Self> {
         let (inbound_tx, rx) = mpsc::channel(2048);
         Arc::new(Self {
             inbound: tokio::sync::Mutex::new(rx),
             inbound_tx,
             writers: Mutex::new(HashMap::new()),
+            budget: Arc::new(Semaphore::new(budget_kib)),
+            budget_kib,
+            dropped: std::sync::atomic::AtomicU64::new(0),
             per_ip: Mutex::new(HashMap::new()),
             local,
             closed: AtomicBool::new(false),
         })
     }
 
-    fn writers(&self) -> std::sync::MutexGuard<'_, HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>> {
+    fn writers(&self) -> std::sync::MutexGuard<'_, HashMap<SocketAddr, Writer>> {
         self.writers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -81,6 +108,17 @@ impl StreamMux {
     /// How many stream clients are connected.
     pub fn clients(&self) -> usize {
         self.writers().len()
+    }
+
+    /// How much is waiting to be written to clients right now, in KiB.
+    pub fn queued_kib(&self) -> usize {
+        self.budget_kib
+            .saturating_sub(self.budget.available_permits())
+    }
+
+    /// Frames that could not be sent because a client did not read or the budget was used up.
+    pub fn dropped_frames(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 }
 
@@ -115,8 +153,11 @@ impl Conn for StreamMux {
     }
 
     async fn send_to(&self, buf: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
-        let tx = self.writers().get(&target).cloned();
-        let Some(tx) = tx else {
+        let found = self
+            .writers()
+            .get(&target)
+            .map(|w| (w.tx.clone(), w.kick.clone()));
+        let Some((tx, kick)) = found else {
             return Err(UtilError::Other(
                 "that client is no longer connected".into(),
             ));
@@ -126,9 +167,29 @@ impl Conn for StreamMux {
         if buf.first().is_some_and(|b| b >> 6 == 1) {
             frame.resize(frame.len().div_ceil(4) * 4, 0);
         }
-        // A client that cannot take what is sent is treated like a congested network: the frame is dropped.
-        let _ = tx.try_send(frame);
-        Ok(buf.len())
+        // A stream is reliable: a frame is either queued or the caller is told it was not (never "sent" and then lost).
+        let kib = u32::try_from(frame.len().div_ceil(1024).max(1)).unwrap_or(u32::MAX);
+        let Ok(permit) = self.budget.clone().try_acquire_many_owned(kib) else {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return Err(UtilError::Other(
+                "too much is waiting to be written to TURN stream clients".into(),
+            ));
+        };
+        match tx.try_send((frame, permit)) {
+            Ok(()) => Ok(buf.len()),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                // This client has stopped reading: it is hung up on, which frees everything queued for it.
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                self.writers().remove(&target);
+                kick.notify_one();
+                Err(UtilError::Other(
+                    "that client does not read what it is sent and was disconnected".into(),
+                ))
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(UtilError::Other(
+                "that client is no longer connected".into(),
+            )),
+        }
     }
 
     fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
@@ -141,7 +202,10 @@ impl Conn for StreamMux {
 
     async fn close(&self) -> webrtc_util::Result<()> {
         self.closed.store(true, Ordering::Relaxed);
-        self.writers().clear();
+        let all: Vec<Writer> = self.writers().drain().map(|(_, w)| w).collect();
+        for w in all {
+            w.kick.notify_one();
+        }
         Ok(())
     }
 
@@ -194,16 +258,30 @@ async fn serve_stream<S: AsyncRead + AsyncWrite + Send + 'static>(
     peer: SocketAddr,
 ) {
     let (r, mut w) = tokio::io::split(stream);
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
-    mux.writers().insert(peer, tx);
-    let writer = tokio::spawn(async move {
-        while let Some(frame) = rx.recv().await {
+    let (tx, mut rx) = mpsc::channel::<Queued>(QUEUE_FRAMES);
+    let kick = Arc::new(Notify::new());
+    mux.writers().insert(
+        peer,
+        Writer {
+            tx,
+            kick: kick.clone(),
+        },
+    );
+    let mut writer = tokio::spawn(async move {
+        // Each frame's share of the budget is given back as soon as it is written (or when this task ends and the
+        // frames still waiting are dropped with it).
+        while let Some((frame, _share)) = rx.recv().await {
             if w.write_all(&frame).await.is_err() {
                 break;
             }
         }
     });
-    read_frames(r, peer, &mux).await;
+    tokio::select! {
+        () = read_frames(r, peer, &mux) => {}
+        // The write side ended (the client went away) or this client was told to go.
+        _ = &mut writer => {}
+        () = kick.notified() => {}
+    }
     mux.writers().remove(&peer);
     writer.abort();
 }

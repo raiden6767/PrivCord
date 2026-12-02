@@ -2,8 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Head, Next } from './Pages.jsx';
 import log from './changelog.json';
 
-const FILTERS = [['all', 'All'], ['android', 'Android'], ['windows', 'Windows'], ['linux', 'Linux'], ['security', 'Security'], ['site', 'Website'], ['fix', 'Fixes']];
-const LABEL = { android: 'Android', windows: 'Windows', linux: 'Linux', security: 'Security', site: 'Website', fix: 'Fix' };
+const FILTERS = [['all', 'All'], ['android', 'Android'], ['windows', 'Windows'], ['linux', 'Linux'], ['server', 'Server'], ['security', 'Security'], ['site', 'Website'], ['fix', 'Fixes']];
+const LABEL = { android: 'Android', windows: 'Windows', linux: 'Linux', server: 'Server', security: 'Security', site: 'Website', fix: 'Fix' };
 const DAYS_PAGE = 24;
 
 // Every moment is stored in UTC and shown in the visitor's own time zone, so a "day" is the visitor's day.

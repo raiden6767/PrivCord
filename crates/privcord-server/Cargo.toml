@@ -14,6 +14,8 @@ workspace = true
 default = ["turn"]
 # The TURN role (UDP relaying for phones that cannot connect directly).
 turn = ["dep:turn", "dep:webrtc-util", "dep:async-trait"]
+# A ready-made server for other crates' tests (privcord_server::testing).
+test-support = []
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "ws", "tokio", "query", "json"] }
@@ -43,9 +45,12 @@ turn = { version = "0.17", optional = true }
 webrtc-util = { version = "0.17", optional = true }
 async-trait = { version = "0.1", optional = true }
 redb = "5"
+rustls-native-certs = "0.8"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 argon2.workspace = true
 
 [dev-dependencies]
+privcord-crypto.workspace = true
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "x509-parser"] }
 time = "0.3"
 tokio-tungstenite = "0.30"
@@ -53,4 +58,8 @@ tempfile = "3"
 
 [[example]]
 name = "turn_probe"
+required-features = ["turn"]
+
+[[example]]
+name = "turn_bench"
 required-features = ["turn"]

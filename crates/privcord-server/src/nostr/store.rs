@@ -58,6 +58,10 @@ pub struct MemStore {
     codec: Arc<Codec>,
     /// Records that could not be trusted when the log was read (skipped).
     corrupt: std::sync::atomic::AtomicUsize,
+    /// A failed write could not be cut off again, or the log could not be reopened after a rewrite: nothing more is
+    /// accepted until a rewrite makes it whole (otherwise the next event would be glued to a torn one, or written to a
+    /// file nobody reads at the next start).
+    broken: std::sync::atomic::AtomicBool,
 }
 
 const LABEL: &str = "nostr-events";
@@ -264,6 +268,7 @@ impl MemStore {
             lines: std::sync::atomic::AtomicUsize::new(0),
             codec,
             corrupt: std::sync::atomic::AtomicUsize::new(0),
+            broken: std::sync::atomic::AtomicBool::new(false),
         };
         let mut rewrite = false;
         if let Some(dir) = dir {
@@ -322,6 +327,54 @@ impl MemStore {
                             .banned
                             .remove(&id);
                         n += 1;
+                    } else if let Some(t) = v.get("tomb").and_then(serde_json::Value::as_array) {
+                        if let (Some(id), Some(asker)) = (
+                            t.first()
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(super::event::unhex::<32>),
+                            t.get(1)
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(super::event::unhex::<32>),
+                        ) {
+                            let mut w = store.inner.write().unwrap_or_else(PoisonError::into_inner);
+                            if w.deleted.len() < MAX_TOMBSTONES {
+                                w.deleted.insert((id, asker));
+                            }
+                        }
+                        n += 1;
+                    } else if let Some(t) = v.get("tomba").and_then(serde_json::Value::as_array) {
+                        if let (Some(pk), Some(kind), Some(dtag), Some(until)) = (
+                            t.first()
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(super::event::unhex::<32>),
+                            t.get(1).and_then(serde_json::Value::as_u64),
+                            t.get(2).and_then(serde_json::Value::as_str),
+                            t.get(3).and_then(serde_json::Value::as_i64),
+                        ) {
+                            let mut w = store.inner.write().unwrap_or_else(PoisonError::into_inner);
+                            if w.deleted_addrs.len() < MAX_TOMBSTONES {
+                                let slot = w
+                                    .deleted_addrs
+                                    .entry((pk, kind, dtag.to_owned()))
+                                    .or_insert(until);
+                                *slot = (*slot).max(until);
+                            }
+                        }
+                        n += 1;
+                    } else if let Some(t) = v.get("van").and_then(serde_json::Value::as_array) {
+                        if let (Some(pk), Some(until)) = (
+                            t.first()
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(super::event::unhex::<32>),
+                            t.get(1).and_then(serde_json::Value::as_i64),
+                        ) {
+                            let mut w = store.inner.write().unwrap_or_else(PoisonError::into_inner);
+                            if w.vanished.len() < MAX_TOMBSTONES {
+                                let t = w.vanished.entry(pk).or_insert(until);
+                                *t = (*t).max(until);
+                            }
+                        }
+                        n += 1;
                     } else if let Some(e) = Event::parse_trusted(&v) {
                         store.insert_inner(Arc::new(e), false);
                         n += 1;
@@ -365,6 +418,10 @@ impl MemStore {
         self.corrupt.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Accepts an event in three steps, so a refusal or a failure leaves everything exactly as it was: the checks (nothing
+    /// is touched), the write to the log (nothing in memory has changed yet), and only then the changes in memory (which
+    /// cannot fail). A replaced event, a deletion, a request to vanish and the eviction of old events all belong to the
+    /// third step.
     fn insert_inner(&self, e: Arc<Event>, log: bool) -> Put {
         let mut w = self.inner.write().unwrap_or_else(PoisonError::into_inner);
         if w.by_id.contains_key(&e.id) {
@@ -380,6 +437,7 @@ impl MemStore {
         {
             return Put::Deleted;
         }
+        let mut replaces: Option<Id> = None;
         if let Some(slot) = e.replace_key() {
             if w.deleted_addrs
                 .get(&slot)
@@ -387,8 +445,6 @@ impl MemStore {
             {
                 return Put::Deleted;
             }
-        }
-        if let Some(slot) = e.replace_key() {
             if let Some(old_id) = w.slots.get(&slot).copied() {
                 if let Some(old) = w.by_id.get(&old_id) {
                     // The newer one wins; at the same second, the lower id.
@@ -398,8 +454,40 @@ impl MemStore {
                         return Put::Stale;
                     }
                 }
-                w.remove(&old_id);
+                replaces = Some(old_id);
             }
+        }
+        // An event that could never fit is refused before anything old is evicted for it.
+        if self.max_bytes > 0 && e.size() > self.max_bytes {
+            return Put::Full;
+        }
+        if log {
+            if let Some(f) = &self.log {
+                if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Put::Failed;
+                }
+                let mut line = self.codec.encode(LABEL, &e.json);
+                line.push('\n');
+                let mut file = lock(f);
+                let before = file.metadata().map(|m| m.len()).ok();
+                if file.write_all(line.as_bytes()).is_err() {
+                    // Whatever part of the line reached the file is cut off again, and the event is not kept: the
+                    // publisher is told, instead of being promised something that is not on disk. If it cannot be cut
+                    // off, nothing more is written until the log is rewritten.
+                    let cut = before.is_some_and(|len| file.set_len(len).is_ok());
+                    if !cut {
+                        self.broken
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        eprintln!("privcord-server: a write to the event log failed and could not be undone; no more events are accepted until the log is rewritten");
+                    }
+                    return Put::Failed;
+                }
+                self.lines
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        if let Some(old_id) = replaces {
+            w.remove(&old_id);
         }
         if e.kind == 5 {
             w.apply_deletion(&e);
@@ -409,7 +497,7 @@ impl MemStore {
         }
         w.add(e.clone());
         if self.max_bytes > 0 && w.bytes > self.max_bytes {
-            // Over the size limit: the oldest events go first (never the one just added, unless it alone is too big).
+            // Over the size limit: the oldest events go first (never the one just added: it fits on its own).
             let mut over = w.bytes - self.max_bytes;
             let oldest: Vec<Id> = w
                 .by_time
@@ -424,34 +512,6 @@ impl MemStore {
                 if let Some(gone) = w.remove(&id) {
                     over = over.saturating_sub(gone.size());
                 }
-            }
-            if over > 0 {
-                w.remove(&e.id);
-                return Put::Full;
-            }
-        }
-        drop(w);
-        if log {
-            if let Some(f) = &self.log {
-                let mut line = self.codec.encode(LABEL, &e.json);
-                line.push('\n');
-                let mut file = lock(f);
-                let before = file.metadata().map(|m| m.len()).ok();
-                if file.write_all(line.as_bytes()).is_err() {
-                    // Whatever part of the line reached the file is cut off again, and the event is not kept: the
-                    // publisher is told, instead of being promised something that is not on disk.
-                    if let Some(len) = before {
-                        let _ = file.set_len(len);
-                    }
-                    drop(file);
-                    self.inner
-                        .write()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&e.id);
-                    return Put::Failed;
-                }
-                self.lines
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
         Put::Stored
@@ -539,9 +599,10 @@ impl MemStore {
                 std::mem::take(&mut w.deleted),
                 std::mem::take(&mut w.deleted_addrs),
                 std::mem::take(&mut w.banned),
+                std::mem::take(&mut w.vanished),
             );
             *w = Inner::default();
-            (w.deleted, w.deleted_addrs, w.banned) = keep;
+            (w.deleted, w.deleted_addrs, w.banned, w.vanished) = keep;
             n
         };
         self.compact(true);
@@ -710,6 +771,24 @@ impl MemStore {
             );
             text.push('\n');
         }
+        // What was deleted or asked to vanish stays refused even when the deleting event itself is gone (evicted, expired,
+        // or removed by clearing): the disk store keeps these in tables, and both stores must behave the same.
+        for (id, asker) in &r.deleted {
+            let rec =
+                serde_json::json!({ "tomb": [super::event::hex(id), super::event::hex(asker)] });
+            text.push_str(&self.codec.encode(LABEL, &rec.to_string()));
+            text.push('\n');
+        }
+        for ((pk, kind, dtag), until) in &r.deleted_addrs {
+            let rec = serde_json::json!({ "tomba": [super::event::hex(pk), kind, dtag, until] });
+            text.push_str(&self.codec.encode(LABEL, &rec.to_string()));
+            text.push('\n');
+        }
+        for (pk, until) in &r.vanished {
+            let rec = serde_json::json!({ "van": [super::event::hex(pk), until] });
+            text.push_str(&self.codec.encode(LABEL, &rec.to_string()));
+            text.push('\n');
+        }
         for key in &r.by_time {
             if let Some(e) = r.by_id.get(&key.1) {
                 text.push_str(&self.codec.encode(LABEL, &e.json));
@@ -719,9 +798,19 @@ impl MemStore {
         // Written to a temporary file, synced, renamed over the log, and the folder synced: a power cut leaves the old log or
         // the new one, never a half-written file.
         if crate::fsutil::write_private_atomic(path, text.as_bytes()).is_ok() {
-            if let Ok(f) = std::fs::OpenOptions::new().append(true).open(path) {
-                *lock(log) = f;
-                self.lines.store(live, std::sync::atomic::Ordering::Relaxed);
+            match crate::fsutil::open_private_append(path) {
+                Ok(f) => {
+                    *lock(log) = f;
+                    self.lines.store(live, std::sync::atomic::Ordering::Relaxed);
+                    self.broken
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                }
+                Err(e) => {
+                    // The old handle points at the replaced file: writing to it would lose events at the next start.
+                    self.broken
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("privcord-server: could not reopen {} after compacting it ({e}); no more events are accepted", path.display());
+                }
             }
         }
     }
@@ -773,6 +862,15 @@ impl Store {
     pub fn close(&self) {
         if let Self::Disk(d) = self {
             d.close();
+        }
+    }
+
+    /// Copies the event database (disk backend only) for a backup made while the server runs. `Ok(false)`: nothing to copy, the
+    /// events are in memory with a log that is part of the data folder.
+    pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<bool, String> {
+        match self {
+            Self::Disk(d) => d.snapshot_to(dest).map(|()| true),
+            Self::Memory(_) => Ok(false),
         }
     }
 
