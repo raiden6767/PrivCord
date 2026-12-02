@@ -607,6 +607,55 @@ fn local_log_write_failure_retries_before_the_entry_is_advertised() {
 }
 
 #[test]
+fn relay_sync_waits_for_the_background_policy_and_catches_up_on_resume() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("power policy phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, peer) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..4 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    laptop.core.set_background_policy(false, false);
+    phone
+        .core
+        .send_message(&peer, "catch up once charged", None)
+        .unwrap();
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(laptop
+        .subscribed
+        .iter()
+        .all(|mailbox| !mailbox.starts_with("self-")));
+    assert!(!laptop
+        .texts()
+        .iter()
+        .any(|text| text == "catch up once charged"));
+
+    laptop.core.set_background_policy(true, true);
+    let scans = laptop.storage.message_scans();
+    for _ in 0..4 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    assert!(laptop
+        .texts()
+        .iter()
+        .any(|text| text == "catch up once charged"));
+    assert_eq!(
+        laptop.storage.message_scans(),
+        scans,
+        "a regular incoming message needs only indexed reads"
+    );
+}
+
+#[test]
 fn incoming_sync_retries_a_failed_chat_write_before_advancing_the_index() {
     use privcord_ports::Storage;
     let clock = FakeClock::at(1_700_000_000_000);

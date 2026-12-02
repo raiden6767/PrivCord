@@ -102,9 +102,9 @@ class RustChatEngine(
 
     private var engine: PrivcordEngine? = null
 
-    /** Files between the account's devices move only when the shared background plan allows bulk work. */
-    private val bulkChanged: () -> Unit = {
-        inbound.trySend(Inbound.RefreshBulkPolicy)
+    /** Keep the engine's sync and media policy aligned with Android's current power and network state. */
+    private val backgroundPolicyChanged: () -> Unit = {
+        inbound.trySend(Inbound.RefreshBackgroundPolicy)
         Unit
     }
     @Volatile private var stopped = false
@@ -182,7 +182,7 @@ class RustChatEngine(
         class Down(val peer: String) : Inbound()
         class Frame(val peer: String, val text: String) : Inbound()
         class RelayBlob(val mailbox: String, val blob: String) : Inbound()
-        data object RefreshBulkPolicy : Inbound()
+        data object RefreshBackgroundPolicy : Inbound()
         class MeshUp(val link: String) : Inbound()
         class MeshDown(val link: String) : Inbound()
         class MeshFrame(val link: String, val text: String) : Inbound()
@@ -218,7 +218,10 @@ class RustChatEngine(
             }
             is Inbound.Frame -> deliver { e.frameReceived(op.peer, op.text) }
             is Inbound.RelayBlob -> deliver { e.signalBlob(op.mailbox, op.blob) }
-            Inbound.RefreshBulkPolicy -> deliver { e.setBulkAllowed(com.duochat.app.engine.BackgroundPolicy.plan.bulk) }
+            Inbound.RefreshBackgroundPolicy -> deliver {
+                val plan = com.duochat.app.engine.BackgroundPolicy.plan
+                e.setBackgroundPolicy(plan.internetSync, plan.bulk)
+            }
             is Inbound.MeshUp -> deliver { e.meshLinkUp(op.link) }
             is Inbound.MeshDown -> deliver { e.meshLinkDown(op.link) }
             is Inbound.MeshFrame -> deliver { e.meshFrame(op.link, op.text) }
@@ -412,9 +415,9 @@ class RustChatEngine(
                 }
             }
             runCatching { withContext(Dispatchers.IO) { started.setGroupOnly(groupOnly) } }
-            runCatching { withContext(Dispatchers.IO) { started.setBulkAllowed(com.duochat.app.engine.BackgroundPolicy.plan.bulk) } }
             coroutineContext.ensureActive()
-            com.duochat.app.engine.BackgroundPolicy.addListener(bulkChanged)
+            com.duochat.app.engine.BackgroundPolicy.addListener(backgroundPolicyChanged)
+            backgroundPolicyChanged()
             // The account's other devices on this network: found and linked directly, even with no internet.
             lan = AndroidLan(
                 app, scope,
@@ -462,7 +465,7 @@ class RustChatEngine(
         stopped = true
         com.duochat.app.engine.Diag.log("app", "engine stopping", "")
         com.duochat.app.engine.Diag.detach()
-        com.duochat.app.engine.BackgroundPolicy.removeListener(bulkChanged)
+        com.duochat.app.engine.BackgroundPolicy.removeListener(backgroundPolicyChanged)
         lan?.stop()
         lan = null
         refreshJob?.cancel()

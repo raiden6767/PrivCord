@@ -176,6 +176,12 @@ impl Storage for Recorder {
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError> {
         self.inner.messages()
     }
+    fn messages_by_id(
+        &self,
+        ids: &BTreeSet<MessageId>,
+    ) -> Result<Vec<privcord_ports::StoredMessage>, StorageError> {
+        self.inner.messages_by_id(ids)
+    }
     fn outbox(&self) -> Result<Vec<OutboxEntry>, StorageError> {
         self.inner.outbox()
     }
@@ -768,7 +774,7 @@ impl Core {
 
     /// Posts `payload` to this week's self-mailbox.
     fn post_self(&mut self, payload: &Value) -> bool {
-        if self.waiting_for_key() {
+        if !self.internet_sync_allowed || self.waiting_for_key() {
             return false;
         }
         let now = self.now();
@@ -880,6 +886,35 @@ impl Core {
         }
     }
 
+    /// Apply the platform's background plan. Live chats and the device control inbox remain connected.
+    pub fn set_background_policy(&mut self, internet_sync: bool, bulk: bool) {
+        self.set_bulk_allowed(bulk);
+        if self.internet_sync_allowed == internet_sync {
+            return;
+        }
+        self.internet_sync_allowed = internet_sync;
+        if let Some(sync) = self.sync.as_mut() {
+            if internet_sync {
+                sync.last_hello = i64::MIN / 2;
+                sync.link_told.clear();
+            } else {
+                for label in sync.subscribed.drain(..) {
+                    self.ports.transport.signal_unsubscribe(&label);
+                }
+            }
+        }
+    }
+
+    fn direct_sync_allowed(&self, peer: &UserId) -> bool {
+        self.internet_sync_allowed
+            || self.peers.get(peer).is_some_and(|p| {
+                matches!(
+                    p.path,
+                    super::ConnectionPath::DirectLan | super::ConnectionPath::Bluetooth
+                )
+            })
+    }
+
     /// Runs every engine tick, before the store-and-forward pass.
     pub(super) fn tick_sync(&mut self) {
         if self.sync_projection_pending() {
@@ -892,7 +927,7 @@ impl Core {
         }
         self.tick_link_sync();
         self.backfill_channels();
-        if !self.sync_projection_pending() {
+        if self.internet_sync_allowed && !self.sync_projection_pending() {
             self.tick_snapshots();
         }
         if !self.ports.transport.signal_available() {
@@ -908,6 +943,9 @@ impl Core {
             s.inbox = None;
         }
         self.tick_inbox(now);
+        if !self.internet_sync_allowed {
+            return;
+        }
         let mut labels: Vec<String> = match self
             .sync
             .as_ref()
@@ -989,7 +1027,7 @@ impl Core {
     /// A direct link to another device of ours is up (step 7): say where our log stands; it answers with what we lack,
     /// and with its own summary if we hold what it lacks. No relay, no relay size limits.
     pub(super) fn link_sync_hello(&mut self, peer: &UserId) {
-        if self.sync_projection_pending() {
+        if !self.direct_sync_allowed(peer) || self.sync_projection_pending() {
             return;
         }
         let Some(s) = self.sync.as_mut() else { return };
@@ -1010,7 +1048,9 @@ impl Core {
         let due: Vec<UserId> = self
             .own_other_devices()
             .into_iter()
-            .filter(|a| self.peers.get(a).is_some_and(super::Peer::ready))
+            .filter(|a| {
+                self.direct_sync_allowed(a) && self.peers.get(a).is_some_and(super::Peer::ready)
+            })
             .filter(|a| s.link_told.get(a.as_str()) != Some(&now_text))
             .collect();
         for peer in due {
@@ -1026,7 +1066,7 @@ impl Core {
             self.note_device_seen(device);
         }
         match frame.get("t").and_then(Value::as_str) {
-            Some("hello") if !self.sync_projection_pending() => {
+            Some("hello") if self.direct_sync_allowed(peer) && !self.sync_projection_pending() => {
                 let theirs: Summary = frame
                     .get("summary")
                     .and_then(|s| serde_json::from_value(s.clone()).ok())
@@ -1063,7 +1103,7 @@ impl Core {
                     self.link_sync_hello(peer);
                 }
             }
-            Some("entries") => {
+            Some("entries") if self.direct_sync_allowed(peer) => {
                 let entries: Vec<Entry> = frame
                     .get("entries")
                     .and_then(Value::as_array)
@@ -1166,6 +1206,9 @@ impl Core {
         let now = self.now();
         if self.sync.as_ref().and_then(|s| s.inbox.as_deref()) == Some(mailbox) {
             self.inbox_blob(blob);
+            return;
+        }
+        if !self.internet_sync_allowed {
             return;
         }
         if self.rendezvous_labels(now).iter().any(|l| l == mailbox) {
@@ -1833,6 +1876,15 @@ impl Core {
                 _ => {}
             }
         }
+        let touched: BTreeSet<MessageId> = touched
+            .into_iter()
+            .filter_map(|id| MessageId::new(id).ok())
+            .collect();
+        // Contact aliases, group logs and channel membership can change which conversations exist.
+        let reload = !contacts.is_empty()
+            || !groups.is_empty()
+            || pref_settings.contains(super::KV_CHANNELS.trim_end_matches(".v1"));
+        let refresh_muted = muted.is_some();
         self.recorder.quiet(true);
         let saved = (|| -> Result<(), StorageError> {
             let now = self.now();
@@ -1907,10 +1959,10 @@ impl Core {
             let mut own_rows = Vec::new();
             let mut unread = std::collections::HashMap::new();
             let mut present = BTreeSet::new();
-            for row in self.ports.storage.messages()? {
+            for row in self.ports.storage.messages_by_id(&touched)? {
                 present.insert(row.message.message_id.clone());
                 let message = &row.message;
-                if message.read_at.is_none() && touched.contains(message.message_id.as_str()) {
+                if message.read_at.is_none() {
                     unread.insert(message.message_id.clone(), message.delivery_state);
                 }
                 if Some(&message.sender_id) == self.uid.as_ref() {
@@ -1923,19 +1975,17 @@ impl Core {
                 .collect();
             if let Some(s) = self.sync.as_ref() {
                 let state = s.replica.state();
-                for id in &touched {
-                    let Ok(mid) = MessageId::new(id.as_str()) else {
-                        continue;
-                    };
+                for mid in &touched {
+                    let id = mid.as_str();
                     if state.is_deleted(id) {
-                        ops.push(StorageOp::Tombstone(mid));
+                        ops.push(StorageOp::Tombstone(mid.clone()));
                         continue;
                     }
                     if state.is_hidden(id) {
-                        ops.push(StorageOp::DeleteMessage(mid));
+                        ops.push(StorageOp::DeleteMessage(mid.clone()));
                         continue;
                     }
-                    if let (Some(level), Some(cur)) = (state.tick(id), own_state.get(&mid)) {
+                    if let (Some(level), Some(cur)) = (state.tick(id), own_state.get(mid)) {
                         let seen = if level >= 2 {
                             DeliveryState::Read
                         } else {
@@ -1950,7 +2000,7 @@ impl Core {
                         }
                     }
                     if state.is_seen(id) {
-                        if let Some(delivery) = unread.get(&mid) {
+                        if let Some(delivery) = unread.get(mid) {
                             ops.push(StorageOp::SetDelivery {
                                 id: mid.clone(),
                                 state: *delivery,
@@ -1961,7 +2011,7 @@ impl Core {
                     for (by, emoji) in state
                         .reactions_raw(id)
                         .into_iter()
-                        .filter(|_| present.contains(&mid))
+                        .filter(|_| present.contains(mid))
                     {
                         if let Ok(uid) = UserId::new(by.as_str()) {
                             ops.push(StorageOp::SetReaction {
@@ -1997,7 +2047,23 @@ impl Core {
             Ok(())
         })();
         self.recorder.quiet(false);
-        if saved.is_err() || self.reload_from_storage().is_err() {
+        if saved.is_err() {
+            return false;
+        }
+        let refreshed = if reload {
+            self.reload_from_storage()
+        } else {
+            self.refresh_synced_messages(&touched).and_then(|()| {
+                if refresh_muted {
+                    self.load_muted()?;
+                }
+                if !pref_settings.is_empty() {
+                    self.load_prefs();
+                }
+                Ok(())
+            })
+        };
+        if refreshed.is_err() {
             return false;
         }
         self.hub.publish(EngineEvent::Restored);

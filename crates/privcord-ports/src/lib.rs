@@ -158,6 +158,20 @@ pub trait Storage: Send + Sync {
     fn apply(&self, batch: &[StorageOp]) -> Result<(), StorageError>;
     fn contacts(&self) -> Result<Vec<StoredContact>, StorageError>;
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError>;
+    /// Reads just the requested messages. Database-backed stores should use the message id index.
+    fn messages_by_id(
+        &self,
+        ids: &std::collections::BTreeSet<MessageId>,
+    ) -> Result<Vec<StoredMessage>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .messages()?
+            .into_iter()
+            .filter(|row| ids.contains(&row.message.message_id))
+            .collect())
+    }
     fn outbox(&self) -> Result<Vec<OutboxEntry>, StorageError>;
     fn kv(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError>;
     fn file(&self, id: &MessageId) -> Result<Option<StoredFile>, StorageError>;

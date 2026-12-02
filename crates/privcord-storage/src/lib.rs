@@ -579,6 +579,85 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
     Ok(())
 }
 
+const MESSAGE_SELECT: &str =
+    "SELECT message_id, conversation, client_message_id, sender_id, text, client_created_at,
+    kind, transport, delivery_state, read_at, reply_id, reply_author, reply_preview FROM messages";
+
+fn read_messages(
+    stmt: &mut rusqlite::Statement<'_>,
+    args: impl rusqlite::Params,
+) -> Result<Vec<StoredMessage>, StorageError> {
+    let rows = stmt
+        .query_map(args, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Option<i64>>(9)?,
+                (
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                ),
+            ))
+        })
+        .map_err(unavailable)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (
+            id,
+            conv,
+            cid,
+            sender,
+            text,
+            at,
+            kind,
+            transport,
+            state,
+            read_at,
+            (rid, rauthor, rprev),
+        ) = row.map_err(|_| StorageError::Corrupt)?;
+        let bad = |_| StorageError::Corrupt;
+        out.push(StoredMessage {
+            conversation: parse_conversation(&conv).ok_or(StorageError::Corrupt)?,
+            message: ChatMessage {
+                message_id: MessageId::new(id).map_err(bad)?,
+                client_message_id: MessageId::new(cid).map_err(bad)?,
+                sender_id: UserId::new(sender).map_err(bad)?,
+                text,
+                client_created_at: at,
+                kind: if kind == "file" {
+                    MessageKind::File
+                } else {
+                    MessageKind::Text
+                },
+                transport: if transport == "relay" {
+                    TransportKind::Relay
+                } else {
+                    TransportKind::P2p
+                },
+                delivery_state: parse_state(&state).ok_or(StorageError::Corrupt)?,
+                reply_to: match (rid, rauthor, rprev) {
+                    (Some(id), Some(author), Some(preview)) => Some(ReplyRef {
+                        id,
+                        author,
+                        preview,
+                    }),
+                    _ => None,
+                },
+                read_at,
+            },
+        });
+    }
+    Ok(out)
+}
+
 impl Storage for SqliteStorage {
     fn apply(&self, batch: &[StorageOp]) -> Result<(), StorageError> {
         let mut conn = self.lock();
@@ -635,80 +714,29 @@ impl Storage for SqliteStorage {
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError> {
         let conn = self.lock();
         let mut stmt = conn
-            .prepare_cached(
-                "SELECT message_id, conversation, client_message_id, sender_id, text, client_created_at, kind, transport,
-                 delivery_state, read_at, reply_id, reply_author, reply_preview FROM messages ORDER BY client_created_at, message_id",
-            )
+            .prepare_cached(&format!(
+                "{MESSAGE_SELECT} ORDER BY client_created_at, message_id"
+            ))
             .map_err(unavailable)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, Option<i64>>(9)?,
-                    (
-                        r.get::<_, Option<String>>(10)?,
-                        r.get::<_, Option<String>>(11)?,
-                        r.get::<_, Option<String>>(12)?,
-                    ),
-                ))
-            })
-            .map_err(unavailable)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (
-                id,
-                conv,
-                cid,
-                sender,
-                text,
-                at,
-                kind,
-                transport,
-                state,
-                read_at,
-                (rid, rauthor, rprev),
-            ) = row.map_err(|_| StorageError::Corrupt)?;
-            let bad = |_| StorageError::Corrupt;
-            out.push(StoredMessage {
-                conversation: parse_conversation(&conv).ok_or(StorageError::Corrupt)?,
-                message: ChatMessage {
-                    message_id: MessageId::new(id).map_err(bad)?,
-                    client_message_id: MessageId::new(cid).map_err(bad)?,
-                    sender_id: UserId::new(sender).map_err(bad)?,
-                    text,
-                    client_created_at: at,
-                    kind: if kind == "file" {
-                        MessageKind::File
-                    } else {
-                        MessageKind::Text
-                    },
-                    transport: if transport == "relay" {
-                        TransportKind::Relay
-                    } else {
-                        TransportKind::P2p
-                    },
-                    delivery_state: parse_state(&state).ok_or(StorageError::Corrupt)?,
-                    reply_to: match (rid, rauthor, rprev) {
-                        (Some(id), Some(author), Some(preview)) => Some(ReplyRef {
-                            id,
-                            author,
-                            preview,
-                        }),
-                        _ => None,
-                    },
-                    read_at,
-                },
-            });
+        read_messages(&mut stmt, [])
+    }
+
+    fn messages_by_id(
+        &self,
+        ids: &std::collections::BTreeSet<MessageId>,
+    ) -> Result<Vec<StoredMessage>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(out)
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(&format!("{MESSAGE_SELECT} WHERE message_id = ?1"))
+            .map_err(unavailable)?;
+        let mut messages = Vec::with_capacity(ids.len());
+        for id in ids {
+            messages.extend(read_messages(&mut stmt, [id.as_str()])?);
+        }
+        Ok(messages)
     }
 
     fn outbox(&self) -> Result<Vec<OutboxEntry>, StorageError> {

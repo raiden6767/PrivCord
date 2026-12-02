@@ -260,6 +260,10 @@ pub enum Op {
     CancelScheduled(String),
     /// Whether bulk work (media between devices) may run now.
     SetBulkAllowed(bool),
+    SetBackgroundPolicy {
+        internet_sync: bool,
+        bulk: bool,
+    },
     /// The local-network beacon to send, saying this device listens on this port.
     LanBeacon(u16),
     /// A local-network beacon heard.
@@ -542,6 +546,13 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
                 Op::LanBeaconSeen(text) => Ok(Answer::Lan(core.lan_beacon_seen(&text))),
                 Op::SetBulkAllowed(allowed) => {
                     core.set_bulk_allowed(allowed);
+                    Ok(Answer::Done)
+                }
+                Op::SetBackgroundPolicy {
+                    internet_sync,
+                    bulk,
+                } => {
+                    core.set_background_policy(internet_sync, bulk);
                     Ok(Answer::Done)
                 }
                 Op::ImportBackup { text, passphrase } => {

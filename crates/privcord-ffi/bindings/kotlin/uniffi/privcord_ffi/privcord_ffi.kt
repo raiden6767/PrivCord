@@ -1152,6 +1152,8 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1349,6 +1351,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_signal(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_archived(`ptr`: Pointer,`conversation`: RustBuffer.ByValue,`archived`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_set_background_policy(`ptr`: Pointer,`internetSync`: Byte,`bulk`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_bulk_allowed(`ptr`: Pointer,`allowed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1752,6 +1756,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_archived(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_set_background_policy(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_bulk_allowed(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_checked(
@@ -2113,6 +2119,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_archived() != 42606.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_background_policy() != 57177.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_bulk_allowed() != 58938.toShort()) {
@@ -3904,6 +3913,11 @@ public interface PrivcordEngineInterface {
     fun `setArchived`(`conversation`: kotlin.String, `archived`: kotlin.Boolean)
     
     /**
+     * Apply the internet-sync and bulk-transfer decisions from the platform's background plan.
+     */
+    fun `setBackgroundPolicy`(`internetSync`: kotlin.Boolean, `bulk`: kotlin.Boolean)
+    
+    /**
      * Whether bulk work (files between the account's devices) may run now: pass `background_plan(..).bulk`.
      */
     fun `setBulkAllowed`(`allowed`: kotlin.Boolean)
@@ -5186,6 +5200,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_set_archived(
         it, FfiConverterString.lower(`conversation`),FfiConverterBoolean.lower(`archived`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Apply the internet-sync and bulk-transfer decisions from the platform's background plan.
+     */
+    @Throws(FfiException::class)override fun `setBackgroundPolicy`(`internetSync`: kotlin.Boolean, `bulk`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_set_background_policy(
+        it, FfiConverterBoolean.lower(`internetSync`),FfiConverterBoolean.lower(`bulk`),_status)
 }
     }
     

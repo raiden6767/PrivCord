@@ -56,6 +56,7 @@ pub struct MemoryStorage {
     fail_next: AtomicUsize,
     fail_at: AtomicUsize,
     applied: AtomicUsize,
+    message_scans: AtomicUsize,
 }
 
 impl MemoryStorage {
@@ -75,6 +76,10 @@ impl MemoryStorage {
 
     pub fn applied_batches(&self) -> usize {
         self.applied.load(Ordering::SeqCst)
+    }
+
+    pub fn message_scans(&self) -> usize {
+        self.message_scans.load(Ordering::SeqCst)
     }
 
     /// Everything kept under a name (not contacts, messages or files), as text: for tests that look for what a removal
@@ -289,7 +294,19 @@ impl Storage for MemoryStorage {
         Ok(v)
     }
     fn messages(&self) -> Result<Vec<StoredMessage>, StorageError> {
+        self.message_scans.fetch_add(1, Ordering::SeqCst);
         Ok(lock(&self.data).messages.clone())
+    }
+    fn messages_by_id(
+        &self,
+        ids: &std::collections::BTreeSet<MessageId>,
+    ) -> Result<Vec<StoredMessage>, StorageError> {
+        Ok(lock(&self.data)
+            .messages
+            .iter()
+            .filter(|row| ids.contains(&row.message.message_id))
+            .cloned()
+            .collect())
     }
     fn outbox(&self) -> Result<Vec<OutboxEntry>, StorageError> {
         Ok(lock(&self.data).outbox.clone())

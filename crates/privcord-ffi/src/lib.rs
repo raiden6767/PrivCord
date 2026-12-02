@@ -1724,6 +1724,15 @@ impl PrivcordEngine {
         Ok(())
     }
 
+    /// Apply the internet-sync and bulk-transfer decisions from the platform's background plan.
+    pub fn set_background_policy(&self, internet_sync: bool, bulk: bool) -> Result<(), FfiError> {
+        pollster::block_on(self.handle.op(Op::SetBackgroundPolicy {
+            internet_sync,
+            bulk,
+        }))?;
+        Ok(())
+    }
+
     /// Add what is in a backup to what is here. Never replaces or removes anything that already exists.
     pub fn import_backup(&self, text: String, passphrase: String) -> Result<RestoreDto, FfiError> {
         match pollster::block_on(self.handle.op(Op::ImportBackup { text, passphrase }))? {

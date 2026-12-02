@@ -55,8 +55,7 @@ class DuoBackgroundService : Service() {
             EngineHost.ensureStarted(application)
             EngineHost.setRunnerActive(application, true)
         } catch (_: Throwable) {
-            runCatching { SettingsRepository(this).update { copy(keepRunning = false) } }
-            BackgroundCheck.reconcile(this)
+            disableAfterFailedStart(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -121,11 +120,18 @@ class DuoBackgroundService : Service() {
         fun start(context: Context) {
             if (!SettingsRepository(context).settings.value.keepRunning) return
             val intent = Intent(context, DuoBackgroundService::class.java)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
-            } catch (_: Throwable) {
-                // Not allowed right now: carry on without it.
+            val started = try {
+                context.startForegroundService(intent)
+            } catch (error: RuntimeException) {
+                android.util.Log.w("DuoBackgroundService", "Android refused foreground service start", error)
+                null
             }
+            if (started == null) disableAfterFailedStart(context)
+        }
+
+        private fun disableAfterFailedStart(context: Context) {
+            runCatching { SettingsRepository(context).update { copy(keepRunning = false) } }
+            BackgroundCheck.reconcile(context)
         }
 
         fun stop(context: Context) {

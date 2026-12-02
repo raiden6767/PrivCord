@@ -18,7 +18,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * The Android side of the shared background policy (privcord_domain::background): it reports the phone's state to
  * the Rust core and hands the decision to whoever acts on it (the Bluetooth mesh today). It listens only to rare system
- * broadcasts (charger, battery low/okay, power saver, Data Saver), never to every battery-level change.
+ * broadcasts for charger and saver settings, and refreshes when the battery percentage changes so it sees the
+ * critical threshold as well as Android's earlier low-battery warning.
  */
 object BackgroundPolicy {
     private val DEFAULT = BackgroundPlanDto(internetSync = true, bulk = false, bleScan = BleScanDto.LOW_POWER)
@@ -43,14 +44,22 @@ object BackgroundPolicy {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
-            addAction(Intent.ACTION_BATTERY_LOW)
-            addAction(Intent.ACTION_BATTERY_OKAY)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
         }
         runCatching {
             ContextCompat.registerReceiver(appContext, object : BroadcastReceiver() {
-                override fun onReceive(c: Context, intent: Intent) = refresh()
+                private var lastBatteryLevel: Int? = null
+
+                override fun onReceive(c: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_BATTERY_CHANGED) {
+                        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        if (lastBatteryLevel == level) return
+                        lastBatteryLevel = level
+                    }
+                    refresh()
+                }
             }, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         }
         refresh()

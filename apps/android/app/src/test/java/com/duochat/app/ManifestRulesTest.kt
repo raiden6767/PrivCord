@@ -2,6 +2,8 @@ package com.duochat.app
 
 import android.app.Application
 import android.app.Service
+import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -105,6 +107,23 @@ class ManifestRulesTest {
                     EngineHost.stop()
                 }
             }
+        }
+    }
+
+    @Test fun aRefusedForegroundStartTurnsTheRunnerOff() {
+        val settings = SettingsRepository(app)
+        val keepRunning = settings.settings.value.keepRunning
+        settings.update { copy(keepRunning = true) }
+        val refusingContext = object : ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): ComponentName? {
+                throw IllegalStateException("Foreground service start refused")
+            }
+        }
+        try {
+            DuoBackgroundService.start(refusingContext)
+            assertEquals(false, settings.settings.value.keepRunning)
+        } finally {
+            settings.update { copy(keepRunning = keepRunning) }
         }
     }
 

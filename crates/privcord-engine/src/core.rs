@@ -269,6 +269,7 @@ pub struct Core {
     device_list: Option<privcord_crypto::devices::DeviceList>,
     /// The sync log and self-mailbox (`core/sync.rs`), once there is an identity.
     sync: Option<sync::SyncState>,
+    internet_sync_allowed: bool,
     /// Linking a device by QR code, while it happens (`core/linking.rs`).
     link: Option<linking::LinkState>,
     /// Files moving between the account's devices (`core/media.rs`).
@@ -368,6 +369,7 @@ impl Core {
             device_id: None,
             device_list: None,
             sync: None,
+            internet_sync_allowed: true,
             link: None,
             media: media::MediaState::default(),
             account: None,
@@ -475,14 +477,7 @@ impl Core {
                 .insert(r.uid, r.emoji);
         }
         self.deleted = self.ports.storage.deleted()?.into_iter().collect();
-        if let Some(bytes) = self.ports.storage.kv(social::KV_MUTED)? {
-            if let Ok(list) = serde_json::from_slice::<Vec<String>>(&bytes) {
-                self.muted = list
-                    .iter()
-                    .filter_map(|u| UserId::new(u.as_str()).ok())
-                    .collect();
-            }
-        }
+        self.load_muted()?;
         self.load_prefs();
         self.group_only = self
             .ports
@@ -519,6 +514,50 @@ impl Core {
             .kv(invites::KV_NAME)?
             .and_then(|b| String::from_utf8(b).ok())
             .filter(|n| !n.is_empty());
+        Ok(())
+    }
+
+    fn load_muted(&mut self) -> Result<(), ErrorCode> {
+        if let Some(bytes) = self.ports.storage.kv(social::KV_MUTED)? {
+            if let Ok(list) = serde_json::from_slice::<Vec<String>>(&bytes) {
+                self.muted = list
+                    .iter()
+                    .filter_map(|u| UserId::new(u.as_str()).ok())
+                    .collect();
+            }
+        }
+        Ok(())
+    }
+
+    /// Sync changes only these message IDs, so leave the rest of the in-memory history alone.
+    fn refresh_synced_messages(
+        &mut self,
+        ids: &std::collections::BTreeSet<MessageId>,
+    ) -> Result<(), ErrorCode> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let rows = self.ports.storage.messages_by_id(ids)?;
+        let outbox = self.ports.storage.outbox()?;
+        let reactions = self.ports.storage.reactions()?;
+        let deleted = self.ports.storage.deleted()?;
+        for id in ids {
+            self.messages.remove(id);
+        }
+        let pinned: std::collections::HashSet<_> =
+            outbox.iter().map(|entry| &entry.message_id).collect();
+        for row in rows {
+            self.messages.insert(row, &|id| pinned.contains(id));
+        }
+        self.outbox = outbox;
+        self.reactions.clear();
+        for reaction in reactions {
+            self.reactions
+                .entry(reaction.message_id)
+                .or_default()
+                .insert(reaction.uid, reaction.emoji);
+        }
+        self.deleted = deleted.into_iter().collect();
         Ok(())
     }
 
