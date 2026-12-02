@@ -269,6 +269,8 @@ pub struct Core {
     device_list: Option<privcord_crypto::devices::DeviceList>,
     /// The sync log and self-mailbox (`core/sync.rs`), once there is an identity.
     sync: Option<sync::SyncState>,
+    /// Prevent repeated sync-storage failures from flooding the diagnostic log.
+    sync_storage_warning: bool,
     internet_sync_allowed: bool,
     /// Linking a device by QR code, while it happens (`core/linking.rs`).
     link: Option<linking::LinkState>,
@@ -369,6 +371,7 @@ impl Core {
             device_id: None,
             device_list: None,
             sync: None,
+            sync_storage_warning: false,
             internet_sync_allowed: true,
             link: None,
             media: media::MediaState::default(),

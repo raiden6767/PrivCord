@@ -685,11 +685,31 @@ impl Core {
         self.sync.as_ref().map(|s| s.replica.state().fingerprint())
     }
 
+    /// Log a sync-storage outage once and its recovery once, not on every retry tick.
+    fn sync_storage_status(&mut self, healthy: bool) {
+        if healthy == !self.sync_storage_warning {
+            return;
+        }
+        self.sync_storage_warning = !healthy;
+        if healthy {
+            self.diag("sync", "account sync storage recovered", "");
+        } else {
+            self.diag(
+                "error",
+                "account sync could not be saved",
+                "storage read or transaction failed; queued changes will retry",
+            );
+        }
+    }
+
     /// Turns what was stored since the last tick into entries of this device's log.
     pub(super) fn record(&mut self) {
         let ops = match self.recorder.pending() {
             Ok(ops) => ops,
-            Err(_) => return,
+            Err(_) => {
+                self.sync_storage_status(false);
+                return;
+            }
         };
         if ops.is_empty() || self.sync.is_none() {
             return;
@@ -822,7 +842,9 @@ impl Core {
             }
             _ => None,
         });
-        if self.append_items(items, &ops) {
+        let saved = self.append_items(items, &ops);
+        self.sync_storage_status(saved);
+        if saved {
             if let (Some(sync), Some(groups)) = (self.sync.as_mut(), groups) {
                 sync.group_counts
                     .extend(groups.into_iter().map(|(id, events)| (id, events.len())));
@@ -1879,8 +1901,12 @@ impl Core {
             return;
         }
         // Only advance the persisted and advertised cursor after the chat changes are durable.
-        let Ok(stored) = self.ports.storage.kv(KV_INDEX) else {
-            return;
+        let stored = match self.ports.storage.kv(KV_INDEX) {
+            Ok(stored) => stored,
+            Err(_) => {
+                self.sync_storage_status(false);
+                return;
+            }
         };
         let stored: Summary = stored
             .as_deref()
@@ -1894,6 +1920,7 @@ impl Core {
             .cloned()
             .collect();
         if !self.apply_entries(&applied) {
+            self.sync_storage_status(false);
             return;
         }
         if !new_entries.is_empty() || latest != stored {
@@ -1909,12 +1936,14 @@ impl Core {
                 value: serde_json::to_vec(&latest).unwrap_or_default(),
             });
             if self.ports.storage.apply(&keep).is_err() {
+                self.sync_storage_status(false);
                 return;
             }
         }
         if let Some(s) = self.sync.as_mut() {
             s.projection_pending = false;
         }
+        self.sync_storage_status(true);
     }
 
     /// Writes other devices' entries into storage, without recording them again.
@@ -2165,6 +2194,7 @@ impl Core {
         })();
         self.recorder.quiet(false);
         if saved.is_err() {
+            self.sync_storage_status(false);
             return false;
         }
         let refreshed = if reload {
@@ -2181,8 +2211,10 @@ impl Core {
             })
         };
         if refreshed.is_err() {
+            self.sync_storage_status(false);
             return false;
         }
+        self.sync_storage_status(true);
         self.hub.publish(EngineEvent::Restored);
         true
     }
