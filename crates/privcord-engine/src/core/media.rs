@@ -421,9 +421,7 @@ impl Core {
         }
         let Ok(rows) = self.ports.storage.messages() else {
             // Retry soon after a transient read failure instead of treating this scan as complete for six hours.
-            self.media.history_checked = now
-                .saturating_sub(ASK_AGAIN_MS)
-                .saturating_add(60_000);
+            self.media.history_checked = now.saturating_sub(ASK_AGAIN_MS).saturating_add(60_000);
             self.diag(
                 "error",
                 "file history scan could not be read",
