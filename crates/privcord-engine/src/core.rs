@@ -2949,6 +2949,7 @@ impl Core {
             let id = ConversationId::Channel(name.clone()).storage_key();
             self.forget_chat_prefs(&id);
             self.forget_chat_prefs(&name);
+            self.record();
         }
         Ok(())
     }
