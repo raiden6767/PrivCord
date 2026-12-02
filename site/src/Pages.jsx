@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'react';
 import DotGrid from './rb/DotGrid.jsx';
-import Magnet from './rb/Magnet.jsx';
-import StarBorder from './rb/StarBorder.jsx';
 import { Icon, P, FAQ, COMPARE } from './data.jsx';
 
-const INK = '#0a0a0a';
 const YELLOW = '#ffe500';
 
 /* The menu pages: each one goes deeper than its short section on the home page. */
@@ -77,9 +74,10 @@ const FEATURE_GROUPS = [
     ['Works on bad networks', 'Optional signaling relays, STUN and TURN find a path for you, and devices on the same Wi-Fi link directly.'],
     ['Bluetooth with no internet (Android, experimental)', 'An optional mesh passes sealed messages through nearby phones, up to 7 hops. A banner tells you when a chat is going that way. Tested in simulation so far, not on real radios.'],
   ] },
-  { t: 'On Windows and Android', i: 'mon', items: [
+  { t: 'On Android, Windows, and Linux', i: 'mon', items: [
     ['Windows', 'A quick-send window on Ctrl+Alt+D (it stays locked while the app lock is on), an unread badge on the tray icon and taskbar, and drop files anywhere to choose who gets them.'],
     ['Android', 'Biometric lock, reply from the notification, and background delivery tuned for phones that stop apps aggressively.'],
+    ['Linux', 'The desktop app is available as 64-bit packages for Debian, Ubuntu, Fedora, and Arch Linux.'],
   ] },
 ];
 
@@ -92,7 +90,7 @@ const NUMBERS = [
   ['Linking a device', 'Six digits, three tries'],
   ['Backup passphrase', '12 characters minimum (Argon2id)'],
   ['Quick-send window (Windows)', 'Ctrl+Alt+D, locked while the app lock is on'],
-  ['Platforms', 'Windows 10/11 and Android'],
+  ['Platforms', 'Android 8.0+, Windows 10/11, and Linux x86-64'],
 ];
 
 export function FeaturesPage({ Go }) {
@@ -123,7 +121,7 @@ export function FeaturesPage({ Go }) {
       <section className="page-sec">
         <div className="wrap">
           <h2 className="group-h">Not there yet</h2>
-          <p className="sub">So you know before you install: no iPhone, macOS or Linux app; no independent audit; no resumable transfers after a restart; silent chats still play the default sound in a Windows toast; and the Bluetooth mesh is experimental.</p>
+          <p className="sub">So you know before you install: no iPhone or macOS app; no independent audit; no resumable transfers after a restart; silent chats still play the default sound in a Windows toast; and the Bluetooth mesh is experimental.</p>
         </div>
       </section>
       <Next Go={Go} items={[['how', 'How it works'], ['server', 'Run your own server'], ['download', 'Download']]} />
@@ -220,7 +218,7 @@ export function HowPage({ Go }) {
 }
 
 const COMPARE_MORE = [
-  ['Platforms', 'Windows, Android', 'Android, iPhone, desktop', 'Android, iPhone, desktop', 'Android'],
+  ['Platforms', 'Android, Windows, Linux', 'Android, iPhone, desktop', 'Android, iPhone, desktop', 'Android'],
   ['Source code', 'Source-available (PC-NC licence)', 'Open source', 'Open source', 'Open source'],
   ['Cost', 'Free', 'Free', 'Free', 'Free'],
   ['Post-quantum key exchange', 'Yes (ML-KEM-768 with P-256)', 'Yes (recent versions)', 'No', 'No'],
@@ -308,27 +306,67 @@ export function FaqPage({ Go }) {
   );
 }
 
-export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
-  const link = (label, file) => (
-    <Magnet padding={60} magnetStrength={3} disabled={reduce}>
-      <StarBorder as="a" href={`${repo}/releases/download/${file}`} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">{label}</StarBorder>
-    </Magnet>
+const DOWNLOADS = [
+  { tag: 'Android', icon: 'ph', requirement: 'Android 8.0 or newer · ARM64', files: [['Download APK', 'PrivCord.apk']] },
+  { tag: 'Windows', icon: 'mon', requirement: 'Windows 10 or 11 · x86-64', files: [['Download installer', 'PrivCord-setup.exe']] },
+  { tag: 'Linux', icon: 'laptop', requirement: 'Linux desktop · x86-64', files: [['Debian / Ubuntu', 'PrivCord-amd64.deb'], ['Fedora', 'PrivCord-x86_64.rpm'], ['Arch Linux', 'PrivCord-x86_64.pkg.tar.zst']] },
+];
+
+export function DownloadOptions({ repo, active }) {
+  const [builds, setBuilds] = useState({});
+  useEffect(() => {
+    if (!active) return undefined;
+    const controller = new AbortController();
+    const slug = new URL(repo).pathname.slice(1);
+    fetch(`https://api.github.com/repos/${slug}/releases?per_page=10`, {
+      signal: controller.signal,
+      credentials: 'omit',
+    })
+      .then((response) => response.ok ? response.json() : [])
+      .then((releases) => {
+        if (!Array.isArray(releases)) return;
+        const latest = {};
+        for (const { tag, files } of DOWNLOADS) {
+          const release = releases.find((item) => item.tag_name === tag && !item.draft);
+          const build = release?.name?.match(/\bbuild (\d+)\)$/i)?.[1];
+          if (build && files.every(([, file]) => release.assets?.some((asset) => asset.name === file))) latest[tag] = build;
+        }
+        if (!controller.signal.aborted) setBuilds(latest);
+      })
+      .catch(() => {}); // Download links work independently of the release metadata.
+    return () => controller.abort();
+  }, [repo, active]);
+
+  return (
+    <div className="dl">
+      {DOWNLOADS.map(({ tag, icon, requirement, files }) => (
+        <article className="dl-row" key={tag} aria-label={tag}>
+          <div className="dl-head">
+            <h3><Icon d={P[icon]} />{tag}</h3>
+            {builds[tag] && <span className="dl-build">Build {builds[tag]}</span>}
+          </div>
+          <p>{requirement}</p>
+          <ul className="dl-links">
+            {files.map(([label, file]) => (
+              <li key={file}><a className={files.length === 1 ? 'btn primary' : 'btn ghost'}
+                href={`${repo}/releases/download/${tag}/${file}`}>{label}<span aria-hidden="true">↓</span></a></li>
+            ))}
+          </ul>
+          <a className="dl-release" href={`${repo}/releases/tag/${tag}`}>View {tag} release →</a>
+        </article>
+      ))}
+    </div>
   );
+}
+
+export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
   return (
     <>
       <section id="download" className="download page-dl" ref={dlRef}>
         {!reduce && <div className="dl-bg" aria-hidden="true"><DotGrid dotSize={4} gap={22} baseColor="#2b2b2b" activeColor={YELLOW} proximity={150} shockRadius={340} shockStrength={5} glow={0} paused={!dlOn} /></div>}
         <div className="wrap">
-          <p className="eyebrow">Download</p>
           <h1>Get PrivCord</h1>
-          <p className="sub">Free. Pick your platform.</p>
-          <div className="dl">
-            <div className="dl-row"><div><h3><Icon d={P.mon} />Windows</h3><p>Installer for Windows 10 and 11 (64-bit). Downloads the file directly.</p></div>{link('Download for Windows', 'Windows/PrivCord-setup.exe')}</div>
-            <div className="dl-row"><div><h3><Icon d={P.ph} />Android</h3><p>One APK for Android phones. Downloads the file directly.</p></div>{link('Download for Android', 'Android/PrivCord.apk')}</div>
-            <div className="dl-row"><div><h3><Icon d={P.mon} />Linux desktop</h3><p>64-bit packages for Debian, Ubuntu, Fedora, and Arch Linux.</p></div><a className="btn primary" href={`${repo}/releases/tag/Linux`}>See Linux packages</a></div>
-            <div className="dl-row"><div><h3><Icon d={P.mon} />Server (test build)</h3><p>Run your own relay, Nostr and TURN server, with a web admin panel. For people who host: a command-line program, not an app. Pick your system.</p></div>
-              <Go className="btn primary" to="server">Set up your server</Go></div>
-          </div>
+          <DownloadOptions repo={repo} active={dlOn} />
         </div>
       </section>
       <section className="page-sec">
@@ -336,9 +374,9 @@ export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
           <h2 className="group-h">Install notes</h2>
           <div className="fgrid">
             <article className="fcard plain"><h3>Windows</h3><p>The installer is not code-signed yet, so Windows SmartScreen will warn you. Choose <em>More info</em>, then <em>Run anyway</em>.</p></article>
-            <article className="fcard plain"><h3>Android</h3><p>You need to allow installing from the app or browser you downloaded it with. Pick the arm64 file unless your phone is very old.</p></article>
+            <article className="fcard plain"><h3>Android</h3><p>You need to allow installing from the app or browser you downloaded it with. The public APK is for 64-bit ARM phones running Android 8.0 or newer.</p></article>
             <article className="fcard plain"><h3>First run</h3><p>The app makes your 12 recovery words. Write them down before you continue: they are the only way back to your account.</p></article>
-            <article className="fcard plain"><h3>Requirements</h3><p>Windows 10 or 11. Android phones: arm64 for almost every phone, armeabi-v7a only for old 32-bit ones. The app asks for the camera (QR codes), Bluetooth (nearby mode, Android) and notifications, and never for your contacts.</p></article>
+            <article className="fcard plain"><h3>Linux</h3><p>Install the package for your distro using its package manager. The <a href={`${repo}/releases/tag/Linux`}>Linux release page</a> has commands and checksums.</p></article>
             <article className="fcard plain"><h3>Server</h3><p>Follow the <Go to="server">server setup guide</Go> to host the relay and connect your devices.</p></article>
             <article className="fcard plain"><h3>Where files come from</h3><p>Only from the GitHub releases page of the project. We do not distribute it anywhere else, so treat other download sites with suspicion.</p></article>
             <article className="fcard plain"><h3>Before you rely on it</h3><p>PrivCord has not been independently audited. Read the <a href={`${repo}/blob/main/docs/KNOWN_LIMITATIONS.md`}>known limitations</a> first.</p></article>

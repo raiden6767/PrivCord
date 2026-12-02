@@ -1,32 +1,22 @@
-import Gallery from './Gallery.jsx';
+import Gallery, { CHAT_PREVIEWS, openShot } from './Gallery.jsx';
 import StepStack from './StepStack.jsx';
 import { Icon, P, FEATURES, STEPS, FAQ, COMPARE } from './data.jsx';
 import { ArchitecturePage } from './Architecture.jsx';
 import { ChangelogPage } from './Changelog.jsx';
 import { ServerPage } from './Server.jsx';
-import { FeaturesPage, HowPage, ComparePage, FaqPage, DownloadPage, AboutPage, DonatePage } from './Pages.jsx';
+import { FeaturesPage, HowPage, ComparePage, FaqPage, DownloadPage, DownloadOptions, AboutPage, DonatePage } from './Pages.jsx';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import DotGrid from './rb/DotGrid.jsx';
-import SplitText from './rb/SplitText.jsx';
-import ShinyText from './rb/ShinyText.jsx';
 import ScrollVelocity from './rb/ScrollVelocity.jsx';
 import ScrollReveal from './rb/ScrollReveal.jsx';
 import ScrollFloat from './rb/ScrollFloat.jsx';
 import SpotlightCard from './rb/SpotlightCard.jsx';
-import GlareHover from './rb/GlareHover.jsx';
 import ClickSpark from './rb/ClickSpark.jsx';
-import Magnet from './rb/Magnet.jsx';
-import StarBorder from './rb/StarBorder.jsx';
 import AnimatedContent from './rb/AnimatedContent.jsx';
 import FadeContent from './rb/FadeContent.jsx';
 
 const REPO = 'https://github.com/__REPO__';
-const EXE = `${REPO}/releases/download/Windows/PrivCord-setup.exe`;
-const APK = `${REPO}/releases/download/Android/PrivCord.apk`;
-const LINUX = `${REPO}/releases/tag/Linux`;
-
-
 function useReducedMotion() {
   const [r, setR] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
@@ -40,9 +30,9 @@ function useReducedMotion() {
 
 /** Pauses a canvas background while it is off screen. */
 function useOnScreen(ref, page) {
-  const [on, setOn] = useState(true);
+  const [on, setOn] = useState(() => typeof IntersectionObserver !== 'function');
   useEffect(() => {
-    if (!ref.current) return;
+    if (!ref.current || typeof IntersectionObserver !== 'function') return;
     const io = new IntersectionObserver(([e]) => setOn(e.isIntersecting), { rootMargin: '120px' });
     io.observe(ref.current);
     return () => io.disconnect();
@@ -118,7 +108,6 @@ function Anim({ children, ...p }) {
 function Fade({ children, ...p }) {
   return useContext(ReduceCtx) ? <div className={p.className}>{children}</div> : <FadeContent {...p}>{children}</FadeContent>;
 }
-const INK = '#0a0a0a';
 const YELLOW = '#ffe500';
 
 export default function App() {
@@ -136,9 +125,6 @@ export default function App() {
   const dlRef = useRef(null);
   const heroOn = useOnScreen(heroRef, route);
   const dlOn = useOnScreen(dlRef, route);
-  const split = (text, extra = {}) =>
-    reduce ? text : <SplitText tag="span" className="line" text={text} splitType="chars" delay={22} duration={0.9} textAlign="left" from={{ opacity: 0, y: 60 }} to={{ opacity: 1, y: 0 }} {...extra} />;
-
   return (
     <ReduceCtx.Provider value={reduce}>
       <ClickSpark sparkColor={YELLOW} sparkCount={10} sparkRadius={26} duration={600} disabled={reduce}>
@@ -174,21 +160,25 @@ export default function App() {
             )}
             <div className="wrap hero-grid">
               <div className="hero-copy">
-                <h1 className="display">
-                  <span className="row-line">{split('Chat privately.')}</span>
-                  <span className="row-line"><mark>{split('No number, no account,')}</mark></span>
-                  <span className="row-line">{split('no server reading along.', { delay: 18 })}</span>
-                </h1>
-                <p className="lead">PrivCord is a peer-to-peer messenger for Android, Windows, and Linux. Chats go straight from your device to your friend's over an encrypted link, you add people with a QR code or six words, and it can keep going over Bluetooth with no internet.</p>
+                <h1 className="display">Private chats. <mark>No phone number.</mark></h1>
+                <p className="lead">Send end-to-end encrypted messages, voice notes, and files. Add friends with a QR code or six words, and take your chats from your phone to your computer.</p>
                 <div className="cta">
-                  <Magnet padding={80} magnetStrength={3} disabled={reduce}>
-                    <StarBorder as={Go} to="download" color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download PrivCord</StarBorder>
-                  </Magnet>
-                  <a className="btn ghost" href={REPO}>View the source</a>
+                  <Go className="btn primary" to="download">Download PrivCord</Go>
+                  <Go className="btn ghost" to="how">How it works</Go>
                 </div>
-                <p className="note">
-                  {reduce ? 'End-to-end encrypted · source-available · not yet independently audited' : <ShinyText text="End-to-end encrypted · source-available · not yet independently audited" color="#8f8b82" shineColor="#ffffff" speed={3.5} />}
-                </p>
+                <ul className="hero-platforms" aria-label="Available platforms">
+                  <li><Icon d={P.ph} />Android</li>
+                  <li><Icon d={P.mon} />Windows</li>
+                  <li><Icon d={P.laptop} />Linux</li>
+                </ul>
+              </div>
+              <div className="hero-screens">
+                <button type="button" className="hero-shot hero-shot-desktop" aria-label="Enlarge the desktop chat screenshot" onClick={(event) => openShot(CHAT_PREVIEWS[0].src, event.currentTarget)}>
+                  <img src={asset(CHAT_PREVIEWS[0].src)} width="1280" height="800" alt="" fetchPriority="high" />
+                </button>
+                <button type="button" className="hero-shot hero-shot-phone" aria-label="Enlarge the compact chat preview" onClick={(event) => openShot(CHAT_PREVIEWS[1].src, event.currentTarget)}>
+                  <img src={asset(CHAT_PREVIEWS[1].src)} width="390" height="800" alt="" />
+                </button>
               </div>
             </div>
           </section>
@@ -251,7 +241,7 @@ export default function App() {
             </div>
           </section>
 
-{/* ---------- screens: a rail of real screenshots and a lightbox ---------- */}
+          <Gallery asset={asset} bare shots={CHAT_PREVIEWS} />
 
 {/* ---------- compare (paper) ---------- */}
           <section id="compare" className="compare">
@@ -286,31 +276,11 @@ export default function App() {
             </div>
           </section>
 
-{/* ---------- download: yellow ---------- */}
           <section id="download" className="download" ref={dlRef}>
             {!reduce && <div className="dl-bg" aria-hidden="true"><DotGrid dotSize={4} gap={22} baseColor="#2b2b2b" activeColor={YELLOW} proximity={150} shockRadius={340} shockStrength={5} glow={0} paused={!dlOn} /></div>}
             <div className="wrap">
               <h2>Get PrivCord</h2>
-              <p className="sub">Free. Pick your platform.</p>
-              <div className="dl">
-                <div className="dl-row">
-                  <div><h3><Icon d={P.mon} />Windows</h3><p>Installer for Windows 10 and 11 (64-bit). Downloads the file directly.</p></div>
-                  <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={EXE} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download the installer</StarBorder></Magnet>
-                </div>
-                <div className="dl-row">
-                  <div><h3><Icon d={P.ph} />Android</h3><p>One APK for Android phones. Downloads the file directly.</p></div>
-                  <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={APK} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">Download the APK</StarBorder></Magnet>
-                </div>
-                <div className="dl-row">
-                  <div><h3><Icon d={P.mon} />Linux desktop</h3><p>64-bit packages for Debian, Ubuntu, Fedora, and Arch Linux.</p></div>
-                  <Magnet padding={60} magnetStrength={3} disabled={reduce}><StarBorder as="a" href={LINUX} color={YELLOW} trailColor="#ffffff" backgroundColor={YELLOW} textColor={INK} borderColor="rgba(0,0,0,0)" duration={5} radius={10} className="cta-star">See Linux packages</StarBorder></Magnet>
-                </div>
-                <div className="dl-row">
-                  <div><h3><Icon d={P.mon} />Server (test build)</h3><p>Host your own relay, Nostr and TURN server. For people who run servers.</p></div>
-                  <Go className="btn primary" to="server">Set up your server</Go>
-                </div>
-              </div>
-              <p className="warn"><strong>Heads up:</strong> the Windows installer is not code-signed yet, so Windows SmartScreen will warn you: choose <em>More info</em>, then <em>Run anyway</em>. On Android you need to allow installing apps from this source. Windows will also ask to allow the firewall the first time, which lets PrivCord find friends on your local network.</p>
+              <DownloadOptions repo={REPO} active={dlOn} />
               <p className="more-row"><Go className="more" to="download">Install notes →</Go></p>
             </div>
           </section>

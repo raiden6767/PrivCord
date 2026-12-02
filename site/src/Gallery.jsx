@@ -38,12 +38,17 @@ export const SHOTS = [
   { src: 'welcome.webp', w: 1280, h: 800, phone: false, title: 'Welcome', note: 'You start with a 12-word recovery phrase that only you hold.' },
 ];
 
+export const CHAT_PREVIEWS = [
+  { src: 'chat-preview-wide.webp', w: 1280, h: 800, phone: false, title: 'PrivCord desktop chat', note: 'A sample conversation in the desktop app.' },
+  { src: 'chat-preview-compact.webp', w: 390, h: 800, phone: true, title: 'PrivCord compact chat preview', note: 'The same sample conversation in a narrow preview of the desktop interface.' },
+];
+
 /** Lets any part of the page (the hero) open a screen in the lightbox. */
 export function openShot(src, from) {
   window.dispatchEvent(new CustomEvent('privcord:open-shot', { detail: { src, from } }));
 }
 
-export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
+export default function Gallery({ asset, footer, level = 'h2', bare = false, shots = SHOTS }) {
   const H = level;
   const dialogRef = useRef(null);
   const showRef = useRef(null);
@@ -57,7 +62,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
   const [seen, setSeen] = useState(false); // showcase is on screen
 
   const pick = (i, stop = true) => {
-    setCur((i + SHOTS.length) % SHOTS.length);
+    setCur((i + shots.length) % shots.length);
     if (stop) setAuto(false);
   };
 
@@ -73,7 +78,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
   const show = (i, from) => {
     opener.current = from || opener.current;
     setZoom(false);
-    setOpen((i + SHOTS.length) % SHOTS.length);
+    setOpen((i + shots.length) % shots.length);
   };
   const close = useCallback(() => {
     setOpen(null);
@@ -82,7 +87,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
 
   useEffect(() => {
     const onOpen = (e) => {
-      const i = SHOTS.findIndex((s) => s.src === e.detail.src);
+      const i = shots.findIndex((s) => s.src === e.detail.src);
       if (i >= 0) show(i, e.detail.from);
     };
     addEventListener('privcord:open-shot', onOpen);
@@ -121,12 +126,13 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
 
   // Warm the neighbours so the arrows feel instant.
   useEffect(() => {
+    if (bare && open === null) return;
     const at = open === null ? cur : open;
-    for (const d of [-1, 1]) new Image().src = asset(SHOTS[(at + d + SHOTS.length) % SHOTS.length].src);
-  }, [open, cur, asset]);
+    for (const d of [-1, 1]) new Image().src = asset(shots[(at + d + shots.length) % shots.length].src);
+  }, [open, cur, asset, bare, shots]);
 
-  const shot = open === null ? null : SHOTS[open];
-  const now = SHOTS[cur];
+  const shot = open === null ? null : shots[open];
+  const now = shots[cur];
   const playing = auto && seen && !hold && open === null;
 
   // Arrow keys on the chapter list (a tab list).
@@ -134,7 +140,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
     const k = e.key;
     if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'ArrowRight' && k !== 'ArrowLeft') return;
     e.preventDefault();
-    const next = (cur + (k === 'ArrowDown' || k === 'ArrowRight' ? 1 : -1) + SHOTS.length) % SHOTS.length;
+    const next = (cur + (k === 'ArrowDown' || k === 'ArrowRight' ? 1 : -1) + shots.length) % shots.length;
     pick(next);
     document.getElementById(`chap-${next}`)?.focus();
   };
@@ -155,7 +161,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
           onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setHold(false); }}
         >
           <ol className="chapters" role="tablist" aria-label="Screens" aria-orientation="vertical" onKeyDown={onTabKey}>
-            {SHOTS.map((s, i) => (
+            {shots.map((s, i) => (
               <li key={s.src} role="presentation">
                 <button
                   type="button"
@@ -206,7 +212,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
       <dialog
         ref={dialogRef}
         className="lightbox"
-        aria-label={shot ? `${shot.title}, screen ${open + 1} of ${SHOTS.length}` : 'Screen'}
+        aria-label={shot ? `${shot.title}, screen ${open + 1} of ${shots.length}` : 'Screen'}
         onCancel={(e) => { e.preventDefault(); close(); }}
         onClick={(e) => { if (e.target === e.currentTarget) close(); }}
       >
@@ -223,7 +229,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false }) {
             }}
           >
             <div className="lb-bar">
-              <span className="lb-count" aria-live="polite">{open + 1} / {SHOTS.length}</span>
+              <span className="lb-count" aria-live="polite">{open + 1} / {shots.length}</span>
               <span className="lb-spacer" />
               <button type="button" className="round" onClick={() => setZoom((z) => !z)} aria-pressed={zoom} aria-label={zoom ? 'Fit to screen' : 'Zoom to full size'}>{zoom ? '−' : '+'}</button>
               <button type="button" className="round" onClick={close} aria-label="Close" autoFocus>✕</button>
