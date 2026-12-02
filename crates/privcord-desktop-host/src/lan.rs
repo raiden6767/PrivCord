@@ -320,6 +320,19 @@ mod tests {
         }
     }
 
+    fn free_udp_ports() -> (u16, u16) {
+        // Keep the first reservation open while choosing the second: releasing each socket
+        // inside `free_udp_port` let Windows hand the same ephemeral port back twice.
+        let first = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let second = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let ports = (
+            first.local_addr().unwrap().port(),
+            second.local_addr().unwrap().port(),
+        );
+        drop((first, second));
+        ports
+    }
+
     fn free_udp_port() -> u16 {
         UdpSocket::bind(("127.0.0.1", 0))
             .unwrap()
@@ -358,7 +371,7 @@ mod tests {
     #[test]
     fn two_devices_find_each_other_and_exchange_frames() {
         let (tx, rx) = channel();
-        let (pa, pb) = (free_udp_port(), free_udp_port());
+        let (pa, pb) = free_udp_ports();
         let cfg = |to: u16, me: u16| LanConfig {
             beacon_port: me,
             targets: vec![SocketAddr::from(([127, 0, 0, 1], to))],
