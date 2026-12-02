@@ -71,8 +71,8 @@ fun hidesIp(n: NetworkConfig): Boolean = (n.forceRelay && n.hasTurn) || n.torMod
 fun deliveryWords(s: DeliveryState): String = when (s) {
     DeliveryState.QUEUED -> "Waiting for them to come online"
     DeliveryState.SENT -> "Sent"
-    DeliveryState.DELIVERED -> "Delivered"
-    DeliveryState.READ -> "Read"
+    DeliveryState.DELIVERED -> "Delivered to at least one of their devices"
+    DeliveryState.READ -> "Read on at least one of their devices"
     DeliveryState.FAILED -> "Could not be sent"
 }
 
