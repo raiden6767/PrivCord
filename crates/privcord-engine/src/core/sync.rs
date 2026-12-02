@@ -88,6 +88,145 @@ const ANSWER_MAX: usize = 400;
 /// Leave room for padding, JSON and base64 expansion across both encryption layers of a direct link.
 const LINK_BATCH_BYTES: usize = 48 * 1024;
 
+// StorageOp's internally tagged representation cannot serialize primitive newtype variants such as
+// Tombstone(MessageId). The pending journal uses an adjacent tag so every operation is representable.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", content = "data", rename_all = "snake_case")]
+enum PendingOp {
+    PutContact(StoredContact),
+    DeleteContact(UserId),
+    InsertMessage(StoredMessage),
+    SetDelivery {
+        id: MessageId,
+        state: DeliveryState,
+        read_at: Option<i64>,
+    },
+    DeleteMessage(MessageId),
+    PutOutbox(OutboxEntry),
+    RemoveOutbox {
+        message_id: MessageId,
+        recipient: UserId,
+    },
+    SetKv {
+        key: String,
+        value: Vec<u8>,
+    },
+    PutFile(StoredFile),
+    SetReaction {
+        message_id: MessageId,
+        uid: UserId,
+        emoji: Option<String>,
+    },
+    Tombstone(MessageId),
+    Erase(privcord_ports::EraseScope),
+    RenameUser {
+        from: UserId,
+        to: UserId,
+    },
+    MoveConversation {
+        from: ConversationId,
+        to: ConversationId,
+    },
+}
+
+impl From<&StorageOp> for PendingOp {
+    fn from(op: &StorageOp) -> Self {
+        match op {
+            StorageOp::PutContact(v) => Self::PutContact(v.clone()),
+            StorageOp::DeleteContact(v) => Self::DeleteContact(v.clone()),
+            StorageOp::InsertMessage(v) => Self::InsertMessage(v.clone()),
+            StorageOp::SetDelivery { id, state, read_at } => Self::SetDelivery {
+                id: id.clone(),
+                state: *state,
+                read_at: *read_at,
+            },
+            StorageOp::DeleteMessage(v) => Self::DeleteMessage(v.clone()),
+            StorageOp::PutOutbox(v) => Self::PutOutbox(v.clone()),
+            StorageOp::RemoveOutbox {
+                message_id,
+                recipient,
+            } => Self::RemoveOutbox {
+                message_id: message_id.clone(),
+                recipient: recipient.clone(),
+            },
+            StorageOp::SetKv { key, value } => Self::SetKv {
+                key: key.clone(),
+                value: value.clone(),
+            },
+            StorageOp::PutFile(v) => Self::PutFile(v.clone()),
+            StorageOp::SetReaction {
+                message_id,
+                uid,
+                emoji,
+            } => Self::SetReaction {
+                message_id: message_id.clone(),
+                uid: uid.clone(),
+                emoji: emoji.clone(),
+            },
+            StorageOp::Tombstone(v) => Self::Tombstone(v.clone()),
+            StorageOp::Erase(v) => Self::Erase(v.clone()),
+            StorageOp::RenameUser { from, to } => Self::RenameUser {
+                from: from.clone(),
+                to: to.clone(),
+            },
+            StorageOp::MoveConversation { from, to } => Self::MoveConversation {
+                from: from.clone(),
+                to: to.clone(),
+            },
+        }
+    }
+}
+
+impl From<PendingOp> for StorageOp {
+    fn from(op: PendingOp) -> Self {
+        match op {
+            PendingOp::PutContact(v) => Self::PutContact(v),
+            PendingOp::DeleteContact(v) => Self::DeleteContact(v),
+            PendingOp::InsertMessage(v) => Self::InsertMessage(v),
+            PendingOp::SetDelivery { id, state, read_at } => {
+                Self::SetDelivery { id, state, read_at }
+            }
+            PendingOp::DeleteMessage(v) => Self::DeleteMessage(v),
+            PendingOp::PutOutbox(v) => Self::PutOutbox(v),
+            PendingOp::RemoveOutbox {
+                message_id,
+                recipient,
+            } => Self::RemoveOutbox {
+                message_id,
+                recipient,
+            },
+            PendingOp::SetKv { key, value } => Self::SetKv { key, value },
+            PendingOp::PutFile(v) => Self::PutFile(v),
+            PendingOp::SetReaction {
+                message_id,
+                uid,
+                emoji,
+            } => Self::SetReaction {
+                message_id,
+                uid,
+                emoji,
+            },
+            PendingOp::Tombstone(v) => Self::Tombstone(v),
+            PendingOp::Erase(v) => Self::Erase(v),
+            PendingOp::RenameUser { from, to } => Self::RenameUser { from, to },
+            PendingOp::MoveConversation { from, to } => Self::MoveConversation { from, to },
+        }
+    }
+}
+
+fn encode_pending(ops: &[StorageOp]) -> Result<Vec<u8>, StorageError> {
+    let pending: Vec<PendingOp> = ops.iter().map(PendingOp::from).collect();
+    serde_json::to_vec(&pending).map_err(|_| StorageError::Rejected)
+}
+
+fn decode_pending(bytes: &[u8]) -> Result<Vec<StorageOp>, StorageError> {
+    serde_json::from_slice::<Vec<PendingOp>>(bytes)
+        .map(|ops| ops.into_iter().map(StorageOp::from).collect())
+        // Read queue values written by earlier versions, which used StorageOp's legacy format.
+        .or_else(|_| serde_json::from_slice::<Vec<StorageOp>>(bytes))
+        .map_err(|_| StorageError::Corrupt)
+}
+
 pub(super) fn entry_key(device: &str, series: u32, seq: u64) -> String {
     format!("sync.e.{device}.{series}.{seq}")
 }
@@ -112,7 +251,7 @@ impl Recorder {
 
     fn read_pending(&self) -> Result<Vec<StorageOp>, StorageError> {
         match self.inner.kv(KV_PENDING)? {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| StorageError::Corrupt),
+            Some(bytes) => decode_pending(&bytes),
             None => Ok(Vec::new()),
         }
     }
@@ -141,7 +280,7 @@ impl Recorder {
         if pending.len() > MAX_PENDING_OPS {
             return Err(StorageError::Rejected);
         }
-        let value = serde_json::to_vec(&pending).map_err(|_| StorageError::Rejected)?;
+        let value = encode_pending(&pending)?;
         self.inner.apply(&[
             StorageOp::SetKv {
                 key: KV_PENDING.into(),
@@ -167,7 +306,7 @@ impl Recorder {
             return Err(StorageError::Rejected);
         };
         let remaining = remaining.to_vec();
-        let value = serde_json::to_vec(&remaining).map_err(|_| StorageError::Rejected)?;
+        let value = encode_pending(&remaining)?;
         let mut atomic = batch.to_vec();
         atomic.push(StorageOp::SetKv {
             key: KV_PENDING.into(),
@@ -216,7 +355,7 @@ impl Storage for Recorder {
             if pending.len() > MAX_PENDING_OPS {
                 return Err(StorageError::Rejected);
             }
-            let value = serde_json::to_vec(&pending).map_err(|_| StorageError::Rejected)?;
+            let value = encode_pending(&pending)?;
             let mut atomic = batch.to_vec();
             atomic.push(StorageOp::SetKv {
                 key: KV_PENDING.into(),
