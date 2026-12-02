@@ -27,7 +27,7 @@ const LOST_AFTER_MS: i64 = 8 * 24 * 3600 * 1000;
 /// What a snapshot is called as a piece of media (`media.out`, `media.in`): a short form of its id.
 pub(super) const SNAP_PREFIX: &str = "snap:";
 
-fn short(id: &str) -> String {
+pub(super) fn short(id: &str) -> String {
     id.chars().take(32).collect()
 }
 

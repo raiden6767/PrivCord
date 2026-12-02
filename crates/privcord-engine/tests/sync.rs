@@ -161,7 +161,6 @@ fn existing_account_backfills_contacts_after_the_old_history_marker_was_set() {
         laptop.core.snapshot().contacts.iter().any(|c| c.uid == uid),
         "existing contacts are re-announced after upgrading"
     );
-
     phone.core.remove_contact(&uid).unwrap();
     for _ in 0..3 {
         phone.online(&mut relay);
@@ -2381,7 +2380,8 @@ fn two_devices_of_one_account_sync_directly_without_any_relay() {
     use privcord_domain::state::ConnectionPath;
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();
-    let mut phone = Device::new("phone", &clock);
+    let (phone_storage, phone_secure) = (MemoryStorage::new(), MemorySecureStore::new());
+    let mut phone = Device::on("phone", &clock, phone_storage.clone(), phone_secure.clone());
     phone.core.create_identity().unwrap();
     let pat = phone.core.own_uid().unwrap().clone();
     let (card, fran) = friend(&clock);
@@ -2395,22 +2395,7 @@ fn two_devices_of_one_account_sync_directly_without_any_relay() {
     let laptop_addr =
         UserId::new(format!("{pat}.{}", laptop.core.this_device_id().unwrap())).unwrap();
 
-    // The internet is gone. The two find each other nearby and link with their own device keys.
-    phone.transport.set_signaling(false);
-    laptop.transport.set_signaling(false);
-    phone.transport.set_connected(&laptop_addr, true);
-    laptop.transport.set_connected(&phone_addr, true);
-    phone
-        .core
-        .link_up(&laptop_addr, ConnectionPath::DirectLan)
-        .unwrap();
-    laptop
-        .core
-        .link_up(&phone_addr, ConnectionPath::DirectLan)
-        .unwrap();
-    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
-
-    // What the phone writes now reaches the laptop over the link alone: a message and a file.
+    // The laptop is offline while the phone records a history snapshot.
     phone
         .core
         .send_message(&fran, "written offline", None)
@@ -2427,6 +2412,50 @@ fn two_devices_of_one_account_sync_directly_without_any_relay() {
         .core
         .send_file(&fran, "notes.pdf", "application/pdf", bytes.clone(), None)
         .unwrap();
+
+    phone.core.tick();
+    assert!(phone.core.make_snapshot());
+    let snapshot_id = serde_json::from_str::<serde_json::Value>(&phone.core.test_sync_state_dump())
+        .unwrap()["snapshots"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let short: String = snapshot_id.chars().take(32).collect();
+    let snapshot = phone_storage
+        .kv(&format!("sync.snap.{short}"))
+        .unwrap()
+        .unwrap();
+    // Restore from the cut to model a pruned log. The laptop remains behind that cut.
+    phone_storage
+        .apply(&[StorageOp::SetKv {
+            key: "sync.base".into(),
+            value: snapshot,
+        }])
+        .unwrap();
+    let fingerprint = phone.core.sync_fingerprint();
+    drop(phone);
+    let mut phone = Device::on("phone-restarted", &clock, phone_storage, phone_secure);
+    assert_eq!(phone.core.sync_fingerprint(), fingerprint);
+
+    // The internet is gone. The two find each other nearby and link with their own device keys.
+    phone.transport.set_signaling(false);
+    laptop.transport.set_signaling(false);
+    phone.transport.set_connected(&laptop_addr, true);
+    laptop.transport.set_connected(&phone_addr, true);
+    phone
+        .core
+        .link_up(&laptop_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    laptop
+        .core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+
+    // The phone's history and snapshot arrive over the link alone.
     for _ in 0..4 {
         phone.core.tick();
         laptop.core.tick();

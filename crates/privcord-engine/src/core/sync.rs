@@ -1387,11 +1387,27 @@ impl Core {
                     .and_then(|s| serde_json::from_value(s.clone()).ok())
                     .unwrap_or_default();
                 let Some(s) = self.sync.as_ref() else { return };
+                let base_note = s
+                    .replica
+                    .needs_base(&theirs)
+                    .map(Snapshot::id)
+                    .and_then(|id| {
+                        s.replica.entries().find(|entry| {
+                            entry.kind == kind::SNAPSHOT
+                                && entry.body.get("id").and_then(Value::as_str) == Some(id.as_str())
+                        })
+                    });
                 let missing = s.replica.missing_for(&theirs, usize::MAX);
                 let ours = s.replica.summary();
                 let behind = theirs
                     .iter()
                     .any(|(k, v)| ours.get(k).copied().unwrap_or(0) < *v);
+                if let Some(entry) = base_note {
+                    self.send_secure(
+                        peer,
+                        &json!({ "v": 1, "kind": "sync", "t": "base", "entry": entry }),
+                    );
+                }
                 let mut batch: Vec<Value> = Vec::new();
                 let mut size = 0;
                 for e in missing {
@@ -1429,6 +1445,32 @@ impl Core {
                     })
                     .unwrap_or_default();
                 self.take_entries(entries, now);
+            }
+            Some("base") if self.direct_sync_allowed(peer) => {
+                let Some(entry) = frame
+                    .get("entry")
+                    .and_then(|entry| serde_json::from_value::<Entry>(entry.clone()).ok())
+                    .filter(|entry| entry.kind == kind::SNAPSHOT)
+                else {
+                    return;
+                };
+                let Some((id, reference)) = entry
+                    .body
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .zip(entry.body.get("ref"))
+                    .and_then(|(id, reference)| {
+                        let reference = serde_json::from_value::<privcord_crypto::media::MediaRef>(
+                            reference.clone(),
+                        )
+                        .ok()?;
+                        reference.plausible().then(|| (id.to_owned(), reference))
+                    })
+                else {
+                    return;
+                };
+                self.take_entries(vec![entry], now);
+                self.want_snapshot(&super::snapshots::short(&id), reference);
             }
             Some("inbox") => {
                 let sender = Self::device_of(peer).and_then(|d| {
