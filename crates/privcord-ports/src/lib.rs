@@ -135,7 +135,7 @@ pub enum EraseScope {
 
 /// One change. A batch of these is applied all together or not at all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", content = "value", rename_all = "snake_case")]
 pub enum StorageOp {
     PutContact(StoredContact),
     DeleteContact(UserId),
