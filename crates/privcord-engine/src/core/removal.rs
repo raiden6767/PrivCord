@@ -154,6 +154,14 @@ impl Core {
             return;
         }
         self.close_removed_links();
+        if self.waiting_for_key() {
+            if let (Some(account), Some(list)) = (
+                self.identity.as_ref().and_then(super::devices::copy_key),
+                self.device_list.clone(),
+            ) {
+                let _ = self.rotate_sync_key(&account, &list);
+            }
+        }
         let now = self.now();
         let own = self.device_id.clone();
         let due: Vec<String> = self
@@ -207,7 +215,7 @@ impl Core {
         let next = list
             .with_removed(account, device, now)
             .map_err(|_| ErrorCode::UnknownDevice)?;
-        self.adopt_own_list(&next);
+        self.adopt_own_list(&next)?;
         self.rotate_sync_key(account, &next)?;
         // The removed device erases itself when this reaches it (if it ever does: that cannot be guaranteed).
         self.send_to_device(&removed, &json!({ "t": "wipe", "list": next.to_json() }));
@@ -216,15 +224,16 @@ impl Core {
     }
 
     /// Stores a new list of our own (already checked) and tells the sync log which devices write to it now.
-    pub(super) fn adopt_own_list(&mut self, next: &DeviceList) {
-        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+    fn adopt_own_list(&mut self, next: &DeviceList) -> Result<(), ErrorCode> {
+        self.ports.storage.apply(&[StorageOp::SetKv {
             key: super::devices::KV_DEVICE_LIST.into(),
             value: next.to_json().into_bytes(),
-        }]);
+        }])?;
         if let Some(s) = self.sync.as_mut() {
             s.devices_changed(next);
         }
         self.device_list = Some(next.clone());
+        Ok(())
     }
 
     /// A list of a person (ours or a friend's) removed devices: the keys exchanged with those devices' addresses are
@@ -245,13 +254,14 @@ impl Core {
             .sync
             .as_ref()
             .and_then(|s| s.sync_key())
-            .map_or(1, |k| k.version + 1);
+            .map_or(1, |k| k.version.saturating_add(1))
+            .max(Self::required_sync_key_version(list));
         let key = privcord_crypto::selfbox::SyncKey::random(version, &mut *self.ports.entropy)?;
         let sig = account_ruling(account, &super::sync::key_body(&key))?
             .get("accountSig")
             .and_then(|v| v.as_str().map(str::to_owned))
             .ok_or(ErrorCode::Crypto)?;
-        self.take_sync_key(key, Some(sig));
+        self.take_sync_key(key, Some(sig))?;
         let own = self.device_id.clone().unwrap_or_default();
         let message = self.sync_key_message(list);
         for d in list.active().filter(|d| d.id != own) {

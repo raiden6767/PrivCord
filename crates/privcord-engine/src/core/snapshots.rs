@@ -72,13 +72,14 @@ impl Core {
             };
             let sh = short(id);
             if self
-                .ports
-                .storage
-                .kv(&snap_key(&sh))
-                .ok()
-                .flatten()
-                .is_some()
+                .sync
+                .as_ref()
+                .is_some_and(|s| s.replica().held(id).is_some())
             {
+                continue;
+            }
+            if let Ok(Some(bytes)) = self.ports.storage.kv(&snap_key(&sh)) {
+                self.snapshot_arrived(&sh, bytes);
                 continue;
             }
             if self.kv_json::<MediaRef>(&ref_key(&sh)).is_none() {
@@ -308,27 +309,59 @@ impl Core {
         if short(&snap.id()) != sh {
             return;
         }
-        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-            key: snap_key(sh),
-            value: bytes,
-        }]);
+        if self
+            .ports
+            .storage
+            .apply(&[StorageOp::SetKv {
+                key: snap_key(sh),
+                value: bytes,
+            }])
+            .is_err()
+        {
+            return;
+        }
         let now = self.now();
         let Some(s) = self.sync.as_mut() else { return };
         if s.replica_mut().install(snap.clone(), now) {
-            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                key: KV_BASE.into(),
-                value: snap.to_json().into_bytes(),
-            }]);
-            self.apply_snapshot_state();
+            s.snapshot_pending = true;
+            self.finish_pending_snapshot();
             self.take_entries(Vec::new(), now);
         } else {
             s.replica_mut().hold(snap);
         }
     }
 
-    /// Writes a snapshot's state into storage, the way entries are applied (nothing that exists is replaced).
-    fn apply_snapshot_state(&mut self) {
-        let Some(s) = self.sync.as_ref() else { return };
+    pub(super) fn finish_pending_snapshot(&mut self) {
+        let Some(base) = self
+            .sync
+            .as_ref()
+            .filter(|s| s.snapshot_pending)
+            .and_then(|s| s.replica().base())
+            .map(Snapshot::to_json)
+        else {
+            return;
+        };
+        if self.apply_snapshot_state()
+            && self
+                .ports
+                .storage
+                .apply(&[StorageOp::SetKv {
+                    key: KV_BASE.into(),
+                    value: base.into_bytes(),
+                }])
+                .is_ok()
+        {
+            if let Some(s) = self.sync.as_mut() {
+                s.snapshot_pending = false;
+            }
+        }
+    }
+
+    /// Writes a snapshot's state into storage, the way entries are applied.
+    fn apply_snapshot_state(&mut self) -> bool {
+        let Some(s) = self.sync.as_ref() else {
+            return false;
+        };
         let state = s.replica().state();
         let entry = |k: &str, body: Value| -> Option<Entry> {
             serde_json::from_value(json!({
@@ -375,6 +408,6 @@ impl Core {
         ] {
             entries.extend(entry(kind::SETTING, json!({ "key": key })));
         }
-        self.apply_entries(&entries);
+        self.apply_entries(&entries)
     }
 }

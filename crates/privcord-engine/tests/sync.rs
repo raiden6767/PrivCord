@@ -27,6 +27,7 @@ struct Relay {
 
 struct Device {
     core: Core,
+    storage: Arc<MemoryStorage>,
     transport: Arc<RecordingTransport>,
     subscribed: BTreeSet<String>,
     /// How far each mailbox has been delivered to this device.
@@ -48,7 +49,7 @@ impl Device {
         let transport = RecordingTransport::new();
         transport.set_signaling(true);
         let core = Core::new(Ports {
-            storage,
+            storage: storage.clone(),
             secure,
             transport: transport.clone(),
             clock: clock.clone(),
@@ -58,6 +59,7 @@ impl Device {
         .unwrap();
         Self {
             core,
+            storage,
             transport,
             subscribed: BTreeSet::new(),
             read: HashMap::new(),
@@ -421,6 +423,13 @@ fn a_catch_up_request_cannot_block_another_device_with_a_different_gap() {
     phone.online(&mut relay);
     newer.online(&mut relay);
     assert!(newer.texts().contains(&"newest message".to_owned()));
+    // No new messages or manual refreshes are needed to request the remaining pages.
+    for _ in 0..4 {
+        clock.advance(21_000);
+        phone.online(&mut relay);
+        older.online(&mut relay);
+    }
+    assert_eq!(older.texts().len(), 411);
 }
 
 #[test]
@@ -595,6 +604,59 @@ fn local_log_write_failure_retries_before_the_entry_is_advertised() {
     device.online(&mut relay);
     laptop.online(&mut relay);
     assert!(laptop.texts().iter().any(|t| t == "retry the sync write"));
+}
+
+#[test]
+fn incoming_sync_retries_a_failed_chat_write_before_advancing_the_index() {
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("projection phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, peer) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..4 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    phone
+        .core
+        .send_message(&peer, "retry incoming projection", None)
+        .unwrap();
+    phone.online(&mut relay);
+    let old = laptop.storage.kv("sync.index").unwrap();
+    let boxes: Vec<_> = laptop
+        .subscribed
+        .iter()
+        .filter(|m| m.starts_with("self-"))
+        .cloned()
+        .collect();
+    laptop.storage.fail_next_applies(20);
+    for mailbox in boxes {
+        if let Some(blobs) = relay.boxes.get(&mailbox) {
+            let from = laptop.read.get(&mailbox).copied().unwrap_or_default();
+            for blob in &blobs[from..] {
+                laptop.core.signal_blob(&mailbox, blob);
+            }
+            laptop.read.insert(mailbox, blobs.len());
+        }
+    }
+    assert_eq!(laptop.storage.kv("sync.index").unwrap(), old);
+    assert!(!laptop
+        .texts()
+        .iter()
+        .any(|text| text == "retry incoming projection"));
+    laptop.storage.fail_next_applies(0);
+    laptop.core.tick();
+    assert!(laptop
+        .texts()
+        .iter()
+        .any(|text| text == "retry incoming projection"));
+    assert_ne!(laptop.storage.kv("sync.index").unwrap(), old);
 }
 
 #[test]
@@ -3069,6 +3131,41 @@ fn a_device_that_was_away_for_a_removal_catches_up_and_still_syncs() {
             .any(|c| c.uid == new_friend),
         "the laptop missed the removal's new sync key and cannot read what the phone writes now"
     );
+}
+
+#[test]
+fn a_remaining_device_catches_up_after_each_of_two_removals() {
+    let mut h = household();
+    let spare = link_device(&mut h.phone, &mut h.relay, &h.clock, "spare");
+    let spare_id = spare.core.this_device_id().unwrap().to_owned();
+    for target in [h.tablet_id.clone(), spare_id] {
+        h.phone
+            .core
+            .remove_device_now(&target, &h.phrase, "")
+            .unwrap();
+        let mut friend = Device::new(&target, &h.clock);
+        friend.core.create_identity().unwrap();
+        let card = friend.core.own_card(None).unwrap();
+        let contact = friend.core.own_uid().unwrap();
+        h.phone
+            .core
+            .add_contact(&card, ContactTrust::Verified)
+            .unwrap();
+        h.phone.online(&mut h.relay);
+        for _ in 0..4 {
+            h.laptop.online(&mut h.relay);
+            h.phone.online(&mut h.relay);
+        }
+        assert!(!h.is_active(&h.laptop, &target));
+        assert!(h
+            .laptop
+            .core
+            .snapshot()
+            .contacts
+            .iter()
+            .any(|c| &c.uid == contact));
+        h.clock.advance(21_000);
+    }
 }
 
 #[test]

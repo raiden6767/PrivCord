@@ -202,6 +202,8 @@ pub(super) struct SyncState {
     device: Identity,
     writer: Writer,
     pending_items: Vec<(&'static str, Value)>,
+    pub(super) projection_pending: bool,
+    pub(super) snapshot_pending: bool,
     replica: Replica,
     /// Other devices of this account seen so far.
     others: BTreeSet<String>,
@@ -310,6 +312,7 @@ impl SyncState {
     /// accepts.
     pub(super) fn devices_changed(&mut self, list: &DeviceList) {
         self.replica.set_devices(list.clone());
+        self.last_ask = i64::MIN / 2;
         let own = self.writer.device.clone();
         self.others
             .extend(list.active().map(|d| d.id.clone()).filter(|d| d != &own));
@@ -413,7 +416,7 @@ impl Core {
         if key.is_none() {
             if let Some(account) = &self.identity {
                 let derived = SyncKey::from_account(account)?;
-                Self::store_key(&*self.ports.storage, &derived, None);
+                Self::store_key(&*self.ports.storage, &derived, None)?;
                 key = Some(derived);
             }
         }
@@ -438,6 +441,8 @@ impl Core {
             device,
             writer,
             pending_items: Vec::new(),
+            projection_pending: false,
+            snapshot_pending: false,
             replica,
             others,
             lists,
@@ -464,7 +469,11 @@ impl Core {
         Ok(())
     }
 
-    fn store_key(storage: &dyn privcord_ports::Storage, key: &SyncKey, sig: Option<&str>) {
+    fn store_key(
+        storage: &dyn Storage,
+        key: &SyncKey,
+        sig: Option<&str>,
+    ) -> Result<(), StorageError> {
         let mut value =
             json!({ "v": key.version, "key": privcord_domain::codec::encode(&key.to_bytes()) });
         if let (Some(s), Some(o)) = (sig, value.as_object_mut()) {
@@ -480,7 +489,7 @@ impl Core {
                 value: value.to_string().into_bytes(),
             });
         }
-        let _ = storage.apply(&ops);
+        storage.apply(&ops)
     }
 
     fn load_key(storage: &dyn privcord_ports::Storage, at: &str) -> Option<SyncKey> {
@@ -494,8 +503,12 @@ impl Core {
 
     /// Takes a sync key (a replacement, already checked): stored, used from now on, the old one kept for the local
     /// network.
-    pub(super) fn take_sync_key(&mut self, key: SyncKey, sig: Option<String>) {
-        Self::store_key(&*self.ports.storage, &key, sig.as_deref());
+    pub(super) fn take_sync_key(
+        &mut self,
+        key: SyncKey,
+        sig: Option<String>,
+    ) -> Result<(), StorageError> {
+        Self::store_key(&*self.ports.storage, &key, sig.as_deref())?;
         if let Some(s) = self.sync.as_mut() {
             if key.version == 0 && s.first_key.is_none() {
                 s.first_key = Some(key.clone());
@@ -504,7 +517,9 @@ impl Core {
             s.key_sig = sig;
             // The next tick reconciles the active and rendezvous mailboxes against the new key.
             s.last_hello = i64::MIN / 2;
+            s.last_ask = i64::MIN / 2;
         }
+        Ok(())
     }
 
     /// The sync key, for another device of the account: with the list, the account's signature, and the first key.
@@ -512,7 +527,11 @@ impl Core {
         let Some(s) = self.sync.as_ref() else {
             return Value::Null;
         };
-        let Some(key) = s.key.as_ref() else {
+        let Some(key) = s
+            .key
+            .as_ref()
+            .filter(|k| k.version >= Self::required_sync_key_version(list))
+        else {
             return Value::Null;
         };
         let mut m = json!({
@@ -565,10 +584,6 @@ impl Core {
     /// The merged sync state's fingerprint, for checks.
     pub fn sync_fingerprint(&self) -> Option<String> {
         self.sync.as_ref().map(|s| s.replica.state().fingerprint())
-    }
-
-    pub(super) fn index_value(replica: &Replica) -> Vec<u8> {
-        serde_json::to_vec(&replica.summary()).unwrap_or_default()
     }
 
     /// Turns what was stored since the last tick into entries of this device's log.
@@ -753,6 +768,9 @@ impl Core {
 
     /// Posts `payload` to this week's self-mailbox.
     fn post_self(&mut self, payload: &Value) -> bool {
+        if self.waiting_for_key() {
+            return false;
+        }
         let now = self.now();
         let (Some(s), Some(own)) = (self.sync.as_ref(), self.device_id.clone()) else {
             return false;
@@ -782,19 +800,27 @@ impl Core {
             .is_ok()
     }
 
-    /// An install on the first sync key while the account's list shows a removed device: the key was replaced when that
-    /// device was removed (it is replaced only then), and the removed device still has the first one. Nothing is posted
-    /// until the current key arrives.
-    fn waiting_for_key(&self) -> bool {
-        let rotated = self
+    /// Removed devices stay on signed lists. Each revocation requires its own key epoch.
+    pub(super) fn required_sync_key_version(list: &DeviceList) -> u32 {
+        u32::try_from(list.devices.iter().filter(|d| !d.active()).count()).unwrap_or(u32::MAX)
+    }
+
+    pub(super) fn waiting_for_key(&self) -> bool {
+        let required = self
             .device_list
             .as_ref()
-            .is_some_and(|l| l.devices.iter().any(|d| !d.active()));
-        rotated
+            .map_or(0, Self::required_sync_key_version);
+        required > 0
             && self
                 .sync
                 .as_ref()
-                .is_none_or(|s| s.key.as_ref().is_none_or(|k| k.version == 0))
+                .is_none_or(|s| s.key.as_ref().is_none_or(|k| k.version < required))
+    }
+
+    fn sync_projection_pending(&self) -> bool {
+        self.sync
+            .as_ref()
+            .is_some_and(|s| s.projection_pending || s.snapshot_pending)
     }
 
     /// Posts entries in batches that fit a relay event.
@@ -802,7 +828,7 @@ impl Core {
         let Some(list) = self.device_list.as_ref().map(DeviceList::to_json) else {
             return false;
         };
-        if self.waiting_for_key() {
+        if self.sync_projection_pending() || self.waiting_for_key() {
             return false;
         }
         let mut batch: Vec<Value> = Vec::new();
@@ -832,6 +858,9 @@ impl Core {
     }
 
     fn post_hello(&mut self) {
+        if self.sync_projection_pending() {
+            return;
+        }
         let (Some(sync), Some(list)) = (self.sync.as_ref(), self.device_list.as_ref()) else {
             return;
         };
@@ -853,13 +882,19 @@ impl Core {
 
     /// Runs every engine tick, before the store-and-forward pass.
     pub(super) fn tick_sync(&mut self) {
+        if self.sync_projection_pending() {
+            self.finish_pending_snapshot();
+            self.take_entries(Vec::new(), self.now());
+        }
         self.record();
         if self.sync.is_none() {
             return;
         }
         self.tick_link_sync();
         self.backfill_channels();
-        self.tick_snapshots();
+        if !self.sync_projection_pending() {
+            self.tick_snapshots();
+        }
         if !self.ports.transport.signal_available() {
             if let Some(s) = self.sync.as_mut() {
                 s.resubscribe = true;
@@ -954,6 +989,9 @@ impl Core {
     /// A direct link to another device of ours is up (step 7): say where our log stands; it answers with what we lack,
     /// and with its own summary if we hold what it lacks. No relay, no relay size limits.
     pub(super) fn link_sync_hello(&mut self, peer: &UserId) {
+        if self.sync_projection_pending() {
+            return;
+        }
         let Some(s) = self.sync.as_mut() else { return };
         let summary = s.replica.summary();
         let text = serde_json::to_string(&summary).unwrap_or_default();
@@ -988,7 +1026,7 @@ impl Core {
             self.note_device_seen(device);
         }
         match frame.get("t").and_then(Value::as_str) {
-            Some("hello") => {
+            Some("hello") if !self.sync_projection_pending() => {
                 let theirs: Summary = frame
                     .get("summary")
                     .and_then(|s| serde_json::from_value(s.clone()).ok())
@@ -1587,7 +1625,7 @@ impl Core {
             }
         });
         if take {
-            self.take_sync_key(key, sig);
+            let _ = self.take_sync_key(key, sig);
         }
     }
 
@@ -1638,12 +1676,16 @@ impl Core {
             .iter()
             .any(|(k, v)| theirs.get(k).copied().unwrap_or(0) < *v);
         if may_answer && !missing.is_empty() {
+            let full_batch = missing.len() == ANSWER_MAX;
             let posted = self.post_entries(missing);
             if let Some(s) = self.sync.as_mut() {
                 // Back off even if the transport rejected the send, then retry with this summary.
                 s.last_answer.insert(device.to_owned(), now);
                 if posted {
                     s.pending_answers.remove(device);
+                    if full_batch {
+                        s.hello_due_at.get_or_insert(now + HELLO_AFTER_PUT_MS);
+                    }
                 } else {
                     s.pending_answers.insert(device.to_owned(), theirs.clone());
                 }
@@ -1672,38 +1714,58 @@ impl Core {
                 let _ = s.replica.receive(e, now);
             }
         }
-        // Everything the log now holds beyond what storage holds: keep it, and apply what other devices wrote.
-        let stored: Summary = self.kv_json(KV_INDEX).unwrap_or_default();
-        let Some(s) = self.sync.as_ref() else { return };
-        let new_entries = s.replica.missing_for(&stored, usize::MAX);
-        if new_entries.is_empty() {
+        let Some(s) = self.sync.as_mut() else { return };
+        s.projection_pending = true;
+        if s.snapshot_pending {
             return;
         }
-        let mut keep: Vec<StorageOp> = new_entries
-            .iter()
-            .map(|e| StorageOp::SetKv {
-                key: entry_key(&e.device, e.series, e.seq),
-                value: serde_json::to_vec(e).unwrap_or_default(),
-            })
-            .collect();
-        keep.push(StorageOp::SetKv {
-            key: KV_INDEX.into(),
-            value: Self::index_value(&s.replica),
-        });
-        let _ = self.ports.storage.apply(&keep);
+        // Only advance the persisted and advertised cursor after the chat changes are durable.
+        let Ok(stored) = self.ports.storage.kv(KV_INDEX) else {
+            return;
+        };
+        let stored: Summary = stored
+            .as_deref()
+            .and_then(|b| serde_json::from_slice(b).ok())
+            .unwrap_or_default();
+        let new_entries = s.replica.missing_for(&stored, usize::MAX);
+        let latest = s.replica.summary();
         let applied: Vec<Entry> = new_entries
-            .into_iter()
+            .iter()
             .filter(|e| e.device != own)
+            .cloned()
             .collect();
-        self.apply_entries(&applied);
+        if !self.apply_entries(&applied) {
+            return;
+        }
+        if !new_entries.is_empty() || latest != stored {
+            let mut keep: Vec<StorageOp> = new_entries
+                .iter()
+                .map(|e| StorageOp::SetKv {
+                    key: entry_key(&e.device, e.series, e.seq),
+                    value: serde_json::to_vec(e).unwrap_or_default(),
+                })
+                .collect();
+            keep.push(StorageOp::SetKv {
+                key: KV_INDEX.into(),
+                value: serde_json::to_vec(&latest).unwrap_or_default(),
+            });
+            if self.ports.storage.apply(&keep).is_err() {
+                return;
+            }
+        }
+        if let Some(s) = self.sync.as_mut() {
+            s.projection_pending = false;
+        }
     }
 
     /// Writes other devices' entries into storage, without recording them again.
-    pub(super) fn apply_entries(&mut self, entries: &[Entry]) {
+    pub(super) fn apply_entries(&mut self, entries: &[Entry]) -> bool {
         if entries.is_empty() {
-            return;
+            return true;
         }
-        let Some(own) = self.uid.clone() else { return };
+        let Some(own) = self.uid.clone() else {
+            return false;
+        };
         let mut messages = Vec::new();
         let mut contacts = Vec::new();
         let mut touched: BTreeSet<String> = BTreeSet::new();
@@ -1772,156 +1834,173 @@ impl Core {
             }
         }
         self.recorder.quiet(true);
-        let now = self.now();
-        if !messages.is_empty() || !contacts.is_empty() {
-            let data = json!({ "v": 1, "uid": own, "contacts": contacts, "messages": messages });
-            if let Some((_, bundle)) = read_bundle(&data) {
-                let _ = import(
-                    &bundle,
-                    Source::Backup,
-                    &NoFiles,
-                    &own,
-                    &*self.ports.storage,
-                    now,
-                );
+        let saved = (|| -> Result<(), StorageError> {
+            let now = self.now();
+            if !messages.is_empty() || !contacts.is_empty() {
+                let data =
+                    json!({ "v": 1, "uid": own, "contacts": contacts, "messages": messages });
+                if let Some((_, bundle)) = read_bundle(&data) {
+                    import(
+                        &bundle,
+                        Source::Backup,
+                        &NoFiles,
+                        &own,
+                        &*self.ports.storage,
+                        now,
+                    )
+                    .map_err(|privcord_import::ImportError::Storage(error)| error)?;
+                }
             }
-        }
-        // A file message that came without a reference (written when its device was alone) is asked for by its id.
-        if messages
-            .iter()
-            .any(|m| m.get("file").is_some() && m.get("media").is_none())
-        {
-            self.recheck_history_files();
-        }
-        for body in &with_media {
-            if let Some(id) = body
-                .get("id")
-                .and_then(Value::as_str)
-                .and_then(|i| MessageId::new(i).ok())
+            // A file message that came without a reference (written when its device was alone) is asked for by its id.
+            if messages
+                .iter()
+                .any(|m| m.get("file").is_some() && m.get("media").is_none())
             {
-                self.want_media(&id, body);
+                self.recheck_history_files();
             }
-        }
-        // Groups: each event is checked again and added to what this install has (never replacing it).
-        if !groups.is_empty() {
-            let mut saved: BTreeMap<String, Vec<Value>> =
-                self.kv_json(super::KV_GROUPS).unwrap_or_default();
-            for (id, events) in groups {
-                let mut log = privcord_crypto::group::GroupLog::new(&id);
-                for e in saved.get(&id).into_iter().flatten().chain(events.iter()) {
-                    let _ = log.add(e);
+            for body in &with_media {
+                if let Some(id) = body
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|i| MessageId::new(i).ok())
+                {
+                    self.want_media(&id, body);
                 }
-                let all: Vec<Value> = log
-                    .all()
-                    .iter()
-                    .map(privcord_crypto::group::GroupEvent::to_value)
-                    .collect();
-                if !all.is_empty() {
-                    if let Some(s) = self.sync.as_mut() {
-                        s.group_counts.insert(id.clone(), all.len());
+            }
+            // Groups: each event is checked again and added to what this install has (never replacing it).
+            if !groups.is_empty() {
+                let mut saved: BTreeMap<String, Vec<Value>> = self
+                    .ports
+                    .storage
+                    .kv(super::KV_GROUPS)?
+                    .as_deref()
+                    .and_then(|b| serde_json::from_slice(b).ok())
+                    .unwrap_or_default();
+                for (id, events) in groups {
+                    let mut log = privcord_crypto::group::GroupLog::new(&id);
+                    for e in saved.get(&id).into_iter().flatten().chain(events.iter()) {
+                        let _ = log.add(e);
                     }
-                    saved.insert(id, all);
+                    let all: Vec<Value> = log
+                        .all()
+                        .iter()
+                        .map(privcord_crypto::group::GroupEvent::to_value)
+                        .collect();
+                    if !all.is_empty() {
+                        if let Some(s) = self.sync.as_mut() {
+                            s.group_counts.insert(id.clone(), all.len());
+                        }
+                        saved.insert(id, all);
+                    }
+                }
+                if let Ok(value) = serde_json::to_vec(&saved) {
+                    self.ports.storage.apply(&[StorageOp::SetKv {
+                        key: super::KV_GROUPS.into(),
+                        value,
+                    }])?;
                 }
             }
-            if let Ok(value) = serde_json::to_vec(&saved) {
-                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                    key: super::KV_GROUPS.into(),
-                    value,
-                }]);
-            }
-        }
-        // Deletes and reactions, as the merged state has them, for every message these entries touched (in any
-        // order: a reaction that came before its message is applied now that the message is here).
-        let mut ops: Vec<StorageOp> = Vec::new();
-        // Read storage once for both delivery state on our own messages and read state on touched messages.
-        let mut own_rows = Vec::new();
-        let mut unread = std::collections::HashMap::new();
-        for row in self.ports.storage.messages().unwrap_or_default() {
-            let message = &row.message;
-            if message.read_at.is_none() && touched.contains(message.message_id.as_str()) {
-                unread.insert(message.message_id.clone(), message.delivery_state);
-            }
-            if Some(&message.sender_id) == self.uid.as_ref() {
-                own_rows.push(row);
-            }
-        }
-        let own_state: std::collections::HashMap<MessageId, DeliveryState> = own_rows
-            .iter()
-            .map(|m| (m.message.message_id.clone(), m.message.delivery_state))
-            .collect();
-        if let Some(s) = self.sync.as_ref() {
-            let state = s.replica.state();
-            for id in &touched {
-                let Ok(mid) = MessageId::new(id.as_str()) else {
-                    continue;
-                };
-                if state.is_deleted(id) {
-                    ops.push(StorageOp::Tombstone(mid));
-                    continue;
+            // Deletes and reactions, as the merged state has them, for every message these entries touched (in any
+            // order: a reaction that came before its message is applied now that the message is here).
+            let mut ops: Vec<StorageOp> = Vec::new();
+            // Read storage once for both delivery state on our own messages and read state on touched messages.
+            let mut own_rows = Vec::new();
+            let mut unread = std::collections::HashMap::new();
+            let mut present = BTreeSet::new();
+            for row in self.ports.storage.messages()? {
+                present.insert(row.message.message_id.clone());
+                let message = &row.message;
+                if message.read_at.is_none() && touched.contains(message.message_id.as_str()) {
+                    unread.insert(message.message_id.clone(), message.delivery_state);
                 }
-                if state.is_hidden(id) {
-                    ops.push(StorageOp::DeleteMessage(mid));
-                    continue;
+                if Some(&message.sender_id) == self.uid.as_ref() {
+                    own_rows.push(row);
                 }
-                if let (Some(level), Some(cur)) = (state.tick(id), own_state.get(&mid)) {
-                    let seen = if level >= 2 {
-                        DeliveryState::Read
-                    } else {
-                        DeliveryState::Delivered
+            }
+            let own_state: std::collections::HashMap<MessageId, DeliveryState> = own_rows
+                .iter()
+                .map(|m| (m.message.message_id.clone(), m.message.delivery_state))
+                .collect();
+            if let Some(s) = self.sync.as_ref() {
+                let state = s.replica.state();
+                for id in &touched {
+                    let Ok(mid) = MessageId::new(id.as_str()) else {
+                        continue;
                     };
-                    if DeliveryState::highest(*cur, seen) != *cur {
-                        ops.push(StorageOp::SetDelivery {
-                            id: mid.clone(),
-                            state: seen,
-                            read_at: (seen == DeliveryState::Read).then_some(now),
-                        });
+                    if state.is_deleted(id) {
+                        ops.push(StorageOp::Tombstone(mid));
+                        continue;
+                    }
+                    if state.is_hidden(id) {
+                        ops.push(StorageOp::DeleteMessage(mid));
+                        continue;
+                    }
+                    if let (Some(level), Some(cur)) = (state.tick(id), own_state.get(&mid)) {
+                        let seen = if level >= 2 {
+                            DeliveryState::Read
+                        } else {
+                            DeliveryState::Delivered
+                        };
+                        if DeliveryState::highest(*cur, seen) != *cur {
+                            ops.push(StorageOp::SetDelivery {
+                                id: mid.clone(),
+                                state: seen,
+                                read_at: (seen == DeliveryState::Read).then_some(now),
+                            });
+                        }
+                    }
+                    if state.is_seen(id) {
+                        if let Some(delivery) = unread.get(&mid) {
+                            ops.push(StorageOp::SetDelivery {
+                                id: mid.clone(),
+                                state: *delivery,
+                                read_at: Some(now),
+                            });
+                        }
+                    }
+                    for (by, emoji) in state
+                        .reactions_raw(id)
+                        .into_iter()
+                        .filter(|_| present.contains(&mid))
+                    {
+                        if let Ok(uid) = UserId::new(by.as_str()) {
+                            ops.push(StorageOp::SetReaction {
+                                message_id: mid.clone(),
+                                uid,
+                                emoji,
+                            });
+                        }
                     }
                 }
-                if state.is_seen(id) {
-                    if let Some(delivery) = unread.get(&mid) {
-                        ops.push(StorageOp::SetDelivery {
-                            id: mid.clone(),
-                            state: *delivery,
-                            read_at: Some(now),
-                        });
-                    }
-                }
-                for (by, emoji) in state.reactions_raw(id) {
-                    if let Ok(uid) = UserId::new(by.as_str()) {
-                        ops.push(StorageOp::SetReaction {
-                            message_id: mid.clone(),
-                            uid,
-                            emoji,
+            }
+            ops.extend(self.deliver_for_devices(&own_rows, &by_device));
+            if let Some(list) = muted {
+                ops.push(StorageOp::SetKv {
+                    key: super::social::KV_MUTED.into(),
+                    value: serde_json::to_vec(&list).unwrap_or_default(),
+                });
+            }
+            // Preferences: the merged value of each setting that arrived (last writer wins).
+            if let Some(s) = self.sync.as_ref() {
+                for key in &pref_settings {
+                    if let Some(v) = s.replica.state().setting(key) {
+                        ops.push(StorageOp::SetKv {
+                            key: format!("{key}.v1"),
+                            value: serde_json::to_vec(&v).unwrap_or_default(),
                         });
                     }
                 }
             }
-        }
-        ops.extend(self.deliver_for_devices(&own_rows, &by_device));
-        if let Some(list) = muted {
-            ops.push(StorageOp::SetKv {
-                key: super::social::KV_MUTED.into(),
-                value: serde_json::to_vec(&list).unwrap_or_default(),
-            });
-        }
-        // Preferences: the merged value of each setting that arrived (last writer wins).
-        if let Some(s) = self.sync.as_ref() {
-            for key in &pref_settings {
-                if let Some(v) = s.replica.state().setting(key) {
-                    ops.push(StorageOp::SetKv {
-                        key: format!("{key}.v1"),
-                        value: serde_json::to_vec(&v).unwrap_or_default(),
-                    });
-                }
+            if !ops.is_empty() {
+                self.ports.storage.apply(&ops)?;
             }
-        }
-        // One at a time: a reaction to a message this device never got must not stop the rest.
-        for op in ops {
-            let _ = self.ports.storage.apply(std::slice::from_ref(&op));
-        }
+            Ok(())
+        })();
         self.recorder.quiet(false);
-        if self.reload_from_storage().is_ok() {
-            self.hub.publish(EngineEvent::Restored);
+        if saved.is_err() || self.reload_from_storage().is_err() {
+            return false;
         }
+        self.hub.publish(EngineEvent::Restored);
+        true
     }
 }

@@ -43,6 +43,7 @@ pub struct App {
     pub trusted_proxies: Vec<std::net::IpAddr>,
     pub started: std::time::Instant,
     next_conn: AtomicU64,
+    access_changed: tokio::sync::watch::Sender<()>,
     turn_asks: Mutex<HashMap<String, (u32, u64)>>,
     mgmt_asks: Mutex<HashMap<String, (u32, u64)>>,
     /// Addresses refused by the management API (`blockip`): they cannot open the relay's socket.
@@ -88,6 +89,7 @@ impl App {
             trusted_proxies: cfg_trusted,
             started: std::time::Instant::now(),
             next_conn: AtomicU64::new(1),
+            access_changed: tokio::sync::watch::channel(()).0,
             turn_asks: Mutex::new(HashMap::new()),
             mgmt_asks: Mutex::new(HashMap::new()),
             blocked_ips: std::sync::RwLock::new(std::collections::HashSet::new()),
@@ -107,6 +109,7 @@ impl App {
             .tokens
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all;
+        self.access_changed.send_replace(());
     }
 
     /// Replaces the blocked addresses.
@@ -115,6 +118,7 @@ impl App {
             .blocked_ips
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = ips;
+        self.access_changed.send_replace(());
     }
 
     pub fn ip_blocked(&self, ip: std::net::IpAddr) -> bool {
@@ -621,6 +625,10 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
     let Some(relay) = app.relay.clone() else {
         return;
     };
+    let mut access_changed = app.access_changed.subscribe();
+    if !app.still_welcome(&who) {
+        return;
+    }
     if !relay.admit(&ip) {
         let _ = socket
             .send(Message::Close(Some(CloseFrame {
@@ -647,12 +655,22 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
     let writer_progress = progress.clone();
     let usage_w = app.usage.clone();
     let mut pace_out = crate::limits::Pace::new(app.cfg.limits.connection_kbps);
+    let who = Arc::new(who);
+    let writer_who = who.clone();
+    let writer_app = app.clone();
+    let mut writer_access = access_changed.clone();
     let writer = tokio::spawn(async move {
         let pending = writer_pending;
         let progress = writer_progress;
         while let Some(out) = rx.recv().await {
             match out {
                 Out::Text(t) => {
+                    if writer_access.has_changed().unwrap_or(true) {
+                        writer_access.borrow_and_update();
+                        if !writer_app.still_welcome(&writer_who) {
+                            break;
+                        }
+                    }
                     let n = t.len();
                     let sent = sink.send(Message::Text(t.as_ref().into())).await;
                     usage_w.web(0, n);
@@ -704,6 +722,11 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
             waited += 1;
         }
         tokio::select! {
+            _ = access_changed.changed() => {
+                if !app.still_welcome(&who) {
+                    break;
+                }
+            }
             incoming = stream.next() => {
                 let Some(Ok(msg)) = incoming else { break };
                 alive = true;
@@ -713,13 +736,13 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                if !app.still_welcome(&who) {
-                    let _ = tx.send(Out::Close(1008, "no longer allowed"));
-                    break;
-                }
                 app.usage.web(text.len(), 0);
                 if let Some(p) = pace_in.as_mut() {
                     p.wait(text.len()).await;
+                }
+                if !app.still_welcome(&who) {
+                    let _ = tx.send(Out::Close(1008, "no longer allowed"));
+                    break;
                 }
                 relay.frame(&conn, &mut session, &ip, &text, now_ms());
             }

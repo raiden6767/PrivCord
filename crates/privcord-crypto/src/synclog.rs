@@ -1066,19 +1066,45 @@ impl Replica {
             .then_some(base)
     }
 
-    /// Starts from a snapshot (a new device, joining after older entries were pruned). Only one the log announces, and
-    /// only when this replica holds nothing past its cut.
+    /// Installs an announced snapshot containing missing history, keeping local entries after its cut.
     pub fn install(&mut self, snap: Snapshot, now: i64) -> bool {
-        let id = snap.id();
-        if !self.announced(&id) {
+        if !self.announced(&snap.id()) || self.covers(&snap) {
             return false;
         }
-        let ours = self.summary();
-        let behind = ours
-            .iter()
-            .all(|(k, v)| *v <= snap.upto.get(k).copied().unwrap_or(0));
-        if !behind {
+        if self.base.as_ref().is_some_and(|base| {
+            base.upto
+                .iter()
+                .any(|(stream, have)| snap.upto.get(stream).is_none_or(|cut| cut < have))
+        }) {
             return false;
+        }
+        for (stream, cut) in &snap.upto {
+            let Some((device, series)) = stream.rsplit_once('/') else {
+                return false;
+            };
+            let Ok(series) = series.parse::<u32>() else {
+                return false;
+            };
+            let Some(local) = self.streams.get(&(device.to_owned(), series)) else {
+                continue;
+            };
+            if local.have >= *cut {
+                let head = if local.have == *cut {
+                    Some(&local.last_hash)
+                } else {
+                    self.hashes
+                        .get(&(device.to_owned(), series, *cut))
+                        .or_else(|| {
+                            self.base
+                                .as_ref()
+                                .filter(|base| base.upto.get(stream) == Some(cut))
+                                .and_then(|base| base.heads.get(stream))
+                        })
+                };
+                if head.is_some_and(|hash| snap.heads.get(stream) != Some(hash)) {
+                    return false;
+                }
+            }
         }
         self.set_base(snap, now);
         true
@@ -1099,8 +1125,10 @@ impl Replica {
                 continue;
             };
             let s = self.streams.entry((d.to_owned(), series)).or_default();
-            s.have = *have;
-            s.last_hash = snap.heads.get(k).cloned().unwrap_or_default();
+            if *have > s.have {
+                s.have = *have;
+                s.last_hash = snap.heads.get(k).cloned().unwrap_or_default();
+            }
             let dropped = s.pending.len();
             s.pending.retain(|seq, _| *seq > *have);
             self.pending_total -= dropped - s.pending.len();
@@ -1112,9 +1140,9 @@ impl Replica {
         self.hashes.retain(|(d, series, seq), _| {
             *seq > cut.get(&format!("{d}/{series}")).copied().unwrap_or(0)
         });
-        self.state = snap.state.clone();
         self.held.insert(id, snap.clone());
         self.base = Some(snap);
+        self.rebuild();
         let keys: Vec<(String, u32)> = self.streams.keys().cloned().collect();
         for key in keys {
             self.drain(&key, now);
@@ -1274,6 +1302,15 @@ impl Replica {
         let hash = e.hash();
         let stream = self.streams.entry(key.clone()).or_default();
         if e.seq <= stream.have {
+            if let Some(base) = &self.base {
+                let stream_id = format!("{}/{}", key.0, key.1);
+                if let Some(cut) = base.upto.get(&stream_id) {
+                    if e.seq < *cut || (e.seq == *cut && base.heads.get(&stream_id) == Some(&hash))
+                    {
+                        return Outcome::Duplicate;
+                    }
+                }
+            }
             return if self.hashes.get(&(key.0.clone(), key.1, e.seq)) == Some(&hash) {
                 Outcome::Duplicate
             } else {
@@ -1411,8 +1448,18 @@ impl Replica {
     pub fn missing_for(&self, theirs: &Summary, limit: usize) -> Vec<Entry> {
         let mut out = Vec::new();
         for ((d, series), s) in &self.streams {
-            let from = theirs.get(&format!("{d}/{series}")).copied().unwrap_or(0) + 1;
-            for seq in from..=s.have {
+            let stream = format!("{d}/{series}");
+            let base = self
+                .base
+                .as_ref()
+                .and_then(|b| b.upto.get(&stream))
+                .copied()
+                .unwrap_or(0);
+            let seen = theirs.get(&stream).copied().unwrap_or(0).max(base);
+            if seen >= s.have {
+                continue;
+            }
+            for seq in (seen + 1)..=s.have {
                 if out.len() >= limit {
                     return out;
                 }
@@ -1883,6 +1930,49 @@ mod tests {
         assert_eq!(a.state().fingerprint(), state_b.fingerprint());
         b.receive(ds[0].replica.entries().next().unwrap().clone(), 2);
         assert_eq!(a.state().fingerprint(), b.state().fingerprint());
+    }
+
+    #[test]
+    fn installing_missing_history_preserves_newer_local_entries() {
+        let (_, mut ds, _) = account(2);
+        let old = write(
+            &mut ds[0],
+            kind::SETTING,
+            json!({"key": "old", "value": "history"}),
+            1,
+        );
+        let maker = ds[0].writer.device.clone();
+        let snap = ds[0].replica.make_snapshot(&maker).unwrap();
+        let note = write(
+            &mut ds[0],
+            kind::SNAPSHOT,
+            json!({"id": snap.id(), "upto": snap.upto}),
+            2,
+        );
+        write(
+            &mut ds[1],
+            kind::SETTING,
+            json!({"key": "local", "value": "keep this"}),
+            3,
+        );
+        ds[1].replica.receive(note, 3);
+        assert!(ds[1].replica.install(snap, 4));
+        assert_eq!(ds[1].replica.receive(old, 4), Outcome::Duplicate);
+        assert_eq!(ds[1].replica.state().setting("old"), Some(json!("history")));
+        assert_eq!(
+            ds[1].replica.state().setting("local"),
+            Some(json!("keep this"))
+        );
+        write(
+            &mut ds[1],
+            kind::SETTING,
+            json!({"key": "local", "value": "updated"}),
+            5,
+        );
+        assert_eq!(
+            ds[1].replica.state().setting("local"),
+            Some(json!("updated"))
+        );
     }
 
     #[test]

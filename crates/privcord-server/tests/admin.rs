@@ -1226,8 +1226,7 @@ async fn deleting_an_access_token_cuts_off_the_sockets_it_opened() {
         .0,
         200
     );
-    // Alice's open socket is closed on her next message; Bob's keeps working.
-    a.send(Message::text(r#"["sub","m1",0]"#)).await.unwrap();
+    // Revocation closes Alice's idle socket. Bob's connection stays usable.
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             match a.next().await {
