@@ -138,9 +138,7 @@ fn with_no_relay_configured_it_stays_offline_and_refuses_puts() {
 
 #[test]
 fn a_stalled_handshake_does_not_hold_up_other_relays() {
-    let Some((_server, healthy_port)) = start_relay() else {
-        return;
-    };
+    let (_server, healthy_port) = start_relay();
     // The kernel accepts TCP here, but the listener never answers the upgrade request.
     let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let stalled_port = stalled.local_addr().unwrap().port();

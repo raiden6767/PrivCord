@@ -1431,7 +1431,11 @@ impl Core {
                     .get("summary")
                     .and_then(|s| serde_json::from_value(s.clone()).ok())
                     .unwrap_or_default();
-                self.answer_hello(device, &theirs, now);
+                // A relay drain can include both an old summary and that device's current one.
+                // Answer once on the next tick, after all summaries in the drain have arrived.
+                if let Some(sync) = self.sync.as_mut() {
+                    sync.pending_answers.insert(device.to_owned(), theirs);
+                }
             }
             Some("entries") => {
                 let entries: Vec<Entry> = payload
@@ -1858,24 +1862,13 @@ impl Core {
     /// Another device said how far it has each log: send what it lacks, and ask for what we lack.
     fn answer_hello(&mut self, device: &str, theirs: &Summary, now: i64) {
         let Some(s) = self.sync.as_ref() else { return };
-        let may_answer = s
-            .last_answer
-            .get(device)
-            .is_none_or(|at| now.saturating_sub(*at) >= ANSWER_GAP_MS);
         let needs = s.replica.needs_base(theirs).map(Snapshot::id);
-        let missing = if may_answer {
-            s.replica.missing_for(theirs, ANSWER_MAX)
-        } else {
-            Vec::new()
-        };
+        let missing = s.replica.missing_for(theirs, ANSWER_MAX);
         let ours = s.replica.summary();
         let behind = theirs
             .iter()
             .any(|(k, v)| ours.get(k).copied().unwrap_or(0) < *v);
-        let has_more = ours
-            .iter()
-            .any(|(k, v)| theirs.get(k).copied().unwrap_or(0) < *v);
-        if may_answer && !missing.is_empty() {
+        if !missing.is_empty() {
             let full_batch = missing.len() == ANSWER_MAX;
             let posted = self.post_entries(missing);
             if let Some(s) = self.sync.as_mut() {
@@ -1890,18 +1883,12 @@ impl Core {
                     s.pending_answers.insert(device.to_owned(), theirs.clone());
                 }
             }
-        } else if !may_answer && (has_more || needs.is_some()) {
-            if let Some(s) = self.sync.as_mut() {
-                s.pending_answers.insert(device.to_owned(), theirs.clone());
-            }
         }
         if behind {
             self.post_hello();
         }
-        if may_answer {
-            if let Some(id) = needs {
-                self.offer_base(&id);
-            }
+        if let Some(id) = needs {
+            self.offer_base(&id);
         }
     }
 
