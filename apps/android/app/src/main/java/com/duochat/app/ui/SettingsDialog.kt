@@ -94,6 +94,7 @@ fun SettingsDialog(
     diagnosticsJson: suspend (String) -> String = { "{}" },
     selfTestJson: suspend () -> String = { "[]" },
     onSetSecureScreen: (Boolean) -> Unit = {},
+    onSetSyncMedia: (Boolean) -> Unit = {},
     storageByChatJson: suspend () -> String = { "[]" },
     onOpenManual: () -> Unit,
     onOpenNuke: () -> Unit,
@@ -406,6 +407,12 @@ SectionTitle("Security")
                     "Screenshots, screen recordings and the recent-apps preview show a blank screen. Applies to your chats, on every device you link.",
                     state.prefs.secureScreen,
                 ) { on -> onSetSecureScreen(on) }
+                Spacer(Modifier.height(10.dp))
+                ToggleRow(
+                    "Sync files and voice messages",
+                    "Copies photos, files and voice messages to linked devices. Turning this off pauses future transfers; existing copies stay on each device.",
+                    state.prefs.syncMedia,
+                ) { on -> onSetSyncMedia(on) }
                 Spacer(Modifier.height(14.dp))
                 if (advanced) {
                 ToggleRow(

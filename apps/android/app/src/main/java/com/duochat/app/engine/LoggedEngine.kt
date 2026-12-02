@@ -76,6 +76,7 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun setQuietHours(enabled: Boolean, from: Int, to: Int) = tracked("quiet hours", "on=$enabled") { inner.setQuietHours(enabled, from, to) }
     override suspend fun setSilent(conversationId: String, silent: Boolean) = tracked("silence a chat", "silent=$silent") { inner.setSilent(conversationId, silent) }
     override suspend fun setSecureScreen(on: Boolean) = tracked("screen privacy switch", "on=$on") { inner.setSecureScreen(on) }
+    override suspend fun setSyncMedia(on: Boolean) = tracked("media sync switch", "on=$on") { inner.setSyncMedia(on) }
     override suspend fun scheduleMessage(conversationId: String, text: String, at: Long) = tracked("schedule a message", "chars=${text.length}") { inner.scheduleMessage(conversationId, text, at) }
     override suspend fun cancelScheduled(id: String) = tracked("cancel a scheduled message") { inner.cancelScheduled(id) }
     override suspend fun deviceRemoval(action: com.duochat.app.data.DeviceRemoval) = tracked("device removal") { inner.deviceRemoval(action) }

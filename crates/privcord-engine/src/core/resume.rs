@@ -125,7 +125,13 @@ impl Core {
             key: KV_PARTS.into(),
             value: serde_json::to_vec(&ids).unwrap_or_default(),
         });
-        let _ = self.ports.storage.apply(&ops);
+        if self.ports.storage.apply(&ops).is_err() {
+            self.diag(
+                "error",
+                "file resume checkpoint could not be saved",
+                "storage write failed",
+            );
+        }
     }
 
     /// Checkpoints every transfer from this link (it is about to go).

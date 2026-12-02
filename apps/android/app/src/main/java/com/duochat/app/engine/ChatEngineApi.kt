@@ -110,6 +110,7 @@ interface ChatEngineApi {
     suspend fun selfTestJson(): String
     /** Hide the app from screenshots and the app switcher (kept in the shared preferences). */
     suspend fun setSecureScreen(on: Boolean)
+    suspend fun setSyncMedia(on: Boolean)
     /** What each chat takes on this phone, as JSON from the shared engine. */
     suspend fun storageByChatJson(): String
 

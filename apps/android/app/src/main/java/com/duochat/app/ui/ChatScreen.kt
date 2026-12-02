@@ -360,6 +360,13 @@ fun ChatScreen(
                             Spacer(Modifier.height(8.dp))
                             Text(com.duochat.app.data.deliveryWords(m.deliveryState), style = MaterialTheme.typography.titleMedium)
                             if (m.totalRecipients > 1) Text("Delivered to ${m.deliveredTo} of ${m.totalRecipients} people", style = MaterialTheme.typography.bodyMedium)
+                            if (friend != null) {
+                                Text(
+                                    "Delivered or read means at least one of ${friend.name}'s devices acknowledged this message. It does not tell us whether the device they are using right now has it. The device list shows which known devices have it; waiting means no acknowledgment from that device yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             friend?.path?.let { Text("Right now this chat is ${it.label.lowercase()}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             val receipts by produceState(emptyList<com.duochat.app.data.Receipt>(), m.messageId) {
                                 value = withContext(Dispatchers.IO) { com.duochat.app.data.parseReceipts(loadReceipts(m.messageId)) }
@@ -375,7 +382,7 @@ fun ChatScreen(
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
-                            Text(
+                            if (friend == null) Text(
                                 "Messages are end-to-end encrypted on every route. A person with several devices gets the message on each; the first one to receive it counts.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1168,8 +1175,8 @@ private fun DeliveryIndicator(state: DeliveryState, ink: Color, onRetry: () -> U
         )
         DeliveryState.QUEUED -> Icon(Icons.Filled.Schedule, contentDescription = "Waiting to send", tint = color, modifier = Modifier.size(14.dp))
         DeliveryState.SENT -> Icon(Icons.Filled.Check, contentDescription = "Sent", tint = color, modifier = Modifier.size(14.dp))
-        DeliveryState.DELIVERED -> Icon(Icons.Filled.Check, contentDescription = "Delivered", tint = color, modifier = Modifier.size(15.dp))
-        DeliveryState.READ -> Icon(Icons.Filled.DoneAll, contentDescription = "Read", tint = ink, modifier = Modifier.size(15.dp))
+        DeliveryState.DELIVERED -> Icon(Icons.Filled.Check, contentDescription = "Delivered to at least one of their devices", tint = color, modifier = Modifier.size(15.dp))
+        DeliveryState.READ -> Icon(Icons.Filled.DoneAll, contentDescription = "Read on at least one of their devices", tint = ink, modifier = Modifier.size(15.dp))
     }
 }
 

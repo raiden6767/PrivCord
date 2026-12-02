@@ -15,6 +15,7 @@ use privcord_domain::{
     state::ConnectionPath,
     ConversationId, MessageId, UserId,
 };
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -40,7 +41,7 @@ pub enum StorageError {
     Rejected,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredContact {
     pub uid: UserId,
     /// The `DUOID1:` text of their card, kept so it can be re-shared and re-verified.
@@ -53,14 +54,14 @@ pub struct StoredContact {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub conversation: ConversationId,
     pub message: ChatMessage,
 }
 
 /// The bytes of a file message, kept apart from the message row so lists stay cheap.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredFile {
     pub message_id: MessageId,
     pub name: String,
@@ -69,14 +70,14 @@ pub struct StoredFile {
 }
 
 /// What the chat list needs to know about a stored file without reading its bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileInfo {
     pub mime: String,
     pub size: u64,
 }
 
 /// A message waiting to reach one recipient.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboxEntry {
     pub message_id: MessageId,
     pub recipient: UserId,
@@ -85,7 +86,7 @@ pub struct OutboxEntry {
 }
 
 /// One person's reaction to one message (one emoji each).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredReaction {
     pub message_id: MessageId,
     pub uid: UserId,
@@ -93,7 +94,7 @@ pub struct StoredReaction {
 }
 
 /// What an erase removes (emergency deletion and "delete this chat").
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EraseScope {
     /// One conversation's messages, with their files and outbox entries.
     Conversation(ConversationId),
@@ -107,7 +108,8 @@ pub enum EraseScope {
 }
 
 /// One change. A batch of these is applied all together or not at all.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
 pub enum StorageOp {
     PutContact(StoredContact),
     DeleteContact(UserId),

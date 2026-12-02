@@ -22,6 +22,7 @@ use privcord_domain::signaling::PutKind;
 use privcord_ffi::{
     DatabaseKeyRead, NotifierCallbacks, SecureStoreCallbacks, SignalKind, TransportCallbacks,
 };
+use privcord_domain::network::{NetworkConfig, TransportMode};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -108,8 +109,8 @@ fn host_of(app: &AppHandle) -> Option<Arc<DesktopHost>> {
 
 fn native(app: &AppHandle) -> &'static NativeSignaling {
     NATIVE.get_or_init(|| {
-        let (blobs, status) = (app.clone(), app.clone());
-        NativeSignaling::start(
+        let (blobs, status, diagnostics) = (app.clone(), app.clone(), app.clone());
+        NativeSignaling::start_with_diagnostics(
             Arc::new(move |mailbox, blob| {
                 if let Some(host) = host_of(&blobs) {
                     let _ =
@@ -120,6 +121,15 @@ fn native(app: &AppHandle) -> &'static NativeSignaling {
                 SIGNAL_ONLINE.store(online, Ordering::Relaxed);
                 let _ = status.emit("privcord://signal-status", json!({ "online": online }));
             }),
+            Arc::new(move |event, detail| {
+                if let Some(host) = host_of(&diagnostics) {
+                    let _ = host.invoke(
+                        "diag_log",
+                        &json!({ "category": "relay", "event": event, "detail": detail }),
+                    );
+                }
+            }),
+            privcord_desktop_host::native_signaling::Timing::default(),
         )
     })
 }
@@ -134,8 +144,17 @@ fn saved_network_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 fn apply_network(app: &AppHandle, saved: &Value) {
     let network = saved.get("network").and_then(Value::as_str).unwrap_or("{}");
+    let config = NetworkConfig::parse(Some(network));
+    let lan_enabled = !crate::tor_active() && config.transport_mode != TransportMode::BluetoothOnly;
+    if let Some(host) = host_of(app) {
+        let _ = host.set_lan_enabled(lan_enabled);
+    }
     let socks = crate::tor_active().then(|| crate::TOR_PROXY.to_owned());
-    native(app).configure(network, socks);
+    if config.transport_mode == TransportMode::BluetoothOnly {
+        native(app).configure(r#"{"signaling":[]}"#, socks);
+    } else {
+        native(app).configure(network, socks);
+    }
 }
 
 /// The page hands over its network settings (the same JSON it keeps) and notification choices.
@@ -432,11 +451,6 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
     .await
     .map_err(|e| e.to_string())??;
     let host = Arc::new(host);
-    // The account's other devices on the local network: found and linked directly, even with no internet. Not in
-    // private mode (it announces nothing on the network then).
-    if !crate::tor_active() {
-        let _ = host.start_lan(privcord_desktop_host::lan::LanConfig::default());
-    }
     let stop = Arc::new(AtomicBool::new(false));
     // Weekly backups into the folder the person chose, while the engine runs (window open or not).
     crate::autobackup::start(app.clone(), host.clone(), stop.clone());
@@ -456,6 +470,8 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
     // Started in the tray with no page yet: the relays from last time.
     if let Some(saved) = saved_network(&app_for_network) {
         apply_network(&app_for_network, &saved);
+    } else if let Some(host) = host_of(&app_for_network) {
+        let _ = host.set_lan_enabled(!crate::tor_active());
     }
     Ok(())
 }

@@ -323,8 +323,8 @@ function DeliveryIndicator({
   const titles: Record<DeliveryState, string> = {
     QUEUED: 'Waiting to send',
     SENT: 'Sent',
-    DELIVERED: 'Delivered',
-    READ: 'Read',
+    DELIVERED: 'Delivered to at least one of their devices',
+    READ: 'Read on at least one of their devices',
     FAILED: "Couldn't send. Click to try again",
   };
   if (detail) titles[state] = `${titles[state]} · ${detail}`;

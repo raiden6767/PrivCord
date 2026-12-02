@@ -6,7 +6,7 @@ import { activeMutes, engineSignaling, markWhatsNewSeen, quietNow } from '../lib
 import { loadNetworkConfig, torModeActive } from '../lib/network';
 import { config, isTauri } from '../config';
 import { Modal } from './Modal';
-import { aboutThisApp, diag, setDiagOn } from '../lib/diag';
+import { aboutThisApp, desktopPlatform, diag, setDiagOn } from '../lib/diag';
 import { AlertIcon, CheckIcon, LockIcon, XIcon } from './Icons';
 import type { SettingsSection } from './SettingsDialog';
 
@@ -92,7 +92,7 @@ export function DeliveryHealth({
   }, []);
   const prefs = state.prefs ?? NO_PREFS;
   const input = {
-    platform: 'windows',
+    platform: desktopPlatform(),
     signaling: engineSignaling(state.signaling),
     notifications_enabled: notificationsEnabled,
     notification_permission: null,
@@ -291,7 +291,7 @@ export function SupportTools({ engine }: { engine: ChatEngineApi | null }) {
       const net = loadNetworkConfig();
       const text = await engine!.diagnostics!({
         version: config.appVersion,
-        platform: 'windows',
+        platform: desktopPlatform(),
         transport_mode: net.transportMode ?? 'AUTOMATIC',
         relay_count: net.signaling.reduce((n, s) => n + (s.kind === 'relay' ? 1 : s.kind === 'nostr' ? s.relays.length : 0), 0),
         tor: torModeActive(),

@@ -60,10 +60,10 @@ privcord-engine = { path = "crates/privcord-engine" }
 privcord-storage = { path = "crates/privcord-storage" }
 privcord-import = { path = "crates/privcord-import", default-features = false }
 
-# Smaller, faster release builds: whole-program optimisation, one codegen unit, no symbol table.
+# Optimised release builds with bounded linker memory; full LTO on this workspace can exhaust RAM on developer machines.
 # (Panics still unwind: the FFI layer catches them instead of aborting the app.)
 [profile.release]
-lto = true
+lto = "thin"
 codegen-units = 1
 strip = true
 

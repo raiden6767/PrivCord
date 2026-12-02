@@ -286,7 +286,10 @@ export class HostedChatEngine implements ChatEngineApi {
         window.addEventListener('focus', zone);
         this.offFocus = () => window.removeEventListener('focus', zone);
       }
-      await this.engine.call('set_store_forward', { value: this.deps.network().storeForward || this.deps.network().torMode === true }).catch(() => undefined);
+      const network = this.deps.network();
+      await this.engine.call('set_store_forward', {
+        value: network.transportMode !== 'BLUETOOTH_ONLY' && (network.storeForward || network.torMode === true),
+      }).catch(() => undefined);
       // Private mode: files between your devices do not go over Tor (they wait for a direct local path).
       await this.engine.call('set_bulk_allowed', { allowed: this.deps.network().torMode !== true }).catch(() => undefined);
       this.card = (await this.engine.call<string>('own_card', { name: name || null }).catch(() => '')) ?? '';
@@ -508,6 +511,10 @@ export class HostedChatEngine implements ChatEngineApi {
     void this.engine.call('set_secure_screen', { on }).then(() => this.refresh(), () => undefined);
   }
 
+  setSyncMedia(on: boolean): void {
+    void this.engine.call('set_sync_media', { on }).then(() => this.refresh(), () => undefined);
+  }
+
   async storageByChat(): Promise<Array<{ id: string; messages: number; files: number; bytes: number; fileBytes: number; fileIds: string[] }>> {
     const raw = await this.engine.call<unknown>('storage_by_chat').catch(() => []);
     if (!Array.isArray(raw)) return [];
@@ -700,6 +707,15 @@ export class HostedChatEngine implements ChatEngineApi {
 
   setNickname(uid: string, name: string): void {
     void this.engine.call('rename_contact', { uid, name }).then(() => this.scheduleRefresh()).catch((e) => this.fail(e));
+  }
+
+  async repairContact(uid: string): Promise<void> {
+    try {
+      await this.engine.call('repair_contact', { uid });
+      this.scheduleRefresh();
+    } catch (e) {
+      throw new Error(friendly(e));
+    }
   }
 
   removeContact(uid: string): void {
@@ -901,10 +917,17 @@ export class HostedChatEngine implements ChatEngineApi {
 
   reloadNetwork(): void {
     this.runtime?.reloadNetwork();
-    void this.engine.call('set_store_forward', { value: this.deps.network().storeForward || this.deps.network().torMode === true }).catch(() => undefined);
+    const network = this.deps.network();
+    void this.engine.call('set_store_forward', {
+      value: network.transportMode !== 'BLUETOOTH_ONLY' && (network.storeForward || network.torMode === true),
+    }).catch(() => undefined);
   }
 
   enableStoreForward(): void {
+    if (this.deps.network().transportMode === 'BLUETOOTH_ONLY') {
+      this.say('Store-and-forward is unavailable in Bluetooth-only mode.');
+      return;
+    }
     this.deps.persistStoreForward();
     void this.engine.call('set_store_forward', { value: true }).catch(() => undefined);
     this.say('Store-and-forward is on. Messages now also travel (encrypted) through the relays, so they arrive even when a direct link is not possible.');
@@ -913,10 +936,16 @@ export class HostedChatEngine implements ChatEngineApi {
   /* ------------------------------------------------------------------ Bluetooth and manual connection codes */
 
   async bluetoothAvailable(): Promise<boolean> {
+    const network = this.deps.network();
+    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) return false;
     return (await this.runtime?.bluetoothAvailable()) ?? false;
   }
 
   async connectBluetooth(uid: string): Promise<void> {
+    const network = this.deps.network();
+    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
+      throw new Error('Bluetooth is disabled by the current connection settings.');
+    }
     if (!this.runtime) throw new Error('The engine is not ready yet.');
     if (!this.state.contacts.some((c) => c.uid === uid)) throw new Error('Add your friend first.');
     await this.runtime.connectBluetooth(uid);
@@ -1040,6 +1069,7 @@ export function shapePrefs(raw: unknown): PrefsView | null {
     quiet: { enabled: q.enabled === true, from: Number(q.from ?? 1320) || 0, to: Number(q.to ?? 420) || 0 },
     secureScreen: r.secure_screen === true,
     silentChats: strings(r.silent_chats),
+    syncMedia: r.sync_media !== false,
   };
 }
 

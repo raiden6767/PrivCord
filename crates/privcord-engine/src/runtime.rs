@@ -190,6 +190,7 @@ pub enum Op {
     /// What each chat takes on this device, as JSON.
     StorageByChat,
     SetSecureScreen(bool),
+    SetSyncMedia(bool),
     /// The diagnostic log, as a Markdown file (given what the app says about itself, one line each).
     DiagExport(String),
     DiagClear,
@@ -458,6 +459,7 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
                     if core.should_notify(&id) { "1" } else { "0" }.into(),
                 )),
                 Op::SetSecureScreen(on) => core.set_secure_screen(on).map(|()| Answer::Done),
+                Op::SetSyncMedia(on) => core.set_sync_media(on).map(|()| Answer::Done),
                 Op::DiagExport(about) => Ok(Answer::Text(core.diag_export(&about))),
                 Op::DiagClear => {
                     core.diag_clear();

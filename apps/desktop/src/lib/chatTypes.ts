@@ -202,9 +202,11 @@ export interface PrefsView {
   secureScreen: boolean;
   /** Chats that notify without a sound. */
   silentChats: string[];
+  /** Copy files, photos and voice messages to linked devices. */
+  syncMedia: boolean;
 }
 
-export const NO_PREFS: PrefsView = { pins: [], archived: [], muteUntil: {}, quiet: { enabled: false, from: 22 * 60, to: 7 * 60 }, secureScreen: false, silentChats: [] };
+export const NO_PREFS: PrefsView = { pins: [], archived: [], muteUntil: {}, quiet: { enabled: false, from: 22 * 60, to: 7 * 60 }, secureScreen: false, silentChats: [], syncMedia: true };
 
 /** A mute with no end (small enough for JavaScript to hold exactly). */
 export const MUTE_FOREVER = 9_000_000_000_000_000;

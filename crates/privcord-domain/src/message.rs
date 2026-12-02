@@ -101,7 +101,7 @@ impl ReplyRef {
 }
 
 /// One chat message as the engine holds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub message_id: MessageId,
     pub client_message_id: MessageId,

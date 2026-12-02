@@ -43,6 +43,8 @@ export interface ChatEngineApi {
   setChecked(uid: string): void;
   safetyNumberFor(uid: string): Promise<string>;
   setNickname(uid: string, name: string): void;
+  /** Restart the direct connection while keeping the friendship and chat history. */
+  repairContact(uid: string): Promise<void>;
   removeContact(uid: string): void;
   setGroupOnly(value: boolean): void;
 
@@ -83,6 +85,7 @@ export interface ChatEngineApi {
   selfTest?(): Promise<Array<{ name: string; ok: boolean; detail: string }>>;
   /** Hide the app from screenshots and recording (a preference that follows the account). */
   setSecureScreen?(on: boolean): void;
+  setSyncMedia?(on: boolean): void;
   togglePin?(conversation: string): void;
   setArchived?(conversation: string, archived: boolean): void;
   /** Turn a chat's notifications off until a time in ms (0 turns them on again). */

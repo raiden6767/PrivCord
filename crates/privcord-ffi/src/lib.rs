@@ -1482,6 +1482,11 @@ impl PrivcordEngine {
         self.misc(Op::SetSecureScreen(on))
     }
 
+    /// Copy photos, files and voice messages to this account's linked devices.
+    pub fn set_sync_media(&self, on: bool) -> Result<(), FfiError> {
+        self.misc(Op::SetSyncMedia(on))
+    }
+
     /// A report to send when something is wrong: counts and settings only, never message text, names or keys.
     /// `app_json` is what the app says about itself (version, platform...).
     pub fn diagnostics_json(&self, app_json: String) -> Result<String, FfiError> {

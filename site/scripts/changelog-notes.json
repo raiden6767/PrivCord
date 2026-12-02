@@ -1,4 +1,27 @@
 {
+  "sync-recovery-and-connections": [
+    {
+      "title": "Linked devices recover more reliably from interruptions",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord keeps track of changes through storage interruptions and can retry missing media and unfinished device setup.",
+      "why": "A brief storage or connection problem should be recoverable without losing chat updates."
+    },
+    {
+      "title": "Delivery details explain which devices received a message",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "The message details explain when a friend’s account has received or read a message and show what is known about their individual devices.",
+      "why": "A friend may use PrivCord on more than one device, and those devices can receive the message at different times."
+    }
+  ],
   "chat-refresh-and-notifications": [
     {
       "title": "Linked devices keep syncing after a message is removed",

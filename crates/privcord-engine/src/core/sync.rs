@@ -45,6 +45,7 @@ use std::sync::{
 
 const KV_WRITER: &str = "sync.writer";
 pub(super) const KV_INDEX: &str = "sync.index";
+const KV_PENDING: &str = "sync.pending.v1";
 const KV_LISTS: &str = "sync.lists";
 const KV_PUSHED: &str = "sync.pushed";
 /// The account's sync key (not the account key): `{ "v": version, "key": base64 }`.
@@ -70,6 +71,7 @@ const KIND_CONTACT: &str = "contact";
 const KIND_GROUP: &str = "group";
 /// Set once this install has put the history it had before sync into its log.
 const KV_BACKFILLED: &str = "sync.backfilled";
+const MAX_PENDING_OPS: usize = 100_000;
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
 /// The transport can accept a put before a relay stores it. Advertise the new head separately.
@@ -108,11 +110,18 @@ impl Recorder {
         }
     }
 
-    fn take(&self) -> Vec<StorageOp> {
-        self.queue
-            .lock()
-            .map(|mut q| std::mem::take(&mut *q))
-            .unwrap_or_default()
+    fn read_pending(&self) -> Result<Vec<StorageOp>, StorageError> {
+        match self.inner.kv(KV_PENDING)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| StorageError::Corrupt),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn pending(&self) -> Result<Vec<StorageOp>, StorageError> {
+        let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        let pending = self.read_pending()?;
+        *queue = pending.clone();
+        Ok(pending)
     }
 
     fn quiet(&self, on: bool) {
@@ -120,25 +129,62 @@ impl Recorder {
     }
 
     /// Queues changes as if they had just been stored (the history that predates sync).
-    fn push(&self, ops: Vec<StorageOp>) {
-        if let Ok(mut q) = self.queue.lock() {
-            q.extend(ops);
+    fn push_and_mark(
+        &self,
+        ops: Vec<StorageOp>,
+        marker: &str,
+        marker_value: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        let mut pending = self.read_pending()?;
+        pending.extend(ops);
+        if pending.len() > MAX_PENDING_OPS {
+            return Err(StorageError::Rejected);
         }
+        let value = serde_json::to_vec(&pending).map_err(|_| StorageError::Rejected)?;
+        self.inner.apply(&[
+            StorageOp::SetKv {
+                key: KV_PENDING.into(),
+                value,
+            },
+            StorageOp::SetKv {
+                key: marker.into(),
+                value: marker_value,
+            },
+        ])?;
+        *queue = pending;
+        Ok(())
+    }
+
+    /// Write log entries and consume the represented operations in the same storage transaction.
+    fn commit(&self, batch: &[StorageOp], consumed: &[StorageOp]) -> Result<(), StorageError> {
+        let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+        let pending = self.read_pending()?;
+        if pending.len() < consumed.len() || pending[..consumed.len()] != *consumed {
+            return Err(StorageError::Rejected);
+        }
+        let remaining = pending[consumed.len()..].to_vec();
+        let value = serde_json::to_vec(&remaining).map_err(|_| StorageError::Rejected)?;
+        let mut atomic = batch.to_vec();
+        atomic.push(StorageOp::SetKv {
+            key: KV_PENDING.into(),
+            value,
+        });
+        self.inner.apply(&atomic)?;
+        *queue = remaining;
+        Ok(())
     }
 }
 
 impl Storage for Recorder {
     fn apply(&self, batch: &[StorageOp]) -> Result<(), StorageError> {
-        self.inner.apply(batch)?;
         if self.quiet.load(Ordering::SeqCst) {
-            return Ok(());
+            return self.inner.apply(batch);
         }
         let worth: Vec<StorageOp> = batch
             .iter()
             .filter(|op| match op {
-                StorageOp::InsertMessage(m) => {
-                    !matches!(m.conversation, ConversationId::Channel(_))
-                }
+                StorageOp::InsertMessage(_) => true,
                 StorageOp::Tombstone(_)
                 | StorageOp::DeleteMessage(_)
                 | StorageOp::SetReaction { .. }
@@ -161,12 +207,22 @@ impl Storage for Recorder {
             .cloned()
             .collect();
         if !worth.is_empty() {
-            if let Ok(mut q) = self.queue.lock() {
-                // ponytail: bounded so a long run without an identity cannot grow it forever.
-                if q.len() < 100_000 {
-                    q.extend(worth);
-                }
+            let mut queue = self.queue.lock().map_err(|_| StorageError::Unavailable)?;
+            let mut pending = self.read_pending()?;
+            pending.extend(worth);
+            if pending.len() > MAX_PENDING_OPS {
+                return Err(StorageError::Rejected);
             }
+            let value = serde_json::to_vec(&pending).map_err(|_| StorageError::Rejected)?;
+            let mut atomic = batch.to_vec();
+            atomic.push(StorageOp::SetKv {
+                key: KV_PENDING.into(),
+                value,
+            });
+            self.inner.apply(&atomic)?;
+            *queue = pending;
+        } else {
+            self.inner.apply(batch)?;
         }
         Ok(())
     }
@@ -292,6 +348,43 @@ impl Core {
                 _ => None,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod durable_queue_tests {
+    use super::*;
+    use privcord_ports::testing::MemoryStorage;
+
+    #[test]
+    fn queued_operations_survive_recorder_reconstruction() {
+        let storage = MemoryStorage::new();
+        let recorder = Recorder::new(storage.clone());
+        let op = StorageOp::SetKv {
+            key: super::super::social::KV_MUTED.into(),
+            value: b"[]".to_vec(),
+        };
+
+        recorder.apply(std::slice::from_ref(&op)).unwrap();
+        let restarted = Recorder::new(storage);
+        assert_eq!(restarted.pending().unwrap(), vec![op]);
+    }
+
+    #[test]
+    fn failed_sync_commit_keeps_the_pending_operations() {
+        let storage = MemoryStorage::new();
+        let recorder = Recorder::new(storage.clone());
+        let op = StorageOp::SetKv {
+            key: super::super::social::KV_MUTED.into(),
+            value: b"[]".to_vec(),
+        };
+
+        recorder.apply(std::slice::from_ref(&op)).unwrap();
+        storage.fail_next_applies(1);
+        assert!(recorder.commit(&[], std::slice::from_ref(&op)).is_err());
+        assert_eq!(recorder.pending().unwrap(), vec![op.clone()]);
+        recorder.commit(&[], std::slice::from_ref(&op)).unwrap();
+        assert!(recorder.pending().unwrap().is_empty());
     }
 }
 
@@ -592,17 +685,40 @@ impl Core {
         self.sync.as_ref().map(|s| s.replica.state().fingerprint())
     }
 
+    /// Log a sync-storage outage once and its recovery once, not on every retry tick.
+    fn sync_storage_status(&mut self, healthy: bool) {
+        if healthy == !self.sync_storage_warning {
+            return;
+        }
+        self.sync_storage_warning = !healthy;
+        if healthy {
+            self.diag("sync", "account sync storage recovered", "");
+        } else {
+            self.diag(
+                "error",
+                "account sync could not be saved",
+                "storage read or transaction failed; queued changes will retry",
+            );
+        }
+    }
+
     /// Turns what was stored since the last tick into entries of this device's log.
-    fn record(&mut self) {
-        let ops = self.recorder.take();
-        if self.sync.is_none() {
+    pub(super) fn record(&mut self) {
+        let ops = match self.recorder.pending() {
+            Ok(ops) => ops,
+            Err(_) => {
+                self.sync_storage_status(false);
+                return;
+            }
+        };
+        if ops.is_empty() || self.sync.is_none() {
             return;
         }
         let mut items: Vec<(&'static str, Value)> = Vec::new();
         let latest_groups = ops
             .iter()
             .rposition(|op| matches!(op, StorageOp::SetKv { key, .. } if key == super::KV_GROUPS));
-        for (index, op) in ops.into_iter().enumerate() {
+        for (index, op) in ops.iter().cloned().enumerate() {
             match op {
                 StorageOp::InsertMessage(row) => {
                     let mut v = self.row_json(&row);
@@ -663,9 +779,6 @@ impl Core {
                         if known == Some(events.len()) {
                             continue;
                         }
-                        if let Some(s) = self.sync.as_mut() {
-                            s.group_counts.insert(id.clone(), events.len());
-                        }
                         let mut batch = Vec::new();
                         let mut size = 0;
                         for event in events {
@@ -723,44 +836,75 @@ impl Core {
                 _ => {}
             }
         }
-        self.append_items(items);
+        let groups = ops.iter().rev().find_map(|op| match op {
+            StorageOp::SetKv { key, value } if key == super::KV_GROUPS => {
+                serde_json::from_slice::<BTreeMap<String, Vec<Value>>>(value).ok()
+            }
+            _ => None,
+        });
+        let saved = self.append_items(items, &ops);
+        self.sync_storage_status(saved);
+        if saved {
+            if let (Some(sync), Some(groups)) = (self.sync.as_mut(), groups) {
+                sync.group_counts
+                    .extend(groups.into_iter().map(|(id, events)| (id, events.len())));
+            }
+        }
     }
 
     /// Writes entries of this device's log, saved with its counter and index in one batch.
-    pub(super) fn append_items(&mut self, items: Vec<(&'static str, Value)>) {
+    pub(super) fn append_items(
+        &mut self,
+        items: Vec<(&'static str, Value)>,
+        consumed: &[StorageOp],
+    ) -> bool {
         let now = self.now();
         let Some(sync) = self.sync.as_mut() else {
-            return;
+            return false;
         };
-        sync.pending_items.extend(items);
+        for item in items {
+            if !sync.pending_items.contains(&item) {
+                sync.pending_items.push(item);
+            }
+        }
         if sync.pending_items.is_empty() {
-            return;
+            return consumed.is_empty() || self.recorder.commit(&[], consumed).is_ok();
         }
         let mut writer = sync.writer.clone();
         let mut batch = Vec::new();
         let mut entries = Vec::new();
         for (kind, body) in &sync.pending_items {
             writer.observe(sync.replica.clock, now);
-            let Ok(entry) = writer.append(&sync.device, kind, body.clone(), now) else {
-                continue;
+            let entry = match writer.append(&sync.device, kind, body.clone(), now) {
+                Ok(entry) => entry,
+                Err(_) => return false,
             };
             batch.push(StorageOp::SetKv {
                 key: entry_key(&entry.device, entry.series, entry.seq),
-                value: serde_json::to_vec(&entry).unwrap_or_default(),
+                value: match serde_json::to_vec(&entry) {
+                    Ok(value) => value,
+                    Err(_) => return false,
+                },
             });
             entries.push(entry);
         }
         if batch.is_empty() {
+            if !consumed.is_empty() && self.recorder.commit(&[], consumed).is_err() {
+                return false;
+            }
             sync.pending_items.clear();
-            return;
+            return true;
         }
         // Save the entries and counter before advancing the in-memory log or advertising it.
         batch.push(StorageOp::SetKv {
             key: KV_WRITER.into(),
-            value: serde_json::to_vec(&writer).unwrap_or_default(),
+            value: match serde_json::to_vec(&writer) {
+                Ok(value) => value,
+                Err(_) => return false,
+            },
         });
-        if self.ports.storage.apply(&batch).is_err() {
-            return;
+        if self.recorder.commit(&batch, consumed).is_err() {
+            return false;
         }
         sync.pending_items.clear();
         sync.writer = writer;
@@ -770,6 +914,7 @@ impl Core {
         // Our entries may have let others' through (a lost marker closing a gap): store and apply those, and the index
         // with them.
         self.take_entries(Vec::new(), now);
+        true
     }
 
     /// Posts `payload` to this week's self-mailbox.
@@ -1287,30 +1432,29 @@ impl Core {
 
     /// Channels joined before they travelled with the account: put in the log once, so the account's other devices (a laptop
     /// linked long ago) get them too.
-    fn backfill_channels(&mut self) {
+    pub(super) fn backfill_channels(&mut self) {
         const KEY: &str = "sync.backfilled.channels";
         if matches!(self.ports.storage.kv(KEY), Ok(Some(_))) {
             return;
         }
         let names: Vec<String> = self.channels.keys().cloned().collect();
-        if !names.is_empty() {
-            if let Ok(value) = serde_json::to_vec(&names) {
-                self.recorder.push(vec![StorageOp::SetKv {
-                    key: super::KV_CHANNELS.into(),
-                    value,
-                }]);
-            }
-        }
-        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-            key: KEY.into(),
-            value: b"1".to_vec(),
-        }]);
+        let Ok(value) = serde_json::to_vec(&names) else {
+            return;
+        };
+        let _ = self.recorder.push_and_mark(
+            vec![StorageOp::SetKv {
+                key: super::KV_CHANNELS.into(),
+                value,
+            }],
+            KEY,
+            b"1".to_vec(),
+        );
     }
 
     /// Puts what this install held before sync into its log, once: contacts, groups, messages (newest first), their
     /// reactions, deletions and read marks. Runs when another device of the account first shows up, so that device
     /// gets the whole history, not only what changes from now on.
-    fn backfill(&mut self) {
+    pub(super) fn backfill(&mut self) {
         if matches!(self.ports.storage.kv(KV_BACKFILLED), Ok(Some(_))) {
             return;
         }
@@ -1328,11 +1472,7 @@ impl Core {
                 value,
             });
         }
-        let mut rows: Vec<StoredMessage> = self
-            .all_rows()
-            .into_iter()
-            .filter(|m| !matches!(m.conversation, ConversationId::Channel(_)))
-            .collect();
+        let mut rows: Vec<StoredMessage> = self.all_rows().into_iter().collect();
         rows.sort_by_key(|m| std::cmp::Reverse(m.message.client_created_at));
         for m in rows {
             let id = m.message.message_id.clone();
@@ -1377,11 +1517,9 @@ impl Core {
                 value: serde_json::to_vec(&value).unwrap_or_default(),
             });
         }
-        self.recorder.push(ops);
-        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-            key: KV_BACKFILLED.into(),
-            value: b"1".to_vec(),
-        }]);
+        let _ = self
+            .recorder
+            .push_and_mark(ops, KV_BACKFILLED, b"1".to_vec());
     }
 
     /// Marks this install as joining an account that already exists (restored from the recovery phrase).
@@ -1763,8 +1901,12 @@ impl Core {
             return;
         }
         // Only advance the persisted and advertised cursor after the chat changes are durable.
-        let Ok(stored) = self.ports.storage.kv(KV_INDEX) else {
-            return;
+        let stored = match self.ports.storage.kv(KV_INDEX) {
+            Ok(stored) => stored,
+            Err(_) => {
+                self.sync_storage_status(false);
+                return;
+            }
         };
         let stored: Summary = stored
             .as_deref()
@@ -1778,6 +1920,7 @@ impl Core {
             .cloned()
             .collect();
         if !self.apply_entries(&applied) {
+            self.sync_storage_status(false);
             return;
         }
         if !new_entries.is_empty() || latest != stored {
@@ -1793,12 +1936,14 @@ impl Core {
                 value: serde_json::to_vec(&latest).unwrap_or_default(),
             });
             if self.ports.storage.apply(&keep).is_err() {
+                self.sync_storage_status(false);
                 return;
             }
         }
         if let Some(s) = self.sync.as_mut() {
             s.projection_pending = false;
         }
+        self.sync_storage_status(true);
     }
 
     pub(super) fn synced_message_removed(&self, id: &MessageId) -> bool {
@@ -1904,17 +2049,18 @@ impl Core {
             if !messages.is_empty() || !contacts.is_empty() {
                 let data =
                     json!({ "v": 1, "uid": own, "contacts": contacts, "messages": messages });
-                if let Some((_, bundle)) = read_bundle(&data) {
-                    import(
-                        &bundle,
-                        Source::Backup,
-                        &NoFiles,
-                        &own,
-                        &*self.ports.storage,
-                        now,
-                    )
-                    .map_err(|privcord_import::ImportError::Storage(error)| error)?;
-                }
+                let Some((_, bundle)) = read_bundle(&data) else {
+                    return Err(StorageError::Corrupt);
+                };
+                import(
+                    &bundle,
+                    Source::Backup,
+                    &NoFiles,
+                    &own,
+                    &*self.ports.storage,
+                    now,
+                )
+                .map_err(|privcord_import::ImportError::Storage(error)| error)?;
             }
             // A file message that came without a reference (written when its device was alone) is asked for by its id.
             if messages
@@ -2068,6 +2214,7 @@ impl Core {
         })();
         self.recorder.quiet(false);
         if saved.is_err() {
+            self.sync_storage_status(false);
             return false;
         }
         let refreshed = if reload {
@@ -2084,8 +2231,10 @@ impl Core {
             })
         };
         if refreshed.is_err() {
+            self.sync_storage_status(false);
             return false;
         }
+        self.sync_storage_status(true);
         self.hub.publish(EngineEvent::Restored);
         true
     }

@@ -39,6 +39,8 @@ type Handshake = (String, u64, Result<Ws, String>);
 pub type BlobSink = Arc<dyn Fn(String, String) + Send + Sync>;
 /// Called when the relays as a whole go online or offline.
 pub type StatusSink = Arc<dyn Fn(bool) + Send + Sync>;
+/// A safe relay lifecycle event and a broad failure class; never includes relay URLs or raw socket errors.
+pub type DiagnosticSink = Arc<dyn Fn(&'static str, &'static str) + Send + Sync>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long one read waits on an idle socket.
@@ -48,6 +50,8 @@ const TICK_EVERY: Duration = Duration::from_millis(500);
 const PUT_WAIT: Duration = Duration::from_secs(20);
 const PUT_RETRY: Duration = Duration::from_secs(3);
 const IDLE_SLEEP: Duration = Duration::from_millis(20);
+/// Keep a sustained stream from turning the worker into an unbounded busy loop while keeping traffic responsive.
+const BUSY_SLEEP: Duration = Duration::from_millis(2);
 /// A socket that has been silent this long is asked a question (a WebSocket ping, which every relay answers)...
 const PING_EVERY_MS: i64 = 20_000;
 /// ...and is replaced if nothing at all has come from it for this long. A laptop that slept or changed network leaves
@@ -113,12 +117,21 @@ impl NativeSignaling {
     }
 
     pub fn start_with(sink: BlobSink, status: StatusSink, timing: Timing) -> Self {
+        Self::start_with_diagnostics(sink, status, Arc::new(|_, _| {}), timing)
+    }
+
+    pub fn start_with_diagnostics(
+        sink: BlobSink,
+        status: StatusSink,
+        diagnostic: DiagnosticSink,
+        timing: Timing,
+    ) -> Self {
         let (tx, rx) = channel();
         let online = Arc::new(AtomicBool::new(false));
         let flag = online.clone();
         let worker = std::thread::Builder::new()
             .name("relay-sockets".into())
-            .spawn(move || Worker::new(sink, status, flag, timing).run(&rx))
+            .spawn(move || Worker::new(sink, status, diagnostic, flag, timing).run(&rx))
             .ok();
         Self { tx, online, worker }
     }
@@ -194,6 +207,8 @@ struct Worker {
     mux: SignalingMux,
     mailboxes: BTreeSet<String>,
     sockets: BTreeMap<String, Ws>,
+    /// Read sockets round-robin: a 2 ms timeout per socket made idle CPU grow with relay count.
+    next_socket: usize,
     handshakes: BTreeMap<String, u64>,
     handshake_tx: Sender<Handshake>,
     handshake_rx: Receiver<Handshake>,
@@ -203,6 +218,7 @@ struct Worker {
     in_flight: BTreeMap<String, PendingPut>,
     sink: BlobSink,
     status: StatusSink,
+    diagnostic: DiagnosticSink,
     online: Arc<AtomicBool>,
     began: Instant,
     last_tick: Instant,
@@ -223,7 +239,13 @@ fn mux_for(config: &NetworkConfig, timing: Timing) -> SignalingMux {
 }
 
 impl Worker {
-    fn new(sink: BlobSink, status: StatusSink, online: Arc<AtomicBool>, timing: Timing) -> Self {
+    fn new(
+        sink: BlobSink,
+        status: StatusSink,
+        diagnostic: DiagnosticSink,
+        online: Arc<AtomicBool>,
+        timing: Timing,
+    ) -> Self {
         let mut raw = [0u8; 16];
         let _ = OsEntropy.fill(&mut raw);
         let config = NetworkConfig {
@@ -238,6 +260,7 @@ impl Worker {
             socks: None,
             mailboxes: BTreeSet::new(),
             sockets: BTreeMap::new(),
+            next_socket: 0,
             handshakes: BTreeMap::new(),
             handshake_tx,
             handshake_rx,
@@ -246,6 +269,7 @@ impl Worker {
             in_flight: BTreeMap::new(),
             sink,
             status,
+            diagnostic,
             online,
             began: Instant::now(),
             last_tick: Instant::now(),
@@ -264,6 +288,7 @@ impl Worker {
 
     fn run(mut self, rx: &Receiver<Cmd>) {
         loop {
+            let iteration_started = Instant::now();
             let mut busy = false;
             loop {
                 match rx.try_recv() {
@@ -290,8 +315,10 @@ impl Worker {
             }
             busy |= self.flush_puts();
             self.report();
-            if !busy {
-                std::thread::sleep(IDLE_SLEEP);
+            let cadence = if busy { BUSY_SLEEP } else { IDLE_SLEEP };
+            let elapsed = iteration_started.elapsed();
+            if elapsed < cadence {
+                std::thread::sleep(cadence - elapsed);
             }
         }
     }
@@ -453,9 +480,13 @@ impl Worker {
             let out = match result {
                 Ok(ws) => {
                     self.sockets.insert(url.clone(), ws);
+                    (self.diagnostic)("connected", "");
                     self.mux.socket_opened(&url, now)
                 }
-                Err(_) => self.mux.socket_closed(&url, now),
+                Err(error) => {
+                    (self.diagnostic)("connection failed", connect_error_class(&error));
+                    self.mux.socket_closed(&url, now)
+                }
             };
             self.apply(out);
             busy = true;
@@ -463,45 +494,52 @@ impl Worker {
         busy
     }
 
-    /// Reads every socket once. Returns whether anything arrived.
+    /// Reads one socket per pass. The main loop revisits the rest after its short idle sleep.
     fn read_all(&mut self) -> bool {
-        let mut any = false;
         let urls: Vec<String> = self.sockets.keys().cloned().collect();
-        for url in urls {
-            let now = self.now();
-            let Some(sock) = self.sockets.get_mut(&url) else {
-                continue;
-            };
-            let out = match sock.read() {
-                Ok(Message::Text(t)) => {
-                    any = true;
-                    self.mux.socket_message(&url, t.as_str(), now)
-                }
-                Ok(Message::Close(_)) => {
-                    self.sockets.remove(&url);
-                    self.mux.socket_closed(&url, now)
-                }
-                Ok(_) => {
-                    // A pong, a ping, anything: the other end is there.
-                    self.mux.socket_alive(&url, now);
-                    continue;
-                }
-                Err(tungstenite::Error::Io(e))
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    continue
-                }
-                Err(_) => {
-                    self.sockets.remove(&url);
-                    self.mux.socket_closed(&url, now)
-                }
-            };
-            self.apply(out);
+        if urls.is_empty() {
+            self.next_socket = 0;
+            return false;
         }
-        any
+        let index = self.next_socket % urls.len();
+        self.next_socket = (index + 1) % urls.len();
+        let Some(url) = urls.get(index) else {
+            return false;
+        };
+        let url = url.clone();
+        let now = self.now();
+        let Some(sock) = self.sockets.get_mut(&url) else {
+            return false;
+        };
+        let out = match sock.read() {
+            Ok(Message::Text(t)) => self.mux.socket_message(&url, t.as_str(), now),
+            Ok(Message::Close(_)) => {
+                (self.diagnostic)("connection closed", "relay closed the socket");
+                self.sockets.remove(&url);
+                self.mux.socket_closed(&url, now)
+            }
+            Ok(_) => {
+                // A pong, a ping, anything: the other end is there.
+                self.mux.socket_alive(&url, now);
+                return false;
+            }
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return false;
+            }
+            Err(_) => {
+                (self.diagnostic)("connection closed", "socket read failed");
+                self.sockets.remove(&url);
+                self.mux.socket_closed(&url, now)
+            }
+        };
+        let received_text = matches!(out.events.as_slice(), [MuxEvent::Blob { .. }, ..]);
+        self.apply(out);
+        received_text
     }
 
     fn tick_all(&mut self) {
@@ -567,6 +605,23 @@ impl Worker {
     }
 }
 
+fn connect_error_class(error: &str) -> &'static str {
+    let error = error.to_ascii_lowercase();
+    if error.contains("timeout") || error.contains("timed out") {
+        "timeout"
+    } else if error.contains("dns") || error.contains("resolve") || error.contains("lookup") {
+        "DNS lookup"
+    } else if error.contains("tls") || error.contains("certificate") {
+        "TLS handshake"
+    } else if error.contains("proxy") || error.contains("socks") {
+        "proxy connection"
+    } else if error.contains("refused") {
+        "connection refused"
+    } else {
+        "network or socket error"
+    }
+}
+
 /// Opens a WebSocket (TLS for `wss://`), through a SOCKS5 proxy when one is given.
 fn connect(url: &str, socks: Option<&str>) -> Result<Ws, String> {
     let request = url.into_client_request().map_err(|e| e.to_string())?;
@@ -614,7 +669,7 @@ fn connect(url: &str, socks: Option<&str>) -> Result<Ws, String> {
         }
         tungstenite::client(request, MaybeTlsStream::Plain(tcp)).map_err(|e| e.to_string())?
     };
-    // From here on a read only waits a moment, so one quiet relay does not hold up the others.
+    // The worker reads sockets round-robin, so a short timeout on each keeps a slow relay from stalling others.
     let stream = match ws.get_ref() {
         MaybeTlsStream::Plain(s) => Some(s),
         #[cfg(feature = "tls")]

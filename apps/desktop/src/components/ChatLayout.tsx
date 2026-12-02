@@ -634,10 +634,12 @@ export function ChatLayout({
                         ))}
                       </ul>
                     </>
-                  ) : null}
+                  ) : person ? <p className="muted small">No per-device acknowledgment is available for this message yet.</p> : null}
                   <p className="muted small">
                     {person?.path ? `Right now this chat is ${person.path.label.toLowerCase()}. ` : ''}
-                    Messages are end-to-end encrypted on every route. A person with several devices gets the message on each; the first one to receive it counts.
+                    {person
+                      ? 'Delivered or read means at least one of their devices acknowledged this message. It does not tell us whether the device they are using right now has it. The Devices list shows which known devices have it; waiting means that device has not acknowledged it yet.'
+                      : 'Messages are end-to-end encrypted on every route. A person with several devices gets the message on each; the first one to receive it counts.'}
                   </p>
                 </div>
               ) : null}

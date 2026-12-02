@@ -73,6 +73,7 @@ import uniffi.privcord_ffi.SnapshotDto
 import uniffi.privcord_ffi.TransportCallbacks
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The chat engine for the "rust" build flavor: every rule (identity, contacts, delivery, groups, files, channels,
@@ -82,8 +83,7 @@ import java.util.concurrent.ConcurrentHashMap
  *    sockets for signaling ([hub]),
  *  * turns screen actions into engine calls.
  *
- * Not in this build yet (they say so on screen instead of failing silently): Bluetooth links, the Bluetooth mesh and the
- * manual connection codes.
+ * Bluetooth links and mesh, relay signaling, and manual connection codes are supplied by Android platform adapters.
  */
 class RustChatEngine(
     private val app: Application,
@@ -99,6 +99,8 @@ class RustChatEngine(
 ) : ChatEngineApi {
     private val _state = MutableStateFlow(ChatState(groupOnly = initialGroupOnly))
     override val state: StateFlow<ChatState> = _state.asStateFlow()
+    /** BLE discovery is shared hardware state: do not overlap scans for separate peers. */
+    private val bluetoothAttemptBusy = AtomicBoolean(false)
 
     private var engine: PrivcordEngine? = null
 
@@ -349,7 +351,8 @@ class RustChatEngine(
             lan?.close(peer)
         }
 
-        override fun signalAvailable(): Boolean = networkConfig().signaling.isNotEmpty()
+        override fun signalAvailable(): Boolean =
+            networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY && networkConfig().signaling.isNotEmpty()
 
         override fun signalSubscribe(mailbox: String): Boolean = sockets.subscribe(mailbox)
 
@@ -422,7 +425,7 @@ class RustChatEngine(
             lan = AndroidLan(
                 app, scope,
                 beacon = { port -> runCatching { started.lanBeacon(port.toUShort()) }.getOrNull() },
-                discover = { !networkConfig().torMode },
+                discover = { !networkConfig().torMode && networkConfig().transportMode != com.duochat.app.data.TransportMode.BLUETOOTH_ONLY },
                 seen = { b -> runCatching { started.lanBeaconSeen(b) }.getOrNull() },
                 onUp = { peer ->
                     stopSender(peer)
@@ -433,7 +436,12 @@ class RustChatEngine(
                 onDown = { peer -> inbound.trySend(Inbound.Down(peer)) },
             )
             lan?.start()
-            runCatching { withContext(Dispatchers.IO) { started.setStoreForward(networkConfig().relaysMessages) } }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val network = networkConfig()
+                    started.setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY)
+                }
+            }
             requestRefresh()
         } catch (error: Throwable) {
             if (!stopped) _state.update { it.copy(phase = EnginePhase.ERROR, error = error.message ?: "Startup failed.") }
@@ -569,11 +577,13 @@ class RustChatEngine(
         when (event) {
             is EventDto.DialRequested -> {
                 android.util.Log.i("RustEngine", "dial initiator=${event.initiator} signaling=${hubStatus()}")
+                com.duochat.app.engine.Diag.log("link", "dial requested", if (event.initiator) "offer side" else "answer side")
                 initiatorOf[event.peer] = event.initiator
                 dial(event.peer, event.initiator)
             }
             is EventDto.SignalReceived -> {
                 android.util.Log.i("RustEngine", "signal ${event.kind}")
+                com.duochat.app.engine.Diag.log("link", "signaling message received", event.kind.name.lowercase())
                 onSignal(event.peer, event.kind, event.sdp)
             }
             is EventDto.MessageAdded -> {
@@ -657,6 +667,10 @@ class RustChatEngine(
     }
 
     private fun newTransport(peer: String): WebRtcTransport {
+        check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) {
+            "WebRTC is disabled in Bluetooth-only mode."
+        }
+        check(!networkConfig().torMode) { "WebRTC is disabled in Tor mode." }
         stopSender(peer)
         // Closing the old link reports its closing a moment later, after this new one is already in place: that report says
         // nothing about the new link and must not take it down (the engine saw "link up" and at once "link down", and a
@@ -668,6 +682,7 @@ class RustChatEngine(
             object : WebRtcTransport.Handlers {
                 override fun onOpen() {
                     if (links[peer] !== mine[0] || lan?.isOpen(peer) == true) return
+                    com.duochat.app.engine.Diag.log("link", "secure data channel open")
                     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background and
                     // corrected afterwards, so connecting never waits for the statistics.
                     inbound.trySend(Inbound.Up(peer, PathKind.UNKNOWN, LinkKind.ENCRYPTED))
@@ -692,6 +707,7 @@ class RustChatEngine(
                 override fun onClose() {
                     val current = links[peer]
                     if (lan?.isOpen(peer) == true || current != null && current !== mine[0]) return
+                    com.duochat.app.engine.Diag.log("link", "connection closed")
                     stopSender(peer)
                     inbound.trySend(Inbound.Down(peer))
                     scope.launch { requestRefresh() }
@@ -702,6 +718,7 @@ class RustChatEngine(
                 }
 
                 override fun onError(message: String) {
+                    com.duochat.app.engine.Diag.log("link", "WebRTC transport error")
                     scope.launch { requestRefresh() }
                 }
             },
@@ -712,8 +729,10 @@ class RustChatEngine(
     }
 
     private suspend fun offer(peer: String) {
-        val t = newTransport(peer)
-        val sdp = runCatching { t.createOffer() }.getOrNull() ?: return
+        val t = runCatching { newTransport(peer) }.getOrNull() ?: return
+        val sdp = runCatching { t.createOffer() }.onFailure {
+            com.duochat.app.engine.Diag.log("link", "offer creation failed")
+        }.getOrNull() ?: return
         if (!signal(peer, SignalKindDto.OFFER, sdp)) {
             // Nothing carried it: drop this half-made connection, so the engine's next try is not held back by it.
             if (links.remove(peer, t)) t.close()
@@ -729,11 +748,15 @@ class RustChatEngine(
     private suspend fun signal(peer: String, kind: SignalKindDto, sdp: String?): Boolean = io {
         val e = engine ?: return@io false
         runCatching { e.sendSignal(peer, kind, sdp) }
-            .onFailure { android.util.Log.w("RustEngine", "signal ${kind.name.lowercase()} not sent: ${it.javaClass.simpleName}") }
+            .onFailure {
+                android.util.Log.w("RustEngine", "signal ${kind.name.lowercase()} not sent: ${it.javaClass.simpleName}")
+                com.duochat.app.engine.Diag.log("link", "signaling message could not be sent", kind.name.lowercase())
+            }
             .isSuccess
     }
 
     private suspend fun onSignal(peer: String, kind: SignalKindDto, sdp: String?) {
+        if (networkConfig().transportMode == TransportMode.BLUETOOTH_ONLY) return
         if (lan?.isOpen(peer) == true) return
         heardFrom[peer] = true
         when (kind) {
@@ -751,7 +774,7 @@ class RustChatEngine(
                 if (sdp == null) return
                 // Private mode (Tor): never answer. The answer carries this phone's addresses to the other side.
                 if (networkConfig().torMode) return
-                val t = newTransport(peer)
+                val t = runCatching { newTransport(peer) }.getOrNull() ?: return
                 val answer = runCatching { t.acceptOffer(sdp) }.getOrNull() ?: return
                 signal(peer, SignalKindDto.ANSWER, answer)
             }
@@ -776,6 +799,10 @@ class RustChatEngine(
 
     override suspend fun connectBluetooth(uid: String, manual: Boolean): Result<Unit> {
         val failure = { message: String -> Result.failure<Unit>(IllegalStateException(message)) }
+        val network = networkConfig()
+        if (network.transportMode == TransportMode.INTERNET_ONLY || !network.bluetooth) {
+            return failure("Bluetooth is disabled by the current connection settings.")
+        }
         val own = last?.ownUid ?: return failure("Identity is not ready yet.")
         // `uid` may name one of a friend's devices ("uid.device"), or another device of ours: the person is the part
         // before the dot.
@@ -790,8 +817,18 @@ class RustChatEngine(
             BleAvailability.ADAPTER_OFF -> return failure("Bluetooth is off. Turn it on, then try again.")
             BleAvailability.READY -> Unit
         }
-        val secret = call { bleSecret(uid) }.getOrElse { return failure("Bluetooth could not start.") }
+        if (!bluetoothAttemptBusy.compareAndSet(false, true)) {
+            return failure("Already searching over Bluetooth. Wait for that search to finish.")
+        }
         return try {
+            val currentNetwork = networkConfig()
+            if (currentNetwork.transportMode == TransportMode.INTERNET_ONLY || !currentNetwork.bluetooth) {
+                return failure("Bluetooth is disabled by the current connection settings.")
+            }
+            if (bleLinks.isNotEmpty() && !bleLinks.containsKey(uid)) {
+                return failure("Bluetooth is already in use for another friend.")
+            }
+            val secret = call { bleSecret(uid) }.getOrElse { return failure("Bluetooth could not start.") }
             bleLinks.remove(uid)?.close()
             val created = BleTransport(
                 app, { secret },
@@ -836,6 +873,8 @@ class RustChatEngine(
         } catch (error: Exception) {
             bleLinks.remove(uid)?.close()
             failure("Bluetooth could not start: ${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            bluetoothAttemptBusy.set(false)
         }
     }
 
@@ -1394,6 +1433,7 @@ class RustChatEngine(
     override suspend fun diagStatusJson(): String = call { diagStatusJson() }.getOrDefault("{}")
 
     override suspend fun setSecureScreen(on: Boolean) { call { setSecureScreen(on) }.also { requestRefresh() } }
+    override suspend fun setSyncMedia(on: Boolean) { call { setSyncMedia(on) }.also { requestRefresh() } }
 
     override suspend fun storageByChatJson(): String = call { storageByChatJson() }.getOrDefault("[]")
 
@@ -1462,12 +1502,17 @@ class RustChatEngine(
 
     /** Settings changed: the sockets follow the new settings, so reopen every mailbox. */
     override fun reloadNetwork() {
-        scope.launch { call { setStoreForward(networkConfig().relaysMessages) } }
-        if (networkConfig().torMode) {
-            // Turning Tor mode on ends every internet link at once: they already show this phone's address.
+        val network = networkConfig()
+        scope.launch { call { setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY) } }
+        if (network.transportMode == com.duochat.app.data.TransportMode.BLUETOOTH_ONLY || network.torMode) {
+            // Bluetooth-only and Tor both forbid direct WebRTC links.
             for ((peer, link) in links.entries.toList()) if (links.remove(peer, link)) link.close()
             dialStartedAt.clear()
         }
+        if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
+            for ((peer, link) in bleLinks.entries.toList()) if (bleLinks.remove(peer, link)) link.close()
+        }
+        lan?.refreshPolicy()
         sockets.reconfigure()
     }
 
@@ -1523,6 +1568,7 @@ class RustChatEngine(
 
     private fun manualTransport(): WebRtcTransport {
         check(!networkConfig().torMode) { "Connection codes make a direct link, which Tor mode turns off. Turn Tor mode off in Settings > Connection to use them." }
+        check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) { "Connection codes use WebRTC, which Bluetooth-only mode turns off. Change the transport mode in Settings > Connection to use them." }
         manual.transport?.close()
         manual.pending.clear()
         manual.bound = null
