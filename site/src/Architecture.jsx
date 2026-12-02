@@ -31,17 +31,43 @@ const NODES = [
 
 const PAIRS = [['win', 'host'], ['linux', 'host'], ['and', 'ffi'], ['host', 'core'], ['ffi', 'core'], ['core', 'crypto'], ['core', 'domain'], ['core', 'ports'], ['ports', 'sqlite'], ['ports', 'keystore'], ['ports', 'webrtc'], ['ports', 'ble'], ['webrtc', 'relay'], ['webrtc', 'stun'], ['webrtc', 'peer'], ['relay', 'peer'], ['ble', 'peer']];
 
+const PLATFORMS = [
+  { id: 'win', name: 'Windows', bridge: 'host', handoff: 'The desktop app calls the engine through its Tauri host.' },
+  { id: 'linux', name: 'Linux', bridge: 'host', handoff: 'The desktop app calls the engine through its Tauri host.' },
+  { id: 'and', name: 'Android', bridge: 'ffi', handoff: 'The Android app calls the engine through its Kotlin bindings.' },
+];
+
+const CONNECTIONS = Object.fromEntries(PLATFORMS.map(({ id, name, bridge, handoff }) => {
+  const connect = [
+    [id, `You open a chat on ${name}. This example uses a direct internet connection.`],
+    [bridge, handoff],
+    ['core', 'The engine looks up the friend you added and asks to open a link.'],
+    ['ports', 'The engine requests a connection through the Transport port.'],
+    ['webrtc', 'WebRTC starts gathering the addresses it can use to reach your friend.'],
+    ['stun', 'STUN helps your device find its public address. If a direct connection fails, TURN can carry the encrypted traffic.'],
+    ['webrtc', 'WebRTC prepares a connection offer with the routes it found.'],
+    ['relay', 'The signaling relay carries the sealed offer and answer between the devices.'],
+    ['webrtc', 'WebRTC checks the available routes and opens a direct data channel.'],
+    ['ports', 'The transport tells the engine the channel is open.'],
+    ['core', 'The engine starts PrivCord’s secure handshake over the open channel.'],
+    ['crypto', 'Both devices check each other’s saved identity keys and establish fresh encryption keys.'],
+    ['core', 'The authenticated connection is ready for messages.'],
+  ];
+  const send = [
+    [bridge, 'The app receives the connection update.'],
+    [id, 'You type a message and press Send.'],
+    [bridge, 'The app passes your message to the engine.'],
+    ['core', 'The engine saves the message locally and queues it for delivery.'],
+    ['crypto', 'The message is encrypted and padded before it leaves your device.'],
+    ['core', 'The engine hands off the encrypted message.'],
+    ['ports', 'The Transport port passes it to WebRTC.'],
+    ['webrtc', 'The message travels over the open data channel.'],
+    ['peer', 'Your friend’s device decrypts and stores the message, then sends a delivery receipt.'],
+  ];
+  return [id, { id, sendStart: connect.length, steps: [...connect, ...send] }];
+}));
+
 const SCENARIOS = [
-  { id: 'send', title: 'Send a message', steps: [
-    ['win', 'You press send in the app.'],
-    ['host', 'The host turns it into one JSON command.'],
-    ['core', 'The engine stores the message and queues it for each recipient.'],
-    ['crypto', 'The link’s key seals it, and it is padded to hide its length.'],
-    ['core', 'The engine hands the sealed frame to the transport.'],
-    ['ports', 'Through the Transport port. The engine does not know what carries it.'],
-    ['webrtc', 'It crosses the open WebRTC link.'],
-    ['peer', 'Your friend’s engine opens it, checks it came from the pinned key, and acknowledges.'],
-  ] },
   { id: 'friend', title: 'Add a friend', steps: [
     ['and', 'You show a QR code or read out six words.'],
     ['ffi', 'The app calls the engine through the UniFFI facade.'],
@@ -128,6 +154,7 @@ const CHECKS = [
 
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const NODE = Object.fromEntries(NODES.map((n) => [n.id, n]));
+const edgeKey = (a, b) => a < b ? a + ':' + b : b + ':' + a;
 const POINTS = {
   win: [10, 22, 'Windows'],
   linux: [29, 12, 'Linux'],
@@ -156,16 +183,24 @@ function Graph() {
   const [hovered, setHovered] = useState(null);
   const [inspected, setInspected] = useState(null);
   const [modal, setModal] = useState(null);
+  const [platform, setPlatform] = useState('win');
   const [scenarioIndex, setScenarioIndex] = useState(0);
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const scenario = SCENARIOS[scenarioIndex];
+  const showingConnection = scenarioIndex === 0;
+  const scenario = showingConnection ? CONNECTIONS[platform] : SCENARIOS[scenarioIndex - 1];
   const [current, caption] = scenario.steps[step];
   const previous = scenario.steps[step - 1]?.[0];
-  const focus = hovered ?? inspected ?? current;
+  const focus = playing ? current : hovered ?? inspected ?? current;
   const connected = (id) => PAIRS.flatMap(([a, b]) => a === id ? [b] : b === id ? [a] : []);
   const neighbors = connected(focus);
   const hasPacket = previous && connected(previous).includes(current);
+  const traversed = new Set();
+  if (showingConnection) {
+    for (let i = 1; i <= step; i++) {
+      traversed.add(edgeKey(scenario.steps[i - 1][0], scenario.steps[i][0]));
+    }
+  }
   const detail = NODE[modal];
 
   useLayoutEffect(() => {
@@ -207,6 +242,21 @@ function Graph() {
     setZoom(next);
   }
 
+  function fitGraph() {
+    setZoom(1);
+    viewport.current.scrollTo(0, 0);
+  }
+
+  function choosePlatform(id) {
+    fitGraph();
+    setPlatform(id);
+    setScenarioIndex(0);
+    setHovered(null);
+    setInspected(null);
+    setStep(0);
+    setPlaying(true);
+  }
+
   function startDrag(event) {
     if (zoom === 1 || event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')) return;
     const el = event.currentTarget;
@@ -221,10 +271,18 @@ function Graph() {
 
   return (
     <div className="arch">
-      <div className="arch-toolbar" role="group" aria-label="Graph zoom">
-        <button className="round" type="button" aria-label="Zoom out" disabled={zoom === 1} onClick={() => changeZoom(zoom - .5)}>−</button>
-        <button className="round" type="button" aria-label="Zoom in" disabled={zoom === 2.5} onClick={() => changeZoom(zoom + .5)}>+</button>
-        <button className="chip" type="button" onClick={() => { setZoom(1); viewport.current.scrollTo(0, 0); }}>Fit graph</button>
+      <div className="arch-toolbar">
+        <div className="arch-platforms" role="group" aria-label="Choose a platform for the connection walkthrough">
+          {PLATFORMS.map(({ id, name }) => (
+            <button key={id} className="chip" type="button" aria-pressed={showingConnection && platform === id}
+              onClick={() => choosePlatform(id)}>{name}</button>
+          ))}
+        </div>
+        <div className="arch-zoom" role="group" aria-label="Graph zoom">
+          <button className="round" type="button" aria-label="Zoom out" disabled={zoom === 1} onClick={() => changeZoom(zoom - .5)}>−</button>
+          <button className="round" type="button" aria-label="Zoom in" disabled={zoom === 2.5} onClick={() => changeZoom(zoom + .5)}>+</button>
+          <button className="chip" type="button" onClick={fitGraph}>Fit graph</button>
+        </div>
       </div>
       <div className="arch-graph" ref={viewport} tabIndex={0} role="region" aria-label="Architecture graph"
         data-zoomed={zoom > 1}
@@ -235,8 +293,10 @@ function Graph() {
               const [x1, y1] = POINTS[a];
               const [x2, y2] = POINTS[b];
               const live = (a === previous && b === current) || (b === previous && a === current);
-              return <line key={a + b} x1={x1} y1={y1} x2={x2} y2={y2}
-                vectorEffect="non-scaling-stroke" className={'arch-edge' + (live ? ' live' : a === focus || b === focus ? ' linked' : '')} />;
+              const key = edgeKey(a, b);
+              const highlight = live ? ' live' : traversed.has(key) ? ' traversed' : a === focus || b === focus ? ' linked' : '';
+              return <line key={key} x1={x1} y1={y1} x2={x2} y2={y2}
+                vectorEffect="non-scaling-stroke" className={'arch-edge' + highlight} />;
             })}
           </svg>
           {hasPacket && !reduced() && (
@@ -265,20 +325,24 @@ function Graph() {
         <div className="arch-stepbar">
           <select aria-label="Choose a walkthrough" value={scenarioIndex}
             onChange={(event) => { setScenarioIndex(Number(event.target.value)); changeStep(0); }}>
-            {SCENARIOS.map((item, index) => <option key={item.id} value={index}>{item.title}</option>)}
+            <option value={0}>Connect and send a message</option>
+            {SCENARIOS.map((item, index) => <option key={item.id} value={index + 1}>{item.title}</option>)}
           </select>
           <button type="button" className="round" aria-label="Previous step"
-            onClick={() => changeStep((step + scenario.steps.length - 1) % scenario.steps.length)}>←</button>
+            disabled={step === 0} onClick={() => changeStep(step - 1)}>←</button>
           <button type="button" className="round" aria-label="Next step"
-            onClick={() => changeStep((step + 1) % scenario.steps.length)}>→</button>
+            disabled={step === scenario.steps.length - 1} onClick={() => changeStep(step + 1)}>→</button>
           <button type="button" className="chip" onClick={() => {
             setInspected(null);
             if (!playing && step === scenario.steps.length - 1) setStep(0);
             setPlaying(!playing);
-          }}>{playing ? 'Pause' : 'Play'}</button>
+          }}>{playing ? 'Pause' : step === scenario.steps.length - 1 ? 'Replay' : 'Play'}</button>
           <span className="arch-count">{step + 1} / {scenario.steps.length}</span>
         </div>
-        <p className="arch-caption" aria-live={playing ? 'off' : 'polite'}><strong>{NODE[current].label}</strong> {caption}</p>
+        <div aria-live={playing ? 'off' : 'polite'}>
+          {showingConnection && <p className="arch-phase">{step < scenario.sendStart ? 'Establishing the connection' : 'Sending the message'}</p>}
+          <p className="arch-caption"><strong>{NODE[current].label}</strong> {caption}</p>
+        </div>
       </div>
 
       <dialog className="arch-card" ref={dialog} aria-label={detail?.label} onClose={() => setModal(null)}
