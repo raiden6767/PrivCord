@@ -161,6 +161,16 @@ fn existing_account_backfills_contacts_after_the_old_history_marker_was_set() {
         laptop.core.snapshot().contacts.iter().any(|c| c.uid == uid),
         "existing contacts are re-announced after upgrading"
     );
+
+    phone.core.remove_contact(&uid).unwrap();
+    for _ in 0..3 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(
+        laptop.core.snapshot().contacts.iter().all(|c| c.uid != uid),
+        "contact removal reaches the linked device"
+    );
 }
 
 #[test]

@@ -254,7 +254,7 @@ struct Lww<T> {
 }
 
 impl<T> Lww<T> {
-    fn newer_than(&self, other: &Lww<T>) -> bool {
+    fn newer_than<U>(&self, other: &Lww<U>) -> bool {
         (self.hlc, &self.device) > (other.hlc, &other.device)
     }
 }
@@ -336,6 +336,9 @@ pub struct State {
     ticks: BTreeMap<String, u8>,
     /// Contacts as last written (by uid).
     contacts: BTreeMap<String, Lww<Sealed<Value>>>,
+    /// Contact removals outlive snapshots of older devices and prevent stale adds from restoring them.
+    #[serde(default)]
+    contact_removals: BTreeMap<String, Lww<Sealed<bool>>>,
     /// Each group's signed events (canonical text), all of them: groups merge event by event.
     groups: BTreeMap<String, GroupEvents>,
     /// Snapshots announced (by id), and which devices hold each.
@@ -361,6 +364,7 @@ pub mod kind {
     /// One of our messages reached the other side (`"delivered"`) or was read there (`"read"`).
     pub const TICK: &str = "tick";
     pub const CONTACT: &str = "contact";
+    pub const CONTACT_REMOVE: &str = "contact-remove";
     pub const GROUP: &str = "group";
     /// A snapshot of the merged state up to a cut (§7): `{ id, upto }`; the snapshot itself travels apart.
     pub const SNAPSHOT: &str = "snapshot";
@@ -387,6 +391,7 @@ pub mod kind {
         SETTING,
         TICK,
         CONTACT,
+        CONTACT_REMOVE,
         GROUP,
         SNAPSHOT,
         HAVE,
@@ -523,7 +528,33 @@ impl State {
             }
             kind::CONTACT => {
                 let uid = id_field(b, "uid")?.to_owned();
-                put_lww(&mut self.contacts, uid, lww(e, Sealed::new(b)));
+                let next = lww(e, Sealed::new(b));
+                if self
+                    .contact_removals
+                    .get(&uid)
+                    .is_some_and(|removed| !next.newer_than(removed))
+                {
+                    return Ok(());
+                }
+                self.contact_removals.remove(&uid);
+                put_lww(&mut self.contacts, uid, next);
+            }
+            kind::CONTACT_REMOVE => {
+                let uid = id_field(b, "uid")?.to_owned();
+                let next = lww(e, Sealed::new(&true));
+                if self
+                    .contacts
+                    .get(&uid)
+                    .is_some_and(|contact| !next.newer_than(contact))
+                    || self
+                        .contact_removals
+                        .get(&uid)
+                        .is_some_and(|removed| !next.newer_than(removed))
+                {
+                    return Ok(());
+                }
+                self.contacts.remove(&uid);
+                put_lww(&mut self.contact_removals, uid, next);
             }
             kind::GROUP => {
                 let id = id_field(b, "id")?.to_owned();
@@ -669,6 +700,20 @@ impl State {
 
     pub fn contacts(&self) -> impl Iterator<Item = Value> + '_ {
         self.contacts.values().filter_map(|c| c.value.open())
+    }
+
+    /// The current contact, after resolving any later removal.
+    pub fn contact(&self, uid: &str) -> Option<Value> {
+        self.contacts.get(uid).and_then(|c| c.value.open())
+    }
+
+    pub fn contact_removed(&self, uid: &str) -> bool {
+        self.contact_removals.contains_key(uid)
+    }
+
+    /// Contact removals that still win over any add (for applying snapshots to storage).
+    pub fn removed_contacts(&self) -> impl Iterator<Item = &String> {
+        self.contact_removals.keys()
     }
 
     /// Each group's events, parsed back.
@@ -1542,6 +1587,45 @@ mod tests {
         let e = d.writer.append(&d.key, kind, body, now).unwrap();
         assert_eq!(d.replica.receive(e.clone(), now), Outcome::Applied);
         e
+    }
+
+    #[test]
+    fn contact_removal_wins_over_an_older_add_but_a_newer_add_restores_it() {
+        let (_, mut ds, list) = account(2);
+        let add = write(
+            &mut ds[0],
+            kind::CONTACT,
+            json!({"uid":"friend","name":"Old"}),
+            10,
+        );
+        let remove = write(
+            &mut ds[1],
+            kind::CONTACT_REMOVE,
+            json!({"uid":"friend"}),
+            20,
+        );
+        let mut replica = Replica::new(list);
+        assert_eq!(replica.receive(remove, 30), Outcome::Applied);
+        assert_eq!(replica.receive(add, 30), Outcome::Applied);
+        assert_eq!(replica.state().contacts().count(), 0);
+        assert_eq!(
+            replica
+                .state()
+                .removed_contacts()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["friend"]
+        );
+
+        let newer = write(
+            &mut ds[0],
+            kind::CONTACT,
+            json!({"uid":"friend","name":"New"}),
+            40,
+        );
+        assert_eq!(replica.receive(newer, 40), Outcome::Applied);
+        assert_eq!(replica.state().contact("friend").unwrap()["name"], "New");
+        assert_eq!(replica.state().removed_contacts().count(), 0);
     }
 
     /// Writes an entry without applying it anywhere.

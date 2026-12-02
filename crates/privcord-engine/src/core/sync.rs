@@ -325,7 +325,8 @@ impl Storage for Recorder {
                 StorageOp::Tombstone(_)
                 | StorageOp::DeleteMessage(_)
                 | StorageOp::SetReaction { .. }
-                | StorageOp::PutContact(_) => true,
+                | StorageOp::PutContact(_)
+                | StorageOp::DeleteContact(_) => true,
                 StorageOp::SetKv { key, .. } => {
                     key == super::social::KV_MUTED
                         || key == super::KV_GROUPS
@@ -405,6 +406,7 @@ impl Storage for Recorder {
                     !all_messages && !local_ids.contains(id)
                 }
                 StorageOp::PutContact(_) => !contacts,
+                StorageOp::DeleteContact(_) => !contacts,
                 _ => true,
             });
         }
@@ -922,6 +924,9 @@ impl Core {
                         let v = Self::contact_json(&StoredContactState { stored, contact });
                         items.push((KIND_CONTACT, v));
                     }
+                }
+                StorageOp::DeleteContact(uid) => {
+                    items.push((kind::CONTACT_REMOVE, json!({ "uid": uid })));
                 }
                 StorageOp::SetKv { key, value } if key == super::KV_GROUPS => {
                     // Each write contains all group histories, so the last write covers this tick.
@@ -2128,7 +2133,9 @@ impl Core {
             return false;
         };
         let mut messages = Vec::new();
+        let mut contact_uids = BTreeSet::new();
         let mut contacts = Vec::new();
+        let mut deleted_contacts = Vec::new();
         let mut touched: BTreeSet<String> = BTreeSet::new();
         // Messages written by a device without the account key.
         let mut by_device: BTreeSet<String> = BTreeSet::new();
@@ -2162,7 +2169,11 @@ impl Core {
                         touched.insert(id.to_owned());
                     }
                 }
-                KIND_CONTACT => contacts.push(e.body.clone()),
+                KIND_CONTACT | kind::CONTACT_REMOVE => {
+                    if let Some(uid) = e.body.get("uid").and_then(Value::as_str) {
+                        contact_uids.insert(uid.to_owned());
+                    }
+                }
                 KIND_GROUP => {
                     if let (Some(id), Some(events)) = (
                         e.body.get("id").and_then(Value::as_str),
@@ -2200,12 +2211,25 @@ impl Core {
                 _ => {}
             }
         }
+        if let Some(sync) = self.sync.as_ref() {
+            let state = sync.replica.state();
+            for uid in &contact_uids {
+                if let Some(contact) = state.contact(uid) {
+                    contacts.push(contact);
+                } else if state.contact_removed(uid) {
+                    if let Ok(uid) = UserId::new(uid.as_str()) {
+                        deleted_contacts.push(uid);
+                    }
+                }
+            }
+        }
         let touched: BTreeSet<MessageId> = touched
             .into_iter()
             .filter_map(|id| MessageId::new(id).ok())
             .collect();
         // Contact aliases, group logs and channel membership can change which conversations exist.
         let reload = !contacts.is_empty()
+            || !deleted_contacts.is_empty()
             || !groups.is_empty()
             || pref_settings.contains(super::KV_CHANNELS.trim_end_matches(".v1"));
         let refresh_muted = muted.is_some();
@@ -2227,6 +2251,15 @@ impl Core {
                     now,
                 )
                 .map_err(|privcord_import::ImportError::Storage(error)| error)?;
+            }
+            if !deleted_contacts.is_empty() {
+                self.ports.storage.apply(
+                    &deleted_contacts
+                        .iter()
+                        .cloned()
+                        .map(StorageOp::DeleteContact)
+                        .collect::<Vec<_>>(),
+                )?;
             }
             // A file message that came without a reference (written when its device was alone) is asked for by its id.
             if messages

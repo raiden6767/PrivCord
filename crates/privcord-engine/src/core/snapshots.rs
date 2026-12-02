@@ -374,6 +374,11 @@ impl Core {
         entries.extend(state.contacts().filter_map(|c| entry("contact", c.clone())));
         entries.extend(
             state
+                .removed_contacts()
+                .filter_map(|uid| entry(kind::CONTACT_REMOVE, json!({ "uid": uid }))),
+        );
+        entries.extend(
+            state
                 .message_bodies()
                 .filter_map(|(_, b)| entry(kind::MESSAGE, b.clone())),
         );
