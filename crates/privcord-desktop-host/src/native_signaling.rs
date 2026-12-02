@@ -48,6 +48,8 @@ const TICK_EVERY: Duration = Duration::from_millis(500);
 const PUT_WAIT: Duration = Duration::from_secs(20);
 const PUT_RETRY: Duration = Duration::from_secs(3);
 const IDLE_SLEEP: Duration = Duration::from_millis(20);
+/// Keep a sustained stream from turning the worker into an unbounded busy loop while keeping traffic responsive.
+const BUSY_SLEEP: Duration = Duration::from_millis(2);
 /// A socket that has been silent this long is asked a question (a WebSocket ping, which every relay answers)...
 const PING_EVERY_MS: i64 = 20_000;
 /// ...and is replaced if nothing at all has come from it for this long. A laptop that slept or changed network leaves
@@ -267,6 +269,7 @@ impl Worker {
 
     fn run(mut self, rx: &Receiver<Cmd>) {
         loop {
+            let iteration_started = Instant::now();
             let mut busy = false;
             loop {
                 match rx.try_recv() {
@@ -293,8 +296,10 @@ impl Worker {
             }
             busy |= self.flush_puts();
             self.report();
-            if !busy {
-                std::thread::sleep(IDLE_SLEEP);
+            let cadence = if busy { BUSY_SLEEP } else { IDLE_SLEEP };
+            let elapsed = iteration_started.elapsed();
+            if elapsed < cadence {
+                std::thread::sleep(cadence - elapsed);
             }
         }
     }
