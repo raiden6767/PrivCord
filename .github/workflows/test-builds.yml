@@ -113,6 +113,9 @@ jobs:
           DUOCHAT_KEYSTORE_PASSWORD: ${{ secrets.DUOCHAT_KEYSTORE_PASSWORD }}
           DUOCHAT_KEY_ALIAS: ${{ secrets.DUOCHAT_KEY_ALIAS }}
           DUOCHAT_KEY_PASSWORD: ${{ secrets.DUOCHAT_KEY_PASSWORD }}
+          PRIVCORD_TURN_URLS: ${{ secrets.PRIVCORD_TURN_URLS }}
+          PRIVCORD_TURN_USERNAME: ${{ secrets.PRIVCORD_TURN_USERNAME }}
+          PRIVCORD_TURN_CREDENTIAL: ${{ secrets.PRIVCORD_TURN_CREDENTIAL }}
         run: >
           ./gradlew :app:assembleRelease -Pduochat.ciSign=true --console=plain
           -Pduochat.versionCode=${{ github.run_number }} -Pduochat.versionName=0.1.${{ github.run_number }}
