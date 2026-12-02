@@ -26,12 +26,16 @@ export function PersonDialog({
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [ble, setBle] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [repairNote, setRepairNote] = useState<string | null>(null);
   const uid = person?.uid;
 
   useEffect(() => {
     if (!open || !engine || !uid) return;
     setError(null);
     setConfirmRemove(false);
+    setResetting(false);
+    setRepairNote(null);
     setSafety('');
     let live = true;
     void engine.safetyNumberFor(uid).then((n) => live && setSafety(n));
@@ -40,6 +44,12 @@ export function PersonDialog({
       live = false;
     };
   }, [open, engine, uid]);
+
+  useEffect(() => {
+    if (!resetting) return;
+    const timer = window.setTimeout(() => setResetting(false), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [resetting]);
 
   useEffect(() => setName(person?.name ?? ''), [person?.name, open]);
 
@@ -121,6 +131,29 @@ export function PersonDialog({
           </button>
         ) : null}
       </div>
+      <section className="verify-panel">
+        <h3>Connection</h3>
+        <p className="muted small">
+          If messages stay on “delivered” or {person.name} shows as offline while the app is open, start the connection over.
+          Your chat and friendship stay. Both devices need PrivCord open.
+        </p>
+        <button
+          type="button"
+          className="button secondary small"
+          disabled={resetting}
+          onClick={() => {
+            setResetting(true);
+            setRepairNote('Resetting…');
+            void engine.repairContact(person.uid).then(
+              () => setRepairNote('Reset. It can take up to a minute to connect; no need to tap again.'),
+              (caught) => setRepairNote(String(caught?.message ?? caught)),
+            );
+          }}
+        >
+          {resetting ? 'Resetting…' : 'Reset the connection'}
+        </button>
+        {repairNote ? <p className="muted small" role="status">{repairNote}</p> : null}
+      </section>
       {error ? (
         <p className="status-text error" role="alert">
           {error}

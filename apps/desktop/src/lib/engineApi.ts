@@ -43,6 +43,8 @@ export interface ChatEngineApi {
   setChecked(uid: string): void;
   safetyNumberFor(uid: string): Promise<string>;
   setNickname(uid: string, name: string): void;
+  /** Restart the direct connection while keeping the friendship and chat history. */
+  repairContact(uid: string): Promise<void>;
   removeContact(uid: string): void;
   setGroupOnly(value: boolean): void;
 

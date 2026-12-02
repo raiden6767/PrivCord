@@ -706,6 +706,15 @@ export class HostedChatEngine implements ChatEngineApi {
     void this.engine.call('rename_contact', { uid, name }).then(() => this.scheduleRefresh()).catch((e) => this.fail(e));
   }
 
+  async repairContact(uid: string): Promise<void> {
+    try {
+      await this.engine.call('repair_contact', { uid });
+      this.scheduleRefresh();
+    } catch (e) {
+      throw new Error(friendly(e));
+    }
+  }
+
   removeContact(uid: string): void {
     // The screens call this inside a try/catch and expect a refusal at once, so check the one rule here.
     if (this.state.groups.some((g) => g.members.some((m) => m.uid === uid))) {
