@@ -512,6 +512,68 @@ fn a_windowed_snapshot_keeps_its_size_and_pages_give_back_the_rest() {
 }
 
 #[test]
+fn a_page_of_cold_messages_uses_indexed_reads() {
+    use privcord_domain::{
+        message::{ChatMessage, MessageKind, TransportKind},
+        ConversationId, MessageId,
+    };
+    use privcord_ports::{Storage, StorageOp, StoredMessage};
+
+    let clock = FakeClock::at(1_700_000_000_000);
+    let a = node("alice", &clock);
+    let b = node("bob", &clock);
+    let conv = ConversationId::Direct(a.uid.clone());
+    let id = |i| MessageId::new(format!("message-{i:04}")).unwrap();
+    let rows: Vec<_> = (0..280)
+        .map(|i| {
+            StorageOp::InsertMessage(StoredMessage {
+                conversation: conv.clone(),
+                message: ChatMessage {
+                    message_id: id(i),
+                    client_message_id: id(i),
+                    sender_id: a.uid.clone(),
+                    text: format!("message {i}"),
+                    client_created_at: i / 2,
+                    kind: MessageKind::Text,
+                    transport: TransportKind::P2p,
+                    delivery_state: DeliveryState::Delivered,
+                    read_at: None,
+                    reply_to: None,
+                },
+            })
+        })
+        .collect();
+    b.storage.apply(&rows).unwrap();
+    let b = start("bob", b.storage, b.secure, clock, false);
+    let scans = b.storage.message_scans();
+
+    let page = b.core.messages_before(&conv, Some(&id(10)), 3).unwrap();
+    assert_eq!(
+        page.messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>(),
+        ["message 7", "message 8", "message 9"]
+    );
+    assert_eq!(b.storage.message_scans(), scans);
+
+    let recent = b.core.snapshot_recent(5);
+    assert_eq!(recent.older, [(conv.clone(), 275)]);
+    assert_eq!(
+        recent.messages[0]
+            .1
+            .iter()
+            .map(|m| m.message_id.clone())
+            .collect::<Vec<_>>(),
+        (275..280).map(id).collect::<Vec<_>>(),
+    );
+    let recipients_only = b.core.snapshot_recent(0);
+    assert_eq!(recipients_only.older, [(conv, 280)]);
+    assert!(recipients_only.messages[0].1.is_empty());
+    assert_eq!(b.storage.message_scans(), scans);
+}
+
+#[test]
 fn erasing_a_chat_also_erases_a_saved_part_of_a_file() {
     use privcord_domain::ConversationId;
     use privcord_ports::Storage;

@@ -259,6 +259,107 @@ fn two_hosted_engines_pair_connect_and_exchange_a_message_through_json() {
 }
 
 #[test]
+fn desktop_refresh_sends_only_changes_and_recovers_from_a_stale_baseline() {
+    let (a, b, a_uid, b_uid) = paired();
+    let refresh = |host: &DesktopHost, base: &Value, extra| {
+        host.invoke(
+            "chat_refresh",
+            &json!({
+                "per_chat": 1, "base": base, "expanded": { a_uid.clone(): extra }
+            }),
+        )
+        .unwrap()
+    };
+    let first = a
+        .host
+        .invoke("send_message", &json!({ "peer": b_uid, "text": "first" }))
+        .unwrap();
+    pump(&a, &a_uid, &b, &b_uid);
+    let full = refresh(&b.host, &Value::Null, 0);
+    assert_eq!(full["snapshot"]["conversations"][0]["unread"], 1);
+    assert_eq!(
+        full["snapshot"]["conversations"][0]["messages"][0]["id"],
+        first
+    );
+    assert!(full["snapshot"]["prefs"]["pins"].is_array());
+    let quiet = refresh(&b.host, &full["revision"], 0);
+    // The clock can advance the local device's last-seen time even between these two calls.
+    assert!(quiet["fields"].get("prefs").is_none());
+    assert!(quiet["fields"].get("contacts").is_none());
+    assert_eq!(quiet["chats"], json!([]));
+
+    let second = a
+        .host
+        .invoke("send_message", &json!({ "peer": b_uid, "text": "second" }))
+        .unwrap();
+    pump(&a, &a_uid, &b, &b_uid);
+    let update = refresh(&b.host, &quiet["revision"], 0);
+    assert_eq!(update["base"], quiet["revision"]);
+    assert_eq!(update["chats"][0]["messages"][0]["message"]["id"], second);
+    assert_eq!(update["chats"][0]["removed"], json!([first]));
+    assert_eq!(update["chats"][0]["unread"], 2);
+    assert_eq!(update["fields"]["older"][0]["count"], 1);
+
+    let expanded = refresh(&b.host, &update["revision"], 1);
+    assert_eq!(expanded["chats"][0]["messages"][0]["index"], 0);
+    assert_eq!(expanded["chats"][0]["messages"][0]["message"]["id"], first);
+    assert_eq!(expanded["fields"]["older"], json!([]));
+    assert!(expanded["chats"][0].get("unread").is_none());
+
+    b.host
+        .invoke("toggle_pin", &json!({ "conversation": a_uid }))
+        .unwrap();
+    b.host
+        .invoke("mark_conversation_read", &json!({ "conversation": a_uid }))
+        .unwrap();
+    let read = refresh(&b.host, &expanded["revision"], 1);
+    assert_eq!(read["fields"]["prefs"]["pins"], json!([a_uid]));
+    assert_eq!(read["chats"][0]["unread"], 0);
+
+    pump(&a, &a_uid, &b, &b_uid);
+    let delivered = refresh(&a.host, &Value::Null, 1);
+    assert_eq!(
+        delivered["snapshot"]["conversations"][0]["messages"][0]["delivery"],
+        "Read"
+    );
+    let recovered = refresh(&b.host, &full["revision"], 1);
+    assert!(recovered.get("base").is_none());
+    assert_eq!(
+        recovered["snapshot"]["conversations"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(recovered["snapshot"]["conversations"][0]["unread"], 0);
+    a.host.shutdown();
+    b.host.shutdown();
+}
+
+#[test]
+fn quick_send_returns_only_direct_chats_and_current_groups() {
+    let (a, b, _a_uid, b_uid) = paired();
+    let group = a
+        .host
+        .invoke(
+            "create_group",
+            &json!({
+                "name": "Weekend", "members": [b_uid]
+            }),
+        )
+        .unwrap();
+    let recipients = a.host.invoke("send_recipients", &json!({})).unwrap();
+    let rows = recipients.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|r| r["id"] == b_uid && r["group"] == false));
+    assert!(rows
+        .iter()
+        .any(|r| r == &json!({ "id": group, "name": "Weekend", "group": true })));
+    a.host.shutdown();
+    b.host.shutdown();
+}
+
+#[test]
 fn unknown_commands_and_bad_arguments_are_errors_not_silence() {
     let a = side();
     assert!(a.host.invoke("no_such_command", &json!({})).is_err());

@@ -1429,8 +1429,10 @@ impl Core {
             let at = core.now();
             core.send_ack(peer, id, at);
         };
-        // Receiving twice is harmless: acknowledge again, store nothing.
-        if self.messages.contains_key(&message.message_id) {
+        // A retry or a copy of a message already removed on a linked device needs only an acknowledgement.
+        if self.messages.contains_key(&message.message_id)
+            || self.synced_message_removed(&message.message_id)
+        {
             let id = message.message_id.clone();
             ack(self, &id);
             // Already read here, and the sender asks again: they never heard that it was read.
@@ -1550,10 +1552,7 @@ impl Core {
         }
         self.outbox
             .retain(|o| !(o.message_id == id && &o.recipient == who));
-        if let Some(m) = self.messages.meta_mut(&id) {
-            m.delivery_state = next;
-            m.read_at = read_at.or(m.read_at);
-        }
+        self.messages.set_delivery(&id, next, read_at);
         if next != current {
             self.hub.publish(EngineEvent::MessageStatusChanged {
                 message_id: id,
@@ -1617,9 +1616,7 @@ impl Core {
         self.outbox
             .retain(|o| !(o.message_id == id && &o.recipient == who));
         if fail {
-            if let Some(m) = self.messages.meta_mut(&id) {
-                m.delivery_state = DeliveryState::Failed;
-            }
+            self.messages.set_delivery(&id, DeliveryState::Failed, None);
             self.hub
                 .publish(EngineEvent::MessageRefused { message_id: id });
         }
@@ -1827,9 +1824,8 @@ impl Core {
                 *o = next;
             }
             if was_queued {
-                if let Some(m) = self.messages.meta_mut(&entry.message_id) {
-                    m.delivery_state = DeliveryState::Sent;
-                }
+                self.messages
+                    .set_delivery(&entry.message_id, DeliveryState::Sent, None);
                 self.hub.publish(EngineEvent::MessageStatusChanged {
                     message_id: entry.message_id,
                     status: DeliveryState::Sent,
@@ -1841,16 +1837,11 @@ impl Core {
     /// Mark everything from a person as read and tell them.
     pub fn mark_read(&mut self, peer: &UserId) -> Result<(), ErrorCode> {
         self.require_live()?;
-        let ids: Vec<MessageId> = self
+        let ids = self
             .messages
-            .iter()
-            .filter(|(_, m)| {
-                m.conversation == ConversationId::Direct(peer.clone())
-                    && &m.sender_id == peer
-                    && m.read_at.is_none()
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+            .unread_ids(&ConversationId::Direct(peer.clone()), |sender| {
+                sender == peer
+            });
         let now = self.now();
         for id in ids {
             self.ports.storage.apply(&[StorageOp::SetDelivery {
@@ -1858,10 +1849,8 @@ impl Core {
                 state: DeliveryState::Read,
                 read_at: Some(now),
             }])?;
-            if let Some(m) = self.messages.meta_mut(&id) {
-                m.delivery_state = DeliveryState::Read;
-                m.read_at = Some(now);
-            }
+            self.messages
+                .set_delivery(&id, DeliveryState::Read, Some(now));
             if !self.send_read_receipt(peer, &id, now) {
                 self.owe_read_receipt(peer, &id, now);
             }
@@ -2468,9 +2457,7 @@ impl Core {
         }];
         ops.extend(entries.iter().cloned().map(StorageOp::PutOutbox));
         self.ports.storage.apply(&ops)?;
-        if let Some(m) = self.messages.meta_mut(id) {
-            m.delivery_state = DeliveryState::Queued;
-        }
+        self.messages.set_delivery(id, DeliveryState::Queued, None);
         // It is owed to someone again, so its text comes back into memory (sealed) for the sends.
         if let Some(whole) = self.message(id) {
             self.messages.warm(whole);
@@ -2516,7 +2503,7 @@ impl Core {
             let at = core.now();
             core.send_ack(peer, id, at);
         };
-        if self.messages.contains_key(&m.message_id) {
+        if self.messages.contains_key(&m.message_id) || self.synced_message_removed(&m.message_id) {
             ack(self, &m.message_id);
             return;
         }
@@ -2746,8 +2733,8 @@ impl Core {
                 }
             }
         }
-        // Already have it (a retry): acknowledge again and store nothing.
-        if self.messages.contains_key(&id) {
+        // Already have it or removed it: acknowledge again and store nothing.
+        if self.messages.contains_key(&id) || self.synced_message_removed(&id) {
             let at = self.now();
             self.send_ack(peer, &id, at);
             return;
@@ -2855,6 +2842,11 @@ impl Core {
     }
 
     fn store_received_file(&mut self, peer: &UserId, offer: FileOffer, bytes: Vec<u8>) {
+        if self.synced_message_removed(&offer.message_id) {
+            let at = self.now();
+            self.send_ack(peer, &offer.message_id, at);
+            return;
+        }
         let who = &Self::person_of(peer);
         let conversation = match &offer.group_id {
             None => ConversationId::Direct(who.clone()),
@@ -3131,6 +3123,7 @@ impl Core {
             return;
         };
         if self.messages.contains_key(&id)
+            || self.synced_message_removed(&id)
             || Some(&m.contact.uid) == self.uid.as_ref()
             || self.muted.contains(&m.contact.uid)
             // Posting as one of our friends with another signing key (a card can name someone else's uid).
@@ -3205,13 +3198,13 @@ impl Core {
     /* ---------------------------------------------------------------- state */
 
     pub fn snapshot(&self) -> Snapshot {
-        self.snapshot_window(None)
+        self.snapshot_window(None, &BTreeMap::new())
     }
 
     /// The snapshot with only the newest `per_chat` messages of each chat, so it stays the same size however long the
     /// history grows. What was left out is counted in `older` and comes by `messages_before`.
     pub fn snapshot_recent(&self, per_chat: usize) -> Snapshot {
-        self.snapshot_window(Some(per_chat))
+        self.snapshot_window(Some(per_chat), &BTreeMap::new())
     }
 
     /// Up to `limit` messages of a chat that came before `before` (the newest ones when `before` is `None`), oldest
@@ -3222,20 +3215,9 @@ impl Core {
         before: Option<&MessageId>,
         limit: usize,
     ) -> Result<MessagePage, ErrorCode> {
-        let ids = self.messages.chat_ids(conversation);
-        let end = match before {
-            None => ids.len(),
-            Some(id) => ids
-                .iter()
-                .position(|i| i == id)
-                .ok_or(ErrorCode::UnknownMessage)?,
-        };
-        let start = end.saturating_sub(limit);
-        let messages: Vec<ChatMessage> = self
-            .rows_for(ids.get(start..end).unwrap_or_default())
-            .into_iter()
-            .map(|r| r.message)
-            .collect();
+        let (ids, more) = self.messages.page(conversation, before, limit)?;
+        let messages: Vec<ChatMessage> =
+            self.rows_for(&ids).into_iter().map(|r| r.message).collect();
         let files = messages
             .iter()
             .filter(|m| m.kind == MessageKind::File)
@@ -3279,7 +3261,7 @@ impl Core {
             })
             .collect();
         Ok(MessagePage {
-            more: start > 0,
+            more,
             own_uid: self.uid.clone(),
             messages,
             files,
@@ -3289,7 +3271,42 @@ impl Core {
         })
     }
 
-    fn snapshot_window(&self, window: Option<usize>) -> Snapshot {
+    pub(crate) fn desktop_snapshot(
+        &self,
+        per_chat: usize,
+        expanded: &BTreeMap<String, usize>,
+    ) -> (Snapshot, Prefs) {
+        (self.snapshot_window(Some(per_chat), expanded), self.prefs())
+    }
+
+    /// Quick Send needs only names and ids. Apply the same direct-chat and membership rules as the full view.
+    pub fn send_recipients(&self) -> Vec<crate::api::SendRecipient> {
+        let contacts = self
+            .contacts
+            .values()
+            .filter(|c| self.may_start_direct(&c.stored.uid))
+            .map(|c| crate::api::SendRecipient {
+                id: c.stored.uid.to_string(),
+                name: display_contact_name(&c.stored),
+                group: false,
+            });
+        let groups =
+            self.groups
+                .iter()
+                .flat_map(|g| g.my_groups())
+                .map(|g| crate::api::SendRecipient {
+                    id: g.group_id.clone(),
+                    name: g.name.clone(),
+                    group: true,
+                });
+        contacts.chain(groups).collect()
+    }
+
+    fn snapshot_window(
+        &self,
+        window: Option<usize>,
+        expanded: &BTreeMap<String, usize>,
+    ) -> Snapshot {
         let removals = self.pending_removals();
         // Safety numbers cover the account key, which every device of the account knows.
         let own = self.account.as_ref().map(|(sign, _)| sign);
@@ -3299,17 +3316,7 @@ impl Core {
             .map(|c| ContactView {
                 uid: c.stored.uid.clone(),
                 name: c.stored.name.clone(),
-                display_name: c
-                    .stored
-                    .name
-                    .clone()
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| {
-                        format!(
-                            "Friend {}",
-                            c.stored.uid.as_str().chars().take(8).collect::<String>()
-                        )
-                    }),
+                display_name: display_contact_name(&c.stored),
                 introduced_by: c.stored.introduced_by.clone(),
                 trust: c.stored.trust,
                 checked: c.stored.checked,
@@ -3323,12 +3330,11 @@ impl Core {
             .collect();
         let mut messages = Vec::new();
         let mut older = Vec::new();
-        for (conv, ids) in self.messages.by_chat() {
-            let skip = window.map_or(0, |n| ids.len().saturating_sub(n));
+        for (conv, skip, ids) in self.messages.chat_windows(window, expanded) {
             if skip > 0 {
                 older.push((conv.clone(), skip));
             }
-            let rows = self.rows_for(ids.get(skip..).unwrap_or_default());
+            let rows = self.rows_for(&ids);
             messages.push((conv, rows.into_iter().map(|r| r.message).collect()));
         }
         let groups = self.groups.as_ref().map_or_else(Vec::new, |g| {
@@ -3367,9 +3373,8 @@ impl Core {
         let (summaries, deliveries) = self.summaries();
         let files: Vec<(MessageId, privcord_ports::FileInfo)> = self
             .messages
-            .iter()
-            .filter(|(_, m)| m.kind == MessageKind::File)
-            .filter_map(|(id, _)| {
+            .file_ids()
+            .filter_map(|id| {
                 self.ports
                     .storage
                     .file_info(id)
@@ -3457,6 +3462,19 @@ impl Core {
         }
         self.hub.publish(EngineEvent::ShutDown);
     }
+}
+
+fn display_contact_name(contact: &StoredContact) -> String {
+    contact
+        .name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "Friend {}",
+                contact.uid.as_str().chars().take(8).collect::<String>()
+            )
+        })
 }
 
 /// The first 16 hex digits of a hash of someone's id: the start of every message id they make. Making another person's

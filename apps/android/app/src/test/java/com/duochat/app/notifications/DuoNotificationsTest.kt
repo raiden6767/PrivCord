@@ -44,4 +44,21 @@ class DuoNotificationsTest {
         assertEquals(List(3) { "Open PrivCord to read it." }, lines())
         assertEquals(2, manager.activeNotifications.size)
     }
+
+    @Test fun changingPrivacyImmediatelyClearsExistingMessagePreviews() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val settings = AppSettings(notificationsEnabled = true, notificationPreviews = true, appLock = false)
+        DuoNotifications.showNotice(app, IncomingNotice("one", "Alice", "Alice", "Private text"), settings)
+        DuoNotifications.showNotice(app, IncomingNotice("friend", "", "Friend request", "Open PrivCord", isMessage = false), settings)
+        assertEquals(2, manager.activeNotifications.size)
+
+        val locked = settings.copy(appLock = true)
+        DuoNotifications.reconcilePrivacy(app, settings, locked)
+        assertEquals(listOf("event:friend"), manager.activeNotifications.map { it.tag })
+
+        DuoNotifications.reconcilePrivacy(app, locked, locked.copy(notificationsEnabled = false))
+        assertEquals(0, manager.activeNotifications.size)
+    }
 }

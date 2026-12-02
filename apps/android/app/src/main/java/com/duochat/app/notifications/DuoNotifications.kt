@@ -129,6 +129,22 @@ object DuoNotifications {
         }
     }
 
+    /** Remove previews already visible in Android's notification shade when privacy gets stricter. */
+    @Synchronized
+    fun reconcilePrivacy(context: Context, before: AppSettings, after: AppSettings) {
+        val disabled = before.notificationsEnabled && !after.notificationsEnabled
+        val hideMessages = (before.notificationPreviews && !after.notificationPreviews) ||
+            (!before.appLock && after.appLock)
+        if (!disabled && !hideMessages) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        for (notice in manager.activeNotifications) {
+            val tag = notice.tag ?: continue
+            if (notice.id == CHAT_NOTIFICATION_ID && (tag.startsWith("chat:") || disabled && tag.startsWith("event:"))) {
+                manager.cancel(tag, CHAT_NOTIFICATION_ID)
+            }
+        }
+    }
+
     @Synchronized
     fun dismissReply(context: Context, tag: String, latest: String) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return

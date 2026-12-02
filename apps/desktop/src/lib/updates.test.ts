@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 const inShell = vi.fn(() => true);
 vi.mock('../config', () => ({ isTauri: () => inShell() }));
+const loadNetworkConfig = vi.fn();
+vi.mock('./network', () => ({ loadNetworkConfig: () => loadNetworkConfig() }));
 
 import { buildOf, checkForUpdate, dueForCheck, shouldOffer, installUpdate, mayCheckForUpdates, RECHECK_MS, snoozeActive, SNOOZE_MS } from './updates';
 import { parseSettings } from './settings';
@@ -11,7 +13,11 @@ import { parseSettings } from './settings';
 beforeEach(() => {
   invoke.mockReset();
   inShell.mockReturnValue(true);
+  loadNetworkConfig.mockReturnValue({ forceRelay: false, torMode: false });
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('updates', () => {
   it('never checks while Hide my IP or Tor mode is on, or outside the desktop app', () => {
@@ -29,6 +35,27 @@ describe('updates', () => {
     invoke.mockResolvedValueOnce(undefined);
     await installUpdate();
     expect(invoke).toHaveBeenLastCalledWith('update_install');
+  });
+
+  it('does not contact the shell updater on Linux or after a network preference changes', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' });
+    await expect(checkForUpdate()).rejects.toThrow('unavailable');
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
+    loadNetworkConfig.mockReturnValue({ forceRelay: true });
+    await expect(checkForUpdate()).rejects.toThrow('unavailable');
+    await expect(installUpdate()).rejects.toThrow('unavailable');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('shares an update check already in progress', async () => {
+    let finish!: (update: null) => void;
+    invoke.mockReturnValueOnce(new Promise<null>((resolve) => { finish = resolve; }));
+    const first = checkForUpdate();
+    const second = checkForUpdate();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    finish(null);
+    await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it('keeps "Later" for three days', () => {

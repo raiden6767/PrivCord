@@ -7,6 +7,14 @@ use privcord_domain::{
     ConversationId, MessageId, UserId,
 };
 
+/// A direct chat or group that Quick Send can send to.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SendRecipient {
+    pub id: String,
+    pub name: String,
+    pub group: bool,
+}
+
 /// A contact as shown to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContactView {

@@ -261,6 +261,43 @@ fn phone_and_laptop_catch_up_with_each_other_without_ever_being_online_together(
 }
 
 #[test]
+fn hiding_a_message_before_its_remote_deletion_does_not_stall_sync() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("deleting phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, friend) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    phone
+        .core
+        .send_message(&friend, "removed on both devices", None)
+        .unwrap();
+    for _ in 0..4 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+
+    let id = laptop.message_id("removed on both devices");
+    laptop.core.delete_message(&id, false).unwrap();
+    phone.core.delete_message(&id, true).unwrap();
+    phone
+        .core
+        .send_message(&friend, "sync continues after deletion", None)
+        .unwrap();
+    phone.online(&mut relay);
+    for _ in 0..4 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+
+    assert_eq!(laptop.texts(), ["sync continues after deletion"]);
+}
+
+#[test]
 fn reconnect_requests_missing_messages_before_the_periodic_sync() {
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();

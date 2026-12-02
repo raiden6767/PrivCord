@@ -12,6 +12,7 @@
 //! Commands are added here as the page moves onto the engine; an unknown command is an error, never a silent no-op.
 
 pub mod autobackup;
+mod chat_refresh;
 pub mod lan;
 pub mod native_signaling;
 pub mod sealed_file;
@@ -30,6 +31,7 @@ pub type HostError = String;
 
 pub struct DesktopHost {
     engine: Arc<PrivcordEngine>,
+    chat_refresh: Mutex<chat_refresh::ChatRefresh>,
     /// Connections to the account's other devices on the local network, once started (`start_lan`).
     lan: Arc<Mutex<Option<lan::Lan>>>,
 }
@@ -241,7 +243,11 @@ impl DesktopHost {
             notifier,
         )
         .map_err(failed)?;
-        Ok(Self { engine, lan })
+        Ok(Self {
+            engine,
+            lan,
+            chat_refresh: Mutex::default(),
+        })
     }
 
     /// Find the account's other devices on the local network and link to them directly (no internet needed). Once.
@@ -632,7 +638,12 @@ impl DesktopHost {
                 )
                 .map_err(failed)?,
             ),
-            "wipe_everything" => json_of(&e.wipe_everything().map_err(failed)?),
+            "wipe_everything" => {
+                let mut refresh = self.chat_refresh.lock().map_err(failed)?;
+                *refresh = chat_refresh::ChatRefresh::default();
+                json_of(&e.wipe_everything().map_err(failed)?)
+            }
+
             // everything the screens show
             "snapshot" => json_of(&e.snapshot().map_err(failed)?),
             // the same with only the newest messages of each chat, and the older ones a page at a time
@@ -640,6 +651,20 @@ impl DesktopHost {
                 &e.snapshot_recent(number(args, "per_chat")?)
                     .map_err(failed)?,
             ),
+            "send_recipients" => json_of(&e.send_recipients().map_err(failed)?),
+            "chat_refresh" => {
+                let expanded = match args.get("expanded") {
+                    Some(value) => {
+                        serde_json::from_value(value.clone()).map_err(|e| e.to_string())?
+                    }
+                    None => Default::default(),
+                };
+                let mut refresh = self.chat_refresh.lock().map_err(failed)?;
+                let (snapshot, prefs) = e
+                    .desktop_snapshot(number(args, "per_chat")?, expanded)
+                    .map_err(failed)?;
+                refresh.update(args.get("base").and_then(Value::as_str), snapshot, &prefs)
+            }
             "messages_before" => json_of(
                 &e.messages_before(
                     text(args, "conversation")?,

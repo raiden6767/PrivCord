@@ -184,7 +184,7 @@ impl Core {
         ) else {
             return;
         };
-        if !reference.plausible() || self.ports.storage.file(id).ok().flatten().is_some() {
+        if !reference.plausible() || self.ports.storage.file_info(id).ok().flatten().is_some() {
             return;
         }
         let text = |k: &str| {
@@ -535,16 +535,14 @@ impl Core {
         ) else {
             return;
         };
-        if !reference.plausible() || self.ports.storage.file(&id).ok().flatten().is_some() {
+        if !reference.plausible() || self.ports.storage.file_info(&id).ok().flatten().is_some() {
             return;
         }
         // Only for a file message we really have.
-        let is_file_message = self.ports.storage.messages().ok().is_some_and(|rows| {
-            rows.iter().any(|r| {
-                r.message.message_id == id
-                    && r.message.kind == privcord_domain::message::MessageKind::File
-            })
-        });
+        let is_file_message = self
+            .messages
+            .meta(&id)
+            .is_some_and(|message| message.kind == privcord_domain::message::MessageKind::File);
         if !is_file_message {
             return;
         }

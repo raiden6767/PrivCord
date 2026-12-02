@@ -118,6 +118,10 @@ export class HostedEngine {
     return this.ordered('signal_blob', { mailbox, blob });
   }
 
+  sendRecipients(): Promise<import('./quickSend').SendTarget[]> {
+    return this.call('send_recipients');
+  }
+
   /** Everything the screens show; with `perChat`, only the newest messages of each chat (`older` counts the rest). */
   snapshot<T = unknown>(perChat?: number): Promise<T> {
     return perChat === undefined ? this.call<T>('snapshot') : this.call<T>('snapshot_recent', { per_chat: perChat });

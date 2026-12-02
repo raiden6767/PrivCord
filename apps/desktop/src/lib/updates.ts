@@ -4,6 +4,7 @@
  * never made while Hide my IP or Tor mode is on.
  */
 import { isTauri } from '../config';
+import { loadNetworkConfig } from './network';
 
 export interface FoundUpdate {
   version: string;
@@ -13,19 +14,28 @@ export interface FoundUpdate {
 /** "Later" hides the prompt for this long (every merged change is a new build, so it must not nag). */
 export const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
 
-export function mayCheckForUpdates(network: { forceRelay: boolean; torMode?: boolean }): boolean {
-  return isTauri() && !network.forceRelay && !network.torMode;
+export function supportsInAppUpdates(): boolean {
+  return isTauri() && /\bWindows\b/i.test(globalThis.navigator?.userAgent ?? '');
 }
+
+export function mayCheckForUpdates(network: { forceRelay: boolean; torMode?: boolean }): boolean {
+  return supportsInAppUpdates() && !network.forceRelay && !network.torMode;
+}
+
+let pendingCheck: Promise<FoundUpdate | null> | null = null;
 
 /** Null when this is the newest build. Throws if the update server cannot be reached or its answer is not trusted. */
 export async function checkForUpdate(): Promise<FoundUpdate | null> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<FoundUpdate | null>('update_check');
+  if (!mayCheckForUpdates(loadNetworkConfig())) throw new Error('Update checks are unavailable with your current settings.');
+  pendingCheck ??= invoke<FoundUpdate | null>('update_check').finally(() => { pendingCheck = null; });
+  return pendingCheck;
 }
 
 /** Downloads, verifies and starts the installer; the app closes and comes back as the new version. */
 export async function installUpdate(): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
+  if (!mayCheckForUpdates(loadNetworkConfig())) throw new Error('Updates are unavailable with your current settings.');
   await invoke('update_install');
 }
 

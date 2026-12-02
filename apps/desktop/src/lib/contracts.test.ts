@@ -43,6 +43,8 @@ describe('engine and screens agree', () => {
     const names = new Set<string>();
     for (const m of src.matchAll(/\b(?:call|invoke|snapshot)(?:<[^>(]*>)?\(\s*'([a-z_]+)'/g)) names.add(m[1] as string);
     expect(names.size).toBeGreaterThan(30);
+    expect(names).toContain('chat_refresh');
+    expect(names).toContain('send_recipients');
     for (const name of names) {
       const known = rust.includes(`"${name}"`) || new RegExp(`fn ${name}\\s*[(<]`).test(rust);
       expect(known, `the desktop app calls "${name}" but nothing in Rust defines it`).toBe(true);

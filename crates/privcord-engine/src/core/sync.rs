@@ -1946,6 +1946,13 @@ impl Core {
         self.sync_storage_status(true);
     }
 
+    pub(super) fn synced_message_removed(&self, id: &MessageId) -> bool {
+        self.sync.as_ref().is_some_and(|sync| {
+            let state = sync.replica.state();
+            state.is_deleted(id.as_str()) || state.is_hidden(id.as_str())
+        })
+    }
+
     /// Writes other devices' entries into storage, without recording them again.
     pub(super) fn apply_entries(&mut self, entries: &[Entry]) -> bool {
         if entries.is_empty() {
@@ -1967,14 +1974,20 @@ impl Core {
         for e in entries {
             match e.kind.as_str() {
                 kind::MESSAGE => {
-                    if e.body.get("media").is_some() {
-                        with_media.push(e.body.clone());
-                    }
                     if let Some(id) = e.body.get("id").and_then(Value::as_str) {
                         touched.insert(id.to_owned());
+                        if self.sync.as_ref().is_some_and(|sync| {
+                            let state = sync.replica.state();
+                            state.is_hidden(id) || state.is_deleted(id)
+                        }) {
+                            continue;
+                        }
                         if e.body.get(FIELD_HELP).and_then(Value::as_bool) == Some(true) {
                             by_device.insert(id.to_owned());
                         }
+                    }
+                    if e.body.get("media").is_some() {
+                        with_media.push(e.body.clone());
                     }
                     messages.push(e.body.clone());
                 }
@@ -2123,15 +2136,22 @@ impl Core {
                 let state = s.replica.state();
                 for mid in &touched {
                     let id = mid.as_str();
-                    if state.is_deleted(id) {
-                        ops.push(StorageOp::Tombstone(mid.clone()));
+                    if state.is_hidden(id) {
+                        if present.contains(mid) {
+                            ops.push(StorageOp::DeleteMessage(mid.clone()));
+                        }
                         continue;
                     }
-                    if state.is_hidden(id) {
-                        ops.push(StorageOp::DeleteMessage(mid.clone()));
+                    if state.is_deleted(id) {
+                        // The sync log retains the deletion even if this device never had the row.
+                        if present.contains(mid) {
+                            ops.push(StorageOp::Tombstone(mid.clone()));
+                        }
                         continue;
                     }
                     if let (Some(level), Some(cur)) = (state.tick(id), own_state.get(mid)) {
+                        // A synced receipt can arrive in the same batch as the outgoing message.
+                        by_device.remove(id);
                         let seen = if level >= 2 {
                             DeliveryState::Read
                         } else {

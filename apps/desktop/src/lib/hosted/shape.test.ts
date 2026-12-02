@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import snapshot from './fixtures/snapshot.json';
-import { shapeState, type ShapeContext, type SnapshotJson } from './shape';
+import { applyChatRefresh, shapeState, type DesktopSnapshot, type ShapeContext, type SnapshotJson } from './shape';
 
 const ctx = (over: Partial<ShapeContext> = {}): ShapeContext => ({
   ownName: 'Bob',
@@ -20,6 +20,47 @@ const ctx = (over: Partial<ShapeContext> = {}): ShapeContext => ({
 
 // A real snapshot recorded from the Rust engine (see the WRITE_FIXTURE note in crates/privcord-desktop-host/tests).
 const real = snapshot as unknown as SnapshotJson;
+
+describe('desktop chat updates', () => {
+  it('applies message replacements, removals and order while keeping unaffected objects', () => {
+    const first = real.conversations[0]!;
+    const original = first.messages[0]!;
+    const also = { ...original, id: 'also' };
+    const removed = { ...original, id: 'removed' };
+    const newMessage = { ...original, id: 'new', text: 'New message' };
+    const received = { ...original, delivery: 'Read' as const };
+    const other = { id: 'untouched', unread: 0, last: null, messages: [] };
+    const old: DesktopSnapshot = {
+      ...real, prefs: {}, conversations: [
+        { ...first, messages: [original, removed, also] }, other, { ...other, id: 'gone' },
+      ],
+    };
+    const next = applyChatRefresh(old, '1', {
+      base: '1', revision: '2', fields: { prefs: { pins: [first.id] } },
+      order: ['new-chat', other.id, first.id],
+      chats: [
+        { id: 'new-chat', unread: 0, last: null },
+        { id: first.id, unread: 0, removed: [removed.id], messages: [
+          { index: 0, message: received }, { index: 2, message: newMessage },
+        ] },
+      ],
+    });
+    expect(next?.prefs).toEqual({ pins: [first.id] });
+    expect(next?.conversations.map((chat) => chat.id)).toEqual(['new-chat', other.id, first.id]);
+    expect(next?.conversations[1]).toBe(other);
+    expect(next?.conversations[2]!.messages).toEqual([received, also, newMessage]);
+    expect(next?.conversations[2]!.messages[1]).toBe(also);
+    expect(old.conversations[0]!.messages).toEqual([original, removed, also]);
+  });
+
+  it('needs the matching revision and can reuse all chats for a preferences-only change', () => {
+    const current = { ...real, prefs: null };
+    const update = { base: '1', revision: '2', fields: { prefs: {} }, chats: [] };
+    expect(applyChatRefresh(current, 'other', update)).toBeNull();
+    expect(applyChatRefresh(current, '1', update)?.conversations).toBe(current.conversations);
+    expect(applyChatRefresh(null, null, { revision: '3', snapshot: current })).toBe(current);
+  });
+});
 
 describe('shapeState on a real engine snapshot', () => {
   const state = shapeState(real, ctx());

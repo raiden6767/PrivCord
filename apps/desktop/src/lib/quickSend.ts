@@ -17,18 +17,6 @@ export function sendTargets(s: TargetSource): SendTarget[] {
   ].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The same list from the engine's raw snapshot (the popup has no ChatState). */
-export function snapshotTargets(s: {
-  own_uid: string | null;
-  contacts: Array<{ uid: string; name: string | null; display_name: string; can_message: boolean }>;
-  groups: Array<{ id: string; name: string; members: Array<{ uid: string }> }>;
-}): SendTarget[] {
-  return sendTargets({
-    contacts: s.contacts.map((c) => ({ uid: c.uid, name: c.name || c.display_name, direct: c.can_message })),
-    groups: s.groups.map((g) => ({ groupId: g.id, name: g.name, status: g.members.some((m) => m.uid === s.own_uid) ? 'member' : 'removed' })),
-  });
-}
-
 /** Names containing every word typed (case-insensitive); an empty query keeps all. */
 export function filterTargets(list: SendTarget[], query: string): SendTarget[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

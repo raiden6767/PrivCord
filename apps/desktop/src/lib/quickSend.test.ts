@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterTargets, moveIndex, sendTargets, snapshotTargets } from './quickSend';
+import { filterTargets, moveIndex, sendTargets } from './quickSend';
 
 describe('quick send targets', () => {
   const list = sendTargets({
@@ -26,13 +26,5 @@ describe('quick send targets', () => {
     expect(moveIndex(0, -1, 3)).toBe(2);
     expect(moveIndex(2, 1, 3)).toBe(0);
     expect(moveIndex(0, 1, 0)).toBe(-1);
-  });
-  it('reads the raw snapshot', () => {
-    const t = snapshotTargets({
-      own_uid: 'me',
-      contacts: [{ uid: 'a', name: null, display_name: 'Ann', can_message: true }],
-      groups: [{ id: 'g', name: 'Trip', members: [{ uid: 'me' }] }, { id: 'h', name: 'Gone', members: [] }],
-    });
-    expect(t.map((x) => x.name)).toEqual(['Ann', 'Trip']);
   });
 });
