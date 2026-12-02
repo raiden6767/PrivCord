@@ -42,6 +42,10 @@ jobs:
           printf '%s  %s\n' 7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8 "$asset" | sha256sum --check
           install -m 644 "$asset" "$cache/libgsttauriasset.so"
       - name: Build the Debian and RPM packages
+        env:
+          VITE_PRIVCORD_TURN_URLS: ${{ secrets.PRIVCORD_TURN_URLS }}
+          VITE_PRIVCORD_TURN_USERNAME: ${{ secrets.PRIVCORD_TURN_USERNAME }}
+          VITE_PRIVCORD_TURN_CREDENTIAL: ${{ secrets.PRIVCORD_TURN_CREDENTIAL }}
         run: |
           config=$(jq -n --arg version "0.1.$GITHUB_RUN_NUMBER" '{version:$version}')
           npm --workspace @duochat/desktop run tauri:build -- --bundles deb,rpm --config "$config" -- --locked
