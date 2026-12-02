@@ -41,12 +41,23 @@ export function setDiagOn(value: boolean): void {
   on = value;
 }
 
+/** Tauri's Linux/macOS webviews share Chromium/WebKit-style browser globals with Windows. */
+export function desktopPlatform(): 'windows' | 'linux' | 'macos' | 'unknown' {
+  if (typeof navigator === 'undefined') return 'unknown';
+  const value = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+  if (value.includes('windows') || value.includes('win32') || value.includes('win64')) return 'windows';
+  if (value.includes('linux') || value.includes('x11')) return 'linux';
+  if (value.includes('macintosh') || value.includes('macintel') || value.includes('mac os')) return 'macos';
+  return 'unknown';
+}
+
 /** What the app says about itself at the top of a saved log (no names, no ids). */
 export function aboutThisApp(version: string): string {
   const w = typeof window === 'undefined' ? null : window;
+  const platform = desktopPlatform();
   return [
     `PrivCord ${version}`,
-    `Windows app · ${w?.navigator.userAgent ?? 'unknown'}`,
+    `Desktop app · ${platform} · ${w?.navigator.userAgent ?? 'unknown'}`,
     `Window ${w?.innerWidth ?? '?'}x${w?.innerHeight ?? '?'} px, pixel ratio ${w?.devicePixelRatio ?? '?'}`,
     `Language ${w?.navigator.language ?? '?'}, time zone ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
   ].join('\n');

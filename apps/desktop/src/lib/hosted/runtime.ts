@@ -22,6 +22,7 @@ import { BleTransport, type BleHandlers } from '../ble';
 import { getBleBridge } from '../bleLink';
 import { PeerTransport, type PeerTransportHandlers } from '../p2p';
 import type { SignalingStatus } from '../signalingStatus';
+import { diag } from '../diag';
 import type { LinkFacts } from './shape';
 
 /** What the runtime needs from a WebRTC link (`PeerTransport` is one; tests use a fake). */
@@ -165,10 +166,13 @@ export class HostedRuntime {
     await on('signal-put', (p: { mailbox: string; blob: string; kind: string; ttlSec: number }) => void this.put(p));
     if (this.o.nativeSignaling) {
       await on('signal-status', (p: { online: boolean }) => {
-        this.nativeOnline = p.online === true;
+        const online = p.online === true;
+        if (online !== this.nativeOnline) diag('net', 'native relay status', online ? 'online' : 'offline');
+        this.nativeOnline = online;
         this.o.changed();
       });
       this.nativeOnline = await this.o.nativeSignaling().catch(() => false);
+      diag('net', 'native relay status at start', this.nativeOnline ? 'online' : 'offline');
     }
     // Dial everyone the moment the relays come online instead of waiting out the engine's retry delay.
     this.watcher = setInterval(() => this.checkOnline(), 1_000);
@@ -230,6 +234,8 @@ export class HostedRuntime {
   async connectBluetooth(peer: string): Promise<void> {
     if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
     if (this.bleBusy) throw new Error('Already searching over Bluetooth.');
+    // Claim the single scan slot before the first await: simultaneous dial requests must not start concurrent scans.
+    this.bleBusy = true;
     let link: BleLike | null = null;
     const handlers: BleHandlers = {
       onOpen: () => {
@@ -248,16 +254,15 @@ export class HostedRuntime {
       onFrame: (data) => void this.o.engine.frameReceived(peer, data).catch(() => undefined),
       onError: () => undefined,
     };
-    link = this.o.createBle
-      ? await this.o.createBle(handlers)
-      : await getBleBridge().then((bridge) => (bridge ? new BleTransport(bridge, handlers) : null));
-    if (!link) throw new Error('Bluetooth is not available in this build or on this computer.');
-    this.bleBusy = true;
     try {
+      link = this.o.createBle
+        ? await this.o.createBle(handlers)
+        : await getBleBridge().then((bridge) => (bridge ? new BleTransport(bridge, handlers) : null));
+      if (!link) throw new Error('Bluetooth is not available in this build or on this computer.');
       const secretHex = await this.o.engine.call<string>('ble_secret', { peer });
       await link.connect(Uint8Array.from(secretHex.match(/../g) ?? [], (h) => Number.parseInt(h, 16)));
     } catch (error) {
-      link.close();
+      link?.close();
       throw error;
     } finally {
       this.bleBusy = false;
@@ -271,7 +276,9 @@ export class HostedRuntime {
     const next = this.bleNext.get(peer) ?? { at: 0, attempt: 0 };
     if (now < next.at) return;
     this.bleNext.set(peer, { at: now + Math.min(120_000, 15_000 * 2 ** Math.min(next.attempt, 3)), attempt: next.attempt + 1 });
-    void this.connectBluetooth(peer).catch(() => undefined); // not in range / not available: the next try backs off further
+    void this.connectBluetooth(peer).catch(() => {
+      diag('ble', 'automatic connection attempt failed');
+    }); // not in range / not available: the next try backs off further
   }
 
   /* ------------------------------------------------------------------ manual connection codes */
