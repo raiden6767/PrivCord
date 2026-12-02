@@ -162,7 +162,9 @@ class RelaySockets(
     /** For "could not find that invite": how many relays answer right now. */
     @Synchronized
     fun describe(): String {
-        val client = rust ?: return "no relay configured"
+        if (stopped) return "connection service stopped"
+        if (!configured()) return "no relay configured"
+        val client = rust ?: return "connection service starting"
         val open = client.openLinks()
         val total = network().signaling.sumOf { if (it is SignalingConfig.Nostr) it.relays.size else 1 }
         return "$open of $total relays connected"

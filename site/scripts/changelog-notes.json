@@ -1,4 +1,102 @@
 {
+  "six-word-invite-recovery": [
+    {
+      "title": "Six-word invites survive reopening PrivCord on Android",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "A shared phrase keeps its original expiry when you leave the invite screen or reopen PrivCord. You can stop sharing the words from the same screen.",
+      "why": "Switching apps to share the phrase could leave your friend unable to send the approval request."
+    }
+  ],
+  "29f95c7": [
+    {
+      "title": "Desktop checks for local connections are more reliable",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "The automated check gives each simulated device a separate connection port.",
+      "why": "The check can verify that both devices find each other on a local network."
+    }
+  ],
+  "556c41e": [
+    {
+      "title": "Android gives relayed connections time to start",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "PrivCord waits longer for a relay path to become available before giving up on the connection.",
+      "why": "Some networks take longer to offer a working path between devices."
+    }
+  ],
+  "60f101d": [
+    {
+      "title": "Linked devices can catch up over a direct connection",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "A device can recover an earlier copy of its chat history straight from another linked device.",
+      "why": "A laptop or phone that was offline for a while can catch up after some older sync records have been cleaned up."
+    }
+  ],
+  "5ad9713": [
+    {
+      "title": "Chat history can catch up with media sync turned off",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Linked devices can recover their chat history while the setting to sync files and photos is off.",
+      "why": "You can keep your media preference and still recover missing chats."
+    }
+  ],
+  "b023c8e": [
+    {
+      "title": "Contact changes stay consistent across linked devices",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord reconciles contact updates and removals when linked devices catch up.",
+      "why": "Changes made on one device should stay in place when another device comes back online."
+    }
+  ],
+  "2d7726e": [
+    {
+      "title": "Existing contacts can catch up on linked devices",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord includes contacts you already had in the information shared with linked devices.",
+      "why": "Your phone and computer should show the same contacts even when you added them before linking."
+    }
+  ],
+  "69c1149": [
+    {
+      "title": "Saved chat changes resume after a restart",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "PrivCord can restore pending sync changes, including deletions, after the app restarts.",
+      "why": "A restart should preserve changes your linked devices are still waiting to receive."
+    }
+  ],
   "windows-server-queue-reliability": [
     {
       "title": "Self-hosted relays can open their message queue on Windows",

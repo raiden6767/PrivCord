@@ -4225,6 +4225,58 @@ fn leaving_a_channel_leaves_nothing_about_it_behind() {
 }
 
 #[test]
+fn a_shared_six_word_invite_survives_the_app_restarting_and_a_relay_losing_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let secure = MemorySecureStore::new();
+    let storage = MemoryStorage::new();
+    let mut owner = Device::on("invite-owner", &clock, storage.clone(), secure.clone());
+    owner.core.create_identity().unwrap();
+    owner.core.set_store_forward(false).unwrap();
+    let (words, expiry) = owner.core.create_invite().unwrap();
+    drop(owner);
+
+    // The first post never reached the relay. The app restarts before the friend looks up the words.
+    clock.advance(60_000);
+    let mut owner = Device::on("invite-restarted", &clock, storage, secure);
+    let mut friend = Device::new("invite-friend", &clock);
+    friend.core.create_identity().unwrap();
+    let friend_uid = friend.core.own_uid().unwrap().clone();
+    let mut relay = Relay::default();
+    owner.online(&mut relay);
+    friend.core.preview_invite(&words).unwrap();
+    friend.online(&mut relay);
+    friend.core.accept_invite(&words).unwrap();
+    friend.online(&mut relay);
+    owner.online(&mut relay);
+    assert_eq!(owner.core.create_invite().unwrap(), (words, expiry));
+    assert_eq!(owner.core.snapshot().requests[0].uid, friend_uid);
+}
+
+#[test]
+fn a_stopped_or_expired_six_word_invite_does_not_come_back_after_restart() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    for stop in [true, false] {
+        let secure = MemorySecureStore::new();
+        let storage = MemoryStorage::new();
+        let mut owner = Device::on("invite-ending", &clock, storage.clone(), secure.clone());
+        owner.core.create_identity().unwrap();
+        let (words, _) = owner.core.create_invite().unwrap();
+        if stop {
+            owner.core.stop_invite();
+        } else {
+            clock.advance(900_001);
+        }
+        drop(owner);
+
+        let mut owner = Device::on("invite-after-end", &clock, storage, secure);
+        let mut relay = Relay::default();
+        owner.online(&mut relay);
+        assert!(owner.core.snapshot().invite.is_none());
+        assert_ne!(owner.core.create_invite().unwrap().0, words);
+    }
+}
+
+#[test]
 fn a_phone_with_a_linked_laptop_that_uses_a_friends_six_words_gets_through_as_a_request() {
     // Seen on real phones: the friend (a new install) made six words, the other phone (an account with two devices) used
     // them and saw the friend's card, but the friend's phone refused the request and showed nothing.

@@ -52,6 +52,14 @@ const HELLO_FOR_MS: i64 = 30 * 24 * 3600 * 1000;
 /// Requests kept at once: someone who saw our QR code cannot fill the screen with them.
 const MAX_REQUESTS: usize = 20;
 const KV_PENDING: &str = "invites.pending.v1";
+const KV_ACTIVE: &str = "invites.active.v1";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct SavedInvite {
+    owner: String,
+    words: String,
+    expires_at: i64,
+}
 
 struct Hello {
     next_at: i64,
@@ -69,6 +77,7 @@ struct ActiveInvite {
     next_publish_at: i64,
     /// A stored copy of the card is on the relay (so a friend who types the words after the app was left still finds it).
     stored: bool,
+    subscribed: bool,
 }
 
 struct Lookup {
@@ -99,6 +108,7 @@ pub(super) struct Request {
 #[derive(Default)]
 pub(super) struct InviteState {
     active: Option<ActiveInvite>,
+    active_loaded: bool,
     lookup: Option<Lookup>,
     redeemed: Option<Redeemed>,
     answer: Option<Answer>,
@@ -192,8 +202,9 @@ impl Core {
     pub fn create_invite(&mut self) -> Result<(String, i64), ErrorCode> {
         self.require_live()?;
         let now = self.now();
+        self.restore_active_invite(now)?;
         if let Some(a) = &self.invites.active {
-            if a.expires_at > now + 30_000 {
+            if a.expires_at > now {
                 return Ok((a.words.clone(), a.expires_at));
             }
         }
@@ -201,6 +212,11 @@ impl Core {
         if !self.ports.transport.signal_available() {
             return Err(ErrorCode::NoSignaling);
         }
+        let owner = self
+            .own_uid()
+            .ok_or(ErrorCode::NoIdentity)?
+            .as_str()
+            .to_owned();
         let words = new_invite_words(&mut *self.ports.entropy)?;
         let rv = derive_invite(&words)?;
         self.ports
@@ -209,6 +225,19 @@ impl Core {
             .map_err(|_| ErrorCode::NoSignaling)?;
         let text = words.join(" ");
         let expires_at = now + i64::try_from(INVITE_TTL_SEC).unwrap_or(900) * 1000;
+        let saved = SavedInvite {
+            owner,
+            words: text.clone(),
+            expires_at,
+        };
+        let value = serde_json::to_vec(&saved).map_err(|_| ErrorCode::InvalidInvite)?;
+        if let Err(error) = self.ports.storage.apply(&[StorageOp::SetKv {
+            key: KV_ACTIVE.into(),
+            value,
+        }]) {
+            self.ports.transport.signal_unsubscribe(&rv.mailbox);
+            return Err(error.into());
+        }
         self.invites.active = Some(ActiveInvite {
             words: text.clone(),
             rv,
@@ -216,6 +245,7 @@ impl Core {
             expires_at,
             next_publish_at: now + REPUBLISH_MS,
             stored: false,
+            subscribed: true,
         });
         if self.publish_invite().is_err() {
             self.stop_invite();
@@ -223,6 +253,54 @@ impl Core {
         }
         self.hub.publish(EngineEvent::InviteChanged);
         Ok((text, expires_at))
+    }
+
+    fn restore_active_invite(&mut self, now: i64) -> Result<(), ErrorCode> {
+        let Some(owner) = self.uid.as_ref() else {
+            return Ok(());
+        };
+        if self.invites.active_loaded {
+            return Ok(());
+        }
+        let saved = self.ports.storage.kv(KV_ACTIVE)?;
+        self.invites.active_loaded = true;
+        let Some(saved) =
+            saved.and_then(|bytes| serde_json::from_slice::<SavedInvite>(&bytes).ok())
+        else {
+            return Ok(());
+        };
+        let duration = i64::try_from(INVITE_TTL_SEC).unwrap_or(900) * 1000;
+        if saved.owner != owner.as_str()
+            || saved.expires_at <= now
+            || saved.expires_at > now.saturating_add(duration)
+        {
+            self.clear_saved_invite();
+            return Ok(());
+        }
+        let Some(words) = parse_invite_words(&saved.words) else {
+            return Ok(());
+        };
+        let Ok(rv) = derive_invite(&words) else {
+            return Ok(());
+        };
+        self.invites.active = Some(ActiveInvite {
+            words: saved.words,
+            rv,
+            started_at: saved.expires_at - duration,
+            expires_at: saved.expires_at,
+            next_publish_at: now,
+            stored: false,
+            subscribed: false,
+        });
+        self.hub.publish(EngineEvent::InviteChanged);
+        Ok(())
+    }
+
+    fn clear_saved_invite(&self) {
+        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+            key: KV_ACTIVE.into(),
+            value: Vec::new(),
+        }]);
     }
 
     /// Sends a connection-setup message: live to whoever is listening, and, when `keep` (or the person allows messages to
@@ -253,8 +331,15 @@ impl Core {
     }
 
     fn publish_invite(&mut self) -> Result<(), ErrorCode> {
-        if self.invites.active.is_none() {
+        let Some(active) = self.invites.active.as_mut() else {
             return Ok(());
+        };
+        if !active.subscribed {
+            self.ports
+                .transport
+                .signal_subscribe(&active.rv.mailbox)
+                .map_err(|_| ErrorCode::NoSignaling)?;
+            active.subscribed = true;
         }
         let card = self.own_contact_card(self.display_name.as_deref())?;
         let author = Self::author_of(
@@ -267,6 +352,13 @@ impl Core {
             return Ok(());
         };
         let first = !a.stored;
+        let remaining = a.expires_at.saturating_sub(self.now());
+        let ttl = u32::try_from(remaining.saturating_add(999) / 1000)
+            .unwrap_or(0)
+            .min(u32::try_from(INVITE_TTL_SEC).unwrap_or(900));
+        if ttl == 0 {
+            return Err(ErrorCode::InviteNotFound);
+        }
         let blob = seal_invite(
             &a.rv,
             InviteKind::Card,
@@ -278,7 +370,7 @@ impl Core {
         let sent = self.put_everywhere(
             &mailbox,
             &blob,
-            (first || self.store_forward()).then(|| u32::try_from(INVITE_TTL_SEC).unwrap_or(900)),
+            (first || self.store_forward()).then_some(ttl),
         );
         if first && sent.is_ok() {
             if let Some(a) = self.invites.active.as_mut() {
@@ -289,8 +381,10 @@ impl Core {
     }
 
     pub fn stop_invite(&mut self) {
+        let _ = self.restore_active_invite(self.now());
         if let Some(a) = self.invites.active.take() {
             self.ports.transport.signal_unsubscribe(&a.rv.mailbox);
+            self.clear_saved_invite();
             self.hub.publish(EngineEvent::InviteChanged);
         }
     }
@@ -306,6 +400,14 @@ impl Core {
             return self.preview_of(&contact).map(Some);
         };
         let key = words.join(" ");
+        if self
+            .invites
+            .active
+            .as_ref()
+            .is_some_and(|a| a.words == key && a.expires_at > self.now())
+        {
+            return Err(ErrorCode::OwnInvite);
+        }
         if let Some(r) = self.invites.redeemed.as_ref().filter(|r| r.words == key) {
             return self.preview_of(&r.contact).map(Some);
         }
@@ -363,8 +465,7 @@ impl Core {
             self.run_answer(uid.clone(), rv);
         }
         // They do not know us yet. Ask them to add us back, so they only have to accept: from a QR code that is the only
-        // way, and with six words it is the way when they missed the answer (they left the app to send the words, or
-        // closed the invite) - the answer is only heard by an app that is open at that moment.
+        // way, and with six words it also works when the invite expired or was ended before the answer arrived.
         let now = self.now();
         self.invites.hellos.insert(
             uid.clone(),
@@ -736,7 +837,7 @@ impl Core {
             .invites
             .active
             .as_ref()
-            .filter(|a| a.rv.mailbox == mailbox)
+            .filter(|a| a.rv.mailbox == mailbox && a.expires_at > self.now())
         {
             let Some(m) = open_invite(&a.rv, &value).filter(|m| m.kind == InviteKind::Reply) else {
                 return;
@@ -759,6 +860,7 @@ impl Core {
                 return;
             };
             let uid = contact.uid.clone();
+            let new = !self.invites.requests.contains_key(&uid);
             self.invites.requests.insert(
                 uid.clone(),
                 Request {
@@ -766,7 +868,9 @@ impl Core {
                     safety_number,
                 },
             );
-            self.hub.publish(EngineEvent::InviteRequest { uid });
+            if new {
+                self.hub.publish(EngineEvent::InviteRequest { uid });
+            }
             return;
         }
         // Something sealed for us, on our own mailbox.
@@ -813,6 +917,7 @@ impl Core {
         self.persist_pending();
         self.send_hellos();
         let now = self.now();
+        let _ = self.restore_active_invite(now);
         let (expired, due) = self.invites.active.as_ref().map_or((false, false), |a| {
             (a.expires_at <= now, a.next_publish_at <= now)
         });

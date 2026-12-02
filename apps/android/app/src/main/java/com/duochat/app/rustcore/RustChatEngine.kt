@@ -1254,7 +1254,7 @@ class RustChatEngine(
 
     /**
      * A full invite (long text) is accepted at once. Six words start a search on the signaling relays: the engine tells
-     * us with InviteFound or InviteLookupFailed (15 seconds at most), and only then can the words be accepted.
+     * us with InviteFound or InviteLookupFailed, and only then can the words be accepted.
      */
     override suspend fun addFriend(text: String): Result<String> {
         val waiter = CompletableDeferred<Boolean>()
@@ -1268,7 +1268,7 @@ class RustChatEngine(
                 if (!found) {
                     return Result.failure(
                         IllegalStateException(
-                            if (hubStatus() == SignalingStatus.ONLINE) "Could not find that invite. Check the words, make sure your friend still has the invite screen open, then try again. (${sockets.describe()})"
+                            if (hubStatus() == SignalingStatus.ONLINE) "Could not find that invite. Check that the words match and ask your friend to open PrivCord. If the words expired, ask for a new invite. (${sockets.describe()})"
                             else "Could not reach the connection service to look up those words. Check your internet, then try again. (${sockets.describe()})",
                         ),
                     )

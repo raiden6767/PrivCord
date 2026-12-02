@@ -75,6 +75,7 @@ fun AddFriendScreen(
     ownCard: () -> String,
     onAdd: (String, (Result<String>) -> Unit) -> Unit,
     onCreateInvite: ((Result<ActiveInvite>) -> Unit) -> Unit,
+    onCloseInvite: () -> Unit,
     onRetryAnswer: () -> Unit,
     onClearAnswer: () -> Unit,
     onChecked: (String) -> Unit,
@@ -92,8 +93,18 @@ fun AddFriendScreen(
     var showFull by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var wordsError by remember { mutableStateOf<String?>(null) }
-    // Make the six words once when the screen opens (they last 15 minutes).
-    LaunchedEffect(Unit) { onCreateInvite { r -> r.onFailure { wordsError = it.message ?: "Could not make a six-word invite." } } }
+    var makingWords by remember { mutableStateOf(false) }
+    fun makeWords() {
+        if (makingWords) return
+        makingWords = true
+        wordsError = null
+        wordsCopied = false
+        onCreateInvite { result ->
+            makingWords = false
+            result.onFailure { wordsError = it.message ?: "Could not make a six-word invite." }
+        }
+    }
+    LaunchedEffect(Unit) { makeWords() }
     // The friend just added (uid): shows the optional check.
     var addedUid by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -254,7 +265,7 @@ fun AddFriendScreen(
                                 Icon(Icons.Filled.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "Valid for 15 minutes while this app is open",
+                                    "Valid for 15 minutes, even if you leave this screen",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -284,12 +295,16 @@ fun AddFriendScreen(
                                     Text("Share")
                                 }
                             }
+                            TextButton(onClick = onCloseInvite) { Text("Stop sharing words") }
                         } else {
                             Text(
-                                wordsError ?: "Making your six words…",
+                                wordsError ?: if (makingWords) "Making your six words…" else "There is no active six-word invite.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            if (!makingWords) {
+                                TextButton(onClick = { makeWords() }) { Text("Make new invite") }
+                            }
                         }
                     }
                 }
