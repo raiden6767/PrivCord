@@ -2366,6 +2366,13 @@ mod durable_queue_tests {
     }
 
     #[test]
+    fn tombstones_are_serializable_in_the_durable_queue() {
+        let op = StorageOp::Tombstone(MessageId::new("message-1").unwrap());
+        let encoded = encode_pending(std::slice::from_ref(&op)).unwrap();
+        assert_eq!(decode_pending(&encoded).unwrap(), vec![op]);
+    }
+
+    #[test]
     fn failed_sync_commit_keeps_the_pending_operations() {
         let storage = MemoryStorage::new();
         let recorder = Recorder::new(storage.clone());
