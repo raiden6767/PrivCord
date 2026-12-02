@@ -153,7 +153,8 @@ fn list(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
                     .map(|c| c.as_os_str().to_string_lossy().into_owned())
                     .collect::<Vec<_>>()
                     .join("/");
-                if name != MARKER {
+                // Not part of a backup: the marker, the scheduled-backup plan (it holds the passphrase and cloud keys) and scratch.
+                if name != MARKER && name != "backup-plan.json" && !name.starts_with(".backup-") {
                     out.push((name, e.path()));
                 }
             }
@@ -309,6 +310,28 @@ fn safe(name: &str) -> bool {
             .all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
+/// What a restore will unpack at most. A backup from somewhere else is not trusted to be a sensible size: a file claiming to
+/// hold more than this stops the restore (before anything is written for it) instead of filling the disk.
+#[derive(Debug, Clone, Copy)]
+pub struct RestoreLimits {
+    pub files: u64,
+    pub bytes: u64,
+    pub file_bytes: u64,
+    /// Folders deep (`a/b/c` is three).
+    pub depth: usize,
+}
+
+impl Default for RestoreLimits {
+    fn default() -> Self {
+        Self {
+            files: 10_000,
+            bytes: 1024 * 1024 * 1024 * 1024,
+            file_bytes: 512 * 1024 * 1024 * 1024,
+            depth: 8,
+        }
+    }
+}
+
 /// Unpacks `archive` into `data_dir`, which must be empty or missing unless `replace` is set (then what is there is moved
 /// aside to `<data_dir>.before-restore`, never deleted). Nothing is touched until the whole backup has been checked.
 /// Returns the summary and, if the backup held the settings file, where it was written (next to the data, not over yours).
@@ -317,6 +340,17 @@ pub fn restore(
     data_dir: &Path,
     pass: Option<&str>,
     replace: bool,
+) -> Result<(Summary, Option<PathBuf>), String> {
+    restore_with_limits(archive, data_dir, pass, replace, RestoreLimits::default())
+}
+
+/// [`restore`] with other limits on what is unpacked.
+pub fn restore_with_limits(
+    archive: &Path,
+    data_dir: &Path,
+    pass: Option<&str>,
+    replace: bool,
+    limits: RestoreLimits,
 ) -> Result<(Summary, Option<PathBuf>), String> {
     let mut f = std::io::BufReader::new(
         std::fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?,
@@ -367,6 +401,24 @@ pub fn restore(
                 return Err(format!("the backup holds an unsafe file name: {name:?}"));
             }
             let size = u64::from_be_bytes(read_n(&mut r, 8)?.try_into().map_err(|_| "bad")?);
+            if count >= limits.files {
+                return Err(format!(
+                    "the backup holds more than {} files: refusing to unpack it",
+                    limits.files
+                ));
+            }
+            if name.split('/').count() > limits.depth {
+                return Err(format!(
+                    "{name:?} is nested deeper than {} folders",
+                    limits.depth
+                ));
+            }
+            if size > limits.file_bytes || bytes.saturating_add(size) > limits.bytes {
+                return Err(format!(
+                    "{name:?} would take the backup past the size limit ({} bytes in all, {} for one file): refusing to unpack it",
+                    limits.bytes, limits.file_bytes
+                ));
+            }
             let dest = if name == CONFIG_NAME {
                 stage.join("restored-config.toml")
             } else {
@@ -496,6 +548,49 @@ mod tests {
             assert!(!dst.join(MARKER).exists());
             assert_eq!(std::fs::read(conf.unwrap()).unwrap(), b"x=1");
         }
+    }
+
+    #[test]
+    fn a_backup_past_the_restore_limits_is_refused_and_leaves_the_data_folder_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, out) = (t.path().join("a"), t.path().join("b.pcbk"));
+        fill(&src);
+        create(&src, None, &out, None).unwrap();
+        let roomy = RestoreLimits::default();
+        let tight = [
+            ("files", RestoreLimits { files: 1, ..roomy }),
+            (
+                "bytes",
+                RestoreLimits {
+                    bytes: 100,
+                    ..roomy
+                },
+            ),
+            (
+                "one file",
+                RestoreLimits {
+                    file_bytes: 100,
+                    ..roomy
+                },
+            ),
+            ("depth", RestoreLimits { depth: 1, ..roomy }),
+        ];
+        for (what, limits) in tight {
+            let dst = t.path().join(format!("restore-{}", what.replace(' ', "-")));
+            let err = restore_with_limits(&out, &dst, None, false, limits).unwrap_err();
+            assert!(!err.is_empty(), "{what}");
+            assert!(
+                !dst.exists(),
+                "{what}: nothing was written to the data folder"
+            );
+            assert!(
+                !PathBuf::from(format!("{}.restoring", dst.display())).exists(),
+                "{what}: the staging folder is gone"
+            );
+        }
+        // With room, the same backup restores.
+        let dst = t.path().join("ok");
+        restore_with_limits(&out, &dst, None, false, roomy).unwrap();
     }
 
     #[test]

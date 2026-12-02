@@ -1,0 +1,109 @@
+# Server benchmarks: what was measured, what was not
+
+One shared 4-vCPU container, load generator on the same machine, release build. Run it yourself:
+`scripts/bench-relay.sh [pairs] [msgs]` (`SERVER_PIN=0 LOAD_PIN=1,2,3` pins the server to one core, roughly a Raspberry Pi class
+of single-core speed; it is not a Pi: memory bandwidth and storage differ).
+
+## Measured
+
+| | PrivCord server (Rust) | Node relay (removed since; history) | coturn 4.6 (apt) |
+|---|---|---|---|
+| binary on disk | 8.8 MB, one file, no libraries | needs Node 22 (~100 MB) | 0.5 MB + shared libraries |
+| start until it answers | 7-11 ms | 72-150 ms | not timed |
+| idle memory (relay) | 7.4-8 MB | 62-67 MB | 16.9 MB (TURN only) |
+| 20,000 x 2 KiB messages, 200 pairs, server on all cores: CPU time / peak memory | 0.28 s / 35 MB | 0.89 s / 94 MB | n/a |
+| the same, server pinned to one core: CPU time / peak memory | 0.22 s / 49-54 MB (after write batching; 0.37 s before) | 0.90 s / 77 MB | n/a |
+| the same run: wall time | 0.2-1.05 s (19k-96k msg/s, varies run to run) | 0.65-0.75 s (27k-31k msg/s) | n/a |
+| delivery time under that burst, median | 40-133 ms | 2-14 ms | n/a |
+| one message at a time, median | 0.13 ms | 0.12 ms | n/a |
+
+## What this says, honestly
+
+* Footprint and CPU cost: the Rust server wins clearly (a quarter to a half of the CPU, a tenth of the idle memory, starts in
+  under 10 ms, one file to copy). That is what matters on a Pi or an old laptop.
+* Burst latency is **not** a win. When 400 connections flood 20,000 messages at once, this server's median delivery time is
+  tens to over a hundred milliseconds, against a few milliseconds for the Node relay, although the server is not CPU-bound
+  (0.22 s of CPU in about 1 s). One message at a time they tie. The cause is not found. TCP_NODELAY is on, backpressure only starts at 32 MiB, and
+  flushing once per message was one cost (fixed: frames waiting behind one now go out together), but the median did not move.
+  The README's earlier guess that the test client is the limit is unproven. This needs a measurement by a client that is not
+  this test (for example `tcpdump` timestamps, or another client). Treat "faster than Node" as true for CPU and memory only.
+* The earlier "FAILED" in the pinned run was the benchmark's own settings: the per-address connection cap added with the
+  hardening (100 HTTP connections from one address) dropped the load test's 400 connections. The script now lifts it.
+
+## Nostr relays, same load, same machine
+
+`tests/nostr_load.rs` aimed at each server as a separate process (`NOSTR_URL=ws://host:port cargo test -p privcord-server --release
+--test nostr_load -- --ignored --nocapture`): 200 listeners and 200 publishers, 20,000 live events; 20,000 events stored from 20
+connections; 2,000 queries of 50 events; one event at a time. strfry and nostr-rs-relay were built from their current `master`
+(shallow clones, release builds), with their defaults except for lifted rate limits. PrivCord has two default protections that
+the test would trip, so for this run `events_per_minute_per_ip` and `reqs_per_minute_per_conn` are 0 (they are on in a normal
+install, and the second one's default of 600 requests a minute is what ended an earlier run).
+
+| | PrivCord server | strfry | nostr-rs-relay |
+|---|---|---|---|
+| live events delivered | 18,000-42,000/s (varies by run) | 16,500/s | 13,400/s |
+| events stored, accepted | 35,000-41,000/s | 15,200/s | 1,740/s |
+| queries (50 events each) | 7,000-7,400/s | 2,640/s | 20/s |
+| one event at a time, median / 99th | 0.20 ms / 0.43 ms | 101 ms / 103 ms | 0.25 ms / 0.38 ms |
+| memory after the run | 50 MB (6 MB idle) | 123 MB | 55-117 MB |
+| CPU time for the run | 3.9 s | 8.6 s | 31.6 s |
+| program on disk | 8.8 MB, one file | 153 MB (unstripped build) | 28 MB |
+
+Notes: strfry's 100 ms single-event delay is its batching by design, not a fault. With `durable = true` (an event is confirmed
+only after it is on disk, as in the other two) PrivCord stored 35,000 events/s and the rest was unchanged. PrivCord's disk store
+for Nostr events is, in this configuration, an append-only file read into memory at start; the redb store (`[storage]`) is the
+choice for a large relay, and it was **not** the one measured here. One machine, one run each for the other two relays, and the
+load generator shares the CPUs: read these as ratios, not absolutes.
+
+## Large relay (hundreds of thousands of events, the redb store)
+
+`NL_STORED=200000`, 20 connections, strict confirmation (`durable = true`, as strfry does). The load test was changed to read
+replies while it sends (before, it sent everything first and read later, which any server that stops reading a socket whose
+replies are not being taken will deadlock on).
+
+| | PrivCord, `backend = "disk"` (redb) | strfry | nostr-rs-relay |
+|---|---|---|---|
+| 200,000 events stored | 3,200-3,400 events/s sustained; past about 100,000 in one burst the replies stall for the test client (it gave up after 30 s) | 14,900 events/s (13.4 s) | did not finish in 9 minutes (340 s CPU) |
+| 2,000 queries of 50 events (after storing) | 1,300-1,900/s | 2,470/s | n/a |
+| CPU time for 200,000 events | about 59 s | 39 s | over 340 s |
+| peak memory | 280-440 MB | 835 MB | 228 MB (unfinished) |
+| on disk | 233 MB (for the part stored) | 304 MB | 255 MB (unfinished) |
+
+**This is a weakness to fix, not a result to boast about**: on a very large relay the redb store is about four times slower than
+strfry and its memory is not flat (the point of the disk store). The memory store (small and medium relays) is the fast one:
+35,000-41,000 events/s. A task is open to profile and fix the disk store.
+
+## TURN against coturn (corrected)
+
+The earlier coturn numbers were wrong: coturn had been started with `-n` ("do not use the configuration file"), so it ran with
+defaults. Redone with its configuration, same load (`examples/turn_bench.rs`, 1,000-byte packets, echoed through the relay):
+
+| | PrivCord TURN | coturn 4.6 |
+|---|---|---|
+| 20 phones x 2,000 packets: packets/s | about 11,000 (4 phones: 33,000-38,000) | about 400,000 |
+| CPU time for the 20-phone run | 3.1 s | 0.29 s |
+| packets lost (loopback) | about 0.6% at 20 phones, none at 4 | none |
+| idle memory | 7.6 MB | 16-17 MB |
+| round trip, median | 0.17-0.7 ms | 0.25-0.8 ms |
+
+So our TURN uses about ten times the CPU per relayed packet and loses packets under heavy load. For calls this is plenty (a call
+is a few hundred packets a second) but it is **not** faster than coturn and must not be sold as such. Its advantages are the
+footprint (one small file), the safety defaults and the panel, not raw relay speed.
+
+The `channel bind: error 400` from coturn's `turnutils_uclient` is understood: the TURN library in this server accepts channel
+numbers 0x4000-0x4FFF (RFC 8656, the current standard); coturn's tool uses numbers up to 0x7FFE (the older RFC 5766 range) and is
+refused. Browsers and this repository's client start at 0x4000, so this does not affect real use.
+
+## Burst delivery on the PrivCord relay protocol (the open question)
+
+Tested the global backpressure threshold (32 MiB to 1 GiB): no change, so that is not the cause. What was found: up to about
+15,000 messages the relay finishes in 0.03-0.14 s (130,000-160,000 messages/s); with 400 connections and 20,000 or more messages it
+takes about 1.0 s every time, with a median delivery time of 40-130 ms, while the Node relay under the same client does it in
+0.65-0.75 s. The cause is still unknown; it looks like a stall or batching somewhere once a run is large, not slow work (CPU stays
+low). It is not a limit set in the settings (`rate_limit`, `max_conns_per_ip`, `backpressure_bytes` and the HTTP cap are all
+lifted in the benchmark).
+
+## Not measured (do not claim)
+
+* A real Raspberry Pi, a Chromebook, SD-card or eMMC storage, Wi-Fi, long runs (days), memory growth over time.
+* Behaviour under real attack traffic (`tests/hardening.rs` covers slow-header, silent and many-connection cases only).

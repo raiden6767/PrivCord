@@ -16,6 +16,9 @@ apps/android/**/build/
 *.keystore
 *.jks
 
+# Data a locally run server writes next to where it was started
+crates/**/data/
+
 # Environment / secrets
 .env
 .env.*

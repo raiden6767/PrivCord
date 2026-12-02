@@ -415,15 +415,66 @@ pub fn checks(app: &App, data_dir: &Path, self_signed: bool) -> Vec<Check> {
     }
 
     // Backups.
-    match last_backup(data_dir) {
-        None => out.push(check(Level::Watch, "Backups", "No backup has been made with this server's backup command.", "Run `privcord-server backup --out backup.pcb` regularly, and keep a copy off this machine.")),
-        Some(t) if now_secs().saturating_sub(t) > 7 * 86_400 => out.push(check(
-            Level::Watch,
+    let plan = crate::backups::Plan::load(data_dir);
+    let failed_run = plan
+        .enabled
+        .then_some(())
+        .and(plan.last.as_ref())
+        .filter(|l| !l.ok);
+    if let Some(l) = failed_run {
+        let why: Vec<String> = l
+            .results
+            .iter()
+            .filter(|r| !r.ok)
+            .map(|r| format!("{}: {}", r.name, r.message))
+            .collect();
+        out.push(check(
+            Level::Fix,
             "Backups",
-            format!("The last backup was {} ago.", span(now_secs().saturating_sub(t))),
-            "Make a new one: `privcord-server backup --out backup.pcb`.",
-        )),
-        Some(t) => out.push(check(Level::Good, "Backups", format!("The last backup was {} ago.", span(now_secs().saturating_sub(t))), "")),
+            format!(
+                "The last scheduled backup failed ({}).",
+                if why.is_empty() {
+                    l.message.clone()
+                } else {
+                    why.join("; ")
+                }
+            ),
+            "Open Settings, Backups to see why. It is tried again an hour after each failure.",
+        ));
+    } else {
+        match last_backup(data_dir) {
+            None => out.push(check(Level::Watch, "Backups", "No backup has been made yet.", "Turn on scheduled backups under Settings, Backups (a USB drive or cloud storage), or run `privcord-server backup --out backup.pcb`.")),
+            Some(t) if now_secs().saturating_sub(t) > 7 * 86_400 => out.push(check(
+                Level::Watch,
+                "Backups",
+                format!("The last backup was {} ago.", span(now_secs().saturating_sub(t))),
+                if plan.enabled { "Scheduled backups are on but none has worked for a week: open Settings, Backups." } else { "Turn on scheduled backups under Settings, Backups, or run `privcord-server backup --out backup.pcb`." },
+            )),
+            Some(t) => out.push(check(Level::Good, "Backups", format!("The last backup was {} ago.", span(now_secs().saturating_sub(t))), "")),
+        }
+    }
+
+    // The tunnel to an edge (home end) and the home servers connected here (edge end).
+    if !app.cfg.tunnel.edge.is_empty() {
+        let st = app.tunnel.home();
+        out.push(match st.state.as_str() {
+            "up" => check(Level::Good, "Tunnel to the edge", format!("Connected. Friends can reach this server through the edge{}.", st.port.map_or(String::new(), |p| format!(" (port {p})"))), ""),
+            "refused" => check(Level::Fix, "Tunnel to the edge", format!("The edge turned this server away: {}", st.detail), "Check the edge's address and key under Settings, Reachable from the internet, and ask its operator to trust this server (they need its fingerprint)."),
+            _ => check(Level::Watch, "Tunnel to the edge", "Trying to connect to the edge.", "If this stays, check the edge's address, and that this machine can reach the internet."),
+        });
+    }
+    if app.cfg.edge.enabled {
+        let homes = app.tunnel.homes(|_| String::new());
+        let online = homes
+            .iter()
+            .filter(|h| h.get("online").and_then(Value::as_bool) == Some(true))
+            .count();
+        out.push(check(
+            Level::Good,
+            "Home servers on this edge",
+            format!("{} of {} home servers are connected.", online, homes.len()),
+            "",
+        ));
     }
 
     // Refused requests.

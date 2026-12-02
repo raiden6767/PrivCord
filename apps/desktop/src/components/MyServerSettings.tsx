@@ -64,9 +64,16 @@ export function MyServerSettings({ engine }: { engine: ChatEngineApi | null }) {
           <div key={s.base} className="toggle-row">
             <div>
               <strong>{s.name}</strong>
-              <p className="muted small" role="status">
+              <p className={info?.identity?.state === 'changed' ? 'error small' : 'muted small'} role={info?.identity?.state === 'changed' ? 'alert' : 'status'}>
                 {info?.error ? info.error : info ? `Connected. ${info.turn ? 'Calls can use its relay.' : 'Messages only.'}` : 'Checking…'}
               </p>
+              {info?.identity && info.identity.state !== 'changed' && (
+                <p className="muted small">
+                  {info.identity.state === 'unverified'
+                    ? 'This server does not prove who it is (an older server).'
+                    : `Identity ${info.identity.fingerprint}${info.identity.state === 'new' ? ': remembered now. Check it matches what its owner told you.' : ': checked, same server as when you added it.'}`}
+                </p>
+              )}
             </div>
             <button type="button" className="button secondary small" onClick={() => remove(s.base)} aria-label={`Remove ${s.name}`}>
               Remove

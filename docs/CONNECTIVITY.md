@@ -109,7 +109,7 @@ interface SignalingTransport {
 * Several transports may run at once; the first answer wins; duplicates are
   dropped by blob id.
 
-### 5a. Self-hosted relay (`relay/`, Node + `ws`)
+### 5a. Self-hosted relay (`crates/privcord-server`, Rust)
 
 WebSocket, JSON frames (all fields strings/numbers):
 
@@ -117,7 +117,7 @@ WebSocket, JSON frames (all fields strings/numbers):
 * client -> `{ "op": "put", "mailbox": "...", "id": "...", "blob": "<b64url>", "ttl": <sec>, "kind": "sig"|"msg" }`
 * server -> `{ "op": "event", "mailbox": "...", "id": "...", "blob": "...", "ts": <ms> }`
 * server -> `{ "op": "ok", "id": "..." }` or `{ "op": "err", "reason": "..." }`
-* client -> `{ "op": "del", "mailbox": "...", "id": "..." }` after receipt.
+* client -> `{ "op": "del", "mailbox": "...", "id": "..." }` after receipt. (The relay does not delete on `del`: a mailbox name is not a deletion capability, so a stored message stays until its TTL ends. See the server README.)
 
 Limits: blob <= 64 KiB, `sig` ttl <= 120 s, `msg` ttl <= 7 d, <= 500 queued per
 mailbox, per-IP rate limit. The relay stores opaque blobs only, no accounts.

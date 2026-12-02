@@ -426,12 +426,169 @@
     ];
   }
 
+  // ----- Backups: where they go, how often, how many are kept, and what happened last time -----
+  function backupsSection(bk, isOwner) {
+    const msg = el('p', { class: 'msg', role: 'status' }), shown = el('div');
+    const show1 = (pass) => put(shown, el('div', { class: 'secret' }, el('p', { class: 'label' }, 'This is the backup passphrase. Write it down somewhere other than this server: without it a backup cannot be opened. It is shown only now.'), copyRow(pass, 'backup passphrase', true)));
+    const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m < 120 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`; };
+    const last = bk.last;
+    const field = (id, label, hint, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label), el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off' }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
+    const kind = el('select', { id: 'b-kind' }, el('option', { value: 'folder' }, 'A folder (a USB drive, another disk, a network share)'), el('option', { value: 's3' }, 'Cloud storage (S3-compatible: Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO)'));
+    const folderBox = el('div', {}, field('b-path', 'Full path of the folder', 'For a USB drive, mount it first, for example /mnt/usb/privcord. The server\'s user must be able to write there.'));
+    const cloudBox = el('div', { hidden: true }, field('b-endpoint', 'Endpoint', 'Like https://s3.us-west-004.backblazeb2.com'), field('b-region', 'Region', 'Like us-west-004 (R2 uses "auto")'), field('b-bucket', 'Bucket', ''),
+      field('b-access', 'Access key id', ''), field('b-secret', 'Secret key', 'Kept on this server in a private file, never shown again. Make a key that can only write to this bucket.', { type: 'password' }), field('b-prefix', 'Folder in the bucket (optional)', 'Like privcord'));
+    kind.addEventListener('change', () => { folderBox.hidden = kind.value !== 'folder'; cloudBox.hidden = kind.value !== 's3'; });
+    const addMsg = el('p', { class: 'msg', role: 'status' });
+    const add = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); addMsg.className = 'msg'; addMsg.textContent = kind.value === 's3' ? 'Trying the storage…' : '';
+      try {
+        const body = { kind: kind.value, name: $('b-name').value };
+        if (kind.value === 'folder') body.path = $('b-path').value;
+        else Object.assign(body, { endpoint: $('b-endpoint').value, region: $('b-region').value, bucket: $('b-bucket').value, access_key: $('b-access').value, secret_key: $('b-secret').value, prefix: $('b-prefix').value });
+        await api('/backups/targets', { method: 'POST', body }); say('Destination added'); show('settings');
+      } catch (err) { addMsg.className = 'msg bad'; addMsg.textContent = err.message; }
+    } } }, field('b-name', 'A name for it', 'For example "USB drive" or "Backblaze".', { required: true, maxlength: '60' }), el('div', { class: 'field' }, el('label', { for: 'b-kind' }, 'Where'), kind), folderBox, cloudBox,
+      el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Add this destination'), addMsg));
+    const set = async (body) => { const d = await api('/backups', { method: 'PUT', body }); if (d.passphrase_once) show1(d.passphrase_once); return d; };
+    return el('section', { 'aria-labelledby': 'bk-h' }, el('h3', { id: 'bk-h' }, 'Backups'),
+      el('p', { class: 'muted' }, 'A copy of everything this server holds (messages waiting, Nostr events, admins, its identity) made on a schedule, encrypted, checked by restoring it, and sent to every destination you add. Restore with `privcord-server restore`.'),
+      last ? el('p', { class: last.ok ? 'msg good' : 'msg bad', role: 'status' }, `${last.ok ? 'Last backup' : 'Last attempt failed'}: ${ago(last.at)}. ${last.message}`) : el('p', { class: 'muted' }, 'No backup has been made yet.'),
+      last && last.results.length ? el('div', { class: 'list' }, last.results.map((r) => el('div', { class: 'item' }, el('span', { class: 'what' }, r.name), el('span', { class: 'detail' }, `${r.ok ? 'OK' : 'Failed'}: ${r.message}`)))) : null,
+      shown,
+      isOwner ? switchRow({ id: 'bk-on', label: 'Back up on a schedule', checked: bk.enabled, hint: bk.targets.length ? 'A failed backup is tried again an hour later.' : 'Add a destination first.', disabled: !bk.targets.length, onChange: async (v) => { await set({ enabled: v }); if (!shown.hasChildNodes()) show('settings'); } }) : null,
+      isOwner ? el('div', { class: 'row' }, el('button', { class: 'btn ghost', type: 'button', disabled: !bk.targets.length || bk.running, on: { click: async () => { msg.className = 'msg'; msg.textContent = 'Making a backup…'; try { await api('/backups/run', { method: 'POST', body: {} }); for (let i = 0; i < 600; i++) { await sleep(1000); const v = await api('/backups'); if (!v.running) break; } show('settings'); } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; } } } }, bk.running ? 'A backup is running…' : 'Back up now'), msg) : null,
+      el('h4', {}, 'Destinations'),
+      bk.targets.length ? el('div', { class: 'list' }, bk.targets.map((t) => el('div', { class: 'item' }, el('span', { class: 'what' }, t.name), el('span', { class: 'detail num' }, `${t.kind === 's3' ? 'Cloud' : 'Folder'} · ${t.detail}`),
+        isOwner ? el('div', { class: 'act' }, confirmAction({ label: 'Remove…', yes: 'Yes, remove', ask: 'Backups already there stay; no new ones go there.', onConfirm: async () => { await api('/backups/targets/' + t.id, { method: 'DELETE' }); say('Removed'); show('settings'); } })) : null))) : el('p', { class: 'muted' }, 'None yet.'),
+      isOwner ? el('details', {}, el('summary', {}, 'Add a destination'), add) : null,
+      el('div', { class: 'adv' }, el('h4', {}, 'How often and how many'), isOwner ? el('form', { class: 'row', on: { submit: async (e) => { e.preventDefault(); try { await set({ every_hours: Number($('bk-hours').value), keep: Number($('bk-keep').value) }); say('Saved'); } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; } } } },
+        el('input', { id: 'bk-hours', type: 'number', min: '1', max: '2160', value: String(bk.every_hours), 'aria-label': 'Hours between backups' }), el('span', { class: 'hint' }, 'hours apart, keeping the newest'),
+        el('input', { id: 'bk-keep', type: 'number', min: '1', max: '365', value: String(bk.keep), 'aria-label': 'How many backups to keep at each destination' }), el('button', { class: 'btn primary', type: 'submit' }, 'Save'),
+        el('button', { class: 'btn ghost', type: 'button', on: { click: async () => { try { const d = await api('/backups/passphrase', { method: 'POST', body: {} }); show1(d.passphrase_once); } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; } } } }, 'Make a new passphrase')) : null));
+  }
+
+  // ----- Keeping bad actors out: who may sign up by themselves, invites, automatic blocking -----
+  function abuseSection(ab, isOwner, canChange) {
+    const st = ab.settings, msg = el('p', { class: 'msg', role: 'status' });
+    const num = (id, label, hint, value, min, max) => el('div', { class: 'field' }, el('label', { for: id }, label),
+      el('input', { id, type: 'number', inputmode: 'numeric', min: String(min), max: String(max), value: String(value), disabled: !isOwner }), el('p', { class: 'hint' }, hint));
+    const sel = el('select', { id: 'a-join', disabled: !isOwner },
+      [['off', 'Closed: only people you give a token'], ['invite', 'Invite only: one-time codes you make'], ['pow', 'Open with a short check (proof of work)']]
+        .map(([v, t]) => el('option', Object.assign({ value: v }, v === st.join ? { selected: true } : {}), t)));
+    const form = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); msg.className = 'msg'; msg.textContent = '';
+      try {
+        await applyChoices({ join: $('a-join').value, pow_bits: Number($('a-bits').value), join_per_hour: Number($('a-hour').value), join_max_total: Number($('a-total').value),
+          auto_block: $('a-block').getAttribute('aria-checked') === 'true', block_strikes: Number($('a-strikes').value), block_minutes: Number($('a-mins').value) });
+      } catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; }
+    } } },
+      el('div', { class: 'field' }, el('label', { for: 'a-join' }, 'How people can get access by themselves'), sel,
+        el('p', { class: 'hint' }, 'Needs the admin panel (it keeps the tokens). People use the page at /join on this server. Opening sign-up makes the server reachable by strangers: keep the limits below.')),
+      num('a-bits', 'Work a visitor must do (bits)', 'Each extra bit doubles it. 20 is a few seconds on a phone; 24 is minutes. Only for the open sign-up.', st.pow_bits, 8, 32),
+      num('a-hour', 'Sign-ups allowed per hour', 'In all, for everyone together.', st.join_per_hour, 1, 100000),
+      num('a-total', 'Sign-up tokens allowed in total', 'You can remove them one by one under People.', st.join_max_total, 1, 100000),
+      switchRow({ id: 'a-block', label: 'Block addresses that keep failing', checked: st.auto_block, disabled: !isOwner, hint: 'A wrong token or wrong sign-up many times in a minute blocks that address for a while.', onChange: async () => {} }),
+      num('a-strikes', 'Failures in a minute that earn a block', '', st.block_strikes, 1, 10000),
+      num('a-mins', 'How long a block lasts (minutes)', '', st.block_minutes, 1, 100000),
+      isOwner ? el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Save and restart'), msg) : null);
+    const inviteMsg = el('div');
+    return el('section', { 'aria-labelledby': 'abuse-h' }, el('h3', { id: 'abuse-h' }, 'Keeping bad actors out'),
+      el('p', { class: 'muted' }, `${plural(ab.signups, 'person has', 'people have')} signed up by themselves. Wrong tokens and failed sign-ups block an address for a while, with the reason shown here.`),
+      ab.blocks.length ? [el('h4', {}, 'Blocked right now'), el('div', { class: 'list' }, ab.blocks.map((b) => el('div', { class: 'item' }, el('span', { class: 'what' }, b.address),
+        el('span', { class: 'detail num' }, `${b.reason} · ${plural(b.minutes_left, 'minute', 'minutes')} left`),
+        canChange ? el('div', { class: 'act' }, el('button', { class: 'btn ghost sm', type: 'button', on: { click: async () => { await api('/abuse/blocks/' + encodeURIComponent(b.address), { method: 'DELETE' }); say('Unblocked'); show('settings'); } } }, 'Unblock')) : null)))] : null,
+      el('h4', {}, 'Invites'),
+      canChange ? el('form', { class: 'row', on: { submit: async (e) => {
+        e.preventDefault();
+        try {
+          const d = await api('/abuse/invites', { method: 'POST', body: { name: $('i-name').value, days: Number($('i-days').value) } });
+          put(inviteMsg, el('div', { class: 'secret' }, el('p', { class: 'label' }, 'Give this code to the person. It works once and is shown only now.'), copyRow(d.code, 'invite code', true)));
+          say('Invite made');
+        } catch (err) { put(inviteMsg, el('p', { class: 'msg bad', role: 'alert' }, err.message)); }
+      } } },
+        el('input', { id: 'i-name', placeholder: 'Who it is for', 'aria-label': 'Who the invite is for', required: true, maxlength: '60' }),
+        el('input', { id: 'i-days', type: 'number', min: '1', max: '30', value: '7', 'aria-label': 'Days it works' }),
+        el('button', { class: 'btn primary', type: 'submit' }, 'Make an invite')) : null,
+      inviteMsg,
+      ab.invites.length ? el('div', { class: 'list' }, ab.invites.map((i) => el('div', { class: 'item' }, el('span', { class: 'what' }, i.name), el('span', { class: 'detail num' }, `works until ${new Date(i.expires * 1000).toLocaleDateString()}`),
+        canChange ? el('div', { class: 'act' }, el('button', { class: 'btn ghost sm', type: 'button', on: { click: async () => { await api('/abuse/invites/' + i.id, { method: 'DELETE' }); say('Invite withdrawn'); show('settings'); } } }, 'Withdraw')) : null))) : el('p', { class: 'muted' }, 'No unused invites.'),
+      el('div', { class: 'adv' }, el('h4', {}, 'Sign-up and blocking settings'), form));
+  }
+
+  // ----- Reachability: friends reach this server without a router change, through an edge -----
+  function reachSection(ed, isOwner) {
+    const t = ed.tunnel, st = t.status, msg = el('p', { class: 'msg', role: 'status' });
+    const state = !t.configured ? 'This server is not using a tunnel.'
+      : st.state === 'up' ? 'Connected. Friends can reach this server through the edge.'
+      : st.state === 'refused' ? `The edge turned this server away: ${st.detail}`
+      : 'Trying to connect to the edge…';
+    const field = (id, label, hint, value, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label),
+      el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off', value: value || '', disabled: !isOwner }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
+    const form = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); msg.className = 'msg'; msg.textContent = '';
+      const addr = $('r-edge').value.trim(), key = $('r-key').value.trim(), body = { tunnel_edge: addr };
+      if (key || !addr) body.tunnel_edge_key = key; // an empty key box keeps the saved key, unless the tunnel is being removed
+      try { await applyChoices(body); }
+      catch (err) { msg.className = 'msg bad'; msg.textContent = err.message; }
+    } } },
+      field('r-edge', 'The edge\'s tunnel address', 'Like wss://edge.example.org/tunnel . Leave empty to stop using a tunnel.', t.edge),
+      field('r-key', 'The edge\'s key', 'Its operator reads it from their panel. This server checks it every time it connects, so an imposter at that address is refused.', '', { placeholder: t.configured ? 'unchanged (type to replace)' : '' }),
+      isOwner ? el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Save and restart'), msg) : null);
+    return el('section', { 'aria-labelledby': 'reach-h' }, el('h3', { id: 'reach-h' }, 'Reachable from the internet'),
+      el('p', { class: 'muted' }, 'A home connection usually cannot be reached from outside. Instead of opening a port on your router, this server can dial out to an edge: a server on a machine with a public address that passes your friends\' connections back down the tunnel.'),
+      el('p', { class: st.state === 'refused' ? 'msg bad' : 'msg', role: 'status' }, state),
+      t.public_address ? el('div', { class: 'secret' }, el('p', { class: 'label' }, 'Give your friends this address'), copyRow('ws://' + t.public_address, 'the address')) : null,
+      form,
+      el('div', { class: 'adv' }, el('h4', {}, 'This server is an edge'),
+        el('p', { class: 'muted' }, ed.enabled ? 'It accepts home servers that its operator has trusted (Other servers, below). Each gets its own public port.' : 'Turn this on if this server has a public address and you want to host other people\'s home servers. It opens one public port per home server.'),
+        isOwner ? switchRow({ id: 'edge-on', label: 'Act as an edge', checked: ed.enabled, hint: 'Saved, then the server restarts.', onChange: async (v) => { await applyChoices({ edge: v }); } }) : null,
+        ed.enabled ? (ed.homes.length ? el('div', { class: 'list' }, ed.homes.map((h) => el('div', { class: 'item' }, el('span', { class: 'what' }, h.name || h.fingerprint),
+          el('span', { class: 'detail num' }, `${h.online ? `Connected, ${plural(h.streams || 0, 'visitor', 'visitors')}` : 'Not connected'} · port ${h.port}`)))) : el('p', { class: 'muted' }, 'No home server has connected yet.')) : null));
+  }
+
+  // ----- Other servers: who this server is, which servers it trusts, and who vouches for whom -----
+  function trustSection(t, canChange) {
+    const field = (id, label, hint, attrs = {}) => el('div', { class: 'field' }, el('label', { for: id }, label), el('input', Object.assign({ id, type: 'text', spellcheck: 'false', autocomplete: 'off', disabled: !canChange }, attrs)), hint ? el('p', { class: 'hint' }, hint) : null);
+    const addMsg = el('p', { class: 'msg', role: 'status' });
+    const addForm = el('form', { on: { submit: async (e) => {
+      e.preventDefault(); addMsg.className = 'msg'; addMsg.textContent = '';
+      try {
+        await api('/trust/servers', { method: 'POST', body: { name: $('t-name').value, key: $('t-key').value, url: $('t-url').value, fingerprint: $('t-fp').value } });
+        say('Server trusted'); show('settings');
+      } catch (err) { addMsg.className = 'msg bad'; addMsg.textContent = err.message; }
+    } } },
+      field('t-name', 'Name', 'What you call it, for example "Sam\'s server".'),
+      field('t-key', 'Its key', 'The long key from the other server\'s own Servers section (64 characters).'),
+      field('t-url', 'Its address (optional)', 'Like https://sam.example.org . With it, this server asks it for its vouches and revocations every six hours.'),
+      field('t-fp', 'Its fingerprint, as the other operator tells you', 'Ask them to read it out or send it by a different way than the key (a call, on paper). This is what stops a fake server being added.', { placeholder: 'xxxx xxxx xxxx xxxx xxxx' }),
+      canChange ? el('div', { class: 'field' }, el('button', { class: 'btn primary', type: 'submit' }, 'Trust this server'), addMsg) : null);
+    const row = (name, detail, actions) => el('div', { class: 'item' }, el('span', { class: 'what' }, name), el('span', { class: 'detail num' }, detail), actions ? el('div', { class: 'act' }, actions) : null);
+    const refreshMsg = el('p', { class: 'msg', role: 'status' });
+    return el('section', { class: 'adv', 'aria-labelledby': 'trust-h' }, el('h3', { id: 'trust-h' }, 'Other servers'),
+      el('p', { class: 'muted' }, 'This server\'s identity, and the servers it trusts. A server nobody you trust has vouched for is unknown, so a fake one cannot pass for a real one.'),
+      el('div', { class: 'secret' }, el('p', { class: 'label' }, `Fingerprint of this server: ${t.fingerprint}`), el('p', { class: 'hint' }, 'Read this to the other operator. Give them the key below by another way.'), copyRow(t.key, 'this server\'s key')),
+      el('h4', {}, 'Servers you trust'),
+      t.trusted.length ? el('div', { class: 'list' }, t.trusted.map((r) => row(r.name, `${r.fingerprint} · ${plural(r.vouches, 'vouch', 'vouches')}${r.url ? ' · ' + r.url : ''}`,
+        canChange ? confirmAction({ label: 'Stop trusting…', yes: 'Yes, stop', ask: `Everything that was trusted only through ${r.name} stops being trusted.`, onConfirm: async () => { await api('/trust/servers/' + r.key, { method: 'DELETE' }); say('Removed'); show('settings'); } }) : null)))
+        : el('p', { class: 'muted' }, 'None yet.'),
+      t.trusted.some((r) => r.url) && canChange ? el('div', { class: 'field' }, el('button', { class: 'btn ghost', type: 'button', on: { click: async () => {
+        refreshMsg.className = 'msg'; refreshMsg.textContent = 'Asking…';
+        try { const d = await api('/trust/refresh', { method: 'POST', body: {} }); refreshMsg.className = d.servers.every((x) => x.ok) ? 'msg good' : 'msg bad'; refreshMsg.textContent = d.servers.map((x) => `${x.name}: ${x.message}`).join(' · '); }
+        catch (err) { refreshMsg.className = 'msg bad'; refreshMsg.textContent = err.message; }
+      } } }, 'Ask them for news now'), refreshMsg) : null,
+      t.vouched_by_me.length ? [el('h4', {}, 'Servers you vouch for'), el('div', { class: 'list' }, t.vouched_by_me.map((v) => row(v.name, `${v.fingerprint} · until ${new Date(v.expires * 1000).toLocaleDateString()}`,
+        canChange ? el('button', { class: 'btn ghost sm', type: 'button', on: { click: async () => { await api('/trust/vouch/' + v.subject, { method: 'DELETE' }); say('Vouch withdrawn'); show('settings'); } } }, 'Withdraw') : null)))] : null,
+      t.revoked_by_me.length ? [el('h4', {}, 'Servers you have revoked'), el('div', { class: 'list' }, t.revoked_by_me.map((v) => row(v.fingerprint, v.reason)))] : null,
+      canChange ? el('details', {}, el('summary', {}, 'Add a server I trust'), addForm) : null);
+  }
+
   // ----- Settings: clear data first, then the few things beginners need, then Advanced -----
   let freshToken = null; // a replacement token, shown once after the page redraws
   async function settings() {
     const s = await api('/settings'); const canChange = me.role !== 'viewer';
     const mine = await api('/me'); const shown = freshToken; freshToken = null;
     const pr = await api('/protocols'); const isOwner = me.role === 'owner';
+    const tr = await api('/trust'); const ed = await api('/edge'); const ab = await api('/abuse'); const bk = await api('/backups');
     const r = s.relay, n = s.nostr;
     const clearRow = (what, count, noun, path, after) => el('div', { class: 'item' }, el('span', { class: 'what' }, what),
       el('span', { class: 'detail num' }, count ? `${plural(count, noun[0], noun[1])} stored now` : 'Nothing stored right now'),
@@ -451,6 +608,10 @@
         el('div', { class: 'list' }, r ? clearRow('Stored messages', r.stored_messages, ['message', 'messages'], '/clear/messages', () => show('settings')) : null,
           n ? clearRow('Nostr events', n.stored_events, ['event', 'events'], '/clear/nostr', () => show('settings')) : null)),
       protocolsSection(pr, isOwner),
+      backupsSection(bk, isOwner),
+      abuseSection(ab, isOwner, canChange),
+      reachSection(ed, isOwner),
+      trustSection(tr, canChange),
       r ? el('section', {}, el('h3', {}, 'Messages'),
         switchRow({ id: 'keep', label: 'Keep messages for people who are offline', checked: r.keep_offline_messages, disabled: !canChange || !r.can_keep_offline_messages,
           hint: r.can_keep_offline_messages ? 'They arrive when the person opens the app (kept for up to 7 days). Turn off and only people online right now receive messages.' : 'Switched off in the settings file (store_and_forward = false).',

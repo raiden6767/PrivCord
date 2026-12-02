@@ -236,12 +236,7 @@ impl MediaAssembler {
         {
             return false;
         }
-        self.leaves = Some(
-            leaves
-                .chunks_exact(32)
-                .filter_map(|c| <[u8; 32]>::try_from(c).ok())
-                .collect(),
-        );
+        self.leaves = Some(leaves.as_chunks::<32>().0.to_vec());
         true
     }
 

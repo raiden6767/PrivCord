@@ -51,6 +51,10 @@ pub struct Session {
     authed: Arc<RwLock<Option<Id>>>,
     /// Subscriptions opened in the current minute: (count, minute ends at ms).
     req_window: (u64, i64),
+    /// Frames of any kind received in the current minute: (count, minute ends at ms).
+    frame_window: (u64, i64),
+    /// AUTH events checked on this connection (each costs a signature check).
+    auth_tries: u32,
 }
 
 impl Session {
@@ -178,7 +182,7 @@ fn relay_matches(tag: Option<&str>, configured: &str) -> bool {
 const NEG_FRAME_LIMIT: u64 = 60_000;
 
 fn unhex_vec(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len())
@@ -417,6 +421,21 @@ impl Nostr {
             return notice("error: that is not a JSON array");
         };
         let now = now_ms / 1000;
+        // Every kind of frame costs something (AUTH a signature check, NEG-MSG a reconciliation round): one budget for all of
+        // them on a connection, besides the finer limits below.
+        let budget = self.cfg.frames_per_minute_per_conn;
+        if budget > 0 {
+            if sess.frame_window.1 <= now_ms {
+                sess.frame_window = (0, now_ms + 60_000);
+            }
+            sess.frame_window.0 += 1;
+            if sess.frame_window.0 > budget {
+                if sess.frame_window.0 == budget + 1 {
+                    notice("rate-limited: too many messages on this connection, slow down");
+                }
+                return;
+            }
+        }
         match msg.first().and_then(Value::as_str) {
             Some("EVENT") => match msg.get(1) {
                 Some(ev) => self.on_event(conn, sess, ip, ev, raw.len(), now_ms),
@@ -876,6 +895,11 @@ impl Nostr {
             .unwrap_or("")
             .to_owned();
         let fail = |why: &str| conn.send(json!(["OK", id, false, why]).to_string());
+        // A connection needs one successful AUTH; a few retries are fair, a stream of them is only a way to burn CPU.
+        sess.auth_tries = sess.auth_tries.saturating_add(1);
+        if sess.auth_tries > 8 {
+            return fail("rate-limited: too many authentication attempts on this connection");
+        }
         let e = match Event::parse(ev) {
             Ok(e) => e,
             Err(why) => return fail(why),

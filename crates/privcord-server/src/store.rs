@@ -1,10 +1,13 @@
 //! What the relay keeps for people who are offline: an append-only log (`queue.jsonl`), rewritten without what expired now
-//! and then. The format is the Node relay's, so either relay can pick up the other's data. A sender's address is never
-//! written here.
+//! and then. A sender's address is never written here. Only one server may own the folder (a lock file says so).
+//!
+//! A write that goes wrong is never papered over: if a failed append cannot be cut off again, or the log cannot be
+//! reopened after a rewrite, the store stops accepting messages (`healthy()` is false, the relay refuses puts with a
+//! storage error) until a rewrite makes it whole again, instead of gluing the next message onto a torn one.
 
 use serde_json::{json, Value};
-use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 pub struct Store {
@@ -13,7 +16,18 @@ pub struct Store {
     codec: std::sync::Arc<crate::record::Codec>,
     /// Records that could not be trusted when the log was read (skipped).
     corrupt: usize,
+    /// Holds the folder for this server alone for as long as the store lives.
+    lock: File,
+    /// Acknowledge a message only after the disk has it (slower; survives a power cut).
+    durable: bool,
+    /// An append or a rewrite went wrong in a way that is not repaired yet: nothing more is accepted.
+    broken: bool,
+    /// How many times asking the disk to keep what was written failed.
+    sync_errors: u64,
 }
+
+/// The longest line read from the log; a longer one is not a message of ours.
+const MAX_LINE: u64 = 1024 * 1024;
 
 const LABEL: &str = "queue";
 
@@ -30,16 +44,30 @@ impl Store {
         codec: std::sync::Arc<crate::record::Codec>,
     ) -> Result<Self, String> {
         crate::fsutil::create_private_dir(dir)?;
+        // One server per folder: two of them appending to and rewriting the same log would corrupt it.
+        let lock_path = dir.join("queue.lock");
+        let lock = crate::fsutil::open_private_append(&lock_path)
+            .map_err(|e| format!("could not open {}: {e}", lock_path.display()))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "{} is already in use by another privcord-server (the data folder can have only one)",
+                    dir.display()
+                ));
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(format!("could not lock {}: {e}", lock_path.display()));
+            }
+        }
         let path = dir.join("queue.jsonl");
         // Half a line left by a crash is cut off, or the next message would be glued to it and lost.
         crate::fsutil::trim_torn_tail(&path)
             .map_err(|e| format!("could not check {}: {e}", path.display()))?;
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            crate::record::check_key(&codec, LABEL, &text, &path.display().to_string())?;
-        }
-        if !codec.encrypts()
-            && std::fs::read_to_string(&path).is_ok_and(|t| t.lines().any(|l| l.starts_with("e1 ")))
-        {
+        // The start of the log is enough to tell the wrong key (or a missing one) from a healthy file.
+        let head = read_head(&path);
+        crate::record::check_key(&codec, LABEL, &head, &path.display().to_string())?;
+        if !codec.encrypts() && head.lines().any(|l| l.starts_with("e1 ")) {
             return Err(format!(
                 "{} is encrypted but no storage key is set (storage.key_file, or the storage.key_env variable)",
                 path.display()
@@ -52,18 +80,78 @@ impl Store {
             file: Some(file),
             codec,
             corrupt: 0,
+            lock,
+            durable: false,
+            broken: false,
+            sync_errors: 0,
         })
     }
 
-    /// Everything in the log that has not expired and was not deleted.
+    /// Stops using the folder: what was written is synced and the lock is given up, so the next server (a restart in this
+    /// process, or another) can take it even while connections still hold the old relay for a moment.
+    pub fn close(&mut self) {
+        let _ = self.sync();
+        self.file = None;
+        let _ = self.lock.unlock();
+    }
+
+    /// Acknowledge a stored message only after it has reached the disk.
+    pub fn set_durable(&mut self, on: bool) {
+        self.durable = on;
+    }
+
+    pub fn durable(&self) -> bool {
+        self.durable
+    }
+
+    /// False after a write failure that has not been repaired (see the module notes).
+    pub fn healthy(&self) -> bool {
+        !self.broken && self.file.is_some()
+    }
+
+    pub fn sync_errors(&self) -> u64 {
+        self.sync_errors
+    }
+
+    /// A copy of the log as it is now, named for `why`, for an operator to look at (best effort).
+    pub fn keep_copy(&self, why: &str) -> Option<PathBuf> {
+        let keep = self.path.with_extension(format!(
+            "jsonl.{why}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+        ));
+        std::fs::copy(&self.path, &keep).ok().map(|_| keep)
+    }
+
+    /// Everything in the log that has not expired and was not deleted. Read line by line (a big log is not held twice).
     pub fn load(&mut self, now: i64) -> Vec<Held> {
-        let Ok(text) = std::fs::read_to_string(&self.path) else {
+        let Ok(file) = File::open(&self.path) else {
             return Vec::new();
         };
+        let mut reader = std::io::BufReader::new(file);
         let mut held: Vec<Held> = Vec::new();
         let mut corrupt = 0usize;
-        for line in text.lines().filter(|l| !l.is_empty()) {
-            let payload = match self.codec.decode(LABEL, line) {
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match read_line_bounded(&mut reader, &mut line) {
+                Ok(Line::End) | Err(_) => break,
+                Ok(Line::TooLong) => {
+                    corrupt += 1;
+                    continue;
+                }
+                Ok(Line::Text) => {}
+            }
+            let Ok(text) = std::str::from_utf8(&line) else {
+                corrupt += 1;
+                continue;
+            };
+            let text = text.trim_end_matches(['\n', '\r']);
+            if text.is_empty() {
+                continue;
+            }
+            let payload = match self.codec.decode(LABEL, text) {
                 crate::record::Decoded::Payload(p) => p,
                 _ => {
                     corrupt += 1;
@@ -78,6 +166,7 @@ impl Store {
                 r.get("mailbox").and_then(Value::as_str),
                 r.get("id").and_then(Value::as_str),
             ) else {
+                corrupt += 1;
                 continue;
             };
             match r.get("op").and_then(Value::as_str) {
@@ -87,13 +176,19 @@ impl Store {
                         r.get("ts").and_then(Value::as_i64),
                         r.get("exp").and_then(Value::as_i64),
                     ) else {
+                        corrupt += 1;
                         continue;
                     };
-                    if exp > now {
-                        held.retain(|h| !(h.0 == mailbox && h.1 == id));
+                    // A message is told apart by its id and its content: two senders can use the same id.
+                    if exp > now
+                        && !held
+                            .iter()
+                            .any(|h| h.0 == mailbox && h.1 == id && h.2 == blob)
+                    {
                         held.push((mailbox.to_owned(), id.to_owned(), blob.to_owned(), ts, exp));
                     }
                 }
+                // Older logs: a delete removes what had that id (the relay no longer writes these).
                 Some("del") => held.retain(|h| !(h.0 == mailbox && h.1 == id)),
                 _ => {}
             }
@@ -101,17 +196,13 @@ impl Store {
         self.corrupt = corrupt;
         if corrupt > 0 {
             // Kept as it was, before the next rewrite drops what could not be read.
-            let keep = self.path.with_extension(format!(
-                "jsonl.damaged-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs())
-            ));
-            let _ = std::fs::copy(&self.path, &keep);
+            let kept = self.keep_copy("damaged").map_or_else(
+                || "no copy could be made".to_owned(),
+                |p| p.display().to_string(),
+            );
             eprintln!(
-                "privcord-server: {corrupt} damaged records in {} were skipped (a copy is in {})",
+                "privcord-server: {corrupt} damaged records in {} were skipped (a copy is in {kept})",
                 self.path.display(),
-                keep.display()
             );
         }
         held
@@ -124,6 +215,9 @@ impl Store {
 
     /// False when it could not be written (the put is then refused: better than a promise that cannot be kept).
     pub fn append_put(&mut self, mailbox: &str, id: &str, blob: &str, ts: i64, exp: i64) -> bool {
+        if self.broken {
+            return false;
+        }
         let mut line = self.codec.encode(
             LABEL,
             &json!({ "op": "put", "mailbox": mailbox, "id": id, "blob": blob, "ts": ts, "exp": exp }).to_string(),
@@ -133,26 +227,55 @@ impl Store {
             return false;
         };
         // One write, so a crash leaves either the whole line or a torn tail that the next start cuts off. A failed write is
-        // cut off again here (a part of a line would swallow the next message).
+        // cut off again here (a part of a line would swallow the next message); if that fails too the store is broken.
         let before = f.metadata().map(|m| m.len()).ok();
-        if f.write_all(line.as_bytes()).is_ok() {
-            return true;
+        match f.write_all(line.as_bytes()) {
+            Ok(()) => {
+                if self.durable && f.sync_data().is_err() {
+                    self.sync_errors += 1;
+                    // Not on the disk, so not promised: cut it off again.
+                    return self.cut_back(before);
+                }
+                true
+            }
+            Err(_) => self.cut_back(before),
         }
-        if let Some(len) = before {
-            let _ = f.set_len(len);
+    }
+
+    /// Removes a part-written or unsynced record. Returns false (the put failed) either way; if the cut itself fails the
+    /// store stops accepting anything until a rewrite repairs it.
+    fn cut_back(&mut self, before: Option<u64>) -> bool {
+        let cut_ok = match (self.file.as_mut(), before) {
+            (Some(f), Some(len)) => f.set_len(len).is_ok(),
+            _ => false,
+        };
+        if !cut_ok {
+            self.broken = true;
+            eprintln!(
+                "privcord-server: a write to {} failed and could not be undone; no more messages are accepted until the \
+                 queue is rewritten (restart the server if this stays)",
+                self.path.display()
+            );
         }
         false
     }
 
     /// Asks the disk to keep what has been appended so far (called every second or so: a power cut loses at most that).
-    pub fn sync(&mut self) {
-        if let Some(f) = self.file.as_mut() {
-            let _ = f.sync_data();
+    /// False when the disk refused; that is counted and shown in the health report.
+    pub fn sync(&mut self) -> bool {
+        let Some(f) = self.file.as_mut() else {
+            return false;
+        };
+        if f.sync_data().is_ok() {
+            true
+        } else {
+            self.sync_errors += 1;
+            false
         }
     }
 
-    /// Rewrites the log to hold exactly `live`.
-    pub fn rewrite(&mut self, live: &[Held]) {
+    /// Rewrites the log to hold exactly `live`. True when the new log is in place (the old one is kept when it is not).
+    pub fn rewrite(&mut self, live: &[Held]) -> bool {
         let mut body = String::new();
         for (mailbox, id, blob, ts, exp) in live {
             body.push_str(&self.codec.encode(
@@ -162,16 +285,73 @@ impl Store {
             body.push('\n');
         }
         // Synced to disk, renamed over the log, and the folder synced: never a half-written queue.
-        if crate::fsutil::write_private_atomic(&self.path, body.as_bytes()).is_ok() {
-            self.file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-                .ok();
-        } else {
+        if crate::fsutil::write_private_atomic(&self.path, body.as_bytes()).is_err() {
             eprintln!("privcord-server: could not compact {}", self.path.display());
+            return false;
+        }
+        // The old handle points at the replaced file: appends must go to the new one, or they vanish at the next start.
+        match crate::fsutil::open_private_append(&self.path) {
+            Ok(f) => {
+                self.file = Some(f);
+                self.broken = false;
+                true
+            }
+            Err(e) => {
+                self.file = None;
+                self.broken = true;
+                eprintln!(
+                    "privcord-server: could not reopen {} after compacting it ({e}); no more messages are accepted",
+                    self.path.display()
+                );
+                false
+            }
         }
     }
+}
+
+/// What reading one line found.
+enum Line {
+    Text,
+    TooLong,
+    End,
+}
+
+/// Reads one line of at most [`MAX_LINE`] bytes into `buf` (the newline included). A longer line is read through and
+/// thrown away, so a hostile or damaged file cannot make the server hold it.
+fn read_line_bounded<R: BufRead>(r: &mut R, buf: &mut Vec<u8>) -> std::io::Result<Line> {
+    use std::io::Read;
+    let n = r.by_ref().take(MAX_LINE + 1).read_until(b'\n', buf)?;
+    if n == 0 {
+        return Ok(Line::End);
+    }
+    if buf.len() as u64 > MAX_LINE && buf.last() != Some(&b'\n') {
+        let mut sink = Vec::new();
+        loop {
+            sink.clear();
+            let n = r.by_ref().take(MAX_LINE).read_until(b'\n', &mut sink)?;
+            if n == 0 || sink.last() == Some(&b'\n') {
+                break;
+            }
+        }
+        buf.clear();
+        return Ok(Line::TooLong);
+    }
+    Ok(Line::Text)
+}
+
+/// The first part of the log (complete lines only): enough to tell the wrong key from a healthy file.
+fn read_head(path: &std::path::Path) -> String {
+    use std::io::Read;
+    let mut text = String::new();
+    if let Ok(f) = File::open(path) {
+        let mut bytes = Vec::new();
+        let _ = f.take(256 * 1024).read_to_end(&mut bytes);
+        if let Some(end) = bytes.iter().rposition(|b| *b == b'\n') {
+            bytes.truncate(end + 1);
+        }
+        text = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    text
 }
 
 impl std::fmt::Debug for Store {

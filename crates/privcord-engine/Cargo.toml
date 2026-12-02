@@ -21,6 +21,7 @@ zeroize.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+privcord-server = { path = "../privcord-server", default-features = false, features = ["test-support"] }
 privcord-ports = { workspace = true, features = ["testing"] }
 privcord-crypto = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync", "rt"] }

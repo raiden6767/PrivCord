@@ -409,7 +409,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_server_finds_the_router_maps_its_ports_renews_and_removes_them_at_the_end() {
-        let fake = fake_router("203.0.113.5").await;
+        let fake = fake_router("34.96.1.5").await;
         let status: Status = Arc::default();
         let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
         let st = status.clone();
@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(
             now,
             State::Mapped {
-                external_ip: "203.0.113.5".parse().unwrap(),
+                external_ip: "34.96.1.5".parse().unwrap(),
                 ports: 2
             }
         );

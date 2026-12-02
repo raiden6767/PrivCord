@@ -350,6 +350,60 @@ impl DiskStore {
         }
     }
 
+    /// A consistent copy of the database in a new file at `dest`, made while the server runs and without stopping it: one read
+    /// snapshot of the database is written table by table into a fresh database (in steps, so a big relay does not need its memory),
+    /// so the copy is whole as of one moment and no lock or half-written page is ever copied. (Copying the file itself does not
+    /// work on Windows, where the database holds a mandatory lock on it.)
+    pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<(), String> {
+        const STEP: usize = 20_000;
+        self.with_db(|db| -> R<()> {
+            let read = db.begin_read()?;
+            let out = Database::create(dest).map_err(redb::Error::from)?;
+            for def in [
+                EVENTS,
+                BY_TIME,
+                BY_AUTHOR,
+                BY_KIND,
+                BY_TAG,
+                SLOTS,
+                EXPIRING,
+                DELETED,
+                DELETED_ADDRS,
+                BANNED,
+                VANISHED,
+                META,
+            ] {
+                let table = read.open_table(def)?;
+                let mut rows = table.iter()?;
+                loop {
+                    let txn = out.begin_write()?;
+                    let mut finished = false;
+                    {
+                        let mut t = txn.open_table(def)?;
+                        for _ in 0..STEP {
+                            match rows.next() {
+                                Some(row) => {
+                                    let (k, v) = row?;
+                                    t.insert(k.value(), v.value())?;
+                                }
+                                None => {
+                                    finished = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    txn.commit()?;
+                    if finished {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("could not copy the event database: {e}"))
+    }
+
     /// Releases the database file (the server is stopping). Later calls find nothing and do nothing.
     pub fn close(&self) {
         let mut guard = self
@@ -430,6 +484,20 @@ impl DiskStore {
     }
 
     fn write_in<X>(&self, db: &Database, f: impl FnOnce(&mut W<'_>) -> R<X>) -> R<X> {
+        self.write_in_unless_abort(db, |w| f(w).map(|x| (x, true)))
+    }
+
+    /// Like `write`, but `f` says with the second value whether to keep what it did: false rolls the whole transaction
+    /// back (nothing it removed or added stays), and the first value is still returned.
+    fn write_or_abort<X>(&self, f: impl FnOnce(&mut W<'_>) -> R<(X, bool)>) -> R<X> {
+        self.with_db(|db| self.write_in_unless_abort(db, f))
+    }
+
+    fn write_in_unless_abort<X>(
+        &self,
+        db: &Database,
+        f: impl FnOnce(&mut W<'_>) -> R<(X, bool)>,
+    ) -> R<X> {
         let mut txn = db.begin_write()?;
         txn.set_durability(Durability::None)?;
         let out = {
@@ -452,7 +520,12 @@ impl DiskStore {
                     bytes: self.bytes.load(Ordering::Relaxed),
                 },
             };
-            let out = f(&mut w)?;
+            let (out, keep) = f(&mut w)?;
+            if !keep {
+                drop(w);
+                txn.abort()?;
+                return Ok(out);
+            }
             w.save_totals()?;
             let (c, b) = (w.totals.count, w.totals.bytes);
             drop(w);
@@ -466,14 +539,18 @@ impl DiskStore {
 
     pub fn insert(&self, e: Arc<Event>) -> Put {
         let max = self.max_bytes;
-        let r = self.write(|w| {
+        // An event that could never fit is refused before anything is touched (nothing old is evicted for it).
+        if max > 0 && e.size() > max {
+            return Put::Full;
+        }
+        let r = self.write_or_abort(|w| {
             if w.has(&e.id)? {
-                return Ok(Put::Duplicate);
+                return Ok((Put::Duplicate, false));
             }
             let mut dk = e.id.to_vec();
             dk.extend_from_slice(&e.pubkey);
             if w.banned.get(e.id.as_slice())?.is_some() || w.deleted.get(dk.as_slice())?.is_some() {
-                return Ok(Put::Deleted);
+                return Ok((Put::Deleted, false));
             }
             if e.kind != 62 {
                 let gone_until = w
@@ -482,7 +559,7 @@ impl DiskStore {
                     .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
                     .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
                 if gone_until.is_some_and(|t| e.created_at <= t) {
-                    return Ok(Put::Deleted);
+                    return Ok((Put::Deleted, false));
                 }
             }
             if let Some(slot) = e.replace_key() {
@@ -493,7 +570,7 @@ impl DiskStore {
                     .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
                     .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
                 if until.is_some_and(|t| e.created_at <= t) {
-                    return Ok(Put::Deleted);
+                    return Ok((Put::Deleted, false));
                 }
                 let held = w
                     .slots
@@ -505,7 +582,7 @@ impl DiskStore {
                         if (old.created_at, std::cmp::Reverse(old.id))
                             >= (e.created_at, std::cmp::Reverse(e.id))
                         {
-                            return Ok(Put::Stale);
+                            return Ok((Put::Stale, false));
                         }
                     }
                     w.remove(&old_id)?;
@@ -519,33 +596,45 @@ impl DiskStore {
             }
             w.add(&e)?;
             if max > 0 && w.totals.bytes > max {
-                // Over the size limit: the oldest events go first (never the one just added, unless it alone is too big).
+                // Over the size limit: the oldest events go first (never the one just added). Taken in batches until
+                // enough is free; if even all of them are not enough the whole insert is rolled back (nothing is kept:
+                // not the removals, not a deletion or replacement this event would have caused).
                 let mut over = w.totals.bytes - max;
-                let mut oldest: Vec<Id> = Vec::new();
-                for item in w.by_time.iter()? {
-                    if let Some(id) = id_of(item?.0.value()) {
-                        if id != e.id {
-                            oldest.push(id);
+                while over > 0 {
+                    let mut oldest: Vec<Id> = Vec::new();
+                    for item in w.by_time.iter()? {
+                        if let Some(id) = id_of(item?.0.value()) {
+                            if id != e.id {
+                                oldest.push(id);
+                            }
+                        }
+                        if oldest.len() >= 4096 {
+                            break;
                         }
                     }
-                    if oldest.len() >= 4096 {
+                    if oldest.is_empty() {
                         break;
                     }
-                }
-                for id in oldest {
-                    if over == 0 {
-                        break;
+                    let mut removed_any = false;
+                    for id in oldest {
+                        if over == 0 {
+                            break;
+                        }
+                        if let Some(gone) = w.remove(&id)? {
+                            over = over.saturating_sub(gone.size());
+                            removed_any = true;
+                        }
                     }
-                    if let Some(gone) = w.remove(&id)? {
-                        over = over.saturating_sub(gone.size());
+                    if !removed_any {
+                        // An index entry with no event behind it: stop rather than look at it forever.
+                        break;
                     }
                 }
                 if over > 0 {
-                    w.remove(&e.id)?;
-                    return Ok(Put::Full);
+                    return Ok((Put::Full, false));
                 }
             }
-            Ok(Put::Stored)
+            Ok((Put::Stored, true))
         });
         r.unwrap_or(Put::Failed)
     }

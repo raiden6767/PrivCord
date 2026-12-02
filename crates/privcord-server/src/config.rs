@@ -15,6 +15,84 @@ pub struct Config {
     pub relay: RelayConfig,
     pub turn: TurnConfig,
     pub limits: LimitsConfig,
+    pub edge: EdgeConfig,
+    pub tunnel: TunnelConfig,
+    pub abuse: AbuseConfig,
+}
+
+/// Keeping bad actors out beyond rate limits. Everything here can be changed from the admin panel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AbuseConfig {
+    /// Who may get an access token by themselves at `/join`: `off`, `invite` (with a one-time code from an admin) or `pow`
+    /// (by doing some computing, see `pow_bits`). Needs the admin panel (it keeps the tokens).
+    pub join: String,
+    /// Difficulty of the proof of work, in bits: each extra bit doubles the work (20 takes a phone a few seconds).
+    pub pow_bits: u8,
+    /// Tokens `/join` may hand out in an hour, in all, and in total (the admin can remove them in the panel).
+    pub join_per_hour: u32,
+    pub join_max_total: u32,
+    /// Block an address for a while after it fails authentication or sign-up many times.
+    pub auto_block: bool,
+    /// Failures within a minute that earn a block, and how long the block lasts.
+    pub block_strikes: u32,
+    pub block_minutes: u32,
+}
+
+impl Default for AbuseConfig {
+    fn default() -> Self {
+        Self {
+            join: "off".into(),
+            pow_bits: 20,
+            join_per_hour: 20,
+            join_max_total: 200,
+            auto_block: true,
+            block_strikes: 15,
+            block_minutes: 30,
+        }
+    }
+}
+
+/// The public end of a tunnel: a server on a machine with a public address that forwards ports to home servers dialling in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EdgeConfig {
+    pub enabled: bool,
+    /// The address its public ports listen on.
+    pub public_bind: String,
+    /// Each home server that connects gets one port in this range (kept between runs).
+    pub port_min: u16,
+    pub port_max: u16,
+    /// Connections open at once through one home server's port.
+    pub max_streams_per_home: usize,
+    /// ...and from one visitor address.
+    pub max_conns_per_ip: usize,
+}
+
+impl Default for EdgeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            public_bind: "0.0.0.0".into(),
+            port_min: 20000,
+            port_max: 20099,
+            max_streams_per_home: 400,
+            max_conns_per_ip: 40,
+        }
+    }
+}
+
+/// The home end of a tunnel: this server dials out to an edge, so friends can reach it with no router change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TunnelConfig {
+    /// The edge's tunnel address, `wss://edge.example.org/tunnel` (or `ws://` on a network you trust). Empty: no tunnel.
+    pub edge: String,
+    /// The edge's key (64 hexadecimal characters, from its panel), checked at every connection: a different server answering
+    /// at that address is refused.
+    pub edge_key: String,
+    /// Where visitors are sent on this machine. Empty: this server's own listen address.
+    pub forward: String,
 }
 
 /// What this server may use. Each is 0 (no limit) unless set.
@@ -80,6 +158,9 @@ pub struct RelayConfig {
     pub max_subs_per_conn: usize,
     pub max_per_mailbox_per_ip: usize,
     pub max_conns_per_ip: usize,
+    /// Open connections in all (relay and Nostr, every listener together). Past it new connections are turned away until
+    /// some close. 0: no limit.
+    pub max_connections: usize,
     /// Messages kept in all, and their total size.
     pub max_queued: usize,
     pub max_queued_bytes: usize,
@@ -91,6 +172,9 @@ pub struct RelayConfig {
     /// A connection that has been sent something but has not taken any of it for this long is closed (a client that stops
     /// reading must not be able to hold the relay's memory). 0: never.
     pub stall_secs: u64,
+    /// Say "ok" to a stored message only after the disk has it (survives a power cut; slower). Off: the message is written
+    /// at once but the disk is asked to keep it about every second, so a power cut can lose the last second of messages.
+    pub durable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,6 +202,9 @@ pub struct TurnConfig {
     pub allow_private_peers: bool,
     /// A speed limit for each relayed connection, in kilobits per second. 0: none.
     pub max_kbps: u64,
+    /// A speed limit for all allocations together, in kilobits per second (`max_kbps` is per allocation, so one client opening
+    /// many allocations would multiply it). 0: none.
+    pub max_total_kbps: u64,
     /// Only answer STUN ("what address do you see me at?"): no relaying, no logins, no port range to open, almost no traffic.
     pub stun_only: bool,
 }
@@ -151,11 +238,13 @@ impl Default for RelayConfig {
             max_subs_per_conn: 64,
             max_per_mailbox_per_ip: 100,
             max_conns_per_ip: 20,
+            max_connections: 20_000,
             max_queued: 50_000,
             max_queued_bytes: 256 * 1024 * 1024,
             max_buffered_per_conn: 64 * 1024 * 1024,
             backpressure_bytes: 32 * 1024 * 1024,
             stall_secs: 30,
+            durable: false,
         }
     }
 }
@@ -175,6 +264,7 @@ impl Default for TurnConfig {
             users: Vec::new(),
             allow_private_peers: false,
             max_kbps: 0,
+            max_total_kbps: 0,
             stun_only: false,
         }
     }
@@ -197,6 +287,42 @@ impl Config {
     /// What would stop this from working, in words (empty: fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
+        // A typo here used to be dropped silently, and with it the trust in the proxy (every visitor then looked like the
+        // proxy). Refuse to start instead.
+        for p in &self.server.trusted_proxies {
+            if p.trim().parse::<std::net::IpAddr>().is_err() {
+                out.push(format!(
+                    "server.trusted_proxies has \"{p}\", which is not an IP address (one address per entry, for example \"127.0.0.1\")"
+                ));
+            }
+        }
+        if !matches!(self.abuse.join.as_str(), "off" | "invite" | "pow") {
+            out.push("abuse.join must be \"off\", \"invite\" or \"pow\"".into());
+        }
+        if self.abuse.join != "off" && !self.admin.enabled {
+            out.push(
+                "abuse.join needs the admin panel on (it keeps the access tokens it hands out)"
+                    .into(),
+            );
+        }
+        if !(8..=32).contains(&self.abuse.pow_bits) {
+            out.push("abuse.pow_bits must be between 8 and 32".into());
+        }
+        if self.edge.enabled && self.edge.port_min > self.edge.port_max {
+            out.push("edge.port_min must not be above edge.port_max".into());
+        }
+        if !self.tunnel.edge.is_empty() {
+            if !(self.tunnel.edge.starts_with("ws://") || self.tunnel.edge.starts_with("wss://")) {
+                out.push(
+                    "tunnel.edge must start with wss:// (or ws:// on a network you trust)".into(),
+                );
+            }
+            if self.tunnel.edge_key.len() != 64
+                || !self.tunnel.edge_key.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                out.push("tunnel.edge_key must be the edge's key: 64 hexadecimal characters (from its panel). Without it the edge cannot be told from an imposter".into());
+            }
+        }
         if !self.relay.enabled && !self.turn.enabled && !self.nostr.enabled {
             out.push("the relay, Nostr and TURN are all off: there is nothing to run".into());
         }
@@ -345,10 +471,13 @@ pub struct NostrConfig {
     pub max_negentropy_items: usize,
     pub max_negentropy_sessions: usize,
     pub events_per_minute_per_ip: u64,
-    /// Events per second the whole relay accepts, all authors together (protects the disk). 0: no cap.
+    /// Events per second the whole relay accepts, all authors together (protects the disk). 0: no cap (set it only when the
+    /// relay is private or behind its own limits).
     pub events_per_second_global: u64,
     /// Subscriptions (REQ) one connection may open per minute. 0: no cap.
     pub reqs_per_minute_per_conn: u64,
+    /// Messages of any kind one connection may send per minute (AUTH, NEG-MSG, COUNT and the rest cost work too). 0: no cap.
+    pub frames_per_minute_per_conn: u64,
     /// Most values (ids, authors, kinds, tag values) in one filter. Each costs work on every stored event.
     pub max_filter_values: usize,
     /// The most bytes of events kept in memory and on disk; the oldest go first. 0: no limit (not for a public relay).
@@ -404,8 +533,9 @@ impl Default for NostrConfig {
             max_negentropy_items: 100_000,
             max_negentropy_sessions: 2,
             events_per_minute_per_ip: 600,
-            events_per_second_global: 0,
+            events_per_second_global: 1000,
             reqs_per_minute_per_conn: 600,
+            frames_per_minute_per_conn: 6000,
             max_filter_values: 256,
             max_store_bytes: 512 * 1024 * 1024,
             relay_url: String::new(),

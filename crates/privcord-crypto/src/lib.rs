@@ -37,6 +37,7 @@ pub mod seal;
 pub mod sealed;
 pub mod secure_channel;
 pub mod selfbox;
+pub mod server_identity;
 pub mod synclog;
 #[cfg(any(test, feature = "test-support"))]
 pub mod vectors;
