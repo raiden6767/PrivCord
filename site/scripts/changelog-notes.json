@@ -1,4 +1,14 @@
 {
+  "4f1f851": [
+    {
+      "title": "Run phone diagnostics on Android",
+      "areas": [
+        "android"
+      ],
+      "changed": "With Advanced settings on, open Settings → About PrivCord → Phone diagnostics. Run local checks or pair with a friend to test text, photos, voice notes, and files. Export the results as a ZIP.",
+      "why": "See which checks passed or failed without including your private chats in the report."
+    }
+  ],
   "six-word-invite-recovery": [
     {
       "title": "Six-word invites survive reopening PrivCord on Android",
