@@ -186,12 +186,14 @@ class MyServerTest {
     }
 
     @Test
-    fun `a build that cannot check still talks to a pinned server, unverified, and keeps the pin`() {
+    fun `the saved relay waits for a verified identity`() {
         MyServer.checker = null
-        val (saved, info) = MyServer.discover("r.example.com", "tok", identified(keyA).fetch, 1000, keyA)
-        assertEquals(ServerIdentity.State.UNVERIFIED, info.identity?.state)
-        assertEquals(keyA, saved.key)
-        assertNotNull(info.turn)
+        val saved = SavedServer("https://r.example.com", "tok", "Relay", keyA)
+        val config = NetworkConfig()
+        assertEquals(config, MyServer.overlay(config, listOf(saved to null)))
+        assertEquals(MyServerException.Kind.IDENTITY_CHANGED, kindOf {
+            MyServer.discover(saved.base, saved.token, identified(keyA).fetch, 1000, keyA)
+        })
     }
 
     @Test

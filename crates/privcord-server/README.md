@@ -228,7 +228,7 @@ Limits, in the `[limits]` section or on the panel (Advanced), each 0 for "no lim
 
 ```
 [limits]
-monthly_traffic_gb = 500    # relay, Nostr and TURN together; at the cap new connections get 503 with a long Retry-After
+monthly_traffic_gb = 500    # relay, Nostr, tunnel and TURN together; at the cap new connections get 503 with a long Retry-After
 connection_kbps = 2000      # each relay/Nostr connection, each way
 disk_quota_mb = 20000       # shared out as the Nostr and waiting-message caps
 ```
@@ -509,8 +509,9 @@ Written after an engineering audit of this server; each line is a guarantee as t
 * **Limits that count bytes count the message, not the memory or disk it takes.** `max_queued_bytes` and `nostr.max_store_bytes`
   are caps on the content kept; the process, the index, the log before its next rewrite and any backup take more. Plan the disk
   and memory with headroom, and read the real figures from `/healthz` and the admin panel.
-* **The monthly traffic limit is a gate for new connections** (and a hard stop for TURN packets), not a hard ceiling on connections
-  that are already open.
+* **The monthly traffic limit also applies to open connections.** Relay, Nostr, tunnel and TURN traffic share one monthly
+  allowance. Transfers larger than the remaining allowance are refused, and new connections and TURN credentials are refused
+  once the budget is exhausted.
 * **`delivered` in `/healthz` counts messages handed to a connection's queue, not bytes confirmed on a socket.** A slow client that
   is then cut off still counted. A TURN stream client that stops reading is disconnected, and a frame that could not be queued
   is an error to the sender (never reported as sent).

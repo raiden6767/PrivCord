@@ -162,15 +162,21 @@ fn apply_network(app: &AppHandle, saved: &Value) {
 pub fn engine_network(
     app: AppHandle,
     network: String,
+    startup_network: Option<String>,
+    server_checks_pending: Option<bool>,
     notify: bool,
     previews: bool,
 ) -> Result<(), String> {
     let saved = json!({ "network": network, "notify": notify, "previews": previews });
-    save_network(&app, &saved)?;
+    // A cold start must not connect with server credentials from a prior verification.
+    let startup = json!({ "network": startup_network.unwrap_or_else(|| "{}".into()),
+        "notify": notify, "previews": previews, "base_only": true });
+    save_network(&app, &startup)?;
     apply_network(&app, &saved);
     // Started at sign-in: the page was only needed to start the engine. Now that the relays are set up, its window
     // goes, and PrivCord sits in the tray with only Rust running.
     if std::env::args().any(|a| a == crate::HIDDEN_ARG)
+        && !server_checks_pending.unwrap_or(false)
         && !HIDDEN_START_DONE.swap(true, Ordering::Relaxed)
     {
         if let Some(w) = app
@@ -468,7 +474,9 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
         .lock()
         .map_err(|_| "engine state is poisoned".to_owned())? = Some(Running { host, stop });
     // Started in the tray with no page yet: the relays from last time.
-    if let Some(saved) = saved_network(&app_for_network) {
+    if let Some(saved) = saved_network(&app_for_network)
+        .filter(|s| s.get("base_only").and_then(Value::as_bool) == Some(true))
+    {
         apply_network(&app_for_network, &saved);
     } else if let Some(host) = host_of(&app_for_network) {
         let _ = host.set_lan_enabled(!crate::tor_active());

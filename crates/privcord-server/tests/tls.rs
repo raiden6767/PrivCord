@@ -53,6 +53,20 @@ async fn tls_connect(
 }
 
 #[tokio::test]
+async fn https_can_restart_on_the_same_port_after_a_clean_stop() {
+    let (first, _dir) = server().await;
+    let address = first.tls_addr().unwrap();
+    let mut config = first.config().clone();
+    config.tls.https_listen = address.to_string();
+    first.stop().await;
+
+    let second = start(config).await.unwrap();
+    assert_eq!(second.tls_addr(), Some(address));
+    assert!(tls_connect(&second, true).await.is_ok());
+    second.stop().await;
+}
+
+#[tokio::test]
 async fn https_answers_and_the_plain_port_still_works() {
     let (r, _d) = server().await;
     let mut s = tls_connect(&r, true).await.unwrap();

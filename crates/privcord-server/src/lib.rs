@@ -53,6 +53,7 @@ pub struct Running {
     admin_token: Option<String>,
     usage: Arc<limits::Usage>,
     app: Arc<net::App>,
+    _data_lock: std::fs::File,
 }
 
 impl Running {
@@ -138,6 +139,20 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     let problems = cfg.problems();
     if !problems.is_empty() {
         return Err(problems.join("; "));
+    }
+    let restoring = backup::restore_stage(&cfg.server.data_dir);
+    if restoring.exists() {
+        return Err(format!(
+            "restore staging folder exists at {}; finish the restore before starting",
+            restoring.display()
+        ));
+    }
+    let data_lock = fsutil::lock_data_dir(&cfg.server.data_dir)?;
+    if restoring.exists() {
+        return Err(format!(
+            "restore staging folder exists at {}; finish the restore before starting",
+            restoring.display()
+        ));
     }
     limits::apply_disk_budget(&mut cfg);
     let usage = limits::Usage::load(&cfg.server.data_dir, &cfg.limits);
@@ -498,6 +513,7 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
         admin_token,
         usage,
         app,
+        _data_lock: data_lock,
     })
 }
 

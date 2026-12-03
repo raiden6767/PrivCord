@@ -77,9 +77,10 @@ object MyServer {
      */
     private fun checkIdentity(fetch: Fetch, base: String, pinned: String): ServerIdentity {
         val check = checker
-        // A build that cannot check leaves the server unverified rather than locking the person out of their own server: nothing an
-        // attacker does can make a build lack the checker, so refusing here would protect nothing.
-        if (check == null) return ServerIdentity(ServerIdentity.State.UNVERIFIED, pinned, "")
+        if (check == null) {
+            if (pinned.isNotEmpty()) throw changed("This app cannot verify the saved server identity.")
+            return ServerIdentity(ServerIdentity.State.UNVERIFIED, "", "")
+        }
         val shown = try {
             get(fetch, "$base/identity", "")
         } catch (e: MyServerException) {
@@ -235,7 +236,13 @@ object MyServer {
         val signaling = net.signaling.toMutableList()
         for ((saved, info) in servers) {
             // A server that is not the one that was added gets nothing: no relay address (it would carry the token), no login.
-            if (info?.identity?.state == ServerIdentity.State.CHANGED) continue
+            val identity = info?.identity
+            if (identity?.state == ServerIdentity.State.CHANGED) continue
+            if (saved.key.isNotEmpty() &&
+                (info == null || identity == null || identity.key != saved.key || info.error != null ||
+                    (identity.state != ServerIdentity.State.VERIFIED && identity.state != ServerIdentity.State.NEW) ||
+                    now - info.checkedAt >= RECHECK_MS)
+            ) continue
             val relay = SignalingConfig.Relay(saved.relayUrl())
             if (relay !in signaling) signaling.add(relay)
             if (info == null) continue
@@ -268,11 +275,22 @@ object MyServer {
     fun httpGet(url: String, token: String): Pair<Int, String> {
         val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         try {
+            c.instanceFollowRedirects = false
             c.connectTimeout = 8000
             c.readTimeout = 8000
             if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
             val status = c.responseCode
-            val body = (if (status in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes().take(65536).toByteArray().toString(Charsets.UTF_8) } ?: ""
+            val body = (if (status in 200..299) c.inputStream else c.errorStream)?.use {
+                val bytes = ByteArray(65537)
+                var size = 0
+                while (size < bytes.size) {
+                    val read = it.read(bytes, size, bytes.size - size)
+                    if (read <= 0) break
+                    size += read
+                }
+                require(size < bytes.size) { "Server response is too large" }
+                String(bytes, 0, size, Charsets.UTF_8)
+            } ?: ""
             return status to body
         } finally {
             c.disconnect()

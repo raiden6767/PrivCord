@@ -154,7 +154,11 @@ fn list(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
                     .collect::<Vec<_>>()
                     .join("/");
                 // Not part of a backup: the marker, the scheduled-backup plan (it holds the passphrase and cloud keys) and scratch.
-                if name != MARKER && name != "backup-plan.json" && !name.starts_with(".backup-") {
+                if name != MARKER
+                    && name != "backup-plan.json"
+                    && name != crate::fsutil::DATA_LOCK
+                    && !name.starts_with(".backup-")
+                {
                     out.push((name, e.path()));
                 }
             }
@@ -215,6 +219,16 @@ pub fn create(
             data_dir.display()
         ));
     }
+    let _lock = crate::fsutil::lock_data_dir(data_dir)?;
+    create_from_snapshot(data_dir, config, out, pass)
+}
+
+pub(crate) fn create_from_snapshot(
+    data_dir: &Path,
+    config: Option<&Path>,
+    out: &Path,
+    pass: Option<&str>,
+) -> Result<Summary, String> {
     check_not_in_use(data_dir)?;
     let files = list(data_dir)?;
     let mut o = std::fs::OpenOptions::new();
@@ -352,6 +366,51 @@ pub fn restore_with_limits(
     replace: bool,
     limits: RestoreLimits,
 ) -> Result<(Summary, Option<PathBuf>), String> {
+    let normalized = if data_dir.exists() {
+        data_dir.canonicalize().map_err(io)?
+    } else {
+        std::path::absolute(data_dir).map_err(io)?
+    };
+    let data_dir = normalized.as_path();
+    if data_dir.file_name().is_none() {
+        return Err("choose a server data folder below the filesystem root".into());
+    }
+    if let Some(parent) = data_dir.parent().filter(|parent| !parent.exists()) {
+        crate::fsutil::create_private_dir(parent)?;
+    }
+    let _restore_lock =
+        crate::fsutil::lock_file(&restore_stage(data_dir).with_extension("restore-lock"))?;
+    let data_lock = data_dir
+        .exists()
+        .then(|| crate::fsutil::lock_data_dir(data_dir))
+        .transpose()?;
+    restore_snapshot(archive, data_dir, pass, replace, limits, data_lock)
+}
+
+pub(crate) fn restore_stage(data_dir: &Path) -> PathBuf {
+    let normalized = if data_dir.exists() {
+        data_dir
+            .canonicalize()
+            .unwrap_or_else(|_| data_dir.to_path_buf())
+    } else {
+        data_dir.to_path_buf()
+    };
+    let mut name = normalized
+        .file_name()
+        .unwrap_or(normalized.as_os_str())
+        .to_os_string();
+    name.push(".restoring");
+    normalized.with_file_name(name)
+}
+
+pub(crate) fn restore_snapshot(
+    archive: &Path,
+    data_dir: &Path,
+    pass: Option<&str>,
+    replace: bool,
+    limits: RestoreLimits,
+    data_lock: Option<std::fs::File>,
+) -> Result<(Summary, Option<PathBuf>), String> {
     let mut f = std::io::BufReader::new(
         std::fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?,
     );
@@ -376,7 +435,7 @@ pub fn restore_with_limits(
         n: 0,
     };
 
-    let stage = PathBuf::from(format!("{}.restoring", data_dir.display()));
+    let stage = restore_stage(data_dir);
     if stage.exists() {
         std::fs::remove_dir_all(&stage).map_err(io)?;
     }
@@ -475,9 +534,26 @@ pub fn restore_with_limits(
         }
     };
 
+    let _stage_lock = crate::fsutil::lock_data_dir(&stage)?;
+    let _data_lock = match data_lock {
+        Some(lock) => Some(lock),
+        None if data_dir.exists() => {
+            Some(crate::fsutil::lock_data_dir(data_dir).inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&stage);
+            })?)
+        }
+        None => None,
+    };
+    let mut moved_aside = None;
     if data_dir.exists() {
-        let busy = std::fs::read_dir(data_dir).map_err(io)?.next().is_some();
-        if busy {
+        let has_data = std::fs::read_dir(data_dir)
+            .map_err(io)?
+            .try_fold(false, |found, entry| {
+                let entry = entry?;
+                Ok::<_, std::io::Error>(found || entry.file_name() != crate::fsutil::DATA_LOCK)
+            })
+            .map_err(io)?;
+        if has_data {
             if !replace {
                 let _ = std::fs::remove_dir_all(&stage);
                 return Err(format!(
@@ -497,11 +573,40 @@ pub fn restore_with_limits(
                 ));
             }
             std::fs::rename(data_dir, &aside).map_err(io)?;
+            moved_aside = Some(aside);
         } else {
-            std::fs::remove_dir(data_dir).map_err(io)?;
+            if data_dir.join(crate::fsutil::DATA_LOCK).exists() {
+                let aside = restore_stage(data_dir).with_extension("restore-empty");
+                if aside.exists() {
+                    let _ = std::fs::remove_dir_all(&stage);
+                    return Err(format!(
+                        "{} exists already: move it away first",
+                        aside.display()
+                    ));
+                }
+                std::fs::rename(data_dir, &aside).map_err(io)?;
+                moved_aside = Some(aside);
+            } else {
+                std::fs::remove_dir(data_dir).map_err(io)?;
+            }
         }
     }
-    std::fs::rename(&stage, data_dir).map_err(io)?;
+    if let Err(error) = std::fs::rename(&stage, data_dir) {
+        if let Some(aside) = moved_aside {
+            std::fs::rename(&aside, data_dir).map_err(|rollback| {
+                format!(
+                    "restore failed: {error}; data remains at {}: {rollback}",
+                    aside.display()
+                )
+            })?;
+        }
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(io(error));
+    }
+    if let Some(aside) = moved_aside.filter(|p| p.extension().is_some_and(|e| e == "restore-empty"))
+    {
+        let _ = std::fs::remove_dir_all(aside);
+    }
     crate::fsutil::sync_dir(data_dir.parent());
     Ok((summary, config.map(|c| data_dir.join(c))))
 }

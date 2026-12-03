@@ -177,13 +177,13 @@ describe('server identity', () => {
     expect(saved.key).toBeUndefined();
   });
 
-  it('a build that cannot check still talks to a server that was pinned, unverified, and keeps the pin', async () => {
+  it('withholds the saved relay until the pinned identity is verified', async () => {
     setIdentityChecker(null);
-    const plain = identified({ key: KEY_A, token: 'tok' });
-    const { saved, info } = await discover('203.0.113.7:8787', 'tok', plain.fetch, 1000, KEY_A);
-    expect(info.identity?.state).toBe('unverified');
-    expect(saved.key).toBe(KEY_A);
-    expect(info.turn).not.toBeNull();
+    const server = identified({ key: KEY_A, token: 'tok' });
+    const saved = { base: 'https://203.0.113.7:8787', token: 'tok', name: 'Relay', key: KEY_A };
+    expect(overlay(DEFAULT_NETWORK_CONFIG, [{ saved, info: null }])).toEqual(DEFAULT_NETWORK_CONFIG);
+    await expect(discover(saved.base, saved.token, server.fetch, 1000, KEY_A))
+      .rejects.toMatchObject({ kind: 'identity-changed' });
   });
 
   it('a refresh that finds a different server marks it changed and nothing of it is used', async () => {

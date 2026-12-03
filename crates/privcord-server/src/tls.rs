@@ -261,12 +261,14 @@ impl Tls {
 
 /// A listener for `axum::serve` that completes the TLS handshake before handing a connection over. Handshakes run in their
 /// own tasks, with a time limit and a cap on how many may be under way, so a slow or hostile client cannot hold up the rest.
+type TlsStream = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+type Handshake = (std::net::SocketAddr, std::net::IpAddr, Option<TlsStream>);
+
 pub struct TlsListener {
-    rx: tokio::sync::mpsc::Receiver<(
-        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
-        std::net::SocketAddr,
-    )>,
-    addr: std::net::SocketAddr,
+    listener: tokio::net::TcpListener,
+    acceptor: TlsAcceptor,
+    handshakes: tokio::task::JoinSet<Handshake>,
+    per_ip: std::collections::HashMap<std::net::IpAddr, usize>,
 }
 
 impl std::fmt::Debug for TlsListener {
@@ -277,76 +279,65 @@ impl std::fmt::Debug for TlsListener {
 
 impl TlsListener {
     pub fn new(listener: tokio::net::TcpListener, acceptor: TlsAcceptor) -> std::io::Result<Self> {
-        let addr = listener.local_addr()?;
-        let (tx, rx) = tokio::sync::mpsc::channel(64);
-        let limit = Arc::new(tokio::sync::Semaphore::new(512));
-        // Handshakes under way per visitor: one machine cannot fill every slot (an IPv6 visitor counts as its whole /64).
-        let per_ip: Arc<Mutex<std::collections::HashMap<std::net::IpAddr, usize>>> =
-            Arc::new(Mutex::new(std::collections::HashMap::new()));
-        tokio::spawn(async move {
-            loop {
-                let Ok((tcp, peer)) = listener.accept().await else {
-                    // Out of file handles or similar: wait a moment instead of spinning.
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    continue;
-                };
-                let _ = tcp.set_nodelay(true);
-                let Ok(permit) = limit.clone().try_acquire_owned() else {
-                    continue; // too many handshakes under way: drop this one
-                };
-                let group = crate::net::ip_group(peer.ip());
-                {
-                    let mut m = per_ip.lock().unwrap_or_else(PoisonError::into_inner);
-                    let n = m.entry(group).or_insert(0);
-                    if *n >= 16 {
-                        continue;
-                    }
-                    *n += 1;
-                }
-                let (acceptor, tx, per_ip) = (acceptor.clone(), tx.clone(), per_ip.clone());
-                tokio::spawn(async move {
-                    let done = tokio::time::timeout(
-                        std::time::Duration::from_secs(10),
-                        acceptor.accept(tcp),
-                    )
-                    .await;
-                    {
-                        let mut m = per_ip.lock().unwrap_or_else(PoisonError::into_inner);
-                        if let Some(n) = m.get_mut(&group) {
-                            *n = n.saturating_sub(1);
-                            if *n == 0 {
-                                m.remove(&group);
-                            }
-                        }
-                    }
-                    drop(permit);
-                    if let Ok(Ok(stream)) = done {
-                        // A connection that only came to be shown the ACME challenge certificate has nothing else to say.
-                        if stream.get_ref().1.alpn_protocol() == Some(ACME_ALPN) {
-                            return;
-                        }
-                        let _ = tx.send((stream, peer)).await;
-                    }
-                });
-            }
-        });
-        Ok(Self { rx, addr })
+        Ok(Self {
+            listener,
+            acceptor,
+            handshakes: tokio::task::JoinSet::new(),
+            per_ip: Default::default(),
+        })
     }
 }
 
 impl axum::serve::Listener for TlsListener {
-    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Io = TlsStream;
     type Addr = std::net::SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        match self.rx.recv().await {
-            Some(x) => x,
-            None => std::future::pending().await,
+        loop {
+            tokio::select! {
+                accepted = self.listener.accept(), if self.handshakes.len() < 512 => {
+                    let Ok((tcp, peer)) = accepted else {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    };
+                    let _ = tcp.set_nodelay(true);
+                    let group = crate::net::ip_group(peer.ip());
+                    let count = self.per_ip.entry(group).or_default();
+                    if *count >= 16 {
+                        continue;
+                    }
+                    *count += 1;
+                    let acceptor = self.acceptor.clone();
+                    self.handshakes.spawn(async move {
+                        let stream = tokio::time::timeout(
+                            std::time::Duration::from_secs(10),
+                            acceptor.accept(tcp),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok);
+                        (peer, group, stream)
+                    });
+                }
+                Some(Ok((peer, group, stream))) = self.handshakes.join_next(), if !self.handshakes.is_empty() => {
+                    if let Some(count) = self.per_ip.get_mut(&group) {
+                        *count -= 1;
+                        if *count == 0 {
+                            self.per_ip.remove(&group);
+                        }
+                    }
+                    if let Some(stream) = stream {
+                        if stream.get_ref().1.alpn_protocol() != Some(ACME_ALPN) {
+                            return (stream, peer);
+                        }
+                    }
+                }
+            }
         }
     }
 
     fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.addr)
+        self.listener.local_addr()
     }
 }
 

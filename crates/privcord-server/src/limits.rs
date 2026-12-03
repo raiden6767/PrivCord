@@ -2,8 +2,8 @@
 //! people ask about ("how much did we send this month?") are counted here and kept in `data_dir/usage.json`.
 //!
 //! * **Traffic** is counted where bytes leave and arrive: the relay/Nostr WebSocket (`web_*`) and the TURN relay (`turn_*`).
-//!   At the cap, new sockets are refused with 503 and a `Retry-After`, no new relay is handed out, and relayed packets are
-//!   dropped, until the month changes.
+//!   Tunnel traffic also counts as web traffic. Transfers that exceed the remaining allowance are refused, including
+//!   on active connections. At the cap, new sockets and TURN credentials are refused with 503 and a `Retry-After`.
 //! * **Speed** is a per-connection limit (kilobits per second) on the WebSocket, in both directions.
 //! * **Disk** is a budget for everything the server stores: it is shared out as the caps the stores already have
 //!   (`nostr.max_store_bytes`, `relay.max_queued_bytes`), so nothing here duplicates what they enforce.
@@ -81,6 +81,31 @@ impl Usage {
     pub fn turn(&self, bytes_in: usize, bytes_out: usize) {
         self.turn_in.fetch_add(bytes_in as u64, Relaxed);
         self.turn_out.fetch_add(bytes_out as u64, Relaxed);
+    }
+
+    pub fn admit_web(&self, bytes_in: usize, bytes_out: usize) -> bool {
+        self.admit(bytes_in, bytes_out, Self::web)
+    }
+
+    pub fn admit_turn(&self, bytes_in: usize, bytes_out: usize) -> bool {
+        self.admit(bytes_in, bytes_out, Self::turn)
+    }
+
+    fn admit(&self, bytes_in: usize, bytes_out: usize, count: fn(&Self, usize, usize)) -> bool {
+        if self.cap_bytes == 0 {
+            count(self, bytes_in, bytes_out);
+            return true;
+        }
+        let _guard = self
+            .month
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let size = (bytes_in as u64).saturating_add(bytes_out as u64);
+        if size > self.cap_bytes.saturating_sub(self.total()) {
+            return false;
+        }
+        count(self, bytes_in, bytes_out);
+        true
     }
 
     pub fn total(&self) -> u64 {
@@ -197,7 +222,12 @@ mod tests {
         u.tick();
         let again = Usage::load(d.path(), &lim);
         assert_eq!(again.total(), 40);
-        again.web(1_000_000_000, 0);
+        assert!(again.admit_web(999_999_950, 0));
+        assert!(!again.admit_turn(11, 0));
+        assert!(again.admit_turn(0, 7));
+        assert!(!again.admit_web(0, 4));
+        assert!(again.admit_web(3, 0));
+        assert_eq!(again.total(), 1_000_000_000);
         assert!(again.over_cap());
         // a server with no cap is never "over"
         let free = Usage::load(d.path(), &LimitsConfig::default());

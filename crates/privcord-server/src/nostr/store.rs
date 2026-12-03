@@ -853,6 +853,21 @@ impl Store {
         }
     }
 
+    pub(crate) fn snapshot_log_to(&self, dest: &std::path::Path) -> Result<(), String> {
+        if let Self::Memory(store) = self {
+            if let (Some(path), Some(log)) = (&store.path, &store.log) {
+                // Mutations take the index lock before the file lock. This also serializes against compaction.
+                let _index = store.inner.write().unwrap_or_else(PoisonError::into_inner);
+                let _file = lock(log);
+                if store.broken.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err("cannot back up an unavailable Nostr event log".into());
+                }
+                std::fs::copy(path, dest).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Copies the event database (disk backend only) for a backup made while the server runs. `Ok(false)`: nothing to copy, the
     /// events are in memory with a log that is part of the data folder.
     pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<bool, String> {

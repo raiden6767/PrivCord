@@ -44,6 +44,7 @@ pub struct App {
     pub started: std::time::Instant,
     next_conn: AtomicU64,
     access_changed: tokio::sync::watch::Sender<()>,
+    storage_slots: Arc<tokio::sync::Semaphore>,
     turn_asks: Mutex<HashMap<String, (u32, u64)>>,
     mgmt_asks: Mutex<HashMap<String, (u32, u64)>>,
     /// Addresses refused by the management API (`blockip`): the relay, the Nostr relay and TURN (credentials and logins).
@@ -118,6 +119,7 @@ impl App {
             started: std::time::Instant::now(),
             next_conn: AtomicU64::new(1),
             access_changed: tokio::sync::watch::channel(()).0,
+            storage_slots: Arc::new(tokio::sync::Semaphore::new(16)),
             turn_asks: Mutex::new(HashMap::new()),
             mgmt_asks: Mutex::new(HashMap::new()),
             blocked_ips: std::sync::RwLock::new(std::collections::HashSet::new()),
@@ -656,6 +658,15 @@ async fn trust_page(State(app): State<Arc<App>>) -> Json<Value> {
     Json(json!({ "issuer": me, "vouches": vouches, "revocations": revocations }))
 }
 
+fn traffic_allowance_used() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [("retry-after", crate::limits::RETRY_AFTER_SECS.to_string())],
+        "this server has used its traffic allowance for the month",
+    )
+        .into_response()
+}
+
 async fn turn_credentials(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -683,6 +694,9 @@ async fn turn_credentials(
         &app.trusted_proxies,
     )) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if app.usage.over_cap() {
+        return traffic_allowance_used();
     }
     let now = now_ms().max(0) as u64 / 1000;
     {
@@ -882,14 +896,8 @@ async fn socket(
     if app.ip_blocked(addr.ip()) || ip.parse().is_ok_and(|a| app.ip_blocked(a)) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    // At the monthly traffic cap: not now. A long Retry-After keeps clients from retrying in a loop.
     if app.usage.over_cap() {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [("retry-after", crate::limits::RETRY_AFTER_SECS.to_string())],
-            "this server has used its traffic allowance for the month",
-        )
-            .into_response();
+        return traffic_allowance_used();
     }
     let biggest = if app.cfg.nostr.enabled {
         app.cfg.nostr.max_message_bytes
@@ -962,13 +970,15 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                         }
                     }
                     let n = t.len();
+                    if !usage_w.admit_web(0, n) {
+                        break;
+                    }
                     // Frames that are waiting behind this one go out in the same write: flush only when the queue is empty
                     // (or before waiting for the speed limit), so a burst costs one system call, not one per message.
                     let mut sent = sink.feed(Message::Text(t.as_ref().into())).await;
                     if sent.is_ok() && (rx.is_empty() || pace_out.is_some()) {
                         sent = sink.flush().await;
                     }
-                    usage_w.web(0, n);
                     if let Some(p) = pace_out.as_mut() {
                         p.wait(n).await;
                     }
@@ -1031,7 +1041,10 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                app.usage.web(text.len(), 0);
+                if !app.usage.admit_web(text.len(), 0) {
+                    let _ = tx.send(Out::Close(1013, "traffic allowance used up"));
+                    break;
+                }
                 if let Some(p) = pace_in.as_mut() {
                     p.wait(text.len()).await;
                 }
@@ -1039,7 +1052,25 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                     let _ = tx.send(Out::Close(1008, "no longer allowed"));
                     break;
                 }
-                relay.frame(&conn, &mut session, &ip, &text, now_ms());
+                if relay.frame_can_read_disk(&text) {
+                    let Ok(slot) = app.storage_slots.clone().acquire_owned().await else { break };
+                    let (worker, sender, client) = (relay.clone(), conn.clone(), ip.clone());
+                    let result = tokio::task::spawn_blocking(move || {
+                        let _slot = slot;
+                        worker.frame(&sender, &mut session, &client, &text, now_ms());
+                        session
+                    }).await;
+                    match result {
+                        Ok(next) => session = next,
+                        Err(error) => {
+                            log::error!("relay task failed: {error}");
+                            session = Session::default();
+                            break;
+                        }
+                    }
+                } else {
+                    relay.frame(&conn, &mut session, &ip, &text, now_ms());
+                }
             }
             _ = reaper.tick() => {
                 if stall_ms > 0

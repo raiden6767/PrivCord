@@ -6,6 +6,8 @@
 //! storage error) until a rewrite makes it whole again, instead of gluing the next message onto a torn one.
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -113,6 +115,15 @@ impl Store {
         self.sync_errors
     }
 
+    pub(crate) fn snapshot_to(&self, to: &std::path::Path) -> Result<(), String> {
+        if !self.healthy() {
+            return Err("cannot back up an unavailable message queue".into());
+        }
+        std::fs::copy(&self.path, to)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     /// A copy of the log as it is now, named for `why`, for an operator to look at (best effort).
     pub fn keep_copy(&self, why: &str) -> Option<PathBuf> {
         let keep = self.path.with_extension(format!(
@@ -131,6 +142,7 @@ impl Store {
         };
         let mut reader = std::io::BufReader::new(file);
         let mut held: Vec<Held> = Vec::new();
+        let mut seen: HashMap<(String, String), HashSet<[u8; 32]>> = HashMap::new();
         let mut corrupt = 0usize;
         let mut line = Vec::new();
         loop {
@@ -181,15 +193,19 @@ impl Store {
                     };
                     // A message is told apart by its id and its content: two senders can use the same id.
                     if exp > now
-                        && !held
-                            .iter()
-                            .any(|h| h.0 == mailbox && h.1 == id && h.2 == blob)
+                        && seen
+                            .entry((mailbox.to_owned(), id.to_owned()))
+                            .or_default()
+                            .insert(Sha256::digest(blob.as_bytes()).into())
                     {
                         held.push((mailbox.to_owned(), id.to_owned(), blob.to_owned(), ts, exp));
                     }
                 }
                 // Older logs: a delete removes what had that id (the relay no longer writes these).
-                Some("del") => held.retain(|h| !(h.0 == mailbox && h.1 == id)),
+                Some("del") => {
+                    seen.remove(&(mailbox.to_owned(), id.to_owned()));
+                    held.retain(|h| !(h.0 == mailbox && h.1 == id));
+                }
                 _ => {}
             }
         }
@@ -278,19 +294,27 @@ impl Store {
 
     /// Rewrites the log to hold exactly `live`. True when the new log is in place (the old one is kept when it is not).
     pub fn rewrite(&mut self, live: &[Held]) -> bool {
+        self.rewrite_iter(live)
+    }
+
+    pub(crate) fn rewrite_iter<T: std::borrow::Borrow<Held>>(
+        &mut self,
+        live: impl IntoIterator<Item = T>,
+    ) -> bool {
         if self.lock.is_none() {
             return false;
         }
-        let mut body = String::new();
-        for (mailbox, id, blob, ts, exp) in live {
-            body.push_str(&self.codec.encode(
-                LABEL,
-                &json!({ "op": "put", "mailbox": mailbox, "id": id, "blob": blob, "ts": ts, "exp": exp }).to_string(),
-            ));
-            body.push('\n');
-        }
-        // Synced to disk, renamed over the log, and the folder synced: never a half-written queue.
-        if crate::fsutil::write_private_atomic(&self.path, body.as_bytes()).is_err() {
+        if crate::fsutil::write_private_atomic_with(&self.path, |out| {
+            for entry in live {
+                let (mailbox, id, blob, ts, exp) = entry.borrow();
+                let line = self.codec.encode(
+                    LABEL,
+                    &json!({ "op": "put", "mailbox": mailbox, "id": id, "blob": blob, "ts": ts, "exp": exp }).to_string(),
+                );
+                writeln!(out, "{line}")?;
+            }
+            Ok(())
+        }).is_err() {
             eprintln!("privcord-server: could not compact {}", self.path.display());
             return false;
         }

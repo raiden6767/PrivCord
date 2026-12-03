@@ -159,7 +159,7 @@ object EngineHost {
             while (true) {
                 var changed = false
                 // Tor mode: this phone makes no direct request to anyone (the relay sockets go through Tor; this HTTP call
-                // does not), so what a server offers is not asked for. Its relay address is still used, through Tor.
+                // does not), so what a server offers is not asked for. Pinned servers still require a current proof.
                 val servers = if (settings.settings.value.network.torMode) emptyList() else settings.settings.value.servers
                 for (server in servers) {
                     val before = com.duochat.app.data.MyServerState.get(server.base)
@@ -169,7 +169,7 @@ object EngineHost {
                     // A server added before it had an identity (or by an older app) is pinned the first time it proves one.
                     val id = after.identity
                     if (id != null && id.state == com.duochat.app.data.ServerIdentity.State.NEW && server.key.isEmpty()) {
-                        settings.update { copy(servers = servers.map { if (it.base == server.base && it.key.isEmpty()) it.copy(key = id.key) else it }) }
+                        settings.update { copy(servers = this.servers.map { if (it.base == server.base && it.key.isEmpty()) it.copy(key = id.key) else it }) }
                     }
                     changed = true
                 }

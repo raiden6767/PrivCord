@@ -131,14 +131,18 @@ export function parseSavedServers(raw: unknown): SavedServer[] {
 
 export type FetchLike = (
   url: string,
-  init?: { headers?: Record<string, string>; signal?: AbortSignal },
+  init?: { headers?: Record<string, string>; signal?: AbortSignal; redirect?: RequestRedirect },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 async function getJson(fetchImpl: FetchLike, url: string, token: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetchImpl(url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: controller.signal });
+    const res = await fetchImpl(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal,
+      redirect: 'error',
+    });
     if (res.status === 401) {
       throw token
         ? new MyServerError('The server did not accept the token.', 'unauthorized')
@@ -198,9 +202,8 @@ function randomNonce(): string {
 async function checkIdentity(fetchImpl: FetchLike, base: string, pinned: string | undefined): Promise<ServerIdentity> {
   const none = (): ServerIdentity => ({ state: 'unverified', key: '', fingerprint: '' });
   if (!checker) {
-    // An engine that cannot check (the older one) leaves the server unverified rather than locking the person out of their own server:
-    // nothing an attacker does can make a build lack the checker, so refusing here would protect nothing.
-    return { state: 'unverified', key: pinned ?? '', fingerprint: '' };
+    if (pinned) throw new MyServerError('This app cannot verify the saved server identity.', 'identity-changed');
+    return none();
   }
   let id: Record<string, unknown> | null = null;
   try {
@@ -303,6 +306,9 @@ export function overlay(net: NetworkConfig, servers: Known[]): NetworkConfig {
   for (const { saved, info } of servers) {
     // A server that is not the one that was added gets nothing: no relay address (it would carry the token), no login.
     if (info?.identity?.state === 'changed') continue;
+    if (saved.key && (info?.identity?.key !== saved.key || info.error
+        || (info.identity.state !== 'verified' && info.identity.state !== 'new')
+        || Date.now() - info.checkedAt >= RECHECK_MS)) continue;
     const url = relayUrl(saved);
     // The relay is added from the saved address alone: it works before the first answer, and offline-first.
     if (!out.signaling.some((s) => s.kind === 'relay' && s.url === url)) out.signaling.push({ kind: 'relay', url });

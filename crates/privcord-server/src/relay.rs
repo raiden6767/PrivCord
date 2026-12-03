@@ -282,12 +282,19 @@ impl Relay {
 
     /// Removes every message waiting for a recipient (the store is emptied too). How many there were, or why the file could
     /// not be emptied (then nothing is reported as cleared: the old file would bring the messages back at the next start).
-    pub fn clear_stored(&self, now: i64) -> Result<usize, String> {
+    pub fn clear_stored(&self, _now: i64) -> Result<usize, String> {
         // Alone: no put is half way between its shard and the file while the queue is emptied and rewritten.
         let _alone = self
             .barrier
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self
+            .store
+            .as_ref()
+            .is_some_and(|store| !lock(store).rewrite(&[]))
+        {
+            return Err("could not rewrite the queue; stored messages were kept".into());
+        }
         let mut removed = 0;
         for shard in &self.shards {
             let mut s = lock(shard);
@@ -297,11 +304,7 @@ impl Relay {
         self.queued.store(0, Ordering::Release);
         self.bytes.store(0, Ordering::Release);
         self.mailboxes.store(0, Ordering::Release);
-        if self.rewrite_queue(now) {
-            Ok(removed)
-        } else {
-            Err("the stored messages were removed from memory but the queue file could not be rewritten".into())
-        }
+        Ok(removed)
     }
 
     pub fn queued(&self) -> usize {
@@ -403,6 +406,14 @@ impl Relay {
     }
 
     /// One frame from a connection.
+    pub(crate) fn frame_can_read_disk(&self, raw: &str) -> bool {
+        if raw.trim_start().starts_with('[') {
+            self.nostr.as_ref().is_some_and(|n| n.cfg.persist)
+        } else {
+            self.store.is_some()
+        }
+    }
+
     pub fn frame(&self, conn: &Conn, session: &mut Session, ip: &str, raw: &str, now: i64) {
         // A JSON array is a Nostr message, an object is ours.
         if let Some(n) = &self.nostr {
@@ -705,25 +716,40 @@ impl Relay {
         let Some(store) = &self.store else {
             return true;
         };
-        let mut live: Vec<(String, String, String, i64, i64)> = Vec::new();
-        for shard in &self.shards {
-            let s = lock(shard);
-            for (mailbox, q) in &s.queues {
-                for it in q.iter().filter(|i| i.exp > now) {
-                    live.push((
-                        mailbox.clone(),
-                        it.id.clone(),
-                        it.blob.clone(),
-                        it.ts,
-                        it.exp,
-                    ));
-                }
-            }
-        }
         if let Some(between) = between {
             between();
         }
-        lock(store).rewrite(&live)
+        let live = self.shards.iter().flat_map(|shard| {
+            let mut entries = Vec::new();
+            for (mailbox, queue) in &lock(shard).queues {
+                entries.extend(queue.iter().filter(|item| item.exp > now).map(|item| {
+                    (
+                        mailbox.clone(),
+                        item.id.clone(),
+                        item.blob.clone(),
+                        item.ts,
+                        item.exp,
+                    )
+                }));
+            }
+            entries
+        });
+        lock(store).rewrite_iter(live)
+    }
+
+    pub(crate) fn has_queue_store(&self) -> bool {
+        self.store.is_some()
+    }
+
+    pub(crate) fn snapshot_queue(&self, to: &std::path::Path) -> Result<(), String> {
+        let _alone = self
+            .barrier
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(store) = &self.store {
+            lock(store).snapshot_to(to)?;
+        }
+        Ok(())
     }
 
     /// Final compaction and release of the queue's folder (the server is stopping).

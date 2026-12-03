@@ -186,22 +186,23 @@ fn archive_name(now_secs: u64) -> String {
     )
 }
 
-fn copy_tree(from: &Path, to: &Path, skip_db: bool) -> Result<(), String> {
+fn copy_tree(from: &Path, to: &Path, skip_logs: &[&str]) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for e in std::fs::read_dir(from).map_err(|e| e.to_string())? {
         let e = e.map_err(|e| e.to_string())?;
         let name = e.file_name().to_string_lossy().into_owned();
         // Not part of a backup: the plan (it holds the passphrase and cloud keys), the marker, and these runs' own scratch folders.
         if name == PLAN_FILE
+            || name == crate::fsutil::DATA_LOCK
             || name.starts_with(".backup-")
             || name == crate::backup::MARKER
-            || (skip_db && name == "nostr-events.redb")
+            || skip_logs.contains(&name.as_str())
         {
             continue;
         }
         let ft = e.file_type().map_err(|e| e.to_string())?;
         if ft.is_dir() {
-            copy_tree(&e.path(), &to.join(&name), skip_db)?;
+            copy_tree(&e.path(), &to.join(&name), skip_logs)?;
         } else if ft.is_file() {
             std::fs::copy(e.path(), to.join(&name)).map_err(|er| format!("{name}: {er}"))?;
         }
@@ -245,20 +246,39 @@ fn make_archive(app: &App, pass: &str, name: &str) -> Result<(PathBuf, u64, u64,
         .as_ref()
         .and_then(|r| r.nostr())
         .and_then(|n| n.store());
-    copy_tree(
-        data,
-        &stage,
-        store.is_some_and(crate::nostr::store::Store::is_disk),
-    )?;
+    let mut skip = Vec::new();
+    if app.relay.as_ref().is_some_and(|r| r.has_queue_store()) {
+        skip.push("queue.jsonl");
+    }
+    if let Some(store) = store {
+        skip.push(if store.is_disk() {
+            "nostr-events.redb"
+        } else {
+            "nostr-events.jsonl"
+        });
+    }
+    copy_tree(data, &stage, &skip)?;
+    if let Some(relay) = &app.relay {
+        relay.snapshot_queue(&stage.join("queue.jsonl"))?;
+    }
     if let Some(s) = store {
-        s.snapshot_to(&stage.join("nostr-events.redb"))?;
+        if !s.snapshot_to(&stage.join("nostr-events.redb"))? {
+            s.snapshot_log_to(&stage.join("nostr-events.jsonl"))?;
+        }
     }
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let archive = out_dir.join(name);
-    let made = crate::backup::create(&stage, None, &archive, Some(pass))?;
+    let made = crate::backup::create_from_snapshot(&stage, None, &archive, Some(pass))?;
     // Is it good? Restore it into a scratch folder and count.
-    let (restored, _) = crate::backup::restore(&archive, &verify, Some(pass), false)
-        .map_err(|e| format!("the new backup did not restore, so it was not delivered: {e}"))?;
+    let (restored, _) = crate::backup::restore_snapshot(
+        &archive,
+        &verify,
+        Some(pass),
+        false,
+        Default::default(),
+        None,
+    )
+    .map_err(|e| format!("the new backup did not restore, so it was not delivered: {e}"))?;
     if restored.files != made.files || count_files(&verify) < made.files {
         return Err("the new backup did not restore completely, so it was not delivered".into());
     }
@@ -302,9 +322,10 @@ async fn deliver(d: &Dest, archive: &Path, name: &str, keep: usize) -> Result<St
             let mut all = s3::list(t, PREFIX).await?;
             all.retain(|n| n.ends_with(SUFFIX));
             all.sort();
-            while all.len() > keep {
-                let old = all.remove(0);
-                s3::delete(t, &old).await?;
+            all.dedup();
+            let excess = all.len().saturating_sub(keep);
+            for old in all.iter().take(excess) {
+                s3::delete(t, old).await?;
             }
             Ok(format!("uploaded to bucket {}", t.bucket))
         }
@@ -324,7 +345,7 @@ pub async fn run_now(app: &Arc<App>) -> Option<Run> {
 
 async fn run_inner(app: &Arc<App>) -> Run {
     let dir = app.cfg.server.data_dir.clone();
-    let mut plan = Plan::load(&dir);
+    let plan = Plan::load(&dir);
     let now = now_ms() / 1000;
     let fail = |message: String| Run {
         at: now,
@@ -383,6 +404,7 @@ async fn run_inner(app: &Arc<App>) -> Run {
             }
         }
     };
+    let mut plan = Plan::load(&dir);
     plan.last = Some(run.clone());
     if let Err(e) = plan.save(&dir) {
         log::warn!("backup: could not record the result: {e}");

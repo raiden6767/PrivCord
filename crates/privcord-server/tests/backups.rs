@@ -223,18 +223,35 @@ async fn fake_s3() -> (String, Objects) {
                         .find(|(k, _)| k == "prefix")
                         .map(|(_, v)| v.clone())
                         .unwrap_or_default();
-                    let keys: String = o
+                    let offset: usize = q
+                        .iter()
+                        .find(|(k, _)| k == "continuation-token")
+                        .and_then(|(_, v)| v.strip_prefix("page&=")?.parse().ok())
+                        .unwrap_or(0);
+                    let mut matching: Vec<_> = o
                         .lock()
                         .unwrap()
                         .keys()
                         .filter_map(|k| k.strip_prefix("/bk/"))
                         .filter(|k| k.starts_with(&prefix))
+                        .map(str::to_owned)
+                        .collect();
+                    matching.sort();
+                    let keys: String = matching
+                        .iter()
+                        .skip(offset)
+                        .take(1)
                         .map(|k| format!("<Contents><Key>{k}</Key></Contents>"))
                         .collect();
+                    let next = if offset + 1 < matching.len() {
+                        format!("<IsTruncated>true</IsTruncated><NextContinuationToken>page&amp;={}</NextContinuationToken>", offset + 1)
+                    } else {
+                        "<IsTruncated>false</IsTruncated>".into()
+                    };
                     reply(
                         200,
                         "OK",
-                        format!("<ListBucketResult>{keys}</ListBucketResult>").into_bytes(),
+                        format!("<ListBucketResult>{keys}{next}</ListBucketResult>").into_bytes(),
                     )
                 };
                 let _ = s.write_all(&out).await;
@@ -261,6 +278,29 @@ fn pct_decode(s: &str) -> String {
 }
 
 // ---- tests ----
+
+#[tokio::test]
+async fn offline_maintenance_refuses_a_running_relay_without_a_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let active = dir.path().join("active");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("marker"), b"old").unwrap();
+    let archive = dir.path().join("saved.pcb");
+    privcord_server::backup::create(&source, None, &archive, None).unwrap();
+
+    let mut cfg = privcord_server::config::Config::default();
+    cfg.server.listen = "127.0.0.1:0".into();
+    cfg.server.data_dir = active.clone();
+    cfg.relay.store_and_forward = false;
+    let running = privcord_server::start(cfg).await.unwrap();
+
+    let error = privcord_server::backup::restore(&archive, &active, None, true).unwrap_err();
+    assert!(error.contains("already in use"), "{error}");
+    running.stop().await;
+    privcord_server::backup::restore(&archive, &active, None, true).unwrap();
+    assert_eq!(std::fs::read(active.join("marker")).unwrap(), b"old");
+}
 
 #[tokio::test]
 async fn a_folder_destination_gets_encrypted_verified_backups_and_old_ones_are_pruned() {

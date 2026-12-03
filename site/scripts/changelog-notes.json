@@ -1,4 +1,24 @@
 {
+  "server-reliability-and-safe-recovery": [
+    {
+      "title": "Self-hosted servers restart and back up more reliably",
+      "areas": ["server", "fix"],
+      "changed": "A stopped server releases its connection port, live backups save stable copies of queued messages, cloud backup retention checks every page of results, and restores wait until the server is stopped.",
+      "why": "You can restart a server or recover its data with less risk of interrupting delivery or losing messages."
+    },
+    {
+      "title": "Self-hosted connections handle traffic limits and interruptions better",
+      "areas": ["server", "fix"],
+      "changed": "Active connections honor the monthly traffic limit. A tunnel can still deliver a reply after one side finishes sending, and closed or revoked connections are cleaned up.",
+      "why": "This keeps hosting costs predictable and prevents valid replies from getting cut off."
+    },
+    {
+      "title": "PrivCord rechecks trusted servers before using them",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "PrivCord verifies a saved server's identity before enabling that connection after starting the app.",
+      "why": "Your server access details stay private if the saved address starts pointing to a different server."
+    }
+  ],
   "4f1f851": [
     {
       "title": "Run phone diagnostics on Android",

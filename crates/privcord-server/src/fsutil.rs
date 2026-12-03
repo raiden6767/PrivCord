@@ -53,6 +53,28 @@ pub fn open_private_writable(path: &Path) -> std::io::Result<std::fs::File> {
     )
 }
 
+pub const DATA_LOCK: &str = ".privcord.lock";
+
+/// Serializes server startup and offline maintenance, including deployments with a read-only parent directory.
+pub fn lock_data_dir(dir: &Path) -> Result<std::fs::File, String> {
+    create_private_dir(dir)?;
+    lock_file(&dir.join(DATA_LOCK)).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+pub(crate) fn lock_file(path: &Path) -> Result<std::fs::File, String> {
+    let file = open_private_writable(path)
+        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("already in use by another privcord-server or maintenance command".into())
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(format!("could not lock {}: {e}", path.display()))
+        }
+    }
+}
+
 fn open_private(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
@@ -71,6 +93,13 @@ fn open_private(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Res
 /// Writes `data` to `path` so that it is never visible half-written or with wide permissions: a private temporary file in
 /// the same folder, synced to disk, then renamed over the target.
 pub fn write_private_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    write_private_atomic_with(path, |out| out.write_all(data))
+}
+
+pub(crate) fn write_private_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+) -> Result<(), String> {
     // A name nobody can guess, created only if it does not exist (`create_new` does not follow a link someone left there).
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut salt = [0u8; 8];
@@ -88,12 +117,13 @@ pub fn write_private_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let mut f = o
+    let file = o
         .open(&tmp)
         .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    let written = f
-        .write_all(data)
-        .and_then(|()| f.sync_all())
+    let mut f = std::io::BufWriter::new(file);
+    let written = write(&mut f)
+        .and_then(|()| f.flush())
+        .and_then(|()| f.get_ref().sync_all())
         .map_err(|e| format!("could not write {}: {e}", tmp.display()));
     drop(f);
     if let Err(e) = written {

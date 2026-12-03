@@ -69,14 +69,15 @@ export async function setTorMode(on: boolean): Promise<void> {
   await invoke('set_tor_mode', { on });
 }
 
-export function loadNetworkConfig(): NetworkConfig {
+export function loadNetworkConfig(useSavedServers = true): NetworkConfig {
   let config: NetworkConfig;
   try {
     config = parseNetworkConfig(getSealed('network'));
   } catch {
     config = structuredClone(DEFAULT_NETWORK_CONFIG);
   }
-  config = overlay(config, known());
+  const servers = known();
+  config = overlay(config, useSavedServers ? servers : servers.filter(({ saved }) => !saved.key));
   return torActive ? { ...config, torMode: true } : config;
 }
 
@@ -100,7 +101,14 @@ export async function pushNativeConfig(notify?: { enabled: boolean; previews: bo
       const s = loadSettings();
       prefs = { enabled: s.notificationsEnabled, previews: s.notificationPreviews };
     }
-    await invoke('engine_network', { network: JSON.stringify(network), notify: prefs.enabled, previews: prefs.previews });
+    const { torMode: _startupTor, ...startupNetwork } = loadNetworkConfig(false);
+    await invoke('engine_network', {
+      network: JSON.stringify(network),
+      startupNetwork: JSON.stringify(startupNetwork),
+      serverChecksPending: known().some(({ saved, info }) => Boolean(saved.key) && !info),
+      notify: prefs.enabled,
+      previews: prefs.previews,
+    });
   } catch {
     // Not in the desktop app (browser preview, tests).
   }

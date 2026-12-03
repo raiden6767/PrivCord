@@ -97,6 +97,14 @@ async fn key_of(r: &Running) -> (String, String) {
 
 /// A home server that tunnels to `edge_addr`, expecting the edge to have key `edge_key`.
 async fn home(edge_addr: SocketAddr, edge_key: &str) -> (Running, tempfile::TempDir) {
+    home_forward(edge_addr, edge_key, None).await
+}
+
+async fn home_forward(
+    edge_addr: SocketAddr,
+    edge_key: &str,
+    forward: Option<SocketAddr>,
+) -> (Running, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let listen = format!("127.0.0.1:{}", free_port());
     let mut c = Config::default();
@@ -105,6 +113,7 @@ async fn home(edge_addr: SocketAddr, edge_key: &str) -> (Running, tempfile::Temp
     c.relay.rate_limit = 100_000;
     c.tunnel.edge = format!("ws://{edge_addr}/tunnel");
     c.tunnel.edge_key = edge_key.to_owned();
+    c.tunnel.forward = forward.map(|addr| addr.to_string()).unwrap_or_default();
     (start(c).await.unwrap(), dir)
 }
 
@@ -207,6 +216,49 @@ async fn a_visitor_reaches_a_home_server_through_the_edge() {
     )
     .await;
     assert_eq!(homes["homes"][0]["online"], false, "{homes}");
+    e.stop().await;
+}
+
+#[tokio::test]
+async fn a_tunnel_passes_a_reply_after_the_visitor_finishes_writing() {
+    let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let service_addr = service.local_addr().unwrap();
+    let response = tokio::spawn(async move {
+        let (mut stream, _) = service.accept().await.unwrap();
+        let mut request = Vec::new();
+        stream.read_to_end(&mut request).await.unwrap();
+        assert_eq!(request, b"request");
+        stream.write_all(b"reply").await.unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    let (e, _de, token, port) = edge().await;
+    let (key, _) = key_of(&e).await;
+    let (h, _dh) = home_forward(e.addr, &key, Some(service_addr)).await;
+    let (key, fingerprint) = key_of(&h).await;
+    let (status, _) = http(
+        e.admin_addr().unwrap(),
+        "POST",
+        "/admin/api/trust/servers",
+        Some(&token),
+        Some(json!({ "key": key, "fingerprint": fingerprint, "name": "Home" })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    wait_state(&h, "up").await;
+
+    let mut visitor = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    visitor.write_all(b"request").await.unwrap();
+    visitor.shutdown().await.unwrap();
+    let mut reply = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), visitor.read_to_end(&mut reply))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply, b"reply");
+    response.await.unwrap();
+    h.stop().await;
     e.stop().await;
 }
 

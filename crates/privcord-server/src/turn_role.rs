@@ -440,15 +440,24 @@ pub mod server {
             self.inner.recv(buf).await
         }
         async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
-            let (n, from) = self.inner.recv_from(buf).await?;
-            self.usage.turn(n, 0);
-            Ok((n, self.as_seen_from_outside(from)))
+            loop {
+                let (n, from) = self.inner.recv_from(buf).await?;
+                let from = self.as_seen_from_outside(from);
+                if self.allows(from, n) && self.usage.admit_turn(n, 0) {
+                    return Ok((n, from));
+                }
+                if self.usage.over_cap() {
+                    return Err(webrtc_util::Error::Other(
+                        "traffic allowance used up".into(),
+                    ));
+                }
+            }
         }
         async fn send(&self, buf: &[u8]) -> webrtc_util::Result<usize> {
             self.inner.send(buf).await
         }
         async fn send_to(&self, buf: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
-            if self.usage.over_cap() || !self.allows(target, buf.len()) {
+            if !self.allows(target, buf.len()) || !self.usage.admit_turn(0, buf.len()) {
                 // Dropped, as a congested network would: the sender is told it went.
                 return Ok(buf.len());
             }
@@ -461,7 +470,6 @@ pub mod server {
                 }
                 _ => target,
             };
-            self.usage.turn(0, buf.len());
             self.inner.send_to(buf, target).await
         }
         fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
@@ -849,25 +857,17 @@ mod local_delivery_tests {
     }
 
     #[tokio::test]
-    async fn only_a_live_relay_port_on_loopback_is_shown_as_coming_from_the_public_address() {
+    async fn a_live_relay_port_maps_to_the_public_address_and_other_private_packets_are_dropped() {
         let mock = MockConn::default();
         let g = test_guard(mock.clone(), "34.96.1.10", &[49300]);
         mock.queue_incoming(addr("127.0.0.1:49300"));
         mock.queue_incoming(addr("127.0.0.1:53")); // some other program on this machine
-        mock.queue_incoming(addr("198.51.100.7:4000"));
+        mock.queue_incoming(addr("8.8.8.8:4000"));
         let mut buf = [0u8; 8];
         assert_eq!(
             g.recv_from(&mut buf).await.unwrap().1,
             addr("34.96.1.10:49300")
         );
-        assert_eq!(
-            g.recv_from(&mut buf).await.unwrap().1,
-            addr("127.0.0.1:53"),
-            "must not be presented as the public address"
-        );
-        assert_eq!(
-            g.recv_from(&mut buf).await.unwrap().1,
-            addr("198.51.100.7:4000")
-        );
+        assert_eq!(g.recv_from(&mut buf).await.unwrap().1, addr("8.8.8.8:4000"));
     }
 }

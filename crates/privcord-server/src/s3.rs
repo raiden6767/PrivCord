@@ -339,35 +339,69 @@ pub async fn delete(t: &Target, name: &str) -> Result<(), String> {
     }
 }
 
-/// Names (without the folder) of the objects in this target's folder that start with `starts`, in the order the storage gives them
-/// (S3 lists by name, and backup names carry their date, so this is oldest first).
+fn xml_text(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// Names (without the folder) of the objects in this target's folder that start with `starts`.
 pub async fn list(t: &Target, starts: &str) -> Result<Vec<String>, String> {
-    let prefix = if t.prefix.is_empty() {
-        starts.to_owned()
-    } else {
-        format!("{}/{starts}", t.prefix)
-    };
-    let query = vec![
-        ("list-type".to_owned(), "2".to_owned()),
-        ("prefix".to_owned(), prefix.clone()),
-    ];
-    let (s, b) = call(t, "GET", &format!("/{}", t.bucket), &query, None).await?;
-    if !(200..300).contains(&s) {
-        return Err(explain(s, &b));
-    }
-    let text = String::from_utf8_lossy(&b);
-    let strip = if t.prefix.is_empty() {
+    let folder = if t.prefix.is_empty() {
         String::new()
     } else {
         format!("{}/", t.prefix)
     };
-    Ok(text
-        .split("<Key>")
-        .skip(1)
-        .filter_map(|p| p.split("</Key>").next())
-        .filter_map(|k| k.strip_prefix(strip.as_str()))
-        .map(str::to_owned)
-        .collect())
+    let prefix = format!("{folder}{starts}");
+    let path = format!("/{}", t.bucket);
+    let mut query = vec![
+        ("list-type".to_owned(), "2".to_owned()),
+        ("max-keys".to_owned(), "100".to_owned()),
+        ("prefix".to_owned(), prefix.clone()),
+    ];
+    let mut keys = Vec::new();
+    let mut tokens = std::collections::HashSet::new();
+    loop {
+        let (status, body) = call(t, "GET", &path, &query, None).await?;
+        if !(200..300).contains(&status) {
+            return Err(explain(status, &body));
+        }
+        let text =
+            std::str::from_utf8(&body).map_err(|e| format!("invalid storage listing: {e}"))?;
+        if !text.contains("</ListBucketResult>") {
+            return Err("the storage sent an incomplete listing".into());
+        }
+        keys.extend(
+            text.split("<Key>")
+                .skip(1)
+                .filter_map(|entry| entry.split_once("</Key>"))
+                .map(|(key, _)| xml_text(key))
+                .filter(|key| key.starts_with(&prefix))
+                .filter_map(|key| key.strip_prefix(&folder).map(str::to_owned)),
+        );
+        if !text.contains("<IsTruncated>true</IsTruncated>") {
+            return Ok(keys);
+        }
+        let next = text
+            .split_once("<NextContinuationToken>")
+            .and_then(|(_, tail)| tail.split_once("</NextContinuationToken>"))
+            .map(|(token, _)| xml_text(token))
+            .filter(|token| !token.is_empty())
+            .ok_or("the storage listing is missing its continuation token")?;
+        if !tokens.insert(next.clone()) {
+            return Err("the storage repeated a listing continuation token".into());
+        }
+        if let Some((_, token)) = query
+            .iter_mut()
+            .find(|(name, _)| name == "continuation-token")
+        {
+            *token = next;
+        } else {
+            query.push(("continuation-token".to_owned(), next));
+        }
+    }
 }
 
 /// Writes and removes a tiny object: shows that the keys, the bucket and the endpoint work, before a real backup depends on them.
