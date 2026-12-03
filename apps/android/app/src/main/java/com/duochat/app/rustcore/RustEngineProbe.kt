@@ -29,6 +29,7 @@ object RustEngineProbe {
     }
 
     /** "ok", or "failed at <step>: <error>". Blocking: call it off the main thread. */
+    @Synchronized
     fun run(context: Context): String {
         val slot = "probe"
         val dir = File(context.noBackupFilesDir, "rust-probe").apply { mkdirs() }

@@ -429,6 +429,9 @@ private fun RootScreen(viewModel: AppViewModel) {
                     insight = viewModel::insight,
                     diagnosticsJson = viewModel::diagnosticsJson,
                     selfTestJson = viewModel::selfTestJson,
+                    phoneTestTools = {
+                        com.duochat.app.ui.PhoneTestTools(state.contacts, viewModel::runPhoneDiagnostics)
+                    },
                     diagStatus = viewModel::diagStatusJson,
                     diagExport = viewModel::diagExport,
                     onDiagClear = viewModel::diagClear,

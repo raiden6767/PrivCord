@@ -102,6 +102,8 @@ rule(r"desktop/src/lib/(waveform|receipts|quickSend)(\.test)?\.ts", "Voice-note 
 rule(r"desktop/src/lib/(privacyCheckup|pins|networkHosts|quietHours|deliveryDetails|storage)(\.test)?\.ts", "Small pure helpers for the screens: privacy checkup, pinned chats, the hosts the app contacts", "Desktop UI", "UI", UI, "Stays")
 rule(r"desktop/src/lib/hosted/linkByScan\.test\.ts", "Linking a new device by scanning: the commands sent and the stages shown", "Desktop adapter + engine host", "Adapter", ADAPTER, "Stays")
 # ---- android
+rule(r"android/.*/diagnostics/PhoneDiagnostics\.kt", "Runs local and paired Android chat diagnostics with generated samples", "Android diagnostic orchestration", "Adapter", ADAPTER, "Stays", "Phone diagnostics smoke checks")
+rule(r"android/.*/diagnostics/PhoneReport\.kt", "Encodes structured phone check results and exports a ZIP", "Android diagnostic export", "Adapter", ADAPTER, "Stays", "PhoneReportTest")
 rule(r"android/.*/ui/.*", "Compose screens", "UI", "UI", UI, "Stays")
 rule(r"android/.*/rustcore/.*\.kt", "Android adapters for the Rust engine (Keystore secret store, on-device probe)", "Platform adapter for engine ports", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/data/AutoBackup\.kt", "Android automatic backups: folder access and Keystore-held passphrase", "Backup (platform side)", "Adapter", ADAPTER, "Stays")
