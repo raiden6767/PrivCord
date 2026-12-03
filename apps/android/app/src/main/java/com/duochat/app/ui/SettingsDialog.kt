@@ -93,6 +93,7 @@ fun SettingsDialog(
     insight: suspend (String, String) -> String = { _, _ -> "[]" },
     diagnosticsJson: suspend (String) -> String = { "{}" },
     selfTestJson: suspend () -> String = { "[]" },
+    phoneTestTools: @Composable () -> Unit = {},
     onSetSecureScreen: (Boolean) -> Unit = {},
     onSetSyncMedia: (Boolean) -> Unit = {},
     storageByChatJson: suspend () -> String = { "[]" },
@@ -963,6 +964,8 @@ SectionTitle("About PrivCord")
                 DetailRow("Rust engine", probe)
                     Spacer(Modifier.height(12.dp))
                     AboutTools(settings.network, insight, diagnosticsJson, selfTestJson)
+                    Spacer(Modifier.height(12.dp))
+                    phoneTestTools()
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(

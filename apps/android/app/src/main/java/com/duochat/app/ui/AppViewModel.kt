@@ -281,6 +281,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun selfTestJson(): String = engine?.selfTestJson() ?: "[]"
 
+    suspend fun runPhoneDiagnostics(
+        role: com.duochat.app.diagnostics.PhoneRole,
+        peer: String?,
+        code: String?,
+        progress: (com.duochat.app.diagnostics.Check) -> Unit,
+    ): com.duochat.app.diagnostics.DiagnosticRun =
+        com.duochat.app.diagnostics.PhoneDiagnostics.run(getApplication(), engine, role, peer, code, progress)
+
     suspend fun diagStatusJson(): String = engine?.diagStatusJson() ?: "{}"
 
     suspend fun diagExport(about: String): String = engine?.diagExport(about).orEmpty()
