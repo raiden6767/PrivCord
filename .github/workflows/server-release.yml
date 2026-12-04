@@ -8,10 +8,15 @@ on:
         description: Also attach the files to the "Server" release
         type: boolean
         default: false
+      refresh_checksums:
+        description: Recreate checksums for the existing Server downloads without rebuilding
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   build:
+    if: '!inputs.refresh_checksums'
     strategy:
       matrix:
         include:
@@ -38,14 +43,15 @@ jobs:
         run: |
           mkdir out
           ext=""; [ "${{ matrix.file }}" = "privcord-server.exe" ] && ext=".exe"
-          cp "target/release/${{ matrix.file }}" "out/privcord-server-${{ matrix.name }}$ext"
-          cd out && (sha256sum * 2>/dev/null || shasum -a 256 *) > "SHA256-${{ matrix.name }}.txt"
+          binary="privcord-server-${{ matrix.name }}$ext"
+          cp "target/release/${{ matrix.file }}" "out/$binary"
+          cd out && (sha256sum "$binary" 2>/dev/null || shasum -a 256 "$binary") > "SHA256-${{ matrix.name }}.txt"
       - uses: actions/upload-artifact@v7
         with:
           name: privcord-server-${{ matrix.name }}
           path: out/*
   publish:
-    if: inputs.publish
+    if: inputs.publish && !inputs.refresh_checksums
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -75,3 +81,23 @@ jobs:
                  --notes "The self-hosted relay, Nostr and TURN server. Download the file for your system, then run: privcord-server init --turn, privcord-server doctor, privcord-server serve. See crates/privcord-server/README.md. Whoever runs it is responsible for it." --latest=false
           cp scripts/install-server.sh out/install.sh
           gh release upload Server out/* --clobber --repo "$GITHUB_REPOSITORY"
+  checksums:
+    if: inputs.publish && inputs.refresh_checksums
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish checksums for the existing server binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/Server")
+          for platform in linux-x86_64 linux-aarch64 macos-arm64 windows-x86_64; do
+            binary="privcord-server-$platform"
+            if [ "$platform" = windows-x86_64 ]; then binary="$binary.exe"; fi
+            digest=$(jq -er --arg binary "$binary" '.assets[] | select(.name == $binary) | .digest' <<< "$assets")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s  %s\n' "${digest#sha256:}" "$binary" > "SHA256-$platform.txt"
+          done
+          gh release upload Server SHA256-*.txt --clobber --repo "$GITHUB_REPOSITORY"
