@@ -13,8 +13,10 @@ What stage 1 does:
   in **Settings > About > Rust core**. "v0.1.0 · self-test ok" means the native library loaded and works on that device.
   "not available (...)" means the library for that CPU is missing from the APK.
 
-Building locally needs the Android NDK, `cargo-ndk` and the four Rust targets; otherwise download the APK from the CI
-run's `duochat-android` artifact.
+Building locally needs the Android NDK and `cargo-ndk`. Download the published APK from the
+[Android release](https://github.com/raiden6767/PrivCord/releases/tag/Android).
+For a preview, the **Test builds** workflow keeps its `duochat-android` artifact for three days.
+Pull request CI keeps its preview for one day.
 
 **Stage 2, first piece: the engine probe.** Settings > About > **Rust engine** starts a real Rust engine on the phone
 against a throwaway database and Keystore slot, creates an identity, reads its card and snapshot, checks the secret

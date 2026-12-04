@@ -49,6 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: privcord-server-${{ matrix.name }}
+          retention-days: 3
           path: out/*
   publish:
     if: inputs.publish && !inputs.refresh_checksums

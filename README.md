@@ -124,17 +124,13 @@ your own: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The app shows the real conne
 
 ## Get it
 
-The Windows desktop app and the Android apps are built by CI. Open the latest **CI** run on GitHub and
-download the artifacts:
+Download the published builds for [Android](https://github.com/raiden6767/PrivCord/releases/tag/Android),
+[Windows](https://github.com/raiden6767/PrivCord/releases/tag/Windows), and
+[Linux](https://github.com/raiden6767/PrivCord/releases/tag/Linux) from GitHub Releases.
 
-| Artifact | What it is |
-|---|---|
-| `duochat-windows-unsigned` | Windows installer (unsigned, so SmartScreen warns you) |
-| `duochat-android` | Android app (`com.duochat.app`), running on the shared Rust engine: install `app-arm64-v8a-release.apk` (almost every phone; `armeabi-v7a` is for old 32-bit phones) |
-
-Android debug builds are signed with one fixed debug key (`apps/android/keystore/debug.keystore`, committed on
-purpose, protects nothing), so a newer build updates an older one in place. Building from source:
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/rust/ANDROID.md](docs/rust/ANDROID.md).
+The **Test builds** workflow produces Android and Windows preview artifacts. Download previews within three days.
+Pull request CI previews expire after one day. For building from source, see
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/rust/ANDROID.md](docs/rust/ANDROID.md).
 
 ## Frequently asked questions
 

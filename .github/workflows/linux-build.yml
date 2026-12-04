@@ -90,6 +90,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: privcord-linux-x86_64
+          retention-days: 3
           path: |
             out/PrivCord-amd64.deb
             out/PrivCord-x86_64.rpm

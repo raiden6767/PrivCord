@@ -201,9 +201,12 @@ jobs:
           for abi in arm64-v8a armeabi-v7a; do
             python3 apps/android/tools/check_native_links.py apps/android/app/build/outputs/apk/release/app-$abi-release.apk "$dexdump"
           done
-      - uses: actions/upload-artifact@v7
+      # Main builds validate the APK above. Release downloads come from the manual build workflow.
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
           name: duochat-android
+          retention-days: 1
           path: apps/android/app/build/outputs/apk/release/*.apk
 
   android-launch:
@@ -243,7 +246,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # Install, open, wait, and fail if the app is no longer running. The full log is kept either way.
+      # Install, open, wait, and fail if the app is no longer running. Keep the log as an artifact if the check fails.
       - name: Open the app and keep it open for 30 seconds
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -259,10 +262,12 @@ jobs:
             adb logcat -d -b main -b system -b crash > android-launch-logcat.txt || true
             grep -E "FATAL EXCEPTION|Fatal signal|AndroidRuntime|DEBUG   :|libprivcord|uniffi" android-launch-logcat.txt | head -200 || true
             adb shell pidof com.duochat.app
-      - if: always()
+      - if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: android-launch-logcat
+          retention-days: 2
+          if-no-files-found: ignore
           path: android-launch-logcat.txt
 
   fuzz:
@@ -296,6 +301,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fuzz-crash
+          retention-days: 7
           path: fuzz/artifacts
 
   windows-installer:
@@ -333,4 +339,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: duochat-windows-unsigned
+          retention-days: 1
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe

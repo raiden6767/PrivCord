@@ -31,6 +31,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: duochat-windows
+          retention-days: 1
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
 
   android:
@@ -78,6 +79,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: duochat-android
+          retention-days: 1
           path: |
             apps/android/app/build/outputs/bundle/release/*.aab
             apps/android/app/build/outputs/apk/release/*.apk
