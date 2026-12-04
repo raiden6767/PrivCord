@@ -133,16 +133,15 @@ class BleTransport(
     override fun start() {
         handler.post {
             if (started) return@post
+            if (!hasPermissions()) return@post fail("Bluetooth permission not granted.")
             val bt = adapter
             if (bt == null || !bt.isEnabled) return@post fail("Bluetooth is off or unavailable.")
-            if (!hasPermissions()) return@post fail("Bluetooth permission not granted.")
             started = true
             // A radio call that throws (a vendor Bluetooth stack, a permission revoked mid-way) must turn Bluetooth off for
             // this friend, never take the whole app down: Bluetooth starts on its own at launch, so a crash here repeats.
             try {
                 watchAdapter()
                 startGattServer()
-                startAdvertising()
                 if (initiateAsCentral) startScan()
             } catch (t: Throwable) {
                 android.util.Log.w("DuoChat", "Bluetooth link could not start", t)
@@ -423,10 +422,18 @@ class BleTransport(
         service.addCharacteristic(rx)
         service.addCharacteristic(tx)
         txCharacteristic = tx
-        server.addService(service)
+        if (!server.addService(service)) fail("Bluetooth could not register the nearby connection.")
     }
 
     private val serverCallback = object : BluetoothGattServerCallback() {
+        override fun onServiceAdded(status: Int, service: BluetoothGattService) {
+            handler.post {
+                if (!started || service.uuid != BleConstants.SERVICE_UUID || gattServer == null) return@post
+                if (status == BluetoothGatt.GATT_SUCCESS) radio { startAdvertising() }
+                else fail("Bluetooth could not register the nearby connection (status $status).")
+            }
+        }
+
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             handler.post {
@@ -531,13 +538,18 @@ class BleTransport(
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 handler.post {
-                    if (!started || isOpen || clientGatt != null) return@post
+                    if (scanCallback !== this || !started || isOpen || clientGatt != null) return@post
                     val data = result.scanRecord?.getManufacturerSpecificData(BleConstants.COMPANY_ID) ?: return@post
                     if (tags.none { it.contentEquals(data) }) return@post
                     BleLog.add("scanning: saw the friend's tag, connecting")
                     stopScan()
                     radio {
                         val gatt = result.device.connectLe(context, clientCallback)
+                        if (gatt == null) {
+                            fail("Bluetooth could not open the nearby connection. Trying again.")
+                            scheduleRescan()
+                            return@radio
+                        }
                         clientGatt = gatt
                         discovering = false
                         // Some phones never call back on a connection attempt, or stall half-way through setup.
@@ -553,7 +565,12 @@ class BleTransport(
             }
 
             override fun onScanFailed(errorCode: Int) {
-                handler.post { fail("Bluetooth scan failed (${BleLog.scanFailure(errorCode)}).") }
+                handler.post {
+                    if (scanCallback !== this) return@post
+                    stopScan()
+                    fail("Bluetooth scan failed (${BleLog.scanFailure(errorCode)}). Trying again.")
+                    scheduleRescan()
+                }
             }
         }
         scanCallback = callback

@@ -143,7 +143,7 @@ import java.util.Locale
 
 /**
  * One conversation: a friend or a group. The header shows the name, one status line and a single overflow menu.
- * Dangerous actions (erase everything) are not here; they live in Settings > Security.
+ * Dangerous actions (erase everything) are not here; they live in Settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -280,7 +280,7 @@ fun ChatScreen(
                             )
                             if (friend != null && friend.link != LinkStatus.CONNECTED) {
                                 DropdownMenuItem(
-                                    text = { Text("Connect over Bluetooth") },
+                                    text = { Text("Connect via Bluetooth") },
                                     onClick = { menuOpen = false; onConnectBluetooth() },
                                 )
                             }

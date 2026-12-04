@@ -1,4 +1,18 @@
 {
+  "bluetooth-chat-and-settings-shortcut": [
+    {
+      "title": "Connect over Bluetooth from a chat",
+      "areas": ["android", "fix"],
+      "changed": "Tap Connect via Bluetooth in a friend’s chat. Android asks for permission when needed and PrivCord starts looking as soon as you allow it. It also retries interrupted searches.",
+      "why": "You can connect nearby without first visiting PrivCord settings, and a previous search can no longer interrupt the current one."
+    },
+    {
+      "title": "Erase everything is easier to find",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The erase action is at the top of Settings. It still opens the confirmation screen. Android keeps Bluetooth diagnostics behind a separate button.",
+      "why": "You can find the action without scrolling through device and connection settings."
+    }
+  ],
   "windows-server-backup-restore": [
     {
       "title": "Server backups restore on Windows",

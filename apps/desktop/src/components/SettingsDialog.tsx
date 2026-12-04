@@ -315,7 +315,20 @@ export function SettingsDialog({
   const appVersion = useAppVersion();
 
   return (
-    <Modal open={open} onClose={onClose} title="Settings" wide className="tall">
+    <Modal open={open} onClose={onClose} title="Settings" wide className="tall settings-modal">
+      <div className="button-row">
+        <button
+          type="button"
+          className="button danger"
+          onClick={() => {
+            onClose();
+            onOpenNuke();
+          }}
+        >
+          <AlertIcon size={15} />
+          Erase everything…
+        </button>
+      </div>
       <div className="tabs" role="tablist" aria-label="Settings sections">
         {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
           <button
@@ -348,7 +361,7 @@ export function SettingsDialog({
         </button>
         <div>
           <strong>Show advanced settings</strong>
-          <p className="muted small" id="adv-hint">Connection options and power-user tools. Everyday features stay visible.</p>
+          <p className="muted small" id="adv-hint">Connection options and diagnostics.</p>
         </div>
       </div>
 
@@ -601,25 +614,6 @@ export function SettingsDialog({
                 >
                   <TrashIcon size={15} />
                   Clear chats…
-                </button>
-              </div>
-              <div className="emergency-block">
-                <div>
-                  <strong>Erase everything</strong>
-                  <p className="muted small">
-                    Deletes chats, friends, groups, keys and settings from this device and starts over. Other people keep what they already received.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="button danger"
-                  onClick={() => {
-                    onClose();
-                    onOpenNuke();
-                  }}
-                >
-                  <AlertIcon size={15} />
-                  Erase everything…
                 </button>
               </div>
             </div>

@@ -1,6 +1,9 @@
 package com.duochat.app
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import android.widget.Toast
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -37,7 +40,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.duochat.app.ble.AndroidBleEnvironment
+import com.duochat.app.ble.BleAvailability
+import com.duochat.app.ble.BlePermissions
 import com.duochat.app.data.EnginePhase
+import com.duochat.app.data.TransportMode
 import com.duochat.app.ui.AddFriendScreen
 import com.duochat.app.ui.AppViewModel
 import com.duochat.app.ui.ChatScreen
@@ -145,6 +152,50 @@ private fun RootScreen(viewModel: AppViewModel) {
         } else {
             viewModel.updateSettings { copy(notificationsEnabled = true) }
         }
+    }
+
+    var pendingBluetoothChat by rememberSaveable { mutableStateOf<String?>(null) }
+    fun bluetoothNotice(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    fun connectBluetooth(uid: String) {
+        if (route != "chat:$uid" || viewModel.locked.value) return
+        viewModel.connectBluetooth(uid) { result ->
+            result.exceptionOrNull()?.message?.let { bluetoothNotice(it) }
+                ?: bluetoothNotice("Looking nearby. Ask your friend to open this chat and tap Connect via Bluetooth.")
+        }
+    }
+    val enableBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val uid = pendingBluetoothChat
+        pendingBluetoothChat = null
+        viewModel.refreshBluetooth()
+        if (uid != null && route == "chat:$uid" && !viewModel.locked.value) {
+            if (it.resultCode == android.app.Activity.RESULT_OK) connectBluetooth(uid)
+            else bluetoothNotice("Turn on Bluetooth to connect nearby.")
+        }
+    }
+    fun continueBluetooth(uid: String) {
+        pendingBluetoothChat = null
+        if (route != "chat:$uid" || viewModel.locked.value) return
+        when (AndroidBleEnvironment(context).availability()) {
+            BleAvailability.READY -> connectBluetooth(uid)
+            BleAvailability.ADAPTER_OFF -> {
+                pendingBluetoothChat = uid
+                try {
+                    enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    pendingBluetoothChat = null
+                    bluetoothNotice("Turn on Bluetooth in Quick Settings, then try again.")
+                }
+            }
+            BleAvailability.UNSUPPORTED -> bluetoothNotice("This phone does not support Bluetooth LE.")
+            BleAvailability.NEEDS_PERMISSION -> {
+                val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Nearby devices" else "Location"
+                bluetoothNotice("Allow $permission for PrivCord in Android Settings to connect.")
+            }
+        }
+    }
+    val bluetoothPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        viewModel.refreshBluetooth()
+        pendingBluetoothChat?.let(::continueBluetooth)
     }
 
     val state = chat
@@ -357,8 +408,15 @@ private fun RootScreen(viewModel: AppViewModel) {
                         onOpenConnectionSettings = { settingsOpen = true },
                         insight = viewModel::insight,
                         onConnectBluetooth = {
-                            viewModel.connectBluetooth(openChatId) { result ->
-                                result.exceptionOrNull()?.message?.let { settingsOpen = true; android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+                            if (settings.network.transportMode == TransportMode.INTERNET_ONLY) {
+                                bluetoothNotice("Connection mode is set to Internet only.")
+                            } else if (pendingBluetoothChat == null) {
+                                if (AndroidBleEnvironment(context).availability() == BleAvailability.NEEDS_PERMISSION) {
+                                    pendingBluetoothChat = openChatId
+                                    bluetoothPermission.launch(BlePermissions.required())
+                                } else {
+                                    continueBluetooth(openChatId)
+                                }
                             }
                         },
                     )
@@ -446,7 +504,6 @@ private fun RootScreen(viewModel: AppViewModel) {
                         manualOpen = true
                     },
                     onOpenNuke = { nukeOpen = true },
-                    onBluetoothPermissionResult = viewModel::refreshBluetooth,
                     onExportBackup = viewModel::exportBackup,
                     onImportBackup = viewModel::importBackup,
                     onStartDeviceLink = viewModel::startDeviceLink,

@@ -298,7 +298,7 @@ export class HostedChatEngine implements ChatEngineApi {
       if (this.deps.expectedUid && own !== this.deps.expectedUid) {
         throw new Error(
           own
-            ? 'The engine holds a different identity than this app. Restart the app; if this stays, use Settings > Security > Erase everything.'
+            ? 'The engine holds a different identity than this app. Restart the app; if this stays, use Settings > Erase everything.'
             : 'The Rust engine has no identity yet.',
         );
       }

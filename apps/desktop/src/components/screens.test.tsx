@@ -62,6 +62,18 @@ it('opens the deferred Settings dialog and restores focus on close', async () =>
   expect(document.activeElement).toBe(trigger);
 });
 
+it('opens erase confirmation from the first Settings tab', async () => {
+  const engine = await show(baseState());
+  await click(byLabel('Settings'));
+  const erase = () => qa('[role="dialog"][aria-label="Settings"] button')
+    .find((button) => button.textContent?.trim() === 'Erase everything…');
+  await vi.waitFor(() => expect(erase()).toBeDefined());
+  expect(q('[role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
+  await click(erase());
+  expect(document.body.textContent).toContain('Erase everything on this device');
+  expect(engine.calls.clearLocalData).toBeUndefined();
+});
+
 it('lists Quick Send recipients without asking the engine for any message bodies', async () => {
   const invoke = vi.fn(async () => [
     { id: 'group', name: 'Family', group: true },

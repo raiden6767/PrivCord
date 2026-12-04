@@ -3032,6 +3032,14 @@ input[type='checkbox'] {
   border-bottom: 1px solid var(--border);
 }
 
+.modal-backdrop:has(> .settings-modal) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-modal .tabs {
+  flex-wrap: wrap;
+}
+
 .tab {
   padding: 10px 14px;
   border: 0;

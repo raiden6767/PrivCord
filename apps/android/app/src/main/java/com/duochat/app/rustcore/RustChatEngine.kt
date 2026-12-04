@@ -706,7 +706,7 @@ class RustChatEngine(
 
                 override fun onClose() {
                     val current = links[peer]
-                    if (lan?.isOpen(peer) == true || current != null && current !== mine[0]) return
+                    if (lan?.isOpen(peer) == true || bleLinks[peer]?.isOpen == true || current != null && current !== mine[0]) return
                     com.duochat.app.engine.Diag.log("link", "connection closed")
                     stopSender(peer)
                     inbound.trySend(Inbound.Down(peer))
@@ -800,7 +800,7 @@ class RustChatEngine(
     override suspend fun connectBluetooth(uid: String, manual: Boolean): Result<Unit> {
         val failure = { message: String -> Result.failure<Unit>(IllegalStateException(message)) }
         val network = networkConfig()
-        if (network.transportMode == TransportMode.INTERNET_ONLY || !network.bluetooth) {
+        if (network.transportMode == TransportMode.INTERNET_ONLY || (!manual && !network.bluetooth)) {
             return failure("Bluetooth is disabled by the current connection settings.")
         }
         val own = last?.ownUid ?: return failure("Identity is not ready yet.")
@@ -813,7 +813,7 @@ class RustChatEngine(
         if (bleLinks.isNotEmpty() && !bleLinks.containsKey(uid)) return failure("Bluetooth is already in use for another friend.")
         when (bleEnv.availability()) {
             BleAvailability.UNSUPPORTED -> return failure("This phone has no Bluetooth LE.")
-            BleAvailability.NEEDS_PERMISSION -> return failure("Bluetooth permission is needed. Allow it in Settings.")
+            BleAvailability.NEEDS_PERMISSION -> return failure("Allow nearby devices to connect over Bluetooth.")
             BleAvailability.ADAPTER_OFF -> return failure("Bluetooth is off. Turn it on, then try again.")
             BleAvailability.READY -> Unit
         }
@@ -822,7 +822,7 @@ class RustChatEngine(
         }
         return try {
             val currentNetwork = networkConfig()
-            if (currentNetwork.transportMode == TransportMode.INTERNET_ONLY || !currentNetwork.bluetooth) {
+            if (currentNetwork.transportMode == TransportMode.INTERNET_ONLY || (!manual && !currentNetwork.bluetooth)) {
                 return failure("Bluetooth is disabled by the current connection settings.")
             }
             if (bleLinks.isNotEmpty() && !bleLinks.containsKey(uid)) {
@@ -830,41 +830,44 @@ class RustChatEngine(
             }
             val secret = call { bleSecret(uid) }.getOrElse { return failure("Bluetooth could not start.") }
             bleLinks.remove(uid)?.close()
-            val created = BleTransport(
+            lateinit var created: BleTransport
+            created = BleTransport(
                 app, { secret },
-                // Two phones: the lower uid scans, the higher one is found.
-                own < uid,
+                // Both phones must choose opposite roles, including when dialing a device address.
+                initiatorOf[uid] ?: (own < uid),
                 object : BleTransport.Handlers {
                     override fun onOpen() {
+                        if (bleLinks[uid] !== created) return
                         inbound.trySend(Inbound.Up(uid, PathKind.BLUETOOTH, LinkKind.LAYERED))
                         scope.launch { requestRefresh() }
                     }
 
                     override fun onClose() {
-                        bleLinks.remove(uid)
-                        stopSender(uid)
-                        inbound.trySend(Inbound.Down(uid))
+                        if (!bleLinks.remove(uid, created)) return
+                        created.close()
+                        if (links[uid]?.isOpen != true && lan?.isOpen(uid) != true) {
+                            stopSender(uid)
+                            inbound.trySend(Inbound.Down(uid))
+                        }
                         scope.launch { requestRefresh() }
                     }
 
                     override fun onFrame(data: String) {
-                        inbound.trySend(Inbound.Frame(uid, data))
+                        if (bleLinks[uid] === created) inbound.trySend(Inbound.Frame(uid, data))
                     }
 
                     override fun onError(message: String) {
-                        if (manual) say(message)
+                        if (manual && bleLinks[uid] === created) say(message)
                     }
                 },
             )
             bleLinks[uid] = created
             created.start()
             scope.launch {
-                delay(BLE_SEARCH_MS)
-                val t = bleLinks[uid]
-                if (t != null && !t.isOpen) {
-                    bleLinks.remove(uid)
-                    t.close()
-                    if (manual) say("No friend found nearby over Bluetooth. Check that they have PrivCord open with Bluetooth on.")
+                delay(if (manual) BLE_MANUAL_SEARCH_MS else BLE_SEARCH_MS)
+                if (!created.isOpen && bleLinks.remove(uid, created)) {
+                    created.close()
+                    if (manual) say("No friend found nearby. Ask them to open this chat and tap Connect via Bluetooth.")
                     requestRefresh()
                 }
             }
@@ -881,7 +884,7 @@ class RustChatEngine(
     override fun refreshBluetooth() {
         val open = bleLinks.values.any { it.isOpen }
         val status = bluetoothStatusFor(
-            enabledInSettings = networkConfig().bluetooth,
+            enabledInSettings = open || bleLinks.isNotEmpty() || networkConfig().bluetooth,
             hasEnvironment = true,
             linkIsBluetooth = bleLinks.isNotEmpty(),
             linkReady = open,
@@ -1510,7 +1513,15 @@ class RustChatEngine(
             dialStartedAt.clear()
         }
         if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
-            for ((peer, link) in bleLinks.entries.toList()) if (bleLinks.remove(peer, link)) link.close()
+            for ((peer, link) in bleLinks.entries.toList()) {
+                if (!bleLinks.remove(peer, link)) continue
+                if (link.isOpen && links[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
+                    stopSender(peer)
+                    inbound.trySend(Inbound.Down(peer))
+                }
+                link.close()
+            }
+            refreshBluetooth()
         }
         lan?.refreshPolicy()
         sockets.reconfigure()
@@ -1683,6 +1694,8 @@ class RustChatEngine(
         const val READY_GUARD_MS = 8_000L
         const val MANUAL_PREFIX = "RUST1:"
         const val BLE_SEARCH_MS = 30_000L
+        // Android's shared scan throttle can wait 30 seconds before letting a new scan start.
+        const val BLE_MANUAL_SEARCH_MS = 60_000L
         const val BLE_RETRY_MS = 60_000L
 
         /** Messages of each chat in a snapshot; "Load earlier" adds this many more. */

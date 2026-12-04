@@ -1,11 +1,6 @@
 package com.duochat.app.ui
 
-import android.content.Intent
 import android.graphics.Color as AndroidColor
-import android.net.Uri
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,9 +24,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.safeDrawing
@@ -59,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.coerceAtLeast
@@ -99,7 +91,6 @@ fun SettingsDialog(
     storageByChatJson: suspend () -> String = { "[]" },
     onOpenManual: () -> Unit,
     onOpenNuke: () -> Unit,
-    onBluetoothPermissionResult: () -> Unit = {},
     onExportBackup: (String, (Result<String>) -> Unit) -> Unit = { _, _ -> },
     onImportBackup: (String, String, (Result<String>) -> Unit) -> Unit = { _, _, _ -> },
     onStartDeviceLink: ((Result<String>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Not available."))) },
@@ -177,34 +168,36 @@ fun SettingsDialog(
                         Icon(Icons.Filled.Close, contentDescription = "Close settings")
                     }
                 }
+                OutlinedButton(
+                    onClick = { onDismiss(); onOpenNuke() },
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text("Erase everything…")
+                }
                 Spacer(Modifier.height(16.dp))
                 // Who you are, at the top: the name friends see, on a card with your avatar.
                 Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         InitialsAvatar(settings.displayName.ifBlank { "You" }, 56)
                         Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(settings.displayName.ifBlank { "No name yet" }, style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Most settings are for this device only. Quiet hours, mutes, pins and screen privacy follow you to your linked devices.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            settings.displayName.ifBlank { "No name yet" },
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(16.dp))
                 ToggleRow(
                     title = "Show advanced settings",
-                    description = "Connection options, Bluetooth mesh, diagnostics and power-user tools. Everything you need every day is already above.",
+                    description = "Connection options, Bluetooth mesh and diagnostics.",
                     checked = settings.advanced,
                     onChange = { on -> onUpdateSettings { copy(advanced = on) } },
                 )
                 Spacer(Modifier.height(12.dp))
 
-                // Linked devices and the things people reach for most come first; clearing data comes last.
                 SectionTitle("Devices")
                 val devicesLine by androidx.compose.runtime.produceState<String?>(null, state.devices) {
                     value = com.duochat.app.data.parseDevicesLine(insight("devices_summary", com.duochat.app.data.devicesInput(state.devices)))
@@ -615,19 +608,16 @@ SectionTitle("Appearance")
 
 
                     Spacer(Modifier.height(14.dp))
-                    BluetoothBlock(
-                        status = state.bluetooth,
-                        onPermissionResult = onBluetoothPermissionResult,
-                    )
+                    BluetoothBlock(state.bluetooth)
                     Spacer(Modifier.height(14.dp))
                     val meshContext = LocalContext.current
                     val meshPermission = androidx.activity.compose.rememberLauncherForActivityResult(
                         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
-                    ) { granted -> if (granted.values.all { it }) onUpdateSettings { copy(mesh = true) } }
+                    ) { if (BlePermissions.granted(meshContext)) onUpdateSettings { copy(mesh = true) } }
                     ToggleRow(
                         title = "Bluetooth mesh (relay for nearby phones)",
-                        description = "Pass messages along through nearby phones that also run PrivCord, so they can reach people several phones away with no internet, and join public channels over Bluetooth. Other phones can see that a PrivCord phone is nearby. Uses more battery. Experimental: simulated and compiled, never run on real radios." +
-                            if (settings.mesh) " Linked phones now: ${state.meshLinks}. Heard ${state.meshHeard} new messages, passed on ${state.meshPassedOn} copies." else "",
+                        description = "Relay messages through nearby PrivCord phones without internet. Uses more battery and makes your phone visible as a nearby PrivCord device." +
+                            if (settings.mesh) " Nearby phones linked: ${state.meshLinks}." else "",
                         checked = settings.mesh,
                         onChange = { on ->
                             if (!on) onUpdateSettings { copy(mesh = false) }
@@ -764,8 +754,8 @@ SectionTitle("Appearance")
                     settings.network.storeForward,
                 ) { onUpdateSettings { copy(network = network.copy(storeForward = it)) } }
                 ToggleRow(
-                    "Bluetooth (works with no internet)",
-                    "Also look for your friend over Bluetooth LE when you are close by. Experimental: wired and unit-tested, never run on real radios.",
+                    "Connect automatically over Bluetooth",
+                    "Look for nearby friends after you allow Bluetooth in a chat.",
                     settings.network.bluetooth,
                 ) { onUpdateSettings { copy(network = network.copy(bluetooth = it)) } }
                 Spacer(Modifier.height(4.dp))
@@ -892,33 +882,6 @@ SectionTitle("Appearance")
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("Erase everything", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Permanently deletes your chats, friends, groups, keys and settings from this phone and starts over " +
-                                "with a new identity. You will be asked to confirm twice.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 6.dp),
-                        )
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onOpenNuke()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Text("Erase everything")
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(20.dp))
 
                 if (advanced) {
@@ -1078,30 +1041,15 @@ private fun parseColor(value: String): Color = try {
     Color(0xFF7A3E73)
 }
 
-/**
- * Bluetooth LE status and controls. Permissions are requested only from the button here, after an explanation,
- * and a denial is handled with a pointer to the system settings. UNTESTED on a real radio.
- */
 @Composable
-private fun BluetoothBlock(
-    status: BluetoothStatus,
-    onPermissionResult: () -> Unit,
-) {
-    val context = LocalContext.current
-    var rationale by remember { mutableStateOf(false) }
-    var denied by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        denied = !result.values.all { it }
-        onPermissionResult()
-    }
-
+private fun BluetoothBlock(status: BluetoothStatus) {
+    var showLog by remember { mutableStateOf(false) }
     DetailRow(
         "Bluetooth",
         when (status) {
-            BluetoothStatus.DISABLED -> "Off in network settings"
-            BluetoothStatus.UNSUPPORTED -> "Not available on this phone"
-            BluetoothStatus.NEEDS_PERMISSION -> "Permission needed"
+            BluetoothStatus.DISABLED -> "Automatic connections off"
+            BluetoothStatus.UNSUPPORTED -> "Unavailable on this phone"
+            BluetoothStatus.NEEDS_PERMISSION -> "Choose Connect via Bluetooth in a chat to allow access"
             BluetoothStatus.ADAPTER_OFF -> "Turned off"
             BluetoothStatus.NOT_PAIRED -> "Add a friend first"
             BluetoothStatus.READY -> "Ready"
@@ -1109,85 +1057,24 @@ private fun BluetoothBlock(
             BluetoothStatus.CONNECTED -> "Connected"
         },
     )
-    Text(
-        when (status) {
-            BluetoothStatus.NEEDS_PERMISSION ->
-                "PrivCord can find your friends over Bluetooth when you are close by, with no internet. " +
-                    "It needs the nearby-devices permission for that."
-            BluetoothStatus.ADAPTER_OFF -> "Turn Bluetooth on in the quick settings panel, then come back."
-            BluetoothStatus.CONNECTED -> "Traffic is encrypted on top of Bluetooth and never touches a server."
-            else -> "Works with the internet off, but only within radio range. To use it, open a friend's chat menu and choose Connect over Bluetooth. Experimental: not tested on real radios."
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(8.dp))
-    WrapRow(8.dp) {
-        if (status == BluetoothStatus.NEEDS_PERMISSION) {
-            Button(onClick = { rationale = true }) { Text("Allow Bluetooth") }
-            if (denied) {
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
-                ) { Text("Open app settings") }
+    TextButton(onClick = { showLog = !showLog }) {
+        Text(if (showLog) "Hide Bluetooth diagnostics" else "Show Bluetooth diagnostics")
+    }
+    if (showLog) {
+        val radioLog by androidx.compose.runtime.produceState(com.duochat.app.ble.BleLog.recent()) {
+            while (true) {
+                value = com.duochat.app.ble.BleLog.recent()
+                kotlinx.coroutines.delay(2_000)
             }
         }
-    }
-    if (denied && status == BluetoothStatus.NEEDS_PERMISSION) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Permission was denied. You can allow it under Android Settings > Apps > PrivCord > Permissions.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
-    message?.let {
-        Spacer(Modifier.height(4.dp))
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    }
-    // What the radio did lately (advertising, scans, connections, with Android's codes), so a test that fails says why.
-    val radioLog by androidx.compose.runtime.produceState(com.duochat.app.ble.BleLog.recent()) {
-        while (true) {
-            value = com.duochat.app.ble.BleLog.recent()
-            kotlinx.coroutines.delay(2_000)
-        }
-    }
-    if (radioLog.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        Text("What Bluetooth did lately", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         androidx.compose.foundation.text.selection.SelectionContainer {
             Text(
-                radioLog.joinToString("\n"),
+                radioLog.joinToString("\n").ifEmpty { "No recent Bluetooth activity." },
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-    if (rationale) {
-        AlertDialog(
-            onDismissRequest = { rationale = false },
-            title = { Text("Allow nearby devices?") },
-            text = {
-                Text(
-                    "Bluetooth lets PrivCord find and talk to your friends with no internet. PrivCord only " +
-                        "connects to people you added. It never uses Bluetooth to learn your location.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        rationale = false
-                        launcher.launch(BlePermissions.required())
-                    },
-                ) { Text("Continue") }
-            },
-            dismissButton = { TextButton(onClick = { rationale = false }) { Text("Not now") } },
-        )
     }
 }
 
