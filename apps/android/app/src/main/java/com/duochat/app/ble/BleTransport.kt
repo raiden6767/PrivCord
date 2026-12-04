@@ -507,6 +507,7 @@ class BleTransport(
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             handler.post {
+                if (role != Role.PERIPHERAL || device.address != serverDevice?.address) return@post
                 if (status != 0) {
                     fail("Bluetooth notification failed (status $status).")
                     close()
@@ -600,6 +601,7 @@ class BleTransport(
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             handler.post {
+                if (gatt !== clientGatt) return@post
                 BleLog.add("connection: state $newState, status $status")
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     // A refused request (or a phone that never answers it) must not stall setup: carry on with the
@@ -620,6 +622,7 @@ class BleTransport(
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, newMtu: Int, status: Int) {
             handler.post {
+                if (gatt !== clientGatt) return@post
                 mtuTurn++
                 if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
                 discover(gatt)
@@ -629,19 +632,24 @@ class BleTransport(
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             handler.post {
+                if (gatt !== clientGatt) return@post
                 val service = gatt.getService(BleConstants.SERVICE_UUID)
                 val rx = service?.getCharacteristic(BleConstants.RX_UUID)
                 val tx = service?.getCharacteristic(BleConstants.TX_UUID)
                 val cccd = tx?.getDescriptor(BleConstants.CCCD_UUID)
                 if (status != BluetoothGatt.GATT_SUCCESS || rx == null || tx == null || cccd == null) {
                     fail("The nearby device is not a PrivCord Bluetooth peer.")
-                    gatt.disconnect()
+                    dropClient(gatt)
                     return@post
                 }
                 clientRx = rx
-                gatt.setCharacteristicNotification(tx, true)
-                if (Build.VERSION.SDK_INT >= 33) {
-                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                if (!gatt.setCharacteristicNotification(tx, true)) {
+                    fail("Bluetooth could not enable notifications. Trying again.")
+                    dropClient(gatt)
+                    return@post
+                }
+                val subscribed = if (Build.VERSION.SDK_INT >= 33) {
+                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == 0
                 } else {
                     @Suppress("DEPRECATION")
                     run {
@@ -649,16 +657,21 @@ class BleTransport(
                         gatt.writeDescriptor(cccd)
                     }
                 }
+                if (!subscribed) {
+                    fail("Bluetooth could not subscribe to the nearby device. Trying again.")
+                    dropClient(gatt)
+                }
             }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             handler.post {
+                if (gatt !== clientGatt) return@post
                 if (status == BluetoothGatt.GATT_SUCCESS && descriptor.uuid == BleConstants.CCCD_UUID) {
                     linkOpened(Role.CENTRAL)
                 } else {
                     fail("Could not subscribe to the Bluetooth peer (status $status).")
-                    gatt.disconnect()
+                    dropClient(gatt)
                 }
             }
         }
@@ -666,18 +679,23 @@ class BleTransport(
         // API 33+
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
             val copy = value.copyOf()
-            handler.post { if (characteristic.uuid == BleConstants.TX_UUID) onChunk(copy) }
+            handler.post {
+                if (gatt === clientGatt && characteristic.uuid == BleConstants.TX_UUID) onChunk(copy)
+            }
         }
 
         // API < 33
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             val copy = characteristic.value?.copyOf() ?: return
-            handler.post { if (characteristic.uuid == BleConstants.TX_UUID) onChunk(copy) }
+            handler.post {
+                if (gatt === clientGatt && characteristic.uuid == BleConstants.TX_UUID) onChunk(copy)
+            }
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             handler.post {
+                if (gatt !== clientGatt || role != Role.CENTRAL || characteristic.uuid != BleConstants.RX_UUID) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     fail("Bluetooth write failed (status $status).")
                     close()

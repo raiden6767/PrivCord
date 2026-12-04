@@ -23,7 +23,8 @@ Consequences, stated plainly:
 
 * phone <-> phone: works in either direction; the lower uid acts as central.
 * phone <-> Windows desktop: the **phone must be the peripheral**, the desktop is
-  the central. The phone therefore always advertises (see section 6).
+  the central. Open the chat on both devices and choose **Connect via Bluetooth** on the phone and
+  then on Windows (see section 6). The phone advertises after its Bluetooth service is ready.
 * **desktop <-> desktop over Bluetooth is not possible** with this design
   (neither side can advertise).
 * macOS/Linux desktops are not a target for BLE in v1.
@@ -55,7 +56,7 @@ after connecting and discovering services.
   passed to the framing layer is that number, header included.
 * Android sets chunk = `MTU - 3` per link. The desktop asks btleplug for
   `Peripheral::mtu()` and falls back to **20 bytes** when it reports nothing
-  useful. Each side chunks for what it sends; the other side reassembles whatever
+  useful. Both platforms cap write and notification payloads at 512 bytes. Each side chunks for what it sends; the other side reassembles whatever
   arrives, so the two directions may use different sizes.
 
 ## 3. Advertising: rotating tag, no identifiable service

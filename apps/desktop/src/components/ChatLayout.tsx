@@ -82,6 +82,17 @@ export function ChatLayout({
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChatFilter>('all');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [bluetoothAvailable, setBluetoothAvailable] = useState(false);
+  const [bluetoothSearch, setBluetoothSearch] = useState<{ uid: string; error: string | null } | null>(null);
+  useEffect(() => {
+    if (!menuOpen || !engine) return;
+    let current = true;
+    void engine.bluetoothAvailable().then(
+      (available) => { if (current) setBluetoothAvailable(available); },
+      () => { if (current) setBluetoothAvailable(false); },
+    );
+    return () => { current = false; };
+  }, [engine, menuOpen]);
   const [dialog, setDialog] = useState<
     null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery'
   >(null);
@@ -515,6 +526,25 @@ export function ChatLayout({
                     >
                       {person ? 'Friend details' : channel ? 'Leave channel' : 'Group details'}
                     </button>
+                    {person && person.conn !== 'connected' && engine && bluetoothAvailable ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={bluetoothSearch?.uid === person.uid && !bluetoothSearch.error}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          const uid = person.uid;
+                          setBluetoothSearch({ uid, error: null });
+                          void engine.connectBluetooth(uid).then(
+                            () => setBluetoothSearch((search) => search?.uid === uid ? null : search),
+                            (error: unknown) => setBluetoothSearch((search) => search?.uid === uid
+                              ? { uid, error: error instanceof Error ? error.message : String(error) } : search),
+                          );
+                        }}
+                      >
+                        Connect via Bluetooth
+                      </button>
+                    ) : null}
                     {person ? (
                       <button
                         type="button"
@@ -532,6 +562,17 @@ export function ChatLayout({
                 ) : null}
               </div>
             </header>
+
+            {person && bluetoothSearch?.uid === person.uid ? (
+              <div className={`banner ${bluetoothSearch.error ? 'error' : 'info'}`} role={bluetoothSearch.error ? 'alert' : 'status'}>
+                <span>{bluetoothSearch.error ?? 'Looking nearby. Ask your friend to open this chat and tap Connect via Bluetooth on their phone.'}</span>
+                {bluetoothSearch.error ? (
+                  <button type="button" className="icon-button subtle" aria-label="Dismiss Bluetooth message" onClick={() => setBluetoothSearch(null)}>
+                    <XIcon size={15} />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {person && person.conn === 'connected' && (person.path?.kind === 'bluetooth' || person.via === 'ble') ? (
               <div className="banner nearby" role="status">

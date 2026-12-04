@@ -1,4 +1,12 @@
 {
+  "bluetooth-android-windows-reconnect": [
+    {
+      "title": "Bluetooth connections recover more reliably on Android and Windows",
+      "areas": ["android", "windows", "fix"],
+      "changed": "Windows has Connect via Bluetooth in the chat menu for connecting to a nearby phone. Both apps handle interrupted Bluetooth setup and keep old connections from interrupting new ones.",
+      "why": "You can start a nearby connection from the chat and get clearer feedback if the devices cannot connect."
+    }
+  ],
   "bluetooth-chat-and-settings-shortcut": [
     {
       "title": "Connect over Bluetooth from a chat",

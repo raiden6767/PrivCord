@@ -62,7 +62,7 @@ mod ble_commands {
     use tokio::sync::Mutex;
 
     #[derive(Default)]
-    pub struct BleState(Mutex<Option<BleLink>>);
+    pub struct BleState(Mutex<Option<(String, BleLink)>>);
 
     fn unhex(s: &str) -> Result<Vec<u8>, String> {
         if s.len() % 2 != 0 || !s.is_ascii() {
@@ -97,6 +97,7 @@ mod ble_commands {
     pub async fn ble_connect(
         app: AppHandle,
         state: State<'_, BleState>,
+        session_id: String,
         accept_tags_hex: Vec<String>,
         timeout_secs: u64,
     ) -> Result<usize, String> {
@@ -104,8 +105,9 @@ mod ble_commands {
             .iter()
             .map(|t| unhex(t))
             .collect::<Result<Vec<_>, _>>()?;
+        let event_session = session_id.clone();
         let sink: Sink = Arc::new(move |event| {
-            let payload = match event {
+            let mut payload = match event {
                 BleEvent::Open { max_chunk } => {
                     serde_json::json!({ "kind": "open", "maxChunk": max_chunk })
                 }
@@ -115,30 +117,41 @@ mod ble_commands {
                     serde_json::json!({ "kind": "error", "message": message })
                 }
             };
+            payload["sessionId"] = serde_json::Value::String(event_session.clone());
             let _ = app.emit("duochat://ble", payload);
         });
         let mut slot = state.0.lock().await;
-        if let Some(old) = slot.take() {
+        if let Some((_, old)) = slot.take() {
             old.disconnect().await;
         }
         let link =
             scan_and_connect(tags, Duration::from_secs(timeout_secs.clamp(5, 120)), sink).await?;
         let max_chunk = link.max_chunk();
-        *slot = Some(link);
+        *slot = Some((session_id, link));
         Ok(max_chunk)
     }
 
     #[tauri::command]
-    pub async fn ble_write(state: State<'_, BleState>, chunk_hex: String) -> Result<(), String> {
+    pub async fn ble_write(
+        state: State<'_, BleState>,
+        session_id: String,
+        chunk_hex: String,
+    ) -> Result<(), String> {
         let slot = state.0.lock().await;
-        let link = slot.as_ref().ok_or("Bluetooth link is not open")?;
+        let (_, link) = slot
+            .as_ref()
+            .filter(|(id, _)| id == &session_id)
+            .ok_or("Bluetooth link is not open")?;
         link.write(&unhex(&chunk_hex)?).await
     }
 
     #[tauri::command]
-    pub async fn ble_disconnect(state: State<'_, BleState>) -> Result<(), String> {
-        if let Some(link) = state.0.lock().await.take() {
-            link.disconnect().await;
+    pub async fn ble_disconnect(state: State<'_, BleState>, session_id: String) -> Result<(), String> {
+        let mut slot = state.0.lock().await;
+        if slot.as_ref().is_some_and(|(id, _)| id == &session_id) {
+            if let Some((_, link)) = slot.take() {
+                link.disconnect().await;
+            }
         }
         Ok(())
     }

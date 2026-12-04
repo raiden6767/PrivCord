@@ -25,7 +25,6 @@ export function PersonDialog({
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [ble, setBle] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [repairNote, setRepairNote] = useState<string | null>(null);
   const uid = person?.uid;
@@ -39,7 +38,6 @@ export function PersonDialog({
     setSafety('');
     let live = true;
     void engine.safetyNumberFor(uid).then((n) => live && setSafety(n));
-    void engine.bluetoothAvailable().then((ok) => live && setBle(ok));
     return () => {
       live = false;
     };
@@ -121,15 +119,6 @@ export function PersonDialog({
         >
           Connect without internet
         </button>
-        {ble ? (
-          <button
-            type="button"
-            className="button secondary small"
-            onClick={() => engine.connectBluetooth(person.uid).catch((caught) => setError(String(caught?.message ?? caught)))}
-          >
-            Connect by Bluetooth
-          </button>
-        ) : null}
       </div>
       <section className="verify-panel">
         <h3>Connection</h3>

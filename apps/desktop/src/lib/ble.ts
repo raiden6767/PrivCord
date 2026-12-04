@@ -60,13 +60,19 @@ export class BleTransport implements MessageTransport {
 
   /** `secret` is the 32-byte ECDH secret shared with the pinned contact (never sent anywhere). */
   async connect(secret: Uint8Array, timeoutSecs = 30, nowMs = Date.now()): Promise<void> {
+    if (this.closed) throw new Error('Bluetooth search was cancelled.');
     const caps = await this.bridge.capabilities();
     if (!caps.central) throw new Error('Bluetooth is not available on this computer.');
     const tags = (await bleAcceptTags(secret, nowMs)).map(hex);
-    this.closed = false;
-    this.unlisten = await this.bridge.onEvent((event) => this.handleEvent(event));
+    const unlisten = await this.bridge.onEvent((event) => this.handleEvent(event));
+    if (this.closed) {
+      unlisten();
+      throw new Error('Bluetooth search was cancelled.');
+    }
+    this.unlisten = unlisten;
     try {
       this.maxChunk = await this.bridge.connect(tags, timeoutSecs);
+      if (this.closed) throw new Error('Bluetooth connection closed.');
     } catch (error) {
       this.teardownListener();
       throw error instanceof Error ? error : new Error(String(error));
@@ -74,14 +80,17 @@ export class BleTransport implements MessageTransport {
   }
 
   private handleEvent(event: BleBridgeEvent): void {
+    if (this.closed) return;
     switch (event.kind) {
       case 'open':
+        if (this.open) return;
         this.maxChunk = event.maxChunk;
         this.reassembler.reset();
         this.open = true;
         this.handlers.onOpen();
         return;
       case 'chunk':
+        if (!this.open) return;
         try {
           const message = this.reassembler.push(unhex(event.data));
           if (message) this.handlers.onFrame(new TextDecoder().decode(message));
@@ -160,11 +169,14 @@ export class BleTransport implements MessageTransport {
 export async function tauriBleBridge(): Promise<BleBridge> {
   const { invoke } = await import('@tauri-apps/api/core');
   const { listen } = await import('@tauri-apps/api/event');
+  const sessionId = crypto.randomUUID();
   return {
     capabilities: () => invoke('ble_capabilities'),
-    connect: (acceptTagsHex, timeoutSecs) => invoke('ble_connect', { acceptTagsHex, timeoutSecs }),
-    write: (chunkHex) => invoke('ble_write', { chunkHex }),
-    disconnect: () => invoke('ble_disconnect'),
-    onEvent: (handler) => listen<BleBridgeEvent>('duochat://ble', (e) => handler(e.payload)),
+    connect: (acceptTagsHex, timeoutSecs) => invoke('ble_connect', { sessionId, acceptTagsHex, timeoutSecs }),
+    write: (chunkHex) => invoke('ble_write', { sessionId, chunkHex }),
+    disconnect: () => invoke('ble_disconnect', { sessionId }),
+    onEvent: (handler) => listen<BleBridgeEvent & { sessionId: string }>('duochat://ble', ({ payload }) => {
+      if (payload.sessionId === sessionId) handler(payload);
+    }),
   };
 }

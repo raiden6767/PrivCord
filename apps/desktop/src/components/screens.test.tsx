@@ -74,6 +74,22 @@ it('opens erase confirmation from the first Settings tab', async () => {
   expect(engine.calls.clearLocalData).toBeUndefined();
 });
 
+it('starts Bluetooth from the chat menu and shows a radio error in the chat', async () => {
+  const ann = contact('u-ann', 'Ann', { conn: 'offline' });
+  const state = baseState({ contacts: [ann] });
+  const engine = await show(state, { engine: fakeEngine(state, {
+    bluetoothAvailable: async () => true,
+    connectBluetooth: async () => { throw new Error('Bluetooth is off.'); },
+  }) });
+  await click(chatRow('Ann'));
+  await click(byLabel('More'));
+  const connect = () => qa('[role="menuitem"]').find((button) => button.textContent?.trim() === 'Connect via Bluetooth');
+  await vi.waitFor(() => expect(connect()).toBeDefined());
+  await click(connect());
+  expect(engine.calls.connectBluetooth).toHaveBeenCalledExactlyOnceWith(ann.uid);
+  expect(document.body.textContent).toContain('Bluetooth is off.');
+});
+
 it('lists Quick Send recipients without asking the engine for any message bodies', async () => {
   const invoke = vi.fn(async () => [
     { id: 'group', name: 'Family', group: true },

@@ -154,8 +154,10 @@ export class HostedRuntime {
     await on('event', (e: unknown) => this.onEngineEvent(e));
     await on('frame', (p: { peer: string; frame: string }) => this.onFrame(p.peer, p.frame));
     await on('close', (p: { peer: string }) => {
+      const ble = this.ble.get(p.peer);
       this.closeLink(p.peer, true);
-      this.ble.get(p.peer)?.close();
+      this.ble.delete(p.peer);
+      ble?.close();
     });
     // Idempotent: the engine subscribes again whenever signaling comes back, and reopening a socket that is already open
     // would take it offline and start that over.
@@ -220,9 +222,12 @@ export class HostedRuntime {
     }
     if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
       for (const [peer, link] of [...this.ble]) {
+        const wasOpen = link.isOpen;
         this.ble.delete(peer);
         link.close();
-        if (!this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+        if (wasOpen && !this.stopped && !this.isOpen(peer)) {
+          void this.o.engine.linkDown(peer).catch(() => undefined);
+        }
       }
     }
     // With the shell's sockets, saving the settings already handed them over (network.ts).
@@ -242,37 +247,46 @@ export class HostedRuntime {
   }
 
   /** Search for one friend over Bluetooth (no internet needed, within radio range). The engine runs the encrypted handshake. */
-  async connectBluetooth(peer: string): Promise<void> {
+  async connectBluetooth(peer: string, manual = true): Promise<void> {
     const network = this.o.network();
-    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
+    if (this.stopped) throw new Error('The engine is not ready yet.');
+    if (network.transportMode === 'INTERNET_ONLY' || (!manual && !network.bluetooth)) {
       throw new Error('Bluetooth is disabled by the current connection settings.');
     }
     if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
     if (this.bleBusy) throw new Error('Already searching over Bluetooth.');
+    if (this.ble.size > 0) throw new Error('Bluetooth is already in use for another friend.');
     // Claim the single scan slot before the first await: simultaneous dial requests must not start concurrent scans.
     this.bleBusy = true;
     let link: BleLike | null = null;
+    let inbound = Promise.resolve();
     const handlers: BleHandlers = {
       onOpen: () => {
-        if (!link) return;
+        if (!link || this.ble.get(peer) !== link) return;
         const currentNetwork = this.o.network();
-        if (currentNetwork.transportMode === 'INTERNET_ONLY' || !currentNetwork.bluetooth) {
+        if (this.stopped || currentNetwork.transportMode === 'INTERNET_ONLY' || (!manual && !currentNetwork.bluetooth)) {
           link.close();
           return;
         }
-        this.ble.set(peer, link);
+        this.bleNext.delete(peer);
         // Bluetooth is not encrypted: the engine does the secure-channel handshake itself ("layered").
-        void this.o.engine.linkUp(peer, 'bluetooth', 'layered').catch(() => undefined);
+        inbound = this.o.engine.linkUp(peer, 'bluetooth', 'layered').catch(() => undefined);
         this.o.changed();
       },
       onClose: () => {
         if (this.ble.get(peer) !== link) return;
         this.ble.delete(peer);
-        if (!this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+        if (!this.stopped && !this.isOpen(peer)) void this.o.engine.linkDown(peer).catch(() => undefined);
         this.o.changed();
       },
-      onFrame: (data) => void this.o.engine.frameReceived(peer, data).catch(() => undefined),
-      onError: () => undefined,
+      onFrame: (data) => {
+        if (!this.stopped && link?.isOpen && this.ble.get(peer) === link) {
+          inbound = inbound.then(async () => {
+            if (!this.stopped && this.ble.get(peer) === link) await this.o.engine.frameReceived(peer, data);
+          }).catch(() => undefined);
+        }
+      },
+      onError: () => diag('ble', 'Bluetooth transport error'),
     };
     try {
       link = this.o.createBle
@@ -280,8 +294,11 @@ export class HostedRuntime {
         : await getBleBridge().then((bridge) => (bridge ? new BleTransport(bridge, handlers) : null));
       if (!link) throw new Error('Bluetooth is not available in this build or on this computer.');
       const secretHex = await this.o.engine.call<string>('ble_secret', { peer });
+      if (this.stopped || this.o.network().transportMode === 'INTERNET_ONLY') throw new Error('Bluetooth search was cancelled.');
+      this.ble.set(peer, link);
       await link.connect(Uint8Array.from(secretHex.match(/../g) ?? [], (h) => Number.parseInt(h, 16)));
     } catch (error) {
+      if (this.ble.get(peer) === link) this.ble.delete(peer);
       link?.close();
       throw error;
     } finally {
@@ -297,7 +314,7 @@ export class HostedRuntime {
     const next = this.bleNext.get(peer) ?? { at: 0, attempt: 0 };
     if (now < next.at) return;
     this.bleNext.set(peer, { at: now + Math.min(120_000, 15_000 * 2 ** Math.min(next.attempt, 3)), attempt: next.attempt + 1 });
-    void this.connectBluetooth(peer).catch(() => {
+    void this.connectBluetooth(peer, false).catch(() => {
       diag('ble', 'automatic connection attempt failed');
     }); // not in range / not available: the next try backs off further
   }
@@ -546,7 +563,9 @@ export class HostedRuntime {
       this.sending.delete(id);
       this.progress.delete(id);
     }
-    if (tellEngine && !this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+    if (tellEngine && !this.stopped && !this.ble.get(peer)?.isOpen) {
+      void this.o.engine.linkDown(peer).catch(() => undefined);
+    }
     if (tellEngine) diag('link', 'connection closed');
     this.o.changed();
   }

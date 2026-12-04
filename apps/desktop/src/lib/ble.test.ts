@@ -98,6 +98,26 @@ describe('BleTransport (fake bridge; no hardware)', () => {
     expect(t.isOpen).toBe(true);
   });
 
+  it('does not start a native scan when closed while registering the listener', async () => {
+    const { t, bridge, log } = setup();
+    let releaseListener!: () => void;
+    let listenerStarted!: () => void;
+    const waiting = new Promise<void>((resolve) => { listenerStarted = resolve; });
+    const original = bridge.onEvent;
+    bridge.onEvent = async (handler) => {
+      listenerStarted();
+      await new Promise<void>((resolve) => { releaseListener = resolve; });
+      return original(handler);
+    };
+    const connection = t.connect(secret);
+    await waiting;
+    t.close();
+    releaseListener();
+    await expect(connection).rejects.toThrow(/cancelled/);
+    expect(log.tags).toEqual([]);
+    expect(t.isOpen).toBe(false);
+  });
+
   it('closes once on native close and on local close', async () => {
     const a = setup();
     await a.t.connect(secret);
