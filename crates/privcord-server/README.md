@@ -517,8 +517,9 @@ Written after an engineering audit of this server; each line is a guarantee as t
   is an error to the sender (never reported as sent).
 * **`/healthz` shows counters to anyone who can reach the server** (no message content, but how busy it is). Keep the port behind a
   firewall or require access tokens if that matters to you.
-* **Only one server may use a data folder** (a lock file refuses the second). The first start tightens an existing data folder
-  and its files to your user only.
+* **Only one server may use a data folder** (a lock file refuses the second). On Windows the server also needs permission to
+  create the lock file next to its data folder so a restore can replace the folder while keeping the lock. The first start
+  tightens an existing data folder and its files to your user only.
 * **Management requests (NIP-98) cannot be replayed**, also not after a restart inside their one-minute window (the recent ones
   are kept in `nip98-seen.log`).
 * **Access tokens may travel in the URL (`?token=`)** because a browser's WebSocket cannot set a header. Those URLs appear in a

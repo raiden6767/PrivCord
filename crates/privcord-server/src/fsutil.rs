@@ -55,10 +55,41 @@ pub fn open_private_writable(path: &Path) -> std::io::Result<std::fs::File> {
 
 pub const DATA_LOCK: &str = ".privcord.lock";
 
-/// Serializes server startup and offline maintenance, including deployments with a read-only parent directory.
+/// Serializes server startup and offline maintenance.
 pub fn lock_data_dir(dir: &Path) -> Result<std::fs::File, String> {
-    create_private_dir(dir)?;
-    lock_file(&dir.join(DATA_LOCK)).map_err(|e| format!("{}: {e}", dir.display()))
+    #[cfg(not(windows))]
+    {
+        // Unix deployments can give the service a writable data directory and a read-only parent.
+        create_private_dir(dir)?;
+        lock_file(&dir.join(DATA_LOCK)).map_err(|e| format!("{}: {e}", dir.display()))
+    }
+    #[cfg(windows)]
+    {
+        let lock = lock_data_dir_for_restore(dir)?;
+        create_private_dir(dir)?;
+        Ok(lock)
+    }
+}
+
+/// A sibling lock remains held through both renames. Windows refuses to rename a directory
+/// containing an open lock file.
+#[cfg(windows)]
+pub(crate) fn lock_data_dir_for_restore(dir: &Path) -> Result<std::fs::File, String> {
+    let normal = if dir.exists() {
+        dir.canonicalize()
+    } else {
+        std::path::absolute(dir)
+    }
+    .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut name = normal
+        .file_name()
+        .ok_or("choose a server data folder below the filesystem root")?
+        .to_os_string();
+    name.push(".privcord-lock");
+    if let Some(parent) = normal.parent().filter(|parent| !parent.exists()) {
+        create_private_dir(parent)?;
+    }
+    lock_file(&normal.with_file_name(name)).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 pub(crate) fn lock_file(path: &Path) -> Result<std::fs::File, String> {

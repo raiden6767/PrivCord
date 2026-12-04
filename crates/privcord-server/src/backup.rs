@@ -378,13 +378,21 @@ pub fn restore_with_limits(
     if let Some(parent) = data_dir.parent().filter(|parent| !parent.exists()) {
         crate::fsutil::create_private_dir(parent)?;
     }
-    let _restore_lock =
-        crate::fsutil::lock_file(&restore_stage(data_dir).with_extension("restore-lock"))?;
-    let data_lock = data_dir
-        .exists()
-        .then(|| crate::fsutil::lock_data_dir(data_dir))
-        .transpose()?;
-    restore_snapshot(archive, data_dir, pass, replace, limits, data_lock)
+    #[cfg(windows)]
+    {
+        let _data_lock = crate::fsutil::lock_data_dir_for_restore(data_dir)?;
+        restore_snapshot(archive, data_dir, pass, replace, limits, None)
+    }
+    #[cfg(not(windows))]
+    {
+        let _restore_lock =
+            crate::fsutil::lock_file(&restore_stage(data_dir).with_extension("restore-lock"))?;
+        let data_lock = data_dir
+            .exists()
+            .then(|| crate::fsutil::lock_data_dir(data_dir))
+            .transpose()?;
+        restore_snapshot(archive, data_dir, pass, replace, limits, data_lock)
+    }
 }
 
 pub(crate) fn restore_stage(data_dir: &Path) -> PathBuf {
@@ -534,7 +542,11 @@ pub(crate) fn restore_snapshot(
         }
     };
 
+    #[cfg(windows)]
+    let _data_lock = data_lock;
+    #[cfg(not(windows))]
     let _stage_lock = crate::fsutil::lock_data_dir(&stage)?;
+    #[cfg(not(windows))]
     let _data_lock = match data_lock {
         Some(lock) => Some(lock),
         None if data_dir.exists() => {

@@ -293,13 +293,18 @@ async fn offline_maintenance_refuses_a_running_relay_without_a_database() {
     cfg.server.listen = "127.0.0.1:0".into();
     cfg.server.data_dir = active.clone();
     cfg.relay.store_and_forward = false;
-    let running = privcord_server::start(cfg).await.unwrap();
+    let running = privcord_server::start(cfg.clone()).await.unwrap();
 
+    let attempt = dir.path().join("concurrent.pcb");
+    let error = privcord_server::backup::create(&active, None, &attempt, None).unwrap_err();
+    assert!(error.contains("already in use"), "{error}");
+    assert!(!attempt.exists());
     let error = privcord_server::backup::restore(&archive, &active, None, true).unwrap_err();
     assert!(error.contains("already in use"), "{error}");
     running.stop().await;
     privcord_server::backup::restore(&archive, &active, None, true).unwrap();
     assert_eq!(std::fs::read(active.join("marker")).unwrap(), b"old");
+    privcord_server::start(cfg).await.unwrap().stop().await;
 }
 
 #[tokio::test]

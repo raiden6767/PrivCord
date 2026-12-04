@@ -1,4 +1,12 @@
 {
+  "windows-server-backup-restore": [
+    {
+      "title": "Server backups restore on Windows",
+      "areas": ["server", "fix"],
+      "changed": "The server keeps its restore lock beside the data folder on Windows.",
+      "why": "Windows can replace the data folder while the restore still prevents the server from starting."
+    }
+  ],
   "server-reliability-and-safe-recovery": [
     {
       "title": "Self-hosted servers restart and back up more reliably",
