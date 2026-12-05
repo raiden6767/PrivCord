@@ -29,6 +29,6 @@ held. What was found, and what was done:
   holds the account key, so removing it is cosmetic.
 - Android's app lock covers the screen, not the data; the Keystore keys do not require an unlocked device (requiring it would stop messages arriving while the phone is locked); screen-capture protection is off by default (the recovery phrase screen is always protected).
 - No size cap on blobs read from a relay beyond the 64 KB decode limit and the socket's own frame limit.
-- The TURN password built into public builds can be extracted. A fix needs a server you host that issues short-lived credentials (coturn's REST scheme, HMAC-SHA1) and both apps fetching from it; a first version of the relay side was taken out because CodeQL flags SHA-1 and nothing in the apps used it yet.
+- The TURN password built into public builds can be extracted. A server you run now issues short-lived logins (`GET /turn`, signed with its own secret) and both apps use them once "Use my server" is set, so the built-in password matters only for people who have not set one.
 - The desktop webview can call any engine command; the page is the engine's front end and uses nearly all of them, so an allowlist would add little. There is no XSS sink today and the CSP blocks inline script.
-- No wire vectors yet for seal v2, anon v3, the post-quantum channel, device lists or the sync log.
+- Wire vectors exist for the blob kinds (classic v1, hybrid v2, anonymous v3, link request), the secure channel, backups, people, signatures, pairing, group and peer-auth messages. None yet for the post-quantum channel handshake, device lists or the sync log.
