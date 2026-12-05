@@ -67,6 +67,5 @@ total stored bytes, bytes queued per connection (a reader that never reads is cu
 **Not tested against a real server:** the Android adapter (`RelaySockets.kt`; it compiles, nothing more is shown); a refused
 subscription retried against the real server (engine unit test only).
 
-**Note:** `engine/src/signaling/{hub,relay,nostr}.rs` are older single-mailbox clients that no app uses any more; only
-`tests/real_relay.rs`, `tests/real_nostr.rs` and `tests/signaling.rs` exercise them, so those tests say nothing about the
-client the apps run (`mux.rs`).
+**Note:** the older single-mailbox clients (`hub`, `relay`, `nostr`) and the tests that exercised only them were removed; `mux.rs`
+is the one client. It has no test against an independent Nostr relay.

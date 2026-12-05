@@ -109,7 +109,7 @@ Read this before trusting the Android app.
     `packages/protocol/test/groupInterop.test.ts` loads them into the TypeScript `GroupLog` and every one is
     accepted and effective (skipped when the file is absent).
 * **Real relay interop** is now tested in Rust, against the real `privcord-server` started in the test process
-  (`crates/privcord-engine/tests/real_relay.rs`, `crates/privcord-desktop-host/tests/native_signaling.rs`); the old Node-based
+  (`crates/privcord-engine/tests/real_mux.rs`, `crates/privcord-desktop-host/tests/native_signaling.rs`); the old Node-based
   Kotlin test was removed with the Node relay.
 * **Kotlin to TypeScript**: the same test class writes `app/build/interop/kotlin-vectors.json`;
   `packages/protocol/test/androidInterop.test.ts` verifies the card, the sealed blob and the Nostr event with the
