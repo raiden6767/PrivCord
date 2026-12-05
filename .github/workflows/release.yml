@@ -84,7 +84,7 @@ jobs:
             apps/android/app/build/outputs/bundle/release/*.aab
             apps/android/app/build/outputs/apk/release/*.apk
 
-  relay-image:
+  server-image:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,6 +98,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          context: relay
+          context: .
+          file: crates/privcord-server/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository }}/relay:${{ github.ref_name }}
+          tags: ghcr.io/${{ github.repository }}/server:${{ github.ref_name }}
