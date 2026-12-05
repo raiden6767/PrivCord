@@ -1,51 +1,12 @@
 /*
  * Polish layer: small, cheap effects re-implemented in plain CSS after patterns from React Bits (Shiny
- * Text, Border Glow, Animated List / Fade Content; MIT + Commons Clause), Magic UI (Shimmer Button, Shine Border, Blur
+ * Text, Animated List / Fade Content; MIT + Commons Clause), Magic UI (Blur
  * Fade) and the usual messenger conventions. Everything is switched off by prefers-reduced-motion.
  */
 
-/* Primary buttons: a light sheen sweeps across on hover (Shimmer Button, without the spinning spark). */
-.button.primary {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
-.button.primary::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.28) 50%, transparent 65%);
-  transform: translateX(-120%);
-}
-.button.primary:hover:not(:disabled)::after {
-  transform: translateX(120%);
-  transition: transform 0.7s ease;
-}
-
-/* The message box: a slow light travels around its border while you type (Shine Border / Border Glow). */
+/* The message box anchors its children. */
 .composer {
   position: relative;
-}
-.composer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  pointer-events: none;
-  opacity: 0;
-  background: linear-gradient(105deg, transparent 40%, var(--accent) 50%, transparent 60%);
-  background-size: 225% 100%;
-  background-position: 100% center;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  transition: opacity 0.3s ease;
-}
-.composer:focus-within::after {
-  opacity: 0.9;
 }
 
 /* New messages and dialogs ease in with a short blur-fade (Blur Fade / Animated List). */
@@ -86,24 +47,10 @@
   transition: background 0.2s ease, color 0.2s ease;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes polish-shine {
-    to {
-      background-position: 0% center;
-    }
-  }
-  .composer:focus-within::after {
-    animation: polish-shine 6s linear infinite;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .message-row,
   .modal {
     animation: none;
-  }
-  .button.primary::after {
-    display: none;
   }
 }
 
