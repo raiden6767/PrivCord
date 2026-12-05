@@ -137,6 +137,76 @@ fn start<T: TransportCallbacks + 'static>(
 }
 
 #[test]
+fn android_chat_windows_only_load_history_for_the_selected_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let device = |name| {
+        start(
+            dir.path(),
+            name,
+            Arc::new(FakeKeystore::default()),
+            Arc::new(Wire::default()),
+            Arc::new(Bell::default()),
+        )
+    };
+    let a = device("window-a.db");
+    let b = device("window-b.db");
+    a.create_identity().unwrap();
+    b.create_identity().unwrap();
+    let own = a.snapshot_recent(0).unwrap().own_uid.unwrap();
+    let friend = a
+        .add_contact(b.own_card(Some("Bob".into())).unwrap(), true)
+        .unwrap();
+    a.send_message(own.clone(), "old note".into(), None)
+        .unwrap();
+    a.send_message(own.clone(), "new note".into(), None)
+        .unwrap();
+    a.send_message(friend.clone(), "hello friend".into(), None)
+        .unwrap();
+
+    let home = a.chat_window(None, 1, Default::default()).unwrap();
+    assert_eq!(home.snapshot.conversations.len(), 2);
+    assert!(home
+        .snapshot
+        .conversations
+        .iter()
+        .all(|chat| chat.messages.is_empty() && chat.last.is_some()));
+    let selected = a.chat_window(Some(own.clone()), 1, home.versions).unwrap();
+    assert_eq!(selected.snapshot.conversations.len(), 1);
+    assert_eq!(
+        selected.snapshot.conversations[0].messages[0].text,
+        "new note"
+    );
+    assert!(selected
+        .snapshot
+        .older
+        .iter()
+        .any(|chat| chat.conversation == own && chat.count == 1));
+    let unchanged = a
+        .chat_window(Some(own.clone()), 1, selected.versions)
+        .unwrap();
+    assert!(unchanged.snapshot.conversations.is_empty());
+    let more = a
+        .chat_window(Some(own.clone()), 2, unchanged.versions)
+        .unwrap();
+    assert_eq!(more.snapshot.conversations[0].messages.len(), 2);
+    let switched = a
+        .chat_window(Some(friend.clone()), 1, more.versions)
+        .unwrap();
+    assert!(switched
+        .snapshot
+        .conversations
+        .iter()
+        .any(|chat| chat.id == own && chat.messages.is_empty()));
+    assert!(switched
+        .snapshot
+        .conversations
+        .iter()
+        .any(|chat| chat.id == friend && chat.messages.len() == 1));
+    a.shutdown().unwrap();
+    b.shutdown().unwrap();
+}
+
+#[test]
 fn the_facade_runs_a_whole_conversation_with_plain_data() {
     let dir = tempfile::tempdir().unwrap();
     let (wa, wb) = (Arc::new(Wire::default()), Arc::new(Wire::default()));

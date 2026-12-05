@@ -65,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -85,6 +86,8 @@ import com.duochat.app.data.ChatState
 import com.duochat.app.data.ChatSummary
 import com.duochat.app.data.LinkStatus
 import com.duochat.app.data.MUTE_FOREVER
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 
@@ -124,7 +127,9 @@ fun HomeScreen(
     var menuChat by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf<ChatSummary?>(null) }
     val searching = query.trim().length >= 2
-    val hits = remember(query, state.messages) { if (searching) onSearch(query) else emptyList() }
+    val hits by produceState(emptyList<com.duochat.app.engine.SearchHit>(), query, state.historyRevision) {
+        value = if (searching) withContext(Dispatchers.IO) { onSearch(query) } else emptyList()
+    }
     val listState = rememberLazyListState()
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

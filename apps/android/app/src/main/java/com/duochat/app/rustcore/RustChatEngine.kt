@@ -119,34 +119,24 @@ class RustChatEngine(
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var last: SnapshotDto? = null
 
-    /** Per chat: how many messages before the newest ones the person has asked to see (fetched again on every refresh). */
-    private val extra = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var chatVersions = emptyMap<String, ULong>()
+    private var historyRevision = 0L
+    private var earlierLimit = 0
 
-    /**
-     * The engine's snapshot with only the newest [WINDOW] messages of each chat, so a long history costs no more to show
-     * than a short one, plus the older pages the person asked for in front of them.
-     */
-    private fun windowedSnapshot(e: PrivcordEngine): SnapshotDto {
-        val s = e.snapshotRecent(WINDOW.toUInt())
-        if (extra.isEmpty()) return s
-        val older = s.older.toMutableList()
-        val conversations = s.conversations.map { conv ->
-            val limit = extra[conv.id] ?: return@map conv
-            val first = conv.messages.firstOrNull()?.id ?: return@map conv
-            val page = runCatching { e.messagesBefore(conv.id, first, limit.toUInt()) }.getOrNull() ?: return@map conv
-            val at = older.indexOfFirst { it.conversation == conv.id }
-            if (at >= 0) {
-                val left = older[at].count.toLong() - page.messages.size
-                older[at] = older[at].copy(count = if (page.more) maxOf(left, 1L).toULong() else 0uL)
-            }
-            conv.copy(messages = page.messages + conv.messages)
-        }
-        return s.copy(conversations = conversations, older = older)
+    private suspend fun readChatWindow(e: PrivcordEngine, active: String?): SnapshotDto {
+        val limit = WINDOW + earlierLimit
+        val window = withContext(Dispatchers.IO) { e.chatWindow(active, limit.toUInt(), chatVersions) }
+        if (chatVersions != window.versions) historyRevision++
+        chatVersions = window.versions
+        return window.snapshot.copy(conversations = mergeChatConversations(
+            last?.conversations.orEmpty(), window.snapshot.conversations, window.versions.keys,
+        ))
     }
 
     override suspend fun loadEarlier(conversationId: String) {
-        extra[conversationId] = (extra[conversationId] ?: 0) + EARLIER_PAGE
-        refreshNow()
+        if (openChat != conversationId) return
+        earlierLimit = earlierLimit.coerceAtMost(Int.MAX_VALUE - WINDOW - EARLIER_PAGE) + EARLIER_PAGE
+        requestRefresh()
     }
     private var prefs: com.duochat.app.data.Prefs = com.duochat.app.data.Prefs()
     private var meshHops: Map<String, Int> = emptyMap()
@@ -414,13 +404,14 @@ class RustChatEngine(
             migrateLegacyMutes(started)
             sendZone(started)
             loadPrefs(started)
-            val snapshot = withContext(Dispatchers.IO) { windowedSnapshot(started) }
+            val active = openChat
+            val snapshot = readChatWindow(started, active)
             last = snapshot
             if (snapshot.ownUid == null) {
                 _state.update { it.copy(phase = EnginePhase.NEEDS_IDENTITY) }
             } else {
                 _state.update { it.copy(phase = EnginePhase.READY, uid = snapshot.ownUid!!) }
-                publish(snapshot)
+                publish(snapshot, active)
             }
             startPump(started)
             watchTor()
@@ -588,9 +579,9 @@ class RustChatEngine(
         if (!EngineHost.screenStarted) return
         val e = engine ?: return
         withContext(Dispatchers.IO) { sendZone(e); loadPrefs(e) }
-        val snapshot = runCatching { withContext(Dispatchers.IO) { windowedSnapshot(e) } }.getOrNull() ?: return
         val active = openChat
-        if (visible && active != null) {
+        val snapshot = runCatching { readChatWindow(e, active) }.getOrNull() ?: return
+        if (visible && active != null && active == openChat) {
             val before = last?.conversations?.firstOrNull { it.id == active }?.unread ?: 0u
             val after = snapshot.conversations.firstOrNull { it.id == active }?.unread ?: 0u
             // Linked-device history can arrive without a live MessageAdded event.
@@ -601,7 +592,7 @@ class RustChatEngine(
         if (rosterChanged) lan?.refreshPolicy()
         if (snapshot.ownUid != null) {
             _state.update { it.copy(phase = EnginePhase.READY, uid = snapshot.ownUid!!) }
-            publish(snapshot)
+            publish(snapshot, active)
         }
     }
 
@@ -674,7 +665,8 @@ class RustChatEngine(
     private fun forgetPeerState(uid: String) {
         fun <V> MutableMap<String, V>.forget() = keys.removeAll { it == uid || it.startsWith("$uid.") }
         initiatorOf.forget(); attempts.forget(); heardFrom.forget(); progress.forget(); incoming.forget()
-        bleLastAttempt.forget(); dialStartedAt.forget(); extra.forget()
+        bleLastAttempt.forget(); dialStartedAt.forget()
+        if (openChat == uid) earlierLimit = 0
     }
 
     private fun isInitiator(peer: String): Boolean = initiatorOf[peer] ?: ((last?.ownUid ?: "") < peer)
@@ -1064,7 +1056,7 @@ class RustChatEngine(
         )
     }
 
-    private fun publish(s: SnapshotDto) {
+    private fun publish(s: SnapshotDto, historyChat: String?) {
         val self = s.ownUid ?: return
         refreshBluetooth()
         val contacts = s.contacts.sortedBy { it.displayName.lowercase() }.map { c ->
@@ -1099,10 +1091,14 @@ class RustChatEngine(
         fun channelLabel(uid: String): String =
             (if (uid == self) ownName().takeIf { it.isNotBlank() } else people[uid]).let { (it ?: "Anonymous") + " #" + uid.take(4) }
         val groupIds = s.groups.map { it.id }.toSet()
-        for (conv in s.conversations) {
+        val conversations = s.conversations.associateBy { it.id }
+        if (historyChat != null) shaped[historyChat] = emptyList()
+        historyChat?.let(conversations::get)?.let { conv ->
             val visibleMessages = if (conv.id.startsWith("chan:")) conv.messages.filter { it.sender !in muted } else conv.messages
+            val byId = conv.messages.associateBy { it.id }
+            val previousById = _state.value.messages[conv.id].orEmpty().associateBy { it.messageId }
             val mapped = visibleMessages.mapIndexed { index, m ->
-                val replied = m.replyTo?.let { rid -> conv.messages.firstOrNull { it.id == rid } }
+                val replied = m.replyTo?.let(byId::get)
                 val unreadFrom = visibleMessages.size - conv.unread.toInt()
                 val reactions = LinkedHashMap<String, String>()
                 for (chip in m.reactions) {
@@ -1112,7 +1108,7 @@ class RustChatEngine(
                 }
                 val groupMessage = conv.id in groupIds && !m.isFile
                 val (text, mentionsMe) = if (groupMessage) displayMentions(m.text, self) else m.text to false
-                ChatMessage(
+                val shapedMessage = ChatMessage(
                     messageId = m.id, clientMessageId = m.id, senderId = m.sender, text = text,
                     mentionsMe = mentionsMe,
                     clientCreatedAt = m.createdAt, deliveryState = deliveryOf(m.delivery),
@@ -1125,6 +1121,7 @@ class RustChatEngine(
                     senderName = if (conv.id.startsWith("chan:")) channelLabel(m.sender) else null,
                     deleted = m.deleted, reactions = reactions,
                 )
+                previousById[m.id]?.takeIf { it == shapedMessage } ?: shapedMessage
             }
             shaped[conv.id] = mapped
         }
@@ -1148,14 +1145,14 @@ class RustChatEngine(
 
         val summaries = ArrayList<ChatSummary>()
         if (self.isNotEmpty()) {
-            val saved = s.conversations.firstOrNull { it.id == self }
+            val saved = conversations[self]
             summaries += ChatSummary(
                 self, false, "Saved messages", saved?.last?.text, saved?.last?.at ?: 0L,
                 0, LinkStatus.OFFLINE, "Send to yourself",
             )
         }
         for (c in contacts.filter { it.direct }) {
-            val conv = s.conversations.firstOrNull { it.id == c.uid }
+            val conv = conversations[c.uid]
             summaries += ChatSummary(
                 c.uid, false, c.name, conv?.last?.text, conv?.last?.at ?: 0L, conv?.unread?.toInt() ?: 0, c.link,
                 when (c.link) {
@@ -1166,7 +1163,7 @@ class RustChatEngine(
             )
         }
         for (g in groups) {
-            val conv = s.conversations.firstOrNull { it.id == g.groupId }
+            val conv = conversations[g.groupId]
             val others = g.members.count { !it.isMe }
             summaries += ChatSummary(
                 g.groupId, true, g.name,
@@ -1179,7 +1176,7 @@ class RustChatEngine(
         val online = hubStatus() == SignalingStatus.ONLINE
         for (name in s.channels) {
             val id = "chan:$name"
-            val conv = s.conversations.firstOrNull { it.id == id }
+            val conv = conversations[id]
             summaries += ChatSummary(
                 id, true, "# $name", conv?.last?.takeIf { it.sender !in muted }?.let { channelLabel(it.sender) + ": " + it.text }, conv?.last?.at ?: 0L,
                 conv?.unread?.toInt() ?: 0, if (online || (meshRadio?.linkCount ?: 0) > 0) LinkStatus.CONNECTED else LinkStatus.OFFLINE, "Public channel",
@@ -1190,7 +1187,9 @@ class RustChatEngine(
         _state.update {
             it.copy(
                 prefs = prefs, meshHops = meshHops, contacts = contacts, groups = groups, chats = summaries, messages = shaped,
-                earlier = s.older.filter { o -> o.count > 0uL }.associate { o -> o.conversation to o.count.toInt() },
+                pagedHistory = true, displayedHistory = historyChat, historyRevision = historyRevision,
+                earlier = s.older.filter { o -> o.conversation == historyChat && o.count > 0uL }
+                    .associate { o -> o.conversation to o.count.coerceAtMost(Int.MAX_VALUE.toULong()).toInt() },
                 queuedCount = s.queued.toInt(), groupOnly = groupOnly,
                 channels = s.channels.map { name ->
                     ChannelView("chan:$name", name, s.conversations.firstOrNull { c -> c.id == "chan:$name" }?.unread?.toInt() ?: 0, online)
@@ -1313,7 +1312,11 @@ class RustChatEngine(
     }
 
     override fun setOpenChat(conversationId: String?) {
-        openChat = conversationId
+        if (openChat != conversationId) {
+            earlierLimit = 0
+            openChat = conversationId
+            requestRefresh()
+        }
         inbound.trySend(Inbound.RefreshDialPolicy())
         if (visible && conversationId != null) markOpen(conversationId)
     }

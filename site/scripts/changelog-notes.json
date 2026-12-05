@@ -1,4 +1,18 @@
 {
+  "load-chat-history-on-demand": [
+    {
+      "title": "Android loads chat history as you need it",
+      "areas": ["android"],
+      "changed": "The chat list loads previews. Open a chat to see its newest messages, then scroll up to load older messages. Unchanged messages are reused during refreshes.",
+      "why": "Large histories take less work to open and update."
+    },
+    {
+      "title": "Desktop updates transfer progress with less work",
+      "areas": ["windows", "linux"],
+      "changed": "The app updates progress bars while a file moves and refreshes the chat when the file finishes.",
+      "why": "Active file transfers need fewer chat refreshes."
+    }
+  ],
   "android-chat-list-actions": [
     {
       "title": "Hold an Android chat to manage it",

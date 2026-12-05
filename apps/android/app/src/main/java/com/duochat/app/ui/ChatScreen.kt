@@ -477,7 +477,11 @@ fun ChatScreen(
                     actionLabel = "Verify", onAction = onVerify,
                 )
             }
-            MessageList(
+            if (state.pagedHistory && state.displayedHistory != conversationId) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp))
+                }
+            } else MessageList(
                 messages = messages,
                 convId = conversationId,
                 selfUid = state.uid,
@@ -602,6 +606,18 @@ private fun MessageList(
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress to atBottom }.collect { (dragging, bottom) ->
             if (dragging) pinned = bottom
             if (bottom) unseen = 0
+        }
+    }
+    LaunchedEffect(convId, earlier, newest.size) {
+        if (earlier <= 0 || newest.isEmpty()) return@LaunchedEffect
+        var requested = false
+        androidx.compose.runtime.snapshotFlow {
+            listState.isScrollInProgress && listState.layoutInfo.visibleItemsInfo.any { it.index >= newest.size - 6 }
+        }.collect { nearEarlier ->
+            if (nearEarlier && !requested) {
+                requested = true
+                onLoadEarlier()
+            }
         }
     }
     // A new message at the bottom: follow it while pinned or when we sent it, otherwise count it on the "new messages" button.
