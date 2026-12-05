@@ -279,7 +279,14 @@
   font-weight: 500;
 }
 
-/* Member rows in the details column: the avatar keeps its shape; only the name takes the spare room. */
-.details-members li > span:not(.avatar) {
-  flex: 1;
+/* A message that did not go: the words, not just an icon, as on the phone. */
+.delivery-indicator.failed {
+  gap: 5px;
+  cursor: pointer;
+}
+.delivery-failed-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }

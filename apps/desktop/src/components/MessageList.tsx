@@ -358,6 +358,7 @@ function DeliveryIndicator({
         aria-label={titles[state]}
       >
         <AlertIcon size={13} />
+        <span className="delivery-failed-label">Not delivered · Retry</span>
       </button>
     );
   }

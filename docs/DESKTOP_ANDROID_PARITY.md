@@ -39,6 +39,8 @@ Nothing found. (An earlier version of this list said Android can forward a messa
 | Chat list | Same filters (All, Unread, People, Groups; Android shows them once there is something to filter), same search with a magnifier, and one "New chat" entry with Add a friend, New group (needs a friend first) and Public channels. `contracts.test.ts` checks the names. |
 | Message box | Same layout: a tonal field with attach and text (and Send later once there is text), and one round button beside it that is the microphone while the field is empty and Send once there is text. The counter shows only near the limit. |
 | Add a friend | Same headings (My invite, Their invite), numbered six words and the same safety sentence; desktop shows both side by side, Android as two tabs. `contracts.test.ts` checks the wording. |
+| Group members | Same rows in the group's details: avatar, name ("You" for yourself), then "Admin · Added by … · Connected", and "Group only: no direct chat unless you swap invites" where that applies. |
+| Empty states | Same sentences for a failed message ("Not delivered · Retry"), an empty chat ("Say hello", end-to-end encrypted and kept only on your device) and an empty search ("Nothing matches …"). `contracts.test.ts` checks them. |
 | Chat screen | Same "Sealed" chip, a plain day label, flat own bubbles; message actions show on hover on desktop and on long-press on Android. |
 
 ## The shared baseline

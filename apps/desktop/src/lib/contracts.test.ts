@@ -71,6 +71,16 @@ describe('engine and screens agree', () => {
     }
   });
 
+  it('the chat screens say the same things for a failed message, an empty chat and an empty search', () => {
+    const ui = join(root, 'apps/android/app/src/main/java/com/duochat/app/ui');
+    const kt = text([join(ui, 'ChatScreen.kt'), join(ui, 'HomeScreen.kt')]);
+    const tsx = text(['MessageList.tsx', 'ChatLayout.tsx'].map((f) => join(root, 'apps/desktop/src/components', f)));
+    for (const phrase of ['Not delivered · Retry', 'Say hello', 'Nothing matches', 'end-to-end encrypted and kept only on']) {
+      expect(tsx, `desktop is missing "${phrase}"`).toContain(phrase);
+      expect(kt, `Android is missing "${phrase}"`).toContain(phrase);
+    }
+  });
+
   it('the connection stage says the same words on the desktop and on Android', () => {
     const phrases = (src: string, quote: RegExp) =>
       new Set([...src.matchAll(quote)].map((m) => ((m[1] ?? m[2] ?? m[3]) as string).replace(/\$\{name\}|\$name/g, 'NAME')).filter((t) => t.length > 12));

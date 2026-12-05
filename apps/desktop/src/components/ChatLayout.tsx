@@ -483,7 +483,7 @@ export function ChatLayout({
         ) : null}
         {query.trim().length >= 2 ? (
           <div className="search-results" aria-label="Search results">
-            {hits.length === 0 ? <p className="muted small" style={{ padding: 12 }}>Nothing found.</p> : null}
+            {hits.length === 0 ? <p className="muted small" style={{ padding: 12 }}>Nothing matches “{query.trim()}”.</p> : null}
             {hits.map((h) => (
               <button
                 key={h.messageId}
@@ -741,9 +741,9 @@ export function ChatLayout({
               onMute={channel ? (uid) => engine?.muteSender(uid) : undefined}
               empty={
                 isSelf ? 'Save a note or file to find it on your linked devices.' : group
-                  ? 'No messages yet. Say hello to the group.'
+                  ? 'Say hello. Messages here are end-to-end encrypted and kept only on your computers.'
                   : person?.conn === 'connected'
-                    ? 'Connected. Say hello.'
+                    ? 'Say hello. Messages here are end-to-end encrypted and kept only on your computers.'
                     : 'Messages you write now are sent as soon as they are online.'
               }
               onRetry={(id) => void engine?.retry(id)}
