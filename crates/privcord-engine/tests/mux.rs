@@ -734,3 +734,56 @@ fn a_relay_that_says_it_holds_no_more_subscriptions_is_not_asked_every_half_minu
     m.socket_alive(RELAY, now);
     assert_eq!(sends(&m.tick(now).actions, RELAY).len(), 1);
 }
+
+fn event_frame_at(mailbox: &str, b: &SealedBlob, ts: i64) -> String {
+    json!({ "op": "event", "mailbox": mailbox, "id": b.iv, "blob": b.encode(), "ts": ts })
+        .to_string()
+}
+
+#[test]
+fn a_reconnect_asks_only_for_what_is_newer_than_what_was_safely_received() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("cursor");
+    m.subscribe(&mailbox, 0);
+    m.socket_opened(RELAY, 1);
+    let (old, live, later) = (envelope(), envelope(), envelope());
+    // A live item overtakes the stored one while the replay is still arriving: neither gives a position yet.
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &live, 90_000), 2);
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &old, 50_000), 3);
+    // The relay is done replaying: now 90 000 is safe, because the stored items are all in hand.
+    m.socket_message(
+        RELAY,
+        &json!({ "op": "ok", "mailbox": mailbox }).to_string(),
+        4,
+    );
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &later, 120_000), 5);
+    m.socket_closed(RELAY, 6);
+    m.tick(40_000);
+    let frame = sends(&m.socket_opened(RELAY, 40_001).actions, RELAY);
+    let frame: Value = serde_json::from_str(&frame[0]).unwrap();
+    assert_eq!(frame["since"], 120_000 - 5_000);
+}
+
+#[test]
+fn a_drop_in_the_middle_of_a_replay_does_not_skip_what_had_not_arrived() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("midreplay");
+    m.subscribe(&mailbox, 0);
+    m.socket_opened(RELAY, 1);
+    // A live item (newest) arrives before the older stored ones, then the socket drops before the "ok".
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &envelope(), 900_000), 2);
+    m.socket_closed(RELAY, 3);
+    m.tick(40_000);
+    let frame = sends(&m.socket_opened(RELAY, 40_001).actions, RELAY);
+    let frame: Value = serde_json::from_str(&frame[0]).unwrap();
+    assert_eq!(
+        frame["since"], 0,
+        "the stored items may not all have arrived"
+    );
+}

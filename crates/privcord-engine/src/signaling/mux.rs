@@ -43,6 +43,9 @@ const SUB_RETRY_MAX_MS: i64 = 30_000;
 /// A relay that says it holds as many subscriptions as it will on one connection is not going to change its mind in seconds
 /// (it is a setting): ask again only rarely.
 const SUB_LIMIT_WAIT_MS: i64 = 300_000;
+/// A reconnect asks for what is newer than the newest item seen, minus this much: the relay stamps items with its own clock,
+/// which can step back or order two near-simultaneous puts the other way round. What is received twice is dropped by id.
+const CURSOR_SLACK_MS: i64 = 5_000;
 
 /// Which relays to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -108,6 +111,11 @@ struct Link {
     requested: BTreeSet<String>,
     /// Mailboxes the relay refused: when to ask again (`None` once asked) and how many refusals so far.
     sub_retry: BTreeMap<String, (Option<i64>, u32)>,
+    /// Per mailbox: the relay time of the newest item that is safely in hand (a reconnect asks only for what is newer).
+    cursor: BTreeMap<String, i64>,
+    /// Mailboxes whose stored items are still arriving (the relay has not yet said "ok"), with the newest time seen so far.
+    /// Items before that "ok" are not trusted as a position: live ones can overtake older stored ones.
+    replaying: BTreeMap<String, i64>,
 }
 
 #[derive(Debug)]
@@ -160,6 +168,8 @@ impl SignalingMux {
                         opened_at: 0,
                         requested: BTreeSet::new(),
                         sub_retry: BTreeMap::new(),
+                        cursor: BTreeMap::new(),
+                        replaying: BTreeMap::new(),
                     });
                 }
             }
@@ -298,6 +308,8 @@ impl SignalingMux {
         self.sub_to_mailbox.remove(&sub.sub_id);
         for l in &mut self.links {
             l.sub_retry.remove(mailbox);
+            l.cursor.remove(mailbox);
+            l.replaying.remove(mailbox);
         }
         for l in &self.links {
             if l.state != State::Open {
@@ -327,9 +339,15 @@ impl SignalingMux {
             ),
             Kind::Relay => {
                 link.requested.insert(mailbox.to_owned());
-                // Live frames can precede older retained items during catch-up. A timestamp
-                // from a live frame would skip them if this socket dropped mid-replay.
-                relay::sub_frame(mailbox, 0)
+                // Live frames can precede older retained items while the stored ones are still arriving, so a position
+                // is taken only from what arrived before the relay's "ok" (see `replaying`). A relay that never says
+                // which mailbox it is "ok" for leaves this at 0: everything stored is sent again, as it always was.
+                link.replaying.insert(mailbox.to_owned(), 0);
+                let since = link
+                    .cursor
+                    .get(mailbox)
+                    .map_or(0, |c| (c - CURSOR_SLACK_MS).max(0));
+                relay::sub_frame(mailbox, since)
             }
         };
         Some(Action::Send {
@@ -365,6 +383,7 @@ impl SignalingMux {
         l.state = State::Open;
         l.requested.clear();
         l.sub_retry.clear();
+        l.replaying.clear();
         // `attempt` is not reset here: it is reset once the link has stayed up (see `tick`).
         l.retry_at = None;
         l.opened_at = now_ms;
@@ -501,9 +520,19 @@ impl SignalingMux {
             Some(Incoming::Event {
                 id,
                 blob,
+                ts,
                 mailbox: Some(mailbox),
-                ..
             }) => {
+                if let (Some(ts), Some(link)) =
+                    (ts, self.links.iter_mut().find(|link| link.url == url))
+                {
+                    if let Some(seen) = link.replaying.get_mut(&mailbox) {
+                        *seen = (*seen).max(ts);
+                    } else {
+                        let c = link.cursor.entry(mailbox.clone()).or_insert(0);
+                        *c = (*c).max(ts);
+                    }
+                }
                 if self.subs.contains_key(&mailbox) {
                     if let Some(blob) = SealedBlob::decode(&blob) {
                         self.deliver(&mailbox, blob, id, out);
@@ -518,6 +547,11 @@ impl SignalingMux {
             Some(Incoming::Subscribed { mailbox }) => {
                 if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
                     link.sub_retry.remove(&mailbox);
+                    // Everything stored has arrived (one socket delivers in order): the newest seen is a safe position.
+                    if let Some(seen) = link.replaying.remove(&mailbox) {
+                        let c = link.cursor.entry(mailbox).or_insert(0);
+                        *c = (*c).max(seen);
+                    }
                 }
             }
             Some(Incoming::Refused {
@@ -785,6 +819,7 @@ impl SignalingMux {
         }
         if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
             link.requested.remove(mailbox);
+            link.replaying.remove(mailbox);
             let attempts = link.sub_retry.get(mailbox).map_or(0, |(_, n)| *n);
             let own = (SUB_RETRY_BASE_MS << attempts.min(4)).min(SUB_RETRY_MAX_MS);
             let asked = i64::try_from(retry_ms.unwrap_or(0))
