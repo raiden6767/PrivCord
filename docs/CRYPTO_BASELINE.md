@@ -43,9 +43,8 @@ exchange (invites, channels, self-sync), so every blob has one shape.
 1. **`ml-kem` is pre-1.0 and its own README says it "has never been independently audited".** Our NIST vector run shows
    it is functionally correct for key generation and encapsulation; it says nothing about side channels (timing). This
    is the single most important item for an outside reviewer.
-2. **Not vector-tested yet:** ML-KEM decapsulation from NIST's full-key form (our API stores the 64-byte seed), ECDSA
-   P-256 against RFC 6979's vectors through our own signing code, and the hybrid combiner (no external vectors exist for
-   our specific composition; only our own).
+2. **Not vector-tested yet:** ML-KEM decapsulation from NIST's full-key form (our API stores the 64-byte seed), and the hybrid combiner (no external vectors exist for
+   our specific composition; only our own). ECDSA P-256 signing is checked against RFC 6979's vectors (`tests/known_answers.rs`).
 3. **Symmetric ratchet only.** Forward secrecy within a session holds (old frame keys are erased). There is no
    Diffie-Hellman ratchet, so a key leaked mid-session exposes later frames of that session until the next handshake
    (post-compromise security is limited to reconnecting).

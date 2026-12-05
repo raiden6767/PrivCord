@@ -135,6 +135,13 @@ The median is about half the run because every sender dumps everything at once, 
 burst, not a stall. There is nothing to fix in the relay here; the figures in the first table that used the old method (wall time,
 delivery time under the burst) are superseded by these. Not measured: a generator on another machine.
 
+## A short soak (memory over time)
+
+Twelve rounds of the relay load (200 + 200 clients, 10,000 messages of 2 KiB each, 120,000 in all, about 50 seconds) against one
+running release server with the Nostr side on: memory (RSS) was 18.8 MB after the first round, 25.4 MB after five, and 27.3 MB after
+twelve, flattening out rather than climbing. That shows no leak at this size over a minute; it says nothing about days, a Raspberry
+Pi, or the Nostr stores growing to their caps.
+
 ## Not measured (do not claim)
 
 * A real Raspberry Pi, a Chromebook, SD-card or eMMC storage, Wi-Fi, long runs (days), memory growth over time.
