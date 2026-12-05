@@ -40,6 +40,9 @@ pub const BUSY_WAIT_MS: i64 = 60_000;
 /// The first wait before a refused subscription is asked for again; it doubles up to [`SUB_RETRY_MAX_MS`].
 const SUB_RETRY_BASE_MS: i64 = 2_000;
 const SUB_RETRY_MAX_MS: i64 = 30_000;
+/// A relay that says it holds as many subscriptions as it will on one connection is not going to change its mind in seconds
+/// (it is a setting): ask again only rarely.
+const SUB_LIMIT_WAIT_MS: i64 = 300_000;
 
 /// Which relays to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -520,8 +523,13 @@ impl SignalingMux {
             Some(Incoming::Refused {
                 mailbox: Some(mailbox),
                 retry_ms,
-                ..
+                reason,
             }) => {
+                let retry_ms = if reason.contains("too many subscriptions") {
+                    retry_ms.max(Some(SUB_LIMIT_WAIT_MS.unsigned_abs()))
+                } else {
+                    retry_ms
+                };
                 // The relay would not take this subscription now (busy, or too many on the connection). Without this it
                 // would stay "requested" and never be asked again.
                 self.sub_refused(url, &mailbox, retry_ms, now_ms);
@@ -781,7 +789,7 @@ impl SignalingMux {
             let own = (SUB_RETRY_BASE_MS << attempts.min(4)).min(SUB_RETRY_MAX_MS);
             let asked = i64::try_from(retry_ms.unwrap_or(0))
                 .unwrap_or(i64::MAX)
-                .min(SUB_RETRY_MAX_MS * 2);
+                .min(SUB_LIMIT_WAIT_MS);
             link.sub_retry.insert(
                 mailbox.to_owned(),
                 (Some(now_ms + own.max(asked)), attempts.saturating_add(1)),

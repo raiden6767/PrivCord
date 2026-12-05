@@ -658,7 +658,9 @@ impl Relay {
                 l.send(event.clone());
             }
         }
-        conn.send(json!({ "op": "ok", "id": id }).to_string());
+        // `delivered`: how many connections were handed it just now (a live-only `sig` that nobody heard is "ok" too, but the
+        // sender can tell).
+        conn.send(json!({ "op": "ok", "id": id, "delivered": listeners.len() }).to_string());
     }
 
     /// A mailbox the failed put created for nothing is not left behind; then the failure is reported.

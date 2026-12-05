@@ -625,7 +625,7 @@ fn a_subscription_the_relay_refuses_is_asked_again_later() {
     assert_eq!(frame["op"], "sub");
     assert_eq!(frame["mailbox"], b);
     // A refusal that says nothing about when waits a little, and a second refusal waits longer than the first.
-    let first = json!({ "op": "err", "reason": "too many subscriptions", "mailbox": a });
+    let first = json!({ "op": "err", "reason": "busy", "mailbox": a });
     m.socket_message(RELAY, &first.to_string(), 5_000);
     assert!(sends(&m.tick(5_500).actions, RELAY).is_empty());
     assert_eq!(sends(&m.tick(7_100).actions, RELAY).len(), 1);
@@ -708,4 +708,29 @@ fn a_nostr_relay_that_closes_our_subscription_is_asked_again_later() {
     let again = sends(&m.tick(5_000).actions, NOSTR);
     assert_eq!(again.len(), 1, "{again:?}");
     assert!(again[0].starts_with("[\"REQ\""), "{}", again[0]);
+}
+
+#[test]
+fn a_relay_that_says_it_holds_no_more_subscriptions_is_not_asked_every_half_minute() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let a = mailbox_for("over");
+    m.subscribe(&a, 0);
+    m.socket_opened(RELAY, 1);
+    let refusal = json!({ "op": "err", "reason": "too many subscriptions", "mailbox": a });
+    m.socket_message(RELAY, &refusal.to_string(), 100);
+    let mut now = 100;
+    while now < 280_000 {
+        now += 20_000;
+        m.socket_alive(RELAY, now);
+        assert!(
+            sends(&m.tick(now).actions, RELAY).is_empty(),
+            "asked again at {now}"
+        );
+    }
+    now = 301_000;
+    m.socket_alive(RELAY, now);
+    assert_eq!(sends(&m.tick(now).actions, RELAY).len(), 1);
 }

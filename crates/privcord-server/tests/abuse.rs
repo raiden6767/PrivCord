@@ -398,3 +398,33 @@ async fn a_refused_subscription_names_its_mailbox_and_says_when_to_come_back() {
     assert_eq!(replies[4]["mailbox"], "mb-4");
     r.stop().await;
 }
+
+#[tokio::test]
+async fn binary_frames_are_refused_and_a_live_put_says_how_many_heard_it() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let (r, _dir, _) = boot("off", |_| {}).await;
+    let (mut ws, _) = connect_async(format!("ws://{}/", r.addr)).await.unwrap();
+    ws.send(Message::binary(br#"{"op":"sub","mailbox":"m1"}"#.to_vec()))
+        .await
+        .unwrap();
+    let Some(Ok(Message::Text(t))) = ws.next().await else {
+        panic!("no reply")
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&t).unwrap()["reason"],
+        "text frames only"
+    );
+    // Nobody listens on m2: the put is taken, and says that nobody was told.
+    let put = json!({ "op": "put", "mailbox": "m2", "id": "p1", "blob": "AAAA", "ttl": 30, "kind": "sig" });
+    ws.send(Message::text(put.to_string())).await.unwrap();
+    let Some(Ok(Message::Text(t))) = ws.next().await else {
+        panic!("no reply")
+    };
+    let ok: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(
+        (ok["op"].as_str(), ok["delivered"].as_u64()),
+        (Some("ok"), Some(0))
+    );
+    r.stop().await;
+}
