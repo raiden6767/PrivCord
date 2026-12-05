@@ -492,3 +492,76 @@ fn the_size_cap_holds_when_many_threads_insert_at_once() {
         s.query(&filter(json!({ "limit": 5000 })), 0, 5000).len()
     );
 }
+
+/// Where the time of a stored event goes: `cargo test -p privcord-server --release --test disk_store -- --ignored --nocapture where_the_time`.
+#[test]
+#[ignore = "measurement, run on purpose"]
+fn where_the_time_of_a_stored_event_goes() {
+    use std::time::Instant;
+    let n = 20_000usize;
+    let k = key();
+    let values: Vec<Value> = (0..n)
+        .map(|i| {
+            let e = make(&k, 1, 1_700_000_000 + i as i64, vec![tag("t", "room")], "x");
+            serde_json::from_str(&e.json).unwrap()
+        })
+        .collect();
+    let t = Instant::now();
+    let events: Vec<Arc<Event>> = values
+        .iter()
+        .map(|v| Arc::new(Event::parse(v).unwrap()))
+        .collect();
+    let per = t.elapsed().as_secs_f64() / n as f64;
+    println!(
+        "parse + id + signature check + re-serialise: {:.0} us per event on one thread",
+        per * 1e6
+    );
+    for threads in [1usize, 4, 16] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(Store::open_disk(dir.path(), 0, Arc::new(Codec::plain())).unwrap());
+        let t = Instant::now();
+        let hs: Vec<_> = (0..threads)
+            .map(|th| {
+                let (s, evs) = (s.clone(), events.clone());
+                std::thread::spawn(move || {
+                    for e in evs.iter().skip(th).step_by(threads) {
+                        assert_eq!(s.insert(e.clone()), Put::Stored);
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        println!(
+            "store.insert alone, {threads:>2} threads: {:.0} events/s",
+            n as f64 / t.elapsed().as_secs_f64()
+        );
+    }
+}
+
+/// A profile of parsing alone (no client, no store): `perf record` this one.
+#[test]
+#[ignore = "measurement, run on purpose"]
+fn parse_only_for_profiling() {
+    let k = key();
+    let values: Vec<Value> = (0..200)
+        .map(|i| {
+            let e = make(&k, 1, 1_700_000_000 + i, vec![tag("t", "room")], "x");
+            serde_json::from_str(&e.json).unwrap()
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    let mut n = 0;
+    for _ in 0..100 {
+        for v in &values {
+            n += Event::parse(v).unwrap().tags.len();
+        }
+    }
+    println!(
+        "{} parses, {:.0} us each",
+        200 * 100,
+        t.elapsed().as_secs_f64() / 20_000.0 * 1e6
+    );
+    assert!(n > 0);
+}
