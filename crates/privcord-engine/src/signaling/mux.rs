@@ -149,6 +149,7 @@ pub struct SignalingMux {
     stopped: bool,
     ping_every_ms: i64,
     dead_after_ms: i64,
+    cursor_slack_ms: i64,
 }
 
 impl SignalingMux {
@@ -187,7 +188,16 @@ impl SignalingMux {
             stopped: false,
             ping_every_ms: PING_EVERY_MS,
             dead_after_ms: DEAD_AFTER_MS,
+            cursor_slack_ms: CURSOR_SLACK_MS,
         }
+    }
+
+    /// How far before the newest item seen a reconnect asks again (for a relay whose clock is steadier than usual, and for
+    /// tests that cannot wait seconds between items).
+    #[must_use]
+    pub fn with_cursor_slack(mut self, ms: i64) -> Self {
+        self.cursor_slack_ms = ms.max(0);
+        self
     }
 
     /// Shorter (or longer) than the defaults: how often a quiet link is pinged and how long before it is given up on.
@@ -329,6 +339,7 @@ impl SignalingMux {
 
     /// The frames that ask one link for one mailbox.
     fn subscribe_frame(&mut self, url: &str, mailbox: &str, now_ms: i64) -> Option<Action> {
+        let cursor_slack = self.cursor_slack_ms;
         let link = self.links.iter_mut().find(|l| l.url == url)?;
         let sub = self.subs.get(mailbox)?;
         let text = match link.kind {
@@ -346,7 +357,7 @@ impl SignalingMux {
                 let since = link
                     .cursor
                     .get(mailbox)
-                    .map_or(0, |c| (c - CURSOR_SLACK_MS).max(0));
+                    .map_or(0, |c| (c - cursor_slack).max(0));
                 relay::sub_frame(mailbox, since)
             }
         };

@@ -62,7 +62,11 @@ total stored bytes, bytes queued per connection (a reader that never reads is cu
 | HTTP 401/403/429/503 waits | `mux.rs::a_refused_login_waits_minutes_not_seconds_and_a_busy_server_waits_a_minute`, `desktop-host native_signaling::handshake_tests` |
 | position after reconnect | `mux.rs::a_reconnect_asks_only_for_what_is_newer_than_what_was_safely_received`, `a_drop_in_the_middle_of_a_replay_does_not_skip_what_had_not_arrived` |
 | a put is stored once and delivered live | `crates/privcord-server/tests/mailbox_integrity.rs` |
-| the real client against the real server | `engine/tests/real_relay.rs`, `desktop-host/tests/native_signaling.rs` |
+| the client the apps use, against the real server: stored delivery, `ok` per mailbox, a reconnect asks only for what is newer | `engine/tests/real_mux.rs`, `desktop-host/tests/native_signaling.rs` |
 
-**Untested:** the Android adapter (`RelaySockets.kt`) against a real server; an end-to-end reconnect that proves a stored
-backlog is not re-sent (the engine test proves the `since` value, the server's `since` filter is covered by the mailbox tests).
+**Not tested against a real server:** the Android adapter (`RelaySockets.kt`; it compiles, nothing more is shown); a refused
+subscription retried against the real server (engine unit test only).
+
+**Note:** `engine/src/signaling/{hub,relay,nostr}.rs` are older single-mailbox clients that no app uses any more; only
+`tests/real_relay.rs`, `tests/real_nostr.rs` and `tests/signaling.rs` exercise them, so those tests say nothing about the
+client the apps run (`mux.rs`).
