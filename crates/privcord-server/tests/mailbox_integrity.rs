@@ -306,7 +306,9 @@ async fn a_second_server_on_the_same_folder_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (r, _url) = spawn(config(dir.path())).await;
     let second = start(config(dir.path())).await;
-    let err = second.err().expect("the second server must not start");
+    let Err(err) = second else {
+        panic!("the second server must not start");
+    };
     assert!(err.contains("already in use"), "{err}");
     r.stop().await;
     // Once the first has stopped the folder is free again.
