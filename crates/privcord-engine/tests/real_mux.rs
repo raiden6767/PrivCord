@@ -34,28 +34,45 @@ struct Driver {
     /// Every frame the server sent, and every frame we sent.
     received: Vec<Value>,
     sent: Vec<Value>,
-    start: Instant,
 }
 
 impl Driver {
     fn new(url: &str) -> Self {
-        Self {
-            mux: SignalingMux::new(&MuxConfig {
+        Self::with(
+            url,
+            MuxConfig {
                 relays: vec![url.into()],
                 ..Default::default()
-            })
-            // The items here are milliseconds apart; the slack a real client keeps would cover all of them.
-            .with_cursor_slack(0),
+            },
+        )
+    }
+    fn nostr(url: &str) -> Self {
+        Self::with(
+            url,
+            MuxConfig {
+                nostr: vec![url.into()],
+                ..Default::default()
+            },
+        )
+    }
+    fn with(url: &str, config: MuxConfig) -> Self {
+        Self {
+            mux: SignalingMux::new(&config)
+                // The items here are milliseconds apart; the slack a real client keeps would cover all of them.
+                .with_cursor_slack(0),
             url: url.into(),
             socket: None,
             events: Vec::new(),
             received: Vec::new(),
             sent: Vec::new(),
-            start: Instant::now(),
         }
     }
+    /// Wall-clock milliseconds, as the real adapters pass: Nostr events are stamped and expire by it.
     fn now(&self) -> i64 {
-        i64::try_from(self.start.elapsed().as_millis()).unwrap()
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        i64::try_from(epoch.as_millis()).unwrap()
     }
     fn apply(&mut self, out: MuxOut) {
         let mut pending = vec![out];
@@ -252,4 +269,64 @@ fn stored_items_arrive_once_and_a_reconnect_does_not_send_them_again() {
         "the relay sent nothing it had already sent"
     );
     assert_eq!(bobd.blobs(), 3);
+}
+
+/// The Nostr side of the same client, against the Nostr relay built into the server (not an independent relay): a stored
+/// event is handed over on subscribe, and the publisher is told it was accepted.
+#[test]
+fn nostr_events_are_published_stored_and_handed_over_on_subscribe() {
+    let server = TestRelay::start_with(|c| {
+        c.nostr.enabled = true;
+        c.nostr.persist = false;
+    });
+    let url = format!("ws://127.0.0.1:{}/?nostr", server.port);
+    let mut rng = SeededEntropy::new("real-mux-nostr");
+    let (ann, bob) = (
+        Identity::generate(&mut rng).unwrap(),
+        Identity::generate(&mut rng).unwrap(),
+    );
+    let mailbox = mailbox_for(bob.uid().unwrap().as_str());
+    let item = blobs_for(1, &ann, &bob).remove(0);
+
+    let mut alice = Driver::nostr(&url);
+    let out = alice.mux.subscribe("alice-own-mailbox", 0);
+    alice.apply(out);
+    alice.pump(200);
+    let now = alice.now();
+    let out = alice
+        .mux
+        .put(
+            PutRequest {
+                mailbox: &mailbox,
+                blob: &item,
+                kind: PutKind::Msg,
+                ttl_sec: 3600,
+                put_id: "n-put",
+            },
+            now,
+            &mut rng,
+        )
+        .unwrap();
+    alice.apply(out);
+    alice.pump(300);
+    assert!(
+        alice
+            .events
+            .iter()
+            .any(|e| matches!(e, MuxEvent::PutOk { put_id } if put_id == "n-put")),
+        "the relay accepted the event: {:?} {:?}",
+        alice.events,
+        alice.received
+    );
+
+    let mut bobd = Driver::nostr(&url);
+    let out = bobd.mux.subscribe(&mailbox, 0);
+    bobd.apply(out);
+    bobd.pump(500);
+    assert_eq!(
+        bobd.blobs(),
+        1,
+        "stored event handed over: {:?}",
+        bobd.received
+    );
 }

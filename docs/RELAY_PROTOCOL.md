@@ -68,4 +68,5 @@ total stored bytes, bytes queued per connection (a reader that never reads is cu
 subscription retried against the real server (engine unit test only).
 
 **Note:** the older single-mailbox clients (`hub`, `relay`, `nostr`) and the tests that exercised only them were removed; `mux.rs`
-is the one client. It has no test against an independent Nostr relay.
+is the one client. Its Nostr side is tested against the Nostr relay built into `privcord-server` (`real_mux.rs`), not against
+an independent relay.

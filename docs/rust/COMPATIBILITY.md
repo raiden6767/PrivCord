@@ -75,7 +75,7 @@ blob); backoff (1 s doubling to 30 s), put timeouts (8 s), reconnect from the ne
 services and the Nostr acceptance rules are tested against small fake servers speaking the same protocols. One
 difference: a hub whose services are all stopped reports `idle` (the TypeScript says `error`).
 
-The Nostr side of the client (`mux.rs`) is covered by unit tests of the frames and of BIP-340 acceptance. It is **not** currently run against an independent relay: the earlier test that did so (Python `nostr-relay`) exercised an older client that no app used, and was removed with it. A real-relay test for `SignalingMux` is still to be written.
+The Nostr side of the client (`mux.rs`) is covered by unit tests of the frames and of BIP-340 acceptance. It is **not** currently run against an independent relay: the earlier test that did so (Python `nostr-relay`) exercised an older client that no app used, and was removed with it. `tests/real_mux.rs` runs `SignalingMux` against the Nostr relay built into `privcord-server` (not an independent one).
 
 ## Not yet compatible (not ported)
 

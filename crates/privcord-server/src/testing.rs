@@ -30,6 +30,16 @@ impl TestRelay {
     #[must_use]
     #[allow(clippy::expect_used, clippy::panic)]
     pub fn start() -> Self {
+        Self::start_with(|_| {})
+    }
+
+    /// Like [`TestRelay::start`], with the settings changed by `tweak` (turn the Nostr side on, lower a limit).
+    ///
+    /// # Panics
+    /// If the server cannot start; this is test support.
+    #[must_use]
+    #[allow(clippy::expect_used, clippy::panic)]
+    pub fn start_with(tweak: impl FnOnce(&mut Config)) -> Self {
         let dir = std::env::temp_dir().join(format!("privcord-test-relay-{}", unique_number()));
         std::fs::create_dir_all(&dir).expect("a data directory for the test relay");
         let mut cfg = Config::default();
@@ -39,6 +49,7 @@ impl TestRelay {
         cfg.admin.enabled = false;
         cfg.turn.enabled = false;
         cfg.relay.store_and_forward = true;
+        tweak(&mut cfg);
         let (port_tx, port_rx) = mpsc::channel();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let thread = std::thread::spawn(move || {

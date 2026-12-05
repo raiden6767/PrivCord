@@ -1181,6 +1181,10 @@ class RustChatEngine(
         } catch (t: uniffi.privcord_ffi.FfiException) {
             throw IllegalStateException(friendly(t))
         }
+    }.onFailure {
+        // Many callers discard the result (a reaction, a deletion, a rename). A failure is then at least in the diagnostics
+        // log (the person's own, on their device) instead of nowhere.
+        com.duochat.app.engine.Diag.log("engine", "call failed", it.message.orEmpty().take(120))
     }.also { requestRefresh() }
 
     private fun friendly(t: uniffi.privcord_ffi.FfiException): String = when (t) {
