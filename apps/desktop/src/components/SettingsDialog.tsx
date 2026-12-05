@@ -367,6 +367,7 @@ export function SettingsDialog({
       </nav>
 
       <div className="settings-content">
+        <h3 className="settings-heading">{SECTIONS.find((x) => x.id === section)?.label}</h3>
         {section === 'profile' ? (
           <section className="settings-section">
             <label className="field">

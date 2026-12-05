@@ -290,3 +290,10 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* Settings: each pane names itself, like Android's section headings. */
+.settings-content > .settings-heading {
+  margin: 0 0 14px;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+}
