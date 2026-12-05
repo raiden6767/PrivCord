@@ -4,7 +4,7 @@ import type { ChatState } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import type { AppSettings, ThemeMode } from '../lib/settings';
 import { ACCENTS } from '../lib/settings';
-import { THEMES, themeVars } from '../lib/themes';
+import { DEFAULT_PALETTE, THEMES } from '../lib/themes';
 import { ensureNotificationPermission } from '../lib/notifications';
 import { config, isTauri } from '../config';
 import { Modal } from './Modal';
@@ -441,79 +441,55 @@ export function SettingsDialog({
 
         {section === 'appearance' ? (
           <section className="settings-section">
-            <div className="setting-block">
+            <label className="theme-picker">
               <span className="setting-label">Color theme</span>
-              <div className="theme-grid" role="group" aria-label="Color theme">
-                <button
-                  type="button"
-                  className={`theme-tile ${settings.palette === 'classic' ? 'active' : ''}`}
-                  onClick={() => updateSettings({ palette: 'classic' })}
-                  aria-pressed={settings.palette === 'classic'}
-                >
-                  <span className="theme-preview classic" aria-hidden="true" />
-                  <span>Classic</span>
-                </button>
-                {THEMES.map((t) => {
-                  const v = themeVars(t);
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`theme-tile ${settings.palette === t.id ? 'active' : ''}`}
-                      onClick={() => updateSettings({ palette: t.id })}
-                      aria-pressed={settings.palette === t.id}
-                    >
-                      <span className="theme-preview" style={{ background: t.bg, borderColor: v['--border-strong'] }} aria-hidden="true">
-                        <span style={{ background: t.surface }} />
-                        <span style={{ background: v['--accent-fill'] }} />
-                      </span>
-                      <span>{t.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            {settings.palette === 'classic' ? (
+              <span className="theme-picker-control">
+                <span className="theme-picker-swatch" aria-hidden="true"><span /><span /><span /></span>
+                <select value={settings.palette} onChange={(event) => updateSettings({ palette: event.currentTarget.value })}>
+                  <option value={DEFAULT_PALETTE}>Plum &amp; paper</option>
+                  {THEMES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </span>
+            </label>
+            {settings.palette === DEFAULT_PALETTE ? (
               <>
-            <div className="setting-block">
-              <span className="setting-label">Theme</span>
-              <div className="segmented" role="group" aria-label="Theme">
-                {(['system', 'dark', 'light'] as ThemeMode[]).map((theme) => (
-                  <button
-                    key={theme}
-                    type="button"
-                    className={settings.theme === theme ? 'active' : ''}
-                    onClick={() => updateSettings({ theme })}
-                    aria-pressed={settings.theme === theme}
-                  >
-                    {theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light'}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="setting-block">
-              <span className="setting-label">Accent color</span>
-              <div className="swatches">
-                {ACCENTS.map((accent) => (
-                  <button
-                    key={accent.value}
-                    type="button"
-                    className={`swatch ${settings.accent === accent.value ? 'active' : ''}`}
-                    style={{ background: accent.value }}
-                    onClick={() => updateSettings({ accent: accent.value })}
-                    aria-label={accent.name}
-                    aria-pressed={settings.accent === accent.value}
-                    title={accent.name}
-                  >
-                    {settings.accent === accent.value ? <CheckIcon size={15} /> : null}
-                  </button>
-                ))}
-              </div>
-            </div>
+                <div className="setting-block">
+                  <span className="setting-label">Theme</span>
+                  <div className="segmented" role="group" aria-label="Theme">
+                    {(['system', 'dark', 'light'] as ThemeMode[]).map((theme) => (
+                      <button
+                        key={theme}
+                        type="button"
+                        className={settings.theme === theme ? 'active' : ''}
+                        onClick={() => updateSettings({ theme })}
+                        aria-pressed={settings.theme === theme}
+                      >
+                        {theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="setting-block">
+                  <span className="setting-label">Accent color</span>
+                  <div className="swatches">
+                    {ACCENTS.map((accent) => (
+                      <button
+                        key={accent.value}
+                        type="button"
+                        className={`swatch ${settings.accent === accent.value ? 'active' : ''}`}
+                        style={{ background: accent.value }}
+                        onClick={() => updateSettings({ accent: accent.value })}
+                        aria-label={accent.name}
+                        aria-pressed={settings.accent === accent.value}
+                        title={accent.name}
+                      >
+                        {settings.accent === accent.value ? <CheckIcon size={15} /> : null}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </>
-            ) : (
-              <p className="muted small">The color theme sets the light or dark look and the accent color.</p>
-            )}
+            ) : null}
           </section>
         ) : null}
 
