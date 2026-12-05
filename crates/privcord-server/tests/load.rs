@@ -92,12 +92,17 @@ async fn thousands_of_clients_all_get_their_messages() {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
 
+    // Connect the senders first: opening 200-1000 sockets is not the relay's delivery time, and counting it hid how fast the
+    // relay is (it made every run look like it took a second whatever the number of messages).
+    let mut sockets = Vec::new();
+    for _ in 0..pairs {
+        sockets.push(connect_async(&url).await.unwrap().0);
+    }
     let start_at = Instant::now();
     let mut senders = Vec::new();
-    for i in 0..pairs {
-        let (url, blob) = (url.clone(), blob.clone());
+    for (i, mut ws) in sockets.into_iter().enumerate() {
+        let blob = blob.clone();
         senders.push(tokio::spawn(async move {
-            let (mut ws, _) = connect_async(&url).await.unwrap();
             for m in 0..per {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros();
                 let id = format!("m{m}-{now}");

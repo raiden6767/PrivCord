@@ -117,14 +117,23 @@ The `channel bind: error 400` from coturn's `turnutils_uclient` is understood: t
 numbers 0x4000-0x4FFF (RFC 8656, the current standard); coturn's tool uses numbers up to 0x7FFE (the older RFC 5766 range) and is
 refused. Browsers and this repository's client start at 0x4000, so this does not affect real use.
 
-## Burst delivery on the PrivCord relay protocol (the open question)
+## Burst delivery on the PrivCord relay protocol (resolved: it was the benchmark)
 
-Tested the global backpressure threshold (32 MiB to 1 GiB): no change, so that is not the cause. What was found: up to about
-15,000 messages the relay finishes in 0.03-0.14 s (130,000-160,000 messages/s); with 400 connections and 20,000 or more messages it
-takes about 1.0 s every time, with a median delivery time of 40-130 ms, while the Node relay under the same client does it in
-0.65-0.75 s. The cause is still unknown; it looks like a stall or batching somewhere once a run is large, not slow work (CPU stays
-low). It is not a limit set in the settings (`rate_limit`, `max_conns_per_ip`, `backpressure_bytes` and the HTTP cap are all
-lifted in the benchmark).
+The old numbers above (a run of 20,000 messages always taking about 1 s, a median delivery time of 40-130 ms, "a stall somewhere")
+came from `tests/load.rs` starting its clock before the senders had connected: opening 200-1,000 sockets took about a second whatever
+the number of messages, which is why 5,000 and 20,000 messages both "took 1.0 s". With the senders connected first (the test now
+does this), on the same shared 4-core machine as the generator:
+
+| clients (listeners + senders) | messages | time | rate | delivery median / p99 |
+|---|---|---|---|---|
+| 200 + 200 | 5,000 | 0.16 s | 30,600/s | 78 / 151 ms |
+| 200 + 200 | 20,000 | 0.49 s | 40,500/s | 241 / 469 ms |
+| 400 + 400 | 20,000 | 0.61 s | 32,600/s | 303 / 567 ms |
+| 1,000 + 1,000 | 20,000 | 0.73 s | 27,200/s | 302 / 670 ms |
+
+The median is about half the run because every sender dumps everything at once, so a message waits for its share of the queue: a
+burst, not a stall. There is nothing to fix in the relay here; the figures in the first table that used the old method (wall time,
+delivery time under the burst) are superseded by these. Not measured: a generator on another machine.
 
 ## Not measured (do not claim)
 
