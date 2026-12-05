@@ -401,7 +401,7 @@ export function ChatLayout({
         <div className="sidebar-actions menu-wrap" ref={newRef}>
           <button
             type="button"
-            className="button ink"
+            className="button primary"
             aria-haspopup="menu"
             aria-expanded={newOpen}
             onClick={() => setNewOpen((v) => !v)}

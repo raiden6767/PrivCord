@@ -308,3 +308,10 @@
   outline: 2px solid var(--accent);
   outline-offset: 0;
 }
+
+/* Avatars are quiet tonal circles: the only saturated colour in the app is the accent. */
+.avatar,
+[data-theme='dark'] .avatar {
+  background: var(--tonal-strong);
+  color: var(--text);
+}

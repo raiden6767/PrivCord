@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { THEMES, accentFill, classicTheme, contrast, themeById, themeVars } from './themes';
+import { ACCENTS } from './settings';
 
 describe('built-in themes', () => {
   it('has at least ten, with unique ids and names', () => {
@@ -16,7 +17,7 @@ describe('built-in themes', () => {
     expect(contrast(t.text, t.surface), 'text on surface').toBeGreaterThanOrEqual(7);
     expect(contrast(v['--muted']!, t.bg), 'muted text').toBeGreaterThanOrEqual(3.5);
     expect(contrast(v['--muted']!, t.surface), 'muted on surface').toBeGreaterThanOrEqual(3);
-    expect(contrast('#ffffff', v['--accent-fill']!), 'white text on filled accent').toBeGreaterThanOrEqual(4.5);
+    expect(contrast(v['--on-accent-fill']!, v['--accent-fill']!), 'text on filled accent').toBeGreaterThanOrEqual(4.5);
     // the accent itself (links, icons, focus rings) must stand out from the page
     expect(contrast(t.accent, t.bg), 'accent on background').toBeGreaterThanOrEqual(3);
   });
@@ -60,5 +61,13 @@ describe('every text colour reads on every surface it can sit on', () => {
     check('on-apricot-container', v['--on-apricot-container']!, v['--apricot-container']!);
     check('on-accent-container', v['--on-accent-container']!, v['--accent-container']!);
     expect(failures).toEqual([]);
+  });
+
+  it.each(ACCENTS.flatMap((a) => [true, false].map((dark) => [a.name, dark, a.value] as const)))('default look, %s accent (dark: %s): text and fills read', (_n, dark, value) => {
+    const t = classicTheme(dark, value);
+    const v = themeVars(t);
+    expect(contrast(v['--on-accent-fill']!, v['--accent-fill']!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(v['--accent']!, t.bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(v['--on-apricot']!, v['--apricot']!)).toBeGreaterThanOrEqual(4.5);
   });
 });

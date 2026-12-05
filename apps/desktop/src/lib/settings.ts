@@ -32,6 +32,7 @@ export interface AppSettings {
 }
 
 export const ACCENTS = [
+  { name: 'Signal', value: '#ffe500' },
   { name: 'Plum', value: '#7a3e73' },
   { name: 'Pine', value: '#2f6b4f' },
   { name: 'Clay', value: '#b4532a' },

@@ -128,7 +128,7 @@
   cursor: pointer;
   transition: background-color 0.15s, transform 0.15s;
 }
-.fr-main { background: var(--accent-fill); color: #fff; }
+.fr-main { background: var(--accent-fill); color: var(--on-accent-fill, #fff); }
 .fr-main:hover:not(:disabled) { background: var(--accent-fill-strong, var(--accent-fill)); }
 .fr-main:disabled { background: var(--tonal); color: var(--muted); cursor: not-allowed; }
 .fr-quiet { background: transparent; color: var(--text); border: 1px solid var(--border-strong); }
@@ -246,7 +246,7 @@
 /* Keyboard focus is always visible. */
 .fr h1:focus-visible { outline: none; }
 .fr :focus-visible { outline: 3px solid var(--on-accent-container, var(--accent)); outline-offset: 3px; border-radius: 8px; }
-.fr ::selection { background: var(--accent-fill); color: #fff; }
+.fr ::selection { background: var(--accent-fill); color: var(--on-accent-fill, #fff); }
 
 @media (max-width: 860px) {
   .fr { grid-template-columns: 1fr; }

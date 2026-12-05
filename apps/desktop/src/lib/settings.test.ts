@@ -25,7 +25,7 @@ describe('parseSettings', () => {
   it('falls back to defaults for missing or malformed storage', () => {
     expect(parseSettings(JSON.stringify({ theme: 'light' })).displayName).toBe('');
     expect(parseSettings('{not json').theme).toBe('system');
-    expect(parseSettings(null).accent).toBe('#7a3e73');
+    expect(parseSettings(null).accent).toBe('#ffe500');
   });
 
   it('shows the unread count unless it was turned off', () => {
@@ -41,6 +41,6 @@ describe('parseSettings', () => {
   });
 
   it('rejects an invalid accent color', () => {
-    expect(parseSettings(JSON.stringify({ accent: 'red' })).accent).toBe('#7a3e73');
+    expect(parseSettings(JSON.stringify({ accent: 'red' })).accent).toBe('#ffe500');
   });
 });

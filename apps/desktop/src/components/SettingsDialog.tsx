@@ -448,7 +448,7 @@ export function SettingsDialog({
               <span className="theme-picker-control">
                 <span className="theme-picker-swatch" aria-hidden="true"><span /><span /><span /></span>
                 <select value={settings.palette} onChange={(event) => updateSettings({ palette: event.currentTarget.value })}>
-                  <option value={DEFAULT_PALETTE}>Plum &amp; paper</option>
+                  <option value={DEFAULT_PALETTE}>PrivCord</option>
                   {THEMES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </span>
