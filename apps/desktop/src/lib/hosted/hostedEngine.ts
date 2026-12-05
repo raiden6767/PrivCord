@@ -285,6 +285,7 @@ export class HostedChatEngine implements ChatEngineApi {
       await this.runtime.attach();
       this.off = await this.engine.on('event', (e) => this.onEvent(e));
       await this.engine.start();
+      this.updateDialFocus();
       const name = this.deps.ownName();
       if (name) await this.engine.call('set_display_name', { name }).catch(() => undefined);
       // The engine keeps quiet in quiet hours itself, in the person's own time (daylight saving and travel included).
@@ -338,13 +339,22 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   setVisible(visible: boolean): void {
+    const changed = this.visible !== visible;
     this.visible = visible;
+    if (changed) this.updateDialFocus();
     if (visible && this.active) this.markOpenConversation(this.active);
   }
 
   openConversation(convId: string | null): void {
+    const changed = this.active !== convId;
     this.active = convId;
+    if (changed) this.updateDialFocus();
     if (convId && this.visible) this.markOpenConversation(convId);
+  }
+
+  private updateDialFocus(): void {
+    if (this.stopped) return;
+    void this.chatTool('dial_policy', this.visible ? this.active ?? '' : '', 'false').catch(() => undefined);
   }
 
   private markOpenConversation(conversation: string): void {

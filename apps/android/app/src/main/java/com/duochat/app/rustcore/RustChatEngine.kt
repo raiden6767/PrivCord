@@ -117,7 +117,7 @@ class RustChatEngine(
     @Volatile private var closer: Thread? = null
     private var refreshJob: Job? = null
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
-    private var last: SnapshotDto? = null
+    @Volatile private var last: SnapshotDto? = null
 
     /** Per chat: how many messages before the newest ones the person has asked to see (fetched again on every refresh). */
     private val extra = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -186,6 +186,7 @@ class RustChatEngine(
         class Frame(val peer: String, val text: String) : Inbound()
         class RelayBlob(val mailbox: String, val blob: String) : Inbound()
         data object RefreshBackgroundPolicy : Inbound()
+        class RefreshDialPolicy(val relayChanged: Boolean = false) : Inbound()
         class MeshUp(val link: String) : Inbound()
         class MeshDown(val link: String) : Inbound()
         class MeshFrame(val link: String, val text: String) : Inbound()
@@ -226,6 +227,10 @@ class RustChatEngine(
                 e.chatTool("battery_idle", "", com.duochat.app.engine.BackgroundPolicy.idleOnBattery.toString())
                 e.chatTool("wifi_available", "", transferWifi().toString())
                 e.setBackgroundPolicy(plan.internetSync, plan.bulk)
+            }
+            is Inbound.RefreshDialPolicy -> deliver {
+                syncDialPolicy(e)
+                if (op.relayChanged && hubStatus() == SignalingStatus.ONLINE) e.resetDialBackoff(null)
             }
             is Inbound.MeshUp -> deliver { e.meshLinkUp(op.link) }
             is Inbound.MeshDown -> deliver { e.meshLinkDown(op.link) }
@@ -327,14 +332,19 @@ class RustChatEngine(
         network = { networkConfig() },
         deliver = { mailbox, blob -> inbound.trySend(Inbound.RelayBlob(mailbox, blob)) },
         changed = {
-            scope.launch {
-                if (hubStatus() == SignalingStatus.ONLINE) io { runCatching { engine?.resetDialBackoff(null) } }
-                requestRefresh()
-            }
+            inbound.trySend(Inbound.RefreshDialPolicy(relayChanged = true))
+            requestRefresh()
         },
     )
 
     private fun hubStatus(): SignalingStatus = sockets.status()
+
+    private fun syncDialPolicy(engine: PrivcordEngine) {
+        val network = networkConfig()
+        val relayOnline = network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY &&
+            hubStatus() == SignalingStatus.ONLINE
+        engine.chatTool("dial_policy", openChat.orEmpty().takeIf { visible }.orEmpty(), relayOnline.toString())
+    }
 
     /** The account's other devices on the local network (step 7). */
     @Volatile private var lan: AndroidLan? = null
@@ -434,6 +444,7 @@ class RustChatEngine(
                         networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY
                 },
                 onScreen = { EngineHost.screenStarted },
+                expectedPeers = { expectedLanPeers(last) },
                 seen = { b -> runCatching { started.lanBeaconSeen(b) }.getOrNull() },
                 onUp = { peer ->
                     stopSender(peer)
@@ -585,7 +596,9 @@ class RustChatEngine(
             // Linked-device history can arrive without a live MessageAdded event.
             if (after > before) markOpen(active)
         }
+        val rosterChanged = expectedLanPeers(last) != expectedLanPeers(snapshot)
         last = snapshot
+        if (rosterChanged) lan?.refreshPolicy()
         if (snapshot.ownUid != null) {
             _state.update { it.copy(phase = EnginePhase.READY, uid = snapshot.ownUid!!) }
             publish(snapshot)
@@ -1276,6 +1289,7 @@ class RustChatEngine(
 
     override fun setVisible(isVisible: Boolean) {
         visible = isVisible
+        inbound.trySend(Inbound.RefreshDialPolicy())
         lan?.refreshPolicy()
         if (!isVisible && networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) {
             val search = automaticBleSearch
@@ -1296,6 +1310,7 @@ class RustChatEngine(
 
     override fun setOpenChat(conversationId: String?) {
         openChat = conversationId
+        inbound.trySend(Inbound.RefreshDialPolicy())
         if (visible && conversationId != null) markOpen(conversationId)
     }
 
@@ -1486,7 +1501,10 @@ class RustChatEngine(
         } }
     }
 
-    override suspend fun syncNow(): Result<Unit> = call { resetDialBackoff(null) }
+    override suspend fun syncNow(): Result<Unit> {
+        lan?.refreshPolicy()
+        return call { resetDialBackoff(null) }
+    }
     override suspend fun setSilent(conversationId: String, silent: Boolean): Result<Unit> = call { setSilent(conversationId, silent) }.also { requestRefresh() }
     override suspend fun messageReceiptsJson(messageId: String): String = call { messageReceiptsJson(messageId) }.getOrDefault("[]")
     override suspend fun meshHopsJson(): String = call { meshHopsJson() }.getOrDefault("{}")
@@ -1608,8 +1626,8 @@ class RustChatEngine(
 
     /**
      * The phone moved to another network (Wi-Fi <-> mobile data, or back online). Sockets and half-made links on the old
-     * one may look alive for a while but go nowhere: reopen every relay socket, drop connections that never opened, and
-     * let every friend be dialed at once instead of after the retry delay. Open links are kept (they close themselves
+     * one may look alive for a while but go nowhere: reopen every relay socket and drop connections that never opened.
+     * The relay's online callback retries links once signaling can carry the offers. Open links are kept (they close themselves
      * within seconds if their network really went away).
      */
     override fun onNetworkAvailable() {
@@ -1623,7 +1641,10 @@ class RustChatEngine(
             }
         }
         scope.launch {
-            io { runCatching { engine?.resetDialBackoff(null) } }
+            val network = networkConfig()
+            if (network.transportMode == TransportMode.BLUETOOTH_ONLY || network.signaling.isEmpty()) {
+                io { runCatching { engine?.resetDialBackoff(null) } }
+            }
             requestRefresh()
         }
     }
@@ -1633,6 +1654,12 @@ class RustChatEngine(
         val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
         return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private fun expectedLanPeers(snapshot: SnapshotDto?): Set<String> {
+        val account = snapshot?.ownUid ?: return emptySet()
+        return snapshot.devices.asSequence().filter { !it.thisDevice && !it.stale }
+            .map { "$account.${it.id}" }.toSet()
     }
 
     // ------------------------------------------------------------------ manual connection codes

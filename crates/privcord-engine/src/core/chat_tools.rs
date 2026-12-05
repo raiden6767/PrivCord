@@ -76,6 +76,14 @@ impl Core {
             self.battery_idle = value == "true";
             return Ok("null".into());
         }
+        if action == "dial_policy" {
+            self.dial_relay_online = value == "true";
+            if self.dial_focus.as_deref().unwrap_or_default() != id {
+                self.dial_focus = (!id.is_empty()).then(|| id.to_owned());
+                self.connect_now(&self.focused_dial_people().into_iter().collect::<Vec<_>>());
+            }
+            return Ok("null".into());
+        }
         let own = self.uid.as_ref().ok_or(ErrorCode::NoIdentity)?;
         let group = self
             .groups

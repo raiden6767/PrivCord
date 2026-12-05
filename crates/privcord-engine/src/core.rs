@@ -99,6 +99,7 @@ const PQ_SETUP_MS: i64 = 10_000;
 /// is dropped after this long, so it cannot hold one of the few dial slots for ever.
 /// The shortest time between two forced retries of one friend (half a second) (see `reset_dial_backoff`).
 const RESET_MIN_GAP_MS: i64 = 500;
+const IDLE_RELAY_RETRY_MS: i64 = 60_000;
 const LINK_HANDSHAKE_MS: i64 = 20_000;
 /// How long to wait for a delivery receipt before sending a message again.
 pub const RETRY_AFTER_MS: i64 = 20_000;
@@ -274,6 +275,8 @@ pub struct Core {
     sync_storage_warning: bool,
     internet_sync_allowed: bool,
     battery_idle: bool,
+    dial_relay_online: bool,
+    dial_focus: Option<String>,
     /// Linking a device by QR code, while it happens (`core/linking.rs`).
     link: Option<linking::LinkState>,
     /// Files moving between the account's devices (`core/media.rs`).
@@ -410,6 +413,8 @@ impl Core {
             sync_storage_warning: false,
             internet_sync_allowed: true,
             battery_idle: false,
+            dial_relay_online: false,
+            dial_focus: None,
             link: None,
             media: media::MediaState::default(),
             account: None,
@@ -1939,8 +1944,18 @@ impl Core {
             self.refresh_account_sync();
         }
         let now = self.now();
+        let conserve = peer.is_none() && self.conserve_relay_dials();
+        let active = conserve.then(|| self.active_dial_people(now));
+        let own = self.uid.as_ref();
         for (uid, p) in &mut self.peers {
             if p.ready() || peer.is_some_and(|only| only != uid && only != &Self::person_of(uid)) {
+                continue;
+            }
+            let person = Self::person_of(uid);
+            if active
+                .as_ref()
+                .is_some_and(|people| Some(&person) != own && !people.contains(&person))
+            {
                 continue;
             }
             // A dial asked for under half a second ago is still being tried: many reasons to retry arriving together (a
@@ -1951,6 +1966,55 @@ impl Core {
             p.attempts = 0;
             p.last_attempt_at = 0;
         }
+    }
+
+    fn conserve_relay_dials(&self) -> bool {
+        self.battery_idle && self.dial_relay_online && self.internet_sync_allowed
+    }
+
+    fn focused_dial_people(&self) -> BTreeSet<UserId> {
+        let Some(chat) = self.dial_focus.as_deref() else {
+            return BTreeSet::new();
+        };
+        if let Ok(peer) = UserId::new(chat) {
+            if self.contacts.contains_key(&peer) {
+                return BTreeSet::from([peer]);
+            }
+        }
+        self.groups
+            .as_ref()
+            .filter(|groups| {
+                self.uid
+                    .as_ref()
+                    .is_some_and(|me| groups.is_member(chat, me.as_str()))
+            })
+            .map(|groups| {
+                groups
+                    .recipients(chat)
+                    .iter()
+                    .filter_map(|id| UserId::new(id.as_str()).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn queued_dial_people(&self, now: i64) -> BTreeSet<UserId> {
+        self.outbox
+            .iter()
+            .filter(|row| row.next_try_ms <= now)
+            .filter(|row| {
+                self.messages.meta(&row.message_id).is_some_and(|message| {
+                    message.kind != MessageKind::File || !self.file_blocked(&row.message_id)
+                })
+            })
+            .map(|row| Self::person_of(&row.recipient))
+            .collect()
+    }
+
+    fn active_dial_people(&self, now: i64) -> BTreeSet<UserId> {
+        let mut people = self.focused_dial_people();
+        people.extend(self.queued_dial_people(now));
+        people
     }
 
     /// Time passes: ping live links, drop silent ones, ask adapters to dial what is due, resend what was never
@@ -2038,6 +2102,9 @@ impl Core {
     /// Ask for a dial to each person whose link is down and whose backoff has passed (5 s doubling to 2 minutes, a few
     /// at a time, never past the open-link cap).
     fn request_dials(&mut self, now: i64) {
+        let focused = self.focused_dial_people();
+        let queued = self.queued_dial_people(now);
+        let conserve = self.conserve_relay_dials();
         let mut addresses: Vec<UserId> = self
             .contacts
             .keys()
@@ -2049,6 +2116,15 @@ impl Core {
             .iter()
             .map(|uid| {
                 let p = self.peers.get(uid);
+                let person = Self::person_of(uid);
+                let priority = if focused.contains(&person) {
+                    0
+                } else if queued.contains(&person) {
+                    1
+                } else {
+                    2
+                };
+                let quiet = conserve && priority == 2 && self.uid.as_ref() != Some(&person);
                 // Someone we added from their card who has not added us back yet cannot answer an offer: it would be
                 // thrown away, and would use up the retry delay the real attempt then has to wait out. Their own
                 // "ready" (sent as soon as they accept) starts the dial. Only the side that offers waits.
@@ -2069,6 +2145,8 @@ impl Core {
                     last_attempt_at: p.map_or(0, |p| p.last_attempt_at),
                     attempts: p.map_or(0, |p| p.attempts),
                     dialable: !waiting_for_them,
+                    priority,
+                    min_retry_ms: if quiet { IDLE_RELAY_RETRY_MS } else { 0 },
                 }
             })
             .collect();

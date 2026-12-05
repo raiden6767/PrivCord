@@ -1,4 +1,18 @@
 {
+  "prioritize-android-reconnects": [
+    {
+      "title": "Chats with messages to send reconnect first",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The open chat and waiting messages get first use of connection slots. While Android is idle on battery and the relay is connected, quiet chats retry less often.",
+      "why": "Android does less connection work in the background while it keeps checking for messages."
+    },
+    {
+      "title": "Linked devices use shorter Wi-Fi discovery windows",
+      "areas": ["android"],
+      "changed": "Once all expected devices are connected on the local network, Android checks for other devices during short windows. A dropped connection or Sync now restarts discovery right away.",
+      "why": "The phone spends less time keeping Wi-Fi discovery active while existing local connections can still sync."
+    }
+  ],
   "battery-test-and-background-delivery": [
     {
       "title": "Compare battery use from Android settings",
