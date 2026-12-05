@@ -361,7 +361,19 @@ fn transfer_inbox_pauses_uploads_and_resumes_when_wifi_is_available() {
     ann.core.chat_tool("pause", file.as_str(), "").unwrap();
     let inbox = ann.core.chat_tool("transfers", "", "").unwrap();
     assert!(inbox.contains("paused"));
-    ann.core.chat_tool("resume", file.as_str(), "").unwrap();
+    assert_eq!(
+        ann.core
+            .chat_tool("file_transfer_settings", "", "")
+            .unwrap(),
+        r#"{"wifi_only":true,"has_paused":true}"#
+    );
+    ann.core.chat_tool("resume_paused_files", "", "").unwrap();
+    assert_eq!(
+        ann.core
+            .chat_tool("file_transfer_settings", "", "")
+            .unwrap(),
+        r#"{"wifi_only":true,"has_paused":false}"#
+    );
     assert!(ann
         .core
         .chat_tool("transfers", "", "")

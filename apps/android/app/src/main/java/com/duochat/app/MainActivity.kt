@@ -62,7 +62,6 @@ import com.duochat.app.ui.NukeDialog
 import com.duochat.app.ui.OnboardingScreen
 import com.duochat.app.ui.SettingsDialog
 import com.duochat.app.ui.ShareToChatDialog
-import com.duochat.app.ui.TransfersInbox
 
 class MainActivity : FragmentActivity() {
     private val chatModel by lazy { ViewModelProvider(this)[AppViewModel::class.java] }
@@ -121,7 +120,6 @@ private fun RootScreen(viewModel: AppViewModel) {
 
     var route by rememberSaveable { mutableStateOf(HOME) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var transfersOpen by rememberSaveable { mutableStateOf(false) }
     var manualOpen by rememberSaveable { mutableStateOf(false) }
     var nukeOpen by rememberSaveable { mutableStateOf(false) }
     var panic by remember { mutableStateOf(false) }
@@ -301,10 +299,6 @@ private fun RootScreen(viewModel: AppViewModel) {
     }
     val ready = routeDepth(screen) >= 0
     if (ready && state != null) {
-        if (!locked && transfersOpen) TransfersInbox(state, viewModel::chatTool, viewModel::retry, { transfersOpen = false }) { id ->
-            transfersOpen = false
-            route = "chat:$id"
-        }
         if (!locked) sharedDraft?.let { draft ->
             ShareToChatDialog(draft, state, sendingShare, viewModel::dismissShare) { destination ->
                 viewModel.sendShare(destination) {
@@ -455,12 +449,15 @@ private fun RootScreen(viewModel: AppViewModel) {
                     pinned = state.prefs.pins,
                     archived = state.prefs.archived,
                     onTogglePin = viewModel::togglePin,
+                    onMuteUntil = viewModel::setMuteUntil,
+                    onMarkRead = viewModel::markChatRead,
+                    onSetArchived = viewModel::setArchived,
+                    onClearChat = viewModel::clearChat,
                     silentChats = state.prefs.silentChats,
                     onAddFriend = { route = "add" },
                     onNewGroup = { route = "newgroup" },
                     onChannels = { channelsOpen = true },
                     onOpenSettings = { settingsOpen = true },
-                    onTransfers = { transfersOpen = true },
                     onClearNotice = viewModel::clearNotice,
                     onSearch = viewModel::search,
                     onPanic = if (settings.panicWipe) ({ panic = true; nukeOpen = true }) else null,
@@ -506,6 +503,7 @@ private fun RootScreen(viewModel: AppViewModel) {
 
             if (settingsOpen) {
                 SettingsDialog(
+                    fileTransferTool = viewModel::chatTool,
                     wakeMailboxes = { viewModel.chatTool("wake_mailboxes", "", "").getOrThrow() },
                     state = state,
                     settings = settings,

@@ -468,6 +468,38 @@ fn removing_a_friend_forgets_them_and_their_chat_but_not_while_they_share_a_grou
 }
 
 #[test]
+fn deleting_local_chat_history_preserves_the_contact_and_open_connection() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let old = a.core.send_message(&b.uid, "old history", None).unwrap();
+    pump(&mut a, &mut b);
+
+    let report = a
+        .core
+        .kill_switch_conversation(ConversationId::Direct(b.uid.clone()), false);
+    assert!(report.summarize().complete, "{report:?}");
+    assert!(a.storage.messages().unwrap().is_empty());
+    assert!(a
+        .core
+        .snapshot()
+        .contacts
+        .iter()
+        .any(|contact| contact.uid == b.uid));
+    assert!(a.transport.drain_closed().is_empty());
+
+    let new = a
+        .core
+        .send_message(&b.uid, "still connected", None)
+        .unwrap();
+    pump(&mut a, &mut b);
+    let copied = b.storage.messages().unwrap();
+    assert!(copied.iter().any(|row| row.message.message_id == old));
+    assert!(copied.iter().any(|row| row.message.message_id == new));
+}
+
+#[test]
 fn emergency_deletion_erases_everything_reports_truthfully_and_continues_after_a_failure() {
     let clock = FakeClock::at(1_700_000_000_000);
     let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));

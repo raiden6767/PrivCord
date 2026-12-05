@@ -1,4 +1,18 @@
 {
+  "android-chat-list-actions": [
+    {
+      "title": "Hold an Android chat to manage it",
+      "areas": ["android"],
+      "changed": "Long-press a chat to mute or unmute it, pin it, mark it as read, archive it, or delete its local history. Deleting history keeps the contact and connection.",
+      "why": "You can manage a chat straight from the list."
+    },
+    {
+      "title": "A cleaner Android Chats screen",
+      "areas": ["android"],
+      "changed": "The Transfers inbox is gone from Android. Wi-Fi-only uploads and resuming previously paused uploads are available under Connection in Settings.",
+      "why": "The Chats screen has more room for conversations, and previously paused uploads can still be resumed."
+    }
+  ],
   "prioritize-android-reconnects": [
     {
       "title": "Chats with messages to send reconnect first",

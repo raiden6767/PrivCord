@@ -79,6 +79,7 @@ fun SettingsDialog(
     onDismiss: () -> Unit,
     onRequestNotifications: () -> Unit,
     wakeMailboxes: suspend () -> String = { "[]" },
+    fileTransferTool: (suspend (String, String, String) -> Result<String>)? = null,
     onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit,
     onClearLocalData: ((Result<Unit>) -> Unit) -> Unit,
     onDeleteMessages: (List<String>) -> Unit = {},
@@ -538,6 +539,7 @@ SectionTitle("Appearance")
                 Spacer(Modifier.height(20.dp))
 
                 SectionTitle("Connection")
+                if (fileTransferTool != null) FileTransferSettings(fileTransferTool)
                 Text(
                     "Friends reconnect automatically whenever you are both online. Nothing here needs changing for that to work.",
                     style = MaterialTheme.typography.bodySmall,

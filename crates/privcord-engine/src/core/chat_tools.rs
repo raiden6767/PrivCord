@@ -29,12 +29,15 @@ impl Core {
         self.transfer_wifi_only && !self.transfer_wifi
     }
 
-    fn resume_file_offers(&mut self, id: Option<&MessageId>) -> Result<(), ErrorCode> {
+    fn resume_file_offers(
+        &mut self,
+        matches: impl Fn(&MessageId) -> bool,
+    ) -> Result<(), ErrorCode> {
         let now = self.now();
         let ops: Vec<_> = self
             .outbox
             .iter()
-            .filter(|row| id.is_none_or(|id| id == &row.message_id))
+            .filter(|row| matches(&row.message_id))
             .filter(|row| {
                 self.messages
                     .meta(&row.message_id)
@@ -58,9 +61,21 @@ impl Core {
             }
         }
         self.file_streams
-            .retain(|(_, message), _| id.is_some_and(|id| message != id));
-        self.file_waits
-            .retain(|(_, message), _| id.is_some_and(|id| message != id));
+            .retain(|(_, message), _| !matches(message));
+        self.file_waits.retain(|(_, message), _| !matches(message));
+        Ok(())
+    }
+
+    fn save_paused_files(
+        &mut self,
+        paused: std::collections::BTreeSet<MessageId>,
+    ) -> Result<(), ErrorCode> {
+        self.ports.storage.apply(&[StorageOp::SetKv {
+            key: PAUSED_KEY.into(),
+            value: serde_json::to_vec(&paused).map_err(|_| ErrorCode::Storage)?,
+        }])?;
+        self.paused_files = paused;
+        self.hub.publish(EngineEvent::SettingsChanged);
         Ok(())
     }
 
@@ -169,6 +184,18 @@ impl Core {
                 }).collect();
                 json!({ "items": rows, "wifi_only": self.transfer_wifi_only })
             }
+            "file_transfer_settings" => json!({
+                "wifi_only": self.transfer_wifi_only,
+                "has_paused": self.outbox.iter().any(|row| self.paused_files.contains(&row.message_id)),
+            }),
+            "resume_paused_files" => {
+                let paused = self.paused_files.clone();
+                if !paused.is_empty() {
+                    self.resume_file_offers(|id| paused.contains(id))?;
+                    self.save_paused_files(Default::default())?;
+                }
+                Value::Null
+            }
             "pause" | "resume" => {
                 let message = MessageId::new(id).map_err(|_| ErrorCode::UnknownMessage)?;
                 let is_outgoing = self
@@ -183,14 +210,9 @@ impl Core {
                     paused.insert(message);
                 } else {
                     paused.remove(&message);
-                    self.resume_file_offers(Some(&message))?;
+                    self.resume_file_offers(|id| id == &message)?;
                 }
-                self.ports.storage.apply(&[StorageOp::SetKv {
-                    key: PAUSED_KEY.into(),
-                    value: serde_json::to_vec(&paused).map_err(|_| ErrorCode::Storage)?,
-                }])?;
-                self.paused_files = paused;
-                self.hub.publish(EngineEvent::SettingsChanged);
+                self.save_paused_files(paused)?;
                 Value::Null
             }
             "wifi_only" => {
@@ -201,7 +223,7 @@ impl Core {
                 }])?;
                 self.transfer_wifi_only = value == "true";
                 if !self.transfer_waits_for_wifi() {
-                    self.resume_file_offers(None)?;
+                    self.resume_file_offers(|_| true)?;
                 }
                 Value::Null
             }
@@ -209,7 +231,7 @@ impl Core {
                 let blocked = self.transfer_waits_for_wifi();
                 self.transfer_wifi = value == "true";
                 if blocked && !self.transfer_waits_for_wifi() {
-                    self.resume_file_offers(None)?;
+                    self.resume_file_offers(|_| true)?;
                 }
                 Value::Null
             }
