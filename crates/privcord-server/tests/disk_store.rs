@@ -399,3 +399,96 @@ fn deletions_and_requests_to_vanish_survive_clearing_compaction_and_a_restart() 
         );
     }
 }
+
+#[test]
+fn many_threads_inserting_at_once_each_get_the_right_answer_and_nothing_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Arc::new(Store::open_disk(dir.path(), 0, Arc::new(Codec::plain())).unwrap());
+    let shared = make(&key(), 1, 1_700_000_000, vec![], "everyone posts this one");
+    let (threads, each) = (16usize, 150usize);
+    let handles: Vec<_> = (0..threads)
+        .map(|t| {
+            let (s, shared) = (s.clone(), shared.clone());
+            std::thread::spawn(move || {
+                let k = key();
+                let mut stored = 0usize;
+                let mut mine = Vec::new();
+                for i in 0..each {
+                    let e = make(
+                        &k,
+                        1,
+                        1_700_000_100 + (t * each + i) as i64,
+                        vec![tag("t", "room")],
+                        "x",
+                    );
+                    assert_eq!(s.insert(e.clone()), Put::Stored);
+                    mine.push(hex(&e.id));
+                }
+                if s.insert(shared) == Put::Stored {
+                    stored += 1;
+                }
+                (stored, mine)
+            })
+        })
+        .collect();
+    let mut shared_stored = 0;
+    let mut all = Vec::new();
+    for h in handles {
+        let (stored, mine) = h.join().unwrap();
+        shared_stored += stored;
+        all.extend(mine);
+    }
+    assert_eq!(
+        shared_stored, 1,
+        "exactly one thread stored the shared event"
+    );
+    assert_eq!(s.len(), threads * each + 1);
+    let found: Vec<String> = s
+        .query(&filter(json!({ "#t": ["room"], "limit": 5000 })), 0, 5000)
+        .iter()
+        .map(|e| hex(&e.id))
+        .collect();
+    assert_eq!(
+        found.len(),
+        threads * each,
+        "every event is findable by its tag"
+    );
+    for id in all {
+        assert!(found.contains(&id), "{id} was lost");
+    }
+    assert!(s.bytes() > 0);
+}
+
+#[test]
+fn the_size_cap_holds_when_many_threads_insert_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = make(&key(), 1, 1_700_000_000, vec![], "x".repeat(300).as_str());
+    let cap = probe.size() * 40;
+    let s = Arc::new(Store::open_disk(dir.path(), cap, Arc::new(Codec::plain())).unwrap());
+    let handles: Vec<_> = (0..8)
+        .map(|t| {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                let k = key();
+                for i in 0..60 {
+                    let e = make(
+                        &k,
+                        1,
+                        1_700_000_000 + t * 100 + i,
+                        vec![],
+                        "x".repeat(300).as_str(),
+                    );
+                    assert_eq!(s.insert(e), Put::Stored);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert!(s.bytes() <= cap, "{} bytes kept, cap {cap}", s.bytes());
+    assert_eq!(
+        s.len(),
+        s.query(&filter(json!({ "limit": 5000 })), 0, 5000).len()
+    );
+}
