@@ -1,0 +1,49 @@
+# Desktop and Android: what each has
+
+Both apps run the same Rust engine, so what differs is the screens. This list was made by reading the code and searching it, not by
+running both apps side by side. "Checked" means a screen or string was found in the code; nothing here has been tried on a device.
+Where the search was weak the row says so. Update it when a row changes.
+
+## Desktop has it, Android does not (found)
+
+| What | Notes |
+|---|---|
+| Connection stage per friend (looking, securing, connected) | Desktop: `lib/connectionStage.ts`, shown in the details panel. Android shows only the one-line status and the diagnosis banner. |
+| Network transparency page (what the app contacts and why) | `NetworkTransparency.tsx`. No Android equivalent found. |
+| Command palette (Ctrl+K) | Desktop only on purpose: a phone has no keyboard flow for it. |
+| Side details column for a friend or group | Desktop only on purpose: on a phone the friend screen is already a full page. |
+
+## Android has it, desktop does not (found)
+
+| What | Notes |
+|---|---|
+| Forwarding a message to another chat | Android: `ShareToChat.kt` and the chat menu. No forward action in the desktop message menu. |
+
+## Neither has it
+
+| What | Notes |
+|---|---|
+| Editing a sent message | Not in the engine API or either screen. |
+| Disappearing messages | Not found in either app. |
+
+## Both have it, but check they match
+
+| What | Notes |
+|---|---|
+| First run | Both: twelve words, "write them down", confirm. Desktop (new) checks two words; Android confirms with a checkbox and a check screen. Align the exact words and the order of steps. |
+| Settings sections | Profile, Appearance, Notifications, Backup, Devices and Connection are named the same. Desktop also has Privacy and About as sections; on Android these live in cards (Privacy checkup, About tools). A contract test now covers the names that match. |
+| Friend details | Both: rename, safety numbers, reset connection, remove friend. Reached by different gestures. |
+| Pin and archive | Both can pin from the chat list row. Archive is in the chat's "More" menu on desktop; whether Android offers it on the row was not checked. |
+| Mentions-only and quiet hours | Both have them. Same words not checked. |
+| Scheduled messages, voice notes, drop-send, file transfer | Both have them. Not compared in detail. |
+
+## Weak spots in this list
+
+- Searches by word miss features that are named differently on each side (for example, Android names the safety-number check
+  differently from the desktop). Treat a row as a lead until someone opens both screens.
+- No row covers things only visible at run time (animations, focus order, layout on a small window).
+
+## How it is kept honest
+
+`apps/desktop/src/lib/contracts.test.ts` already checks the device-link stages and error tables for drift. It now also checks the
+Settings section names that both apps share. Add a check there when a row above is fixed.

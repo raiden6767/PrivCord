@@ -38,6 +38,15 @@ describe('engine and screens agree', () => {
     }
   });
 
+  it('the Settings sections both apps share keep the same names', () => {
+    const desktop = text([join(root, 'apps/desktop/src/components/SettingsDialog.tsx')]);
+    const android = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/SettingsDialog.kt')]);
+    for (const name of ['Profile', 'Appearance', 'Notifications', 'Backup', 'Devices', 'Connection']) {
+      expect(desktop, `desktop has no "${name}" section`).toContain(`label: '${name}'`);
+      expect(android, `Android has no "${name}" section`).toContain(`"${name}"`);
+    }
+  });
+
   it('every engine or Tauri command the desktop app calls exists in Rust', () => {
     const src = text(files(join(root, 'apps/desktop/src/lib'), '.ts').filter((p) => !p.endsWith('.test.ts')));
     const names = new Set<string>();
