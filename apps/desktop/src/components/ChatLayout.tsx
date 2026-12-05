@@ -23,6 +23,7 @@ import { ManualConnectDialog } from './ManualConnectDialog';
 import { ClearChatDialog, NukeDialog } from './KillSwitchDialogs';
 import { RecoveryDialog } from './RecoveryDialogs';
 import { AddFriendDialog } from './AddFriendDialog';
+import { FIRST_FRIEND_KEY } from './FirstRun';
 import { GroupDetailsDialog, NewGroupDialog } from './GroupDialogs';
 import { PersonDialog } from './PersonDialog';
 import { RequestDialog } from './RequestDialog';
@@ -99,6 +100,15 @@ export function ChatLayout({
     null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery' | 'notifications'
   >(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
+  // Right after first-run setup: open "Add a friend" once, because an empty app is not useful.
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(FIRST_FRIEND_KEY)) {
+        sessionStorage.removeItem(FIRST_FRIEND_KEY);
+        setDialog('add');
+      }
+    } catch { /* storage unavailable: skip the prompt */ }
+  }, []);
   const [panic, setPanic] = useState(false);
   const [manualUid, setManualUid] = useState('');
   const [verifyUid, setVerifyUid] = useState<string | null>(null);

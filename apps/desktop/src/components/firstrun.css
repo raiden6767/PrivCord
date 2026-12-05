@@ -1,0 +1,257 @@
+/*
+ * First run. The same look as the rest of the app ("plum & paper": the theme variables from lib/themes.ts, so the accent picker
+ * and the light and dark themes apply), laid out for a wide window: a rail that says where you are, and one calm column.
+ * Mock: docs/design/desktop-first-run-mock.html. Brief: apps/desktop/.impeccable/surfaces/.
+ */
+.fr {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Figtree, system-ui, sans-serif;
+}
+
+.fr-rail {
+  background: var(--tonal);
+  padding: 32px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+.fr-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+.fr-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.fr-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.fr-steps li[aria-current='step'] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.fr-dot {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+}
+.fr-steps li[aria-current='step'] .fr-dot {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.fr-steps li[aria-current='step'] .fr-dot::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+}
+.fr-steps li.done .fr-dot {
+  border-color: var(--accent-fill);
+  background: var(--accent-container, var(--accent-soft));
+  color: var(--on-accent-container, var(--accent));
+}
+.fr-note {
+  margin: auto 0 0;
+  max-width: 24ch;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.fr-main-col {
+  display: flex;
+  justify-content: center;
+  padding: 72px 48px 48px;
+}
+.fr-panel {
+  width: 100%;
+  max-width: 520px;
+  animation: fr-settle 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes fr-settle {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fr-panel { animation: none; }
+}
+
+.fr h1 {
+  margin: 0 0 16px;
+  font-size: 42px;
+  line-height: 1.08;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  outline: none;
+}
+.fr-lead {
+  margin: 0 0 32px;
+  max-width: 46ch;
+  color: var(--muted);
+  font-size: 18px;
+  text-wrap: pretty;
+}
+
+.fr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 16px;
+  font: 600 16px Figtree, system-ui, sans-serif;
+  cursor: pointer;
+  transition: background-color 0.15s, transform 0.15s;
+}
+.fr-main { background: var(--accent-fill); color: #fff; }
+.fr-main:hover:not(:disabled) { background: var(--accent-fill-strong, var(--accent-fill)); }
+.fr-main:disabled { background: var(--tonal); color: var(--muted); cursor: not-allowed; }
+.fr-quiet { background: transparent; color: var(--text); border: 1px solid var(--border-strong); }
+.fr-quiet:hover { background: var(--tonal); }
+.fr-btn:active:not(:disabled) { transform: translateY(1px); }
+
+.fr-starts { display: grid; gap: 12px; margin-top: 20px; }
+.fr-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 68px;
+  padding: 16px 20px;
+  text-align: left;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.fr-row:hover { background: var(--tonal); }
+.fr-row-text strong { display: block; font-weight: 600; }
+.fr-row-text span { display: block; color: var(--muted); font-size: 14px; }
+.fr-ico {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--tonal);
+}
+
+.fr-field { display: block; margin-bottom: 8px; font-weight: 600; }
+.fr-input {
+  width: 100%;
+  min-height: 56px;
+  padding: 0 18px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  font: 500 18px Figtree, system-ui, sans-serif;
+  caret-color: var(--accent-fill);
+}
+.fr-input::placeholder { color: var(--muted); }
+.fr-area { padding: 14px 18px; resize: vertical; line-height: 1.5; }
+.fr-help { margin: 10px 0 28px; color: var(--muted); font-size: 14px; }
+.fr-pair { margin-bottom: 16px; }
+.fr-pass { margin-bottom: 20px; }
+.fr-error { min-height: 1.5em; margin: 0 0 16px; color: var(--danger); font-weight: 500; }
+
+.fr-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fr-back {
+  padding: 12px 8px;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  color: var(--muted);
+  font: 500 15px Figtree, system-ui, sans-serif;
+  cursor: pointer;
+}
+.fr-back:hover:not(:disabled) { color: var(--text); }
+.fr-more { margin: 20px 0 0; }
+.fr-link {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: 500 15px Figtree, system-ui, sans-serif;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.fr-link:hover { color: var(--text); }
+
+.fr-words {
+  list-style: none;
+  counter-reset: fr-w;
+  margin: 0 0 20px;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 24px;
+}
+.fr-words li {
+  counter-increment: fr-w;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 700;
+  user-select: all;
+}
+.fr-words li::before {
+  content: counter(fr-w);
+  min-width: 1.5ch;
+  text-align: right;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.fr-care { display: flex; gap: 12px; margin: 0 0 24px; color: var(--muted); font-size: 15px; }
+.fr-care svg { flex: none; margin-top: 2px; color: var(--on-accent-container, var(--accent)); }
+.fr-check { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; font-weight: 600; cursor: pointer; }
+.fr-check input { width: 22px; height: 22px; accent-color: var(--accent-fill); }
+
+/* Keyboard focus is always visible. */
+.fr h1:focus-visible { outline: none; }
+.fr :focus-visible { outline: 3px solid var(--on-accent-container, var(--accent)); outline-offset: 3px; border-radius: 8px; }
+.fr ::selection { background: var(--accent-fill); color: #fff; }
+
+@media (max-width: 860px) {
+  .fr { grid-template-columns: 1fr; }
+  .fr-rail { flex-direction: row; align-items: center; padding: 16px 24px; }
+  .fr-steps, .fr-note { display: none; }
+  .fr-main-col { padding: 40px 24px; }
+  .fr h1 { font-size: 34px; }
+}
