@@ -297,3 +297,14 @@
   font-size: 1.2rem;
   letter-spacing: -0.02em;
 }
+
+/* Go-to palette: the same quiet tonal field as the search box, one thin focus ring. */
+.modal.palette input.palette-input:not([type='checkbox']):not([type='radio']):not([type='range']) {
+  border: 0;
+  background: var(--tonal);
+  border-radius: 14px;
+}
+.modal.palette input.palette-input:not([type='checkbox']):not([type='radio']):not([type='range']):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
