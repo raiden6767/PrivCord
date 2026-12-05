@@ -126,30 +126,6 @@ pub(crate) fn lock_file_waiting(
         }
     }
 }
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod lock_tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn a_lock_let_go_a_moment_later_is_taken_and_one_held_for_good_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("x.lock");
-        let held = lock_file_waiting(&path, Duration::ZERO).unwrap();
-        let release = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
-            drop(held);
-        });
-        assert!(lock_file_waiting(&path, Duration::from_secs(3)).is_ok());
-        release.join().unwrap();
-        let _second_server = lock_file_waiting(&path, Duration::ZERO);
-        let err = lock_file_waiting(&path, Duration::from_millis(100)).unwrap_err();
-        assert!(err.contains("already in use"), "{err}");
-    }
-}
-
 fn open_private(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
@@ -313,5 +289,28 @@ pub fn random(buf: &mut [u8]) {
     if getrandom::fill(buf).is_err() {
         eprintln!("the operating system could not supply random bytes; stopping");
         std::process::abort();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod lock_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_lock_let_go_a_moment_later_is_taken_and_one_held_for_good_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.lock");
+        let held = lock_file_waiting(&path, Duration::ZERO).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        assert!(lock_file_waiting(&path, Duration::from_secs(3)).is_ok());
+        release.join().unwrap();
+        let _second_server = lock_file_waiting(&path, Duration::ZERO);
+        let err = lock_file_waiting(&path, Duration::from_millis(100)).unwrap_err();
+        assert!(err.contains("already in use"), "{err}");
     }
 }
