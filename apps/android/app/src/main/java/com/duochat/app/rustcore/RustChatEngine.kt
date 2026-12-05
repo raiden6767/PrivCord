@@ -1476,6 +1476,8 @@ class RustChatEngine(
     override suspend fun cancelScheduled(id: String): Result<Unit> = call { cancelScheduled(id) }
 
     override suspend fun togglePin(conversationId: String): Result<Unit> = call { togglePin(conversationId) }.also { requestRefresh() }
+    override suspend fun markChatRead(conversationId: String): Result<Unit> =
+        call { markConversationRead(conversationId) }.onFailure { say("Could not mark the chat as read.") }
     override suspend fun setArchived(conversationId: String, archived: Boolean): Result<Unit> = call { setArchived(conversationId, archived) }.also { requestRefresh() }
     override suspend fun setMuteUntil(conversationId: String, untilMs: Long): Result<Unit> = call { setMuteUntil(conversationId, untilMs) }.also { requestRefresh() }
     override suspend fun setQuietHours(enabled: Boolean, from: Int, to: Int): Result<Unit> = call { setQuietHours(enabled, from.toUShort(), to.toUShort()) }.also { requestRefresh() }
@@ -1494,7 +1496,7 @@ class RustChatEngine(
     override suspend fun chatTool(action: String, id: String, value: String): Result<String> {
         val current = engine ?: return Result.failure(IllegalStateException("Chat is not ready."))
         return runCatching { withContext(Dispatchers.IO) {
-            if (action == "transfers" || action == "wifi_only") {
+            if (action == "file_transfer_settings" || action == "wifi_only") {
                 current.chatTool("wifi_available", "", transferWifi().toString())
             }
             current.chatTool(action, id, value)
@@ -1581,7 +1583,10 @@ class RustChatEngine(
         requestRefresh()
     }
 
-    override suspend fun clearChat(conversationId: String) { call { wipeConversation(conversationId, false) } }
+    override suspend fun clearChat(conversationId: String) {
+        val report = call { wipeConversation(conversationId, false) }.getOrNull()
+        if (report?.complete != true) say("Could not delete all chat history. You can try again.")
+    }
 
     override suspend fun clearLocalData() {
         call { wipeEverything() }

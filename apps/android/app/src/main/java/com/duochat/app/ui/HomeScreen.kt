@@ -45,7 +45,10 @@ import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.duochat.app.data.ChatState
 import com.duochat.app.data.ChatSummary
 import com.duochat.app.data.LinkStatus
+import com.duochat.app.data.MUTE_FOREVER
 import java.util.Date
 import java.util.Locale
 
@@ -108,12 +112,17 @@ fun HomeScreen(
     archived: List<String> = emptyList(),
     onTogglePin: (String) -> Unit = {},
     silentChats: List<String> = emptyList(),
-    onTransfers: (() -> Unit)? = null,
+    onMuteUntil: (String, Long) -> Unit = { _, _ -> },
+    onMarkRead: (String) -> Unit = {},
+    onSetArchived: (String, Boolean) -> Unit = { _, _ -> },
+    onClearChat: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var sheetOpen by remember { mutableStateOf(false) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    var menuChat by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf<ChatSummary?>(null) }
     val searching = query.trim().length >= 2
     val hits = remember(query, state.messages) { if (searching) onSearch(query) else emptyList() }
     val listState = rememberLazyListState()
@@ -158,7 +167,6 @@ fun HomeScreen(
                 EmptyHome(onAddFriend, onChannels)
                 return@Column
             }
-            if (onTransfers != null) androidx.compose.material3.TextButton(onClick = onTransfers) { Text("Transfers") }
             SearchField(query, onChange = { query = it })
             if (searching) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = navBottom + 24.dp)) {
@@ -229,7 +237,36 @@ fun HomeScreen(
                                 fadeOutSpec = androidx.compose.animation.core.tween(Motion.SMALL_OUT),
                             )
                             .riseIn(play = introPlaying && index < 10, delayMillis = 60 + index * 40),
-                    ) { ChatRow(chat, pinned = chat.id in pinned, silent = chat.id in silentChats, onLongClick = { onTogglePin(chat.id) }) { onOpenChat(chat) } }
+                    ) {
+                        val isPinned = chat.id in pinned
+                        val isMuted = (state.prefs.muteUntil[chat.id] ?: 0L) > System.currentTimeMillis()
+                        ChatRow(chat, pinned = isPinned, silent = isMuted || chat.id in silentChats,
+                            muted = isMuted, onLongClick = { menuChat = chat.id }) { onOpenChat(chat) }
+                        DropdownMenu(expanded = menuChat == chat.id, onDismissRequest = { menuChat = null }) {
+                            if (chat.id != state.uid) {
+                                DropdownMenuItem(text = { Text(if (isMuted) "Unmute" else "Mute") }, onClick = {
+                                    menuChat = null
+                                    onMuteUntil(chat.id, if (isMuted) 0L else MUTE_FOREVER)
+                                })
+                            }
+                            DropdownMenuItem(text = { Text(if (isPinned) "Unpin" else "Pin") }, onClick = {
+                                menuChat = null
+                                onTogglePin(chat.id)
+                            })
+                            DropdownMenuItem(text = { Text("Mark as read") }, enabled = chat.unread > 0, onClick = {
+                                menuChat = null
+                                onMarkRead(chat.id)
+                            })
+                            DropdownMenuItem(text = { Text(if (showArchived) "Unarchive" else "Archive") }, onClick = {
+                                menuChat = null
+                                onSetArchived(chat.id, !showArchived)
+                            })
+                            DropdownMenuItem(text = { Text("Delete chat history", color = MaterialTheme.colorScheme.error) }, onClick = {
+                                menuChat = null
+                                confirmClear = chat
+                            })
+                        }
+                    }
                 }
                 if (archived.isNotEmpty() || showArchived) item(key = "archived-toggle") {
                     androidx.compose.material3.TextButton(
@@ -239,6 +276,27 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    confirmClear?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { confirmClear = null },
+            title = { Text("Delete chat history?") },
+            text = {
+                Text(when {
+                    chat.id == state.uid -> "Clear Saved messages on this phone?"
+                    chat.id.startsWith("chan:") -> "Clear the messages in ${chat.title} from this phone. You'll stay in the channel."
+                    chat.isGroup -> "Clear the messages in ${chat.title} from this phone. You'll stay in the group."
+                    else -> "Clear the messages with ${chat.title} from this phone. You'll stay connected, and they keep their copy."
+                })
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = null; onClearChat(chat.id) }) {
+                    Text("Delete history", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = null }) { Text("Cancel") } },
+        )
     }
 
     if (sheetOpen) {
@@ -467,11 +525,11 @@ private fun SheetAction(icon: ImageVector, title: String, detail: String, enable
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(chat: ChatSummary, pinned: Boolean = false, silent: Boolean = false, onLongClick: () -> Unit = {}, onClick: () -> Unit) {
+private fun ChatRow(chat: ChatSummary, pinned: Boolean, silent: Boolean, muted: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
     val unread = chat.unread > 0
     Row(
         modifier = Modifier.fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClick = onClick, onLongClickLabel = "Chat options", onLongClick = onLongClick)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -487,7 +545,7 @@ private fun ChatRow(chat: ChatSummary, pinned: Boolean = false, silent: Boolean 
                 if (silent) {
                     Spacer(Modifier.width(6.dp))
                     androidx.compose.material3.Icon(
-                        Icons.Filled.NotificationsOff, contentDescription = "Silent notifications",
+                        Icons.Filled.NotificationsOff, contentDescription = if (muted) "Muted" else "Silent notifications",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp),
                     )
                 }

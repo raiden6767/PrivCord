@@ -89,6 +89,7 @@ interface ChatEngineApi {
 
     /** Pins, archive, mutes and quiet hours live in the shared engine and follow the person to every device. */
     suspend fun togglePin(conversationId: String): Result<Unit>
+    suspend fun markChatRead(conversationId: String): Result<Unit>
     suspend fun setArchived(conversationId: String, archived: Boolean): Result<Unit>
     /** Turn a chat's notifications off until a time in ms (0 turns them on again). */
     suspend fun setMuteUntil(conversationId: String, untilMs: Long): Result<Unit>

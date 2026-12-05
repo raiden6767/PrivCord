@@ -271,6 +271,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { engine?.togglePin(conversationId) }
     }
 
+    fun markChatRead(conversationId: String) {
+        viewModelScope.launch { engine?.markChatRead(conversationId) }
+    }
+
     suspend fun chatTool(action: String, id: String, value: String): Result<String> =
         engine?.chatTool(action, id, value) ?: Result.failure(IllegalStateException("Chat is not ready."))
 

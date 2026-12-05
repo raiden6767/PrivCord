@@ -5,6 +5,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.duochat.app.data.AppSettings
 import com.duochat.app.data.ChatMessage
@@ -175,6 +178,43 @@ open class ScreensRenderTest {
         DuoChatTheme(AppSettings(theme = "dark")) {
             HomeScreen(state = state, onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {}, onOpenSettings = {}, onClearNotice = {})
         }
+    }
+
+    @Test
+    fun holdingAChatOffersActionsWithoutOpeningItAndConfirmsDeletion() {
+        val actions = mutableListOf<String>()
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                HomeScreen(state = state, onOpenChat = { actions += "open" }, onAddFriend = {}, onNewGroup = {},
+                    onChannels = {}, onOpenSettings = {}, onClearNotice = {},
+                    onTogglePin = { actions += "pin:$it" }, onMarkRead = { actions += "read:$it" },
+                    onMuteUntil = { id, until -> actions += "mute:$id:$until" },
+                    onSetArchived = { id, archived -> actions += "archive:$id:$archived" },
+                    onClearChat = { actions += "delete:$it" })
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        fun hold() {
+            compose.onNodeWithText("Ann Lee").performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+            compose.waitForIdle()
+        }
+        fun choose(label: String) {
+            compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.waitForIdle()
+        }
+        hold()
+        choose("Mute")
+        hold()
+        choose("Pin")
+        hold()
+        choose("Mark as read")
+        hold()
+        choose("Archive")
+        hold()
+        choose("Delete chat history")
+        org.junit.Assert.assertEquals(listOf("mute:$ann:${com.duochat.app.data.MUTE_FOREVER}", "pin:$ann", "read:$ann", "archive:$ann:true"), actions)
+        choose("Delete history")
+        org.junit.Assert.assertEquals("delete:$ann", actions.last())
     }
 
     @Test
