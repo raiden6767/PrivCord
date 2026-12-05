@@ -182,8 +182,3 @@
     margin-left: auto;
   }
 }
-
-/* No pointer-following glow on chat rows: it left a purple edge on the open chat. The tint alone marks hover and selection. */
-.chat-row::before {
-  display: none;
-}
