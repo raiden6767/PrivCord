@@ -846,3 +846,31 @@ fn big_file_engine_cpu_time() {
         17.0 / total.as_secs_f64()
     );
 }
+
+#[test]
+fn a_big_file_leaves_its_timing_in_the_diagnostics_log() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    // 40 chunks of 12 KiB: several acknowledgements, so each quarter shows up.
+    let data = sample(40 * privcord_domain::limits::FILE_CHUNK_BYTES);
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            data.clone(),
+            None,
+        )
+        .unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    assert_eq!(file_of(b, &id).expect("stored").bytes, data);
+    let log = a.core.diag_export("");
+    assert!(
+        log.contains("send progress") && log.contains("last answer took"),
+        "{log}"
+    );
+}

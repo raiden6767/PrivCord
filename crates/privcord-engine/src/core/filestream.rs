@@ -99,6 +99,9 @@ pub(super) struct FileStream {
     sent_to: usize,
     /// When the receiver last answered.
     at: i64,
+    /// When the receiver took the offer, and the last quarter of the file written to the diagnostics log.
+    started: i64,
+    quarter: usize,
 }
 
 impl Core {
@@ -237,6 +240,8 @@ impl Core {
                 acked: next,
                 sent_to: next,
                 at,
+                started: at,
+                quarter: 0,
             },
         );
         self.show_progress(&id, next, total);
@@ -262,9 +267,18 @@ impl Core {
         let Some(st) = self.file_streams.get_mut(&key) else {
             return;
         };
+        let gap = now - st.at;
         st.acked = st.acked.max(next.min(st.total));
         st.at = now;
         let (acked, total) = (st.acked, st.total);
+        // A slow transfer is told apart in the diagnostics log: how long each quarter took, and how long the receiver took to
+        // answer the last window (a big gap is the network or the receiver, not the engine).
+        let quarter = acked * 4 / total.max(1);
+        let started = st.started;
+        let logged = quarter > st.quarter;
+        if logged {
+            st.quarter = quarter;
+        }
         let who = Self::person_of(peer);
         if let Some(o) = self
             .outbox
@@ -272,6 +286,13 @@ impl Core {
             .find(|o| o.message_id == id && o.recipient == who)
         {
             o.next_try_ms = now + super::FILE_RETRY_AFTER_MS;
+        }
+        if logged {
+            self.diag(
+                "file",
+                "send progress",
+                &format!("{acked}/{total} chunks, {} ms since the offer was taken, last answer took {gap} ms", now - started),
+            );
         }
         self.show_progress(&id, acked, total);
         self.pump_stream(peer, &id);
