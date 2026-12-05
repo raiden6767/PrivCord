@@ -155,25 +155,50 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Message box ---------- */
+/* ---------- Message box: a tonal field (attach, text, send later) with one round button beside it, as on the phone ---------- */
 .composer-shell {
   padding: 8px 20px 16px;
 }
 .composer {
   align-items: flex-end;
-  gap: 4px;
-  padding: 6px 6px 6px 8px;
-  border-radius: 24px;
-  border: 1px solid transparent;
-  background: var(--tonal);
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
 }
-.composer:hover {
+.composer:focus-within {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.composer-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 4px 6px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 24px;
+  background: var(--tonal);
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.composer-field:hover {
   border-color: var(--border);
 }
-.composer:focus-within {
+.composer:focus-within .composer-field {
   border-color: var(--accent);
   background: var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.composer.over-limit .composer-field,
+.composer.invalid .composer-field {
+  border-color: var(--danger);
+}
+.composer-wrapper.dragging .composer .composer-field {
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .composer textarea {
@@ -196,8 +221,8 @@
   padding-bottom: 0;
 }
 .send-button {
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   flex: none;
   transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
@@ -208,6 +233,10 @@
 }
 .send-button:not(:disabled):active {
   transform: scale(0.94);
+}
+.send-button.mic-button.recording {
+  background: var(--danger);
+  color: #fff;
 }
 .send-button:focus-visible,
 .composer .attach-button:focus-visible {
@@ -235,18 +264,15 @@
   }
 }
 
-/* Phone width: the text gets the full row; attach and mic on the left, send on the right, underneath. */
-@media (max-width: 520px) {
-  .composer {
-    flex-wrap: wrap;
-    border-radius: 22px;
-  }
-  .composer textarea {
-    order: -1;
-    flex: 1 1 100%;
-    padding: 8px 10px 4px;
-  }
-  .composer-actions {
-    margin-left: auto;
-  }
+/* The six invite words are numbered, as on the phone. */
+.invite-word-n {
+  margin-right: 6px;
+  color: var(--muted);
+  font-size: 0.78em;
+  font-weight: 500;
+}
+
+/* Member rows in the details column: the avatar keeps its shape; only the name takes the spare room. */
+.details-members li > span:not(.avatar) {
+  flex: 1;
 }

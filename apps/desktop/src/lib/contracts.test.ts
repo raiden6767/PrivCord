@@ -62,6 +62,15 @@ describe('engine and screens agree', () => {
     }
   });
 
+  it('Add a friend uses the same headings and invite sentence on the desktop and on Android', () => {
+    const tsx = text([join(root, 'apps/desktop/src/components/AddFriendDialog.tsx')]);
+    const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/AddFriendScreen.kt')]);
+    for (const phrase of ['My invite', 'Their invite', 'Your invite holds only your public identity. It is safe to send in any app.', 'Valid for 15 minutes']) {
+      expect(tsx, `desktop is missing "${phrase}"`).toContain(phrase);
+      expect(kt, `Android is missing "${phrase}"`).toContain(phrase);
+    }
+  });
+
   it('the connection stage says the same words on the desktop and on Android', () => {
     const phrases = (src: string, quote: RegExp) =>
       new Set([...src.matchAll(quote)].map((m) => ((m[1] ?? m[2] ?? m[3]) as string).replace(/\$\{name\}|\$name/g, 'NAME')).filter((t) => t.length > 12));

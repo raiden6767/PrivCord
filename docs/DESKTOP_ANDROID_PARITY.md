@@ -37,6 +37,8 @@ Nothing found. (An earlier version of this list said Android can forward a messa
 | Mentions-only and quiet hours | Both have them. Same words not checked. |
 | Scheduled messages, voice notes, drop-send, file transfer | Both have them. Not compared in detail. |
 | Chat list | Same filters (All, Unread, People, Groups; Android shows them once there is something to filter), same search with a magnifier, and one "New chat" entry with Add a friend, New group (needs a friend first) and Public channels. `contracts.test.ts` checks the names. |
+| Message box | Same layout: a tonal field with attach and text (and Send later once there is text), and one round button beside it that is the microphone while the field is empty and Send once there is text. The counter shows only near the limit. |
+| Add a friend | Same headings (My invite, Their invite), numbered six words and the same safety sentence; desktop shows both side by side, Android as two tabs. `contracts.test.ts` checks the wording. |
 | Chat screen | Same "Sealed" chip, a plain day label, flat own bubbles; message actions show on hover on desktop and on long-press on Android. |
 
 ## The shared baseline
