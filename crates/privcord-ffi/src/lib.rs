@@ -663,6 +663,8 @@ pub struct DeviceDto {
     pub this_device: bool,
     /// When it last wrote anything this device has (milliseconds), if ever.
     pub last_seen: Option<i64>,
+    /// Whether both devices reported the same durably applied chat history, if checked.
+    pub sync_confirmed: Option<bool>,
     /// Not heard from for 90 days: offer "Remove or reconnect".
     pub stale: bool,
     /// A removal was asked for: when it takes effect (milliseconds), unless taken back.
@@ -1451,6 +1453,13 @@ impl PrivcordEngine {
     }
 
     /// The synced preferences as JSON: `{pins, archived, mute_until, quiet}`.
+    pub fn chat_tool(&self, action: String, id: String, value: String) -> Result<String, FfiError> {
+        match pollster::block_on(self.handle.op(Op::ChatTool { action, id, value }))? {
+            Answer::Text(t) => Ok(t),
+            _ => Err(FfiError::InvalidArgument),
+        }
+    }
+
     pub fn prefs_json(&self) -> Result<String, FfiError> {
         match pollster::block_on(self.handle.op(Op::Prefs))? {
             Answer::Text(t) => Ok(t),
@@ -2286,6 +2295,7 @@ fn snapshot_dto(s: privcord_engine::Snapshot) -> SnapshotDto {
                 added_at: d.added_at,
                 this_device: d.this_device,
                 last_seen: d.last_seen,
+                sync_confirmed: d.sync_confirmed,
                 stale: d.stale,
                 removal_at: d.removal_at,
             })

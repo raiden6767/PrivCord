@@ -74,6 +74,7 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun setArchived(conversationId: String, archived: Boolean) = tracked("archive a chat", "archived=$archived") { inner.setArchived(conversationId, archived) }
     override suspend fun setMuteUntil(conversationId: String, untilMs: Long) = tracked("mute a chat") { inner.setMuteUntil(conversationId, untilMs) }
     override suspend fun setQuietHours(enabled: Boolean, from: Int, to: Int) = tracked("quiet hours", "on=$enabled") { inner.setQuietHours(enabled, from, to) }
+    override suspend fun syncNow() = tracked("request device sync", "") { inner.syncNow() }
     override suspend fun setSilent(conversationId: String, silent: Boolean) = tracked("silence a chat", "silent=$silent") { inner.setSilent(conversationId, silent) }
     override suspend fun setSecureScreen(on: Boolean) = tracked("screen privacy switch", "on=$on") { inner.setSecureScreen(on) }
     override suspend fun setSyncMedia(on: Boolean) = tracked("media sync switch", "on=$on") { inner.setSyncMedia(on) }

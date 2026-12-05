@@ -552,6 +552,13 @@ impl DesktopHost {
                         .ok_or_else(|| "missing number argument `minutes`".to_owned())?,
                 ),
             ),
+            "chat_tool" => Ok(json!(e
+                .chat_tool(
+                    text(args, "action")?,
+                    text(args, "id")?,
+                    text(args, "value")?
+                )
+                .map_err(failed)?)),
             "should_notify" => Ok(json!(e
                 .should_notify(text(args, "conversation")?)
                 .map_err(failed)?)),

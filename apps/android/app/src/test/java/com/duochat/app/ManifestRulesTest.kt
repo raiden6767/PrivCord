@@ -143,6 +143,43 @@ class ManifestRulesTest {
         }
     }
 
+    @Test fun disablingTheRunnerReleasesTheEngineBeforeServiceDestruction() {
+        val settings = SettingsRepository(app)
+        val keepRunning = settings.settings.value.keepRunning
+        settings.update { copy(keepRunning = true) }
+        val controller = Robolectric.buildService(DuoBackgroundService::class.java).create()
+        try {
+            assertEquals(Service.START_STICKY, controller.get().onStartCommand(null, 0, 1))
+            assertNotNull(EngineHost.engine)
+            settings.update { copy(keepRunning = false) }
+            DuoBackgroundService.stop(app)
+            assertNull(EngineHost.engine)
+        } finally {
+            controller.destroy()
+            EngineHost.stop()
+            settings.update { copy(keepRunning = keepRunning) }
+        }
+    }
+
+    @Test fun theShareTargetAcceptsTextAndGrantedContentUris() {
+        val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.test")
+        val draft = com.duochat.app.ui.SharedDraft.read(text)
+        assertEquals("https://example.test", draft?.text)
+        assertTrue(draft?.files.orEmpty().isEmpty())
+
+        val content = android.net.Uri.parse("content://com.example.provider/file")
+        val multi = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(content, content))
+        assertEquals(listOf(content), com.duochat.app.ui.SharedDraft.read(multi)?.files)
+
+        val unsafe = Intent(Intent.ACTION_SEND).setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse("file:///data/private"))
+        val rejected = com.duochat.app.ui.SharedDraft.read(unsafe)
+        assertNotNull(rejected?.error)
+        assertTrue(rejected?.files.orEmpty().isEmpty())
+        assertNull(com.duochat.app.ui.SharedDraft.read(Intent(Intent.ACTION_MAIN)))
+    }
+
     @Test fun everyReceiverSurvivesAnEmptyOrUnknownIntent() {
         @Suppress("DEPRECATION")
         val receivers = (app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_RECEIVERS).receivers ?: emptyArray())

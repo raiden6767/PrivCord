@@ -49,10 +49,14 @@ export async function notifyIncoming(
   try {
     if (message.conversationId) lastNotified = { conversation: message.conversationId, at: Date.now() };
     if (isTauri()) {
-      // `silent` is honoured on mobile; the desktop plugin (2.8) has no switch for it on Windows, so it is best-effort there.
-      sendNotification({ title, body, ...(silent ? { silent: true } : {}) });
+      if (/\bWindows\b/i.test(globalThis.navigator?.userAgent ?? '')) {
+        // notify-rust emits <audio silent="true"> on Windows unless a recognized sound is supplied.
+        sendNotification({ title, body, ...(silent ? {} : { sound: 'Default' }) });
+      } else {
+        sendNotification({ title, body, ...(silent ? { silent: true, sound: 'none' } : {}) });
+      }
     } else {
-      new Notification(title, { body, tag: `duochat-${message.messageId}` });
+      new Notification(title, { body, silent, tag: `duochat-${message.messageId}` });
     }
   } catch {
     // Notifications are best-effort.

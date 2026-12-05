@@ -56,7 +56,7 @@ it('opens the deferred Settings dialog and restores focus on close', async () =>
     await settle();
     expect(byLabel('Settings sections')).not.toBeNull();
   });
-  expect(q('[role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
+  expect(q('[aria-label="Settings sections"] [role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
   await click(byLabel('Close dialog'));
   expect(q('[role="dialog"][aria-label="Settings"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
@@ -68,10 +68,36 @@ it('opens erase confirmation from the first Settings tab', async () => {
   const erase = () => qa('[role="dialog"][aria-label="Settings"] button')
     .find((button) => button.textContent?.trim() === 'Erase everything…');
   await vi.waitFor(() => expect(erase()).toBeDefined());
-  expect(q('[role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
+  expect(q('[aria-label="Settings sections"] [role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
   await click(erase());
   expect(document.body.textContent).toContain('Erase everything on this device');
   expect(engine.calls.clearLocalData).toBeUndefined();
+});
+
+it('requests a catch-up from Settings > Devices', async () => {
+  const state = baseState({ devices: [
+    { id: 'one', name: 'This PC', addedAt: 1, thisDevice: true },
+    { id: 'two', name: 'Phone', addedAt: 2, thisDevice: false },
+  ] });
+  const engine = await show(state, { engine: fakeEngine(state, { syncNow: async () => undefined }) });
+  await click(byLabel('Settings'));
+  const tab = () => qa('[aria-label="Settings sections"] [role="tab"]').find((el) => el.textContent?.trim() === 'Devices');
+  await vi.waitFor(() => expect(tab()).toBeDefined());
+  await click(tab());
+  const button = qa('[role="dialog"] button').find((el) => el.textContent?.trim() === 'Sync now');
+  await click(button);
+  expect(engine.calls.syncNow).toHaveBeenCalledOnce();
+  expect(document.body.textContent).toContain('Sync requested');
+});
+
+it('opens Saved messages and sends to the current account', async () => {
+  const state = baseState();
+  const engine = await show(state);
+  await click(chatRow('Saved messages'));
+  expect(engine.calls.openConversation).toHaveBeenCalledWith(state.uid);
+  await type(byLabel('Message text') as HTMLTextAreaElement, 'a note');
+  await click(byLabel('Send message'));
+  expect(engine.calls.send).toHaveBeenCalledWith(state.uid, 'a note', undefined);
 });
 
 it('starts Bluetooth from the chat menu and shows a radio error in the chat', async () => {
@@ -147,7 +173,7 @@ describe('chat list and direct chat', () => {
 
   it('lists friends, opens a chat, sends text, and shows delivery ticks and incoming messages', async () => {
     const engine = await show(baseState({ contacts: [ann, bob], messages: { 'u-ann': [message('1', 'u-ann', 'hi from them', false)] } }));
-    expect(qa('.chat-row').map((r) => r.querySelector('strong')?.textContent)).toEqual(['Ann', 'Bob']);
+    expect(qa('.chat-row').map((r) => r.querySelector('strong')?.textContent)).toEqual(['Ann', 'Bob', 'Saved messages']);
     expect(chatRow('Bob')?.querySelector('.unread-dot')?.textContent).toBe('2');
 
     await click(chatRow('Ann'));

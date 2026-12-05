@@ -3,6 +3,7 @@ package com.duochat.app.engine
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import com.duochat.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -32,16 +33,25 @@ object EngineHost {
     @Volatile private var startedScreens = 0
     val screenStarted get() = startedScreens > 0
     private var replies = 0
-    private var runnerActive = false
+    private var runnerOwner: Any? = null
     private var activeChecks = 0
 
-    fun setRunnerActive(app: Application, active: Boolean) {
-        runnerActive = active
-        if (!active) stopIfIdle(app)
+    fun startRunner(app: Application, owner: Any) {
+        runnerOwner = owner
+        ensureStarted(app)
+    }
+
+    /** A late destroy from an older service instance must not release the current one's engine. */
+    fun stopRunner(app: Application, owner: Any? = null) {
+        if (owner != null && runnerOwner !== owner) return
+        runnerOwner = null
+        stopIfIdle(app)
     }
 
     fun beginBackgroundCheck(app: Application): Boolean {
-        if (runnerActive || screenStarted || activeChecks > 0) return false
+        if (runnerOwner != null || screenStarted || activeChecks > 0 ||
+            !SettingsRepository(app).settings.value.keepRunning
+        ) return false
         ensureStarted(app)
         activeChecks++
         return true
@@ -65,7 +75,7 @@ object EngineHost {
 
     fun stopIfIdle(app: Application) {
         val keepRunning = SettingsRepository(app).settings.value.keepRunning
-        if (!screenStarted && replies == 0 && !(keepRunning && (runnerActive || activeChecks > 0))) stop()
+        if (!screenStarted && replies == 0 && !(keepRunning && (runnerOwner != null || activeChecks > 0))) stop()
     }
 
     suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
@@ -137,7 +147,7 @@ object EngineHost {
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
-                if (screenStarted || now.keepRunning && (runnerActive || activeChecks > 0)) {
+                if (screenStarted || now.keepRunning && (runnerOwner != null || activeChecks > 0)) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },
@@ -215,41 +225,71 @@ object EngineHost {
         networkWatching = true
         runCatching {
             app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                // Android reports the current network as soon as this is registered: only a change is a reason to reset.
-                private var current: Network? = null
-                private var lost = false
+                private val route = DefaultNetworkTransition<Network>()
 
                 override fun onAvailable(network: Network) {
-                    runCatching {
-                        val caps = app.getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(network)
-                        val kind = when {
-                            caps == null -> "unknown"
-                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
-                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-                            else -> "other"
-                        }
-                        Diag.log("net", "network available", "kind=$kind validated=${caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)}")
-                    }
+                    val changed = route.available(network)
                     online = true
                     BackgroundPolicy.refresh()
-                    val changed = lost || (current != null && current != network)
-                    current = network
-                    lost = false
-                    if (!changed) return
-                    scope?.launch { engine?.onNetworkAvailable() }
+                    if (changed) {
+                        Diag.log("net", "default network changed", "")
+                        scope?.launch { engine?.onNetworkAvailable() }
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    scope?.launch { engine?.onTransferNetworkChanged() }
+                    val restored = route.validated(network, validated) ?: return
+                    val kind = when {
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                        else -> "other"
+                    }
+                    Diag.log("net", "network capabilities", "kind=$kind validated=$validated")
+                    if (restored) scope?.launch { engine?.onNetworkAvailable() }
                 }
 
                 override fun onLost(network: Network) {
-                    if (network != current) return
+                    if (!route.lost(network)) return
                     Diag.log("net", "network lost", "")
                     online = false
                     BackgroundPolicy.refresh()
-                    // Coming back, on this network or another, counts as a change: everything is reset then.
-                    lost = true
                     scope?.launch { engine?.onNetworkAvailable() }
                 }
             })
         }
+    }
+}
+
+/** Android can report a late loss for the old default after handing over to the new one. */
+internal class DefaultNetworkTransition<T : Any> {
+    private var current: T? = null
+    private var wasConnected = false
+    private var validated: Boolean? = null
+
+    fun available(network: T): Boolean {
+        if (current == network) return false
+        val changed = wasConnected
+        current = network
+        wasConnected = true
+        validated = null
+        return changed
+    }
+
+    fun lost(network: T): Boolean {
+        if (network != current) return false
+        current = null
+        validated = null
+        return true
+    }
+
+    /** Null for stale or duplicate callbacks, true if a network that was unvalidated now has internet. */
+    fun validated(network: T, online: Boolean): Boolean? {
+        if (network != current || online == validated) return null
+        val restored = validated == false && online
+        validated = online
+        return restored
     }
 }

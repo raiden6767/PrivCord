@@ -2,12 +2,12 @@ import type { DeliveryState } from '@duochat/protocol';
 
 export interface DeliveryRow {
   name: string;
-  /** In words: "Read", "Delivered", "On its way", "Waiting for them to come online", "Could not be sent". */
+  /** In words: "Read", "Delivered", "On its way", "Waiting for a connection to send", "Could not be sent". */
   status: string;
 }
 
 const WORDS: Record<string, string> = {
-  queued: 'Waiting for them to come online',
+  queued: 'Waiting for a connection to send',
   sending: 'On its way',
   sent: 'Sent',
   delivered: 'Delivered',

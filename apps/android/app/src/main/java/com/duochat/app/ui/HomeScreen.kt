@@ -108,6 +108,7 @@ fun HomeScreen(
     archived: List<String> = emptyList(),
     onTogglePin: (String) -> Unit = {},
     silentChats: List<String> = emptyList(),
+    onTransfers: (() -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
@@ -157,6 +158,7 @@ fun HomeScreen(
                 EmptyHome(onAddFriend, onChannels)
                 return@Column
             }
+            if (onTransfers != null) androidx.compose.material3.TextButton(onClick = onTransfers) { Text("Transfers") }
             SearchField(query, onChange = { query = it })
             if (searching) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = navBottom + 24.dp)) {

@@ -218,6 +218,8 @@ pub struct DeviceView {
     pub this_device: bool,
     /// When it last wrote anything this device has (milliseconds), if ever.
     pub last_seen: Option<i64>,
+    /// Whether both devices reported the same durably applied chat history, if checked.
+    pub sync_confirmed: Option<bool>,
     /// Not heard from for 90 days: "Remove or reconnect".
     pub stale: bool,
     /// A removal was asked for: when it takes effect (milliseconds), unless taken back.

@@ -1,3 +1,6 @@
+import type { ChatEngineApi } from '../lib/engineApi';
+import { useLinkedDraft } from '../lib/linkedDraft';
+import { displayMentions, encodeMentions, type MentionChoice } from '../lib/mentions';
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { MAX_TEXT_LENGTH, countCodePoints } from '@duochat/protocol';
 import { ClockIcon, MicIcon, PaperclipIcon, SendIcon, XIcon } from './Icons';
@@ -15,6 +18,9 @@ export function Composer({
   quickTimes,
   scheduled = [],
   onCancelScheduled,
+  mentions = [],
+  draftTool,
+  draftConversation,
 }: {
   /** Send later (friends and groups; not channels). */
   onSchedule?: (text: string, at: number) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -25,6 +31,9 @@ export function Composer({
   onCancelScheduled?: (id: string) => void;
   /** Public channels carry text only. */
   isChannel?: boolean;
+  mentions?: MentionChoice[];
+  draftTool?: ChatEngineApi["chatTool"];
+  draftConversation?: string;
   onSend: (text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   onSendFile: (file: File) => Promise<{ ok: true } | { ok: false; error: string }>;
   disabled: boolean;
@@ -42,13 +51,16 @@ export function Composer({
   const [uploading, setUploading] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const changeText = useLinkedDraft(draftTool, draftConversation, setText, setError);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sendingRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const [when, setWhen] = useState('');
 
-  const length = countCodePoints(text);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const outgoing = encodeMentions(text, mentions);
+  const length = countCodePoints(outgoing);
   const overLimit = length > MAX_TEXT_LENGTH;
 
   useEffect(() => {
@@ -60,9 +72,9 @@ export function Composer({
 
   async function submit() {
     if (disabled || sending) return;
-    const result = await onSend(text);
+    const result = await onSend(outgoing);
     if (result.ok) {
-      setText('');
+      changeText('');
       setError(null);
       requestAnimationFrame(() => textareaRef.current?.focus());
     } else {
@@ -78,9 +90,9 @@ export function Composer({
   async function schedule(chosen?: number) {
     const at = chosen ?? new Date(when).getTime();
     if (!onSchedule || !text.trim() || overLimit || !Number.isFinite(at)) return;
-    const result = await onSchedule(text, at);
+    const result = await onSchedule(outgoing, at);
     if (result.ok) {
-      setText('');
+      changeText('');
       setError(null);
       setPicking(false);
       setWhen('');
@@ -215,6 +227,20 @@ export function Composer({
           </button>
         </div>
       ) : null}
+      {mentions.length > 0 ? (
+        <div className="button-row">
+          <button type="button" className="button ghost small" disabled={disabled || sending} aria-expanded={mentionOpen} onClick={() => setMentionOpen(!mentionOpen)}>
+            Mention
+          </button>
+          {mentionOpen ? mentions.map(({ uid, label }) => (
+            <button key={uid} type="button" className="button secondary small" onClick={() => {
+              changeText(`${text.trimEnd()}${text.trim() ? ' ' : ''}@${label} `);
+              setMentionOpen(false);
+              textareaRef.current?.focus();
+            }}>{label}</button>
+          )) : null}
+        </div>
+      ) : null}
       {scheduled.length > 0 ? (
         <ul className="scheduled-list" aria-label="Scheduled messages">
           {scheduled.map((m) => (
@@ -222,7 +248,7 @@ export function Composer({
               <span className="small">
                 <ClockIcon size={13} /> {new Date(m.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                 {' · '}
-                {m.text.length > 40 ? `${m.text.slice(0, 40)}…` : m.text}
+                {displayMentions(m.text).text.slice(0, 40)}
               </span>
               <button type="button" className="button ghost small" onClick={() => onCancelScheduled?.(m.id)}>
                 Cancel
@@ -308,7 +334,7 @@ export function Composer({
           ref={textareaRef}
           value={text}
           onChange={(event) => {
-            setText(event.target.value);
+            changeText(event.target.value);
             if (error) setError(null);
           }}
           onKeyDown={handleKeyDown}

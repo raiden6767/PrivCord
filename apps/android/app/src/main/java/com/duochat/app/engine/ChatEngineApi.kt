@@ -94,6 +94,9 @@ interface ChatEngineApi {
     suspend fun setMuteUntil(conversationId: String, untilMs: Long): Result<Unit>
     suspend fun setQuietHours(enabled: Boolean, from: Int, to: Int): Result<Unit>
     /** Turn a chat's notification sound and vibration off or on. */
+    suspend fun chatTool(action: String, id: String, value: String): Result<String> = Result.failure(IllegalStateException("Unavailable."))
+    fun onTransferNetworkChanged() {}
+    suspend fun syncNow(): Result<Unit> = Result.failure(IllegalStateException("Sync is unavailable."))
     suspend fun setSilent(conversationId: String, silent: Boolean): Result<Unit>
     /** Per-device delivery of one message, as JSON from the shared engine. */
     suspend fun messageReceiptsJson(messageId: String): String

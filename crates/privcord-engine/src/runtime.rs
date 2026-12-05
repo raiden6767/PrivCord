@@ -183,6 +183,11 @@ pub enum Op {
     },
     /// The account's synced preferences, as JSON.
     Prefs,
+    ChatTool {
+        action: String,
+        id: String,
+        value: String,
+    },
     /// Per-device receipts of one message, as JSON.
     MessageReceipts(MessageId),
     /// Radio hops of the latest mesh message per channel, as JSON.
@@ -457,6 +462,9 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
                 Op::MeshHops => Ok(Answer::Text(
                     serde_json::to_string(&core.mesh_hops()).unwrap_or_default(),
                 )),
+                Op::ChatTool { action, id, value } => {
+                    core.chat_tool(&action, &id, &value).map(Answer::Text)
+                }
                 Op::Prefs => Ok(Answer::Text(
                     serde_json::to_string(&core.prefs()).unwrap_or_default(),
                 )),

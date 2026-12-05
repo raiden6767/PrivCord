@@ -97,6 +97,7 @@ fun SettingsDialog(
     onHostScannedLink: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     onConfirmDeviceLink: (Boolean) -> Unit = {},
     onCancelDeviceLink: () -> Unit = {},
+    onSyncNow: ((Result<Unit>) -> Unit) -> Unit = { done -> done(Result.failure(IllegalStateException("Sync is unavailable."))) },
     onDeviceRemoval: (com.duochat.app.data.DeviceRemoval, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     diagStatus: suspend () -> String = { "{}" },
     diagExport: suspend (String) -> String = { "" },
@@ -206,7 +207,7 @@ fun SettingsDialog(
                     DevicesStrip(it)
                     Spacer(Modifier.height(10.dp))
                 }
-                DevicesSection(state, onLinkNew = { onCancelDeviceLink(); linking = true }, onRemoval = onDeviceRemoval)
+                DevicesSection(state, onLinkNew = { onCancelDeviceLink(); linking = true }, onRemoval = onDeviceRemoval, onSyncNow = onSyncNow)
                 if (linking) {
                     LinkHostDialog(
                         state = state,

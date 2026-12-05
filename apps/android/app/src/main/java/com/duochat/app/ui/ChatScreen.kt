@@ -123,6 +123,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.duochat.app.data.MentionChoice
+import com.duochat.app.data.displayMentions
+import com.duochat.app.data.encodeMentions
+import com.duochat.app.data.mentionChoices
 import com.duochat.app.data.ChatMessage
 import com.duochat.app.data.ChatState
 import com.duochat.app.data.ContactTrust
@@ -153,6 +157,8 @@ fun ChatScreen(
     muteUntil: Long,
     archived: Boolean,
     silent: Boolean = false,
+    chatTool: (suspend (String, String, String) -> Result<String>)? = null,
+    queueChatTool: ((String, String, String, (Result<String>) -> Unit) -> Unit)? = null,
     onSetSilent: (Boolean) -> Unit = {},
     loadReceipts: suspend (String) -> String = { "[]" },
     onBack: () -> Unit,
@@ -182,17 +188,35 @@ fun ChatScreen(
     val friend: ContactView? = state.contacts.firstOrNull { it.uid == conversationId }
     val group: GroupView? = state.groups.firstOrNull { it.groupId == conversationId }
     val channel = state.channels.firstOrNull { it.id == conversationId }
-    val title = friend?.name ?: group?.name ?: channel?.let { "# ${it.name}" } ?: "Chat"
+    val isSelf = conversationId == state.uid
+    val title = if (isSelf) "Saved messages" else friend?.name ?: group?.name ?: channel?.let { "# ${it.name}" } ?: "Chat"
     val messages = state.messages[conversationId].orEmpty()
-    val canWrite = state.phase == EnginePhase.READY && (friend != null || group?.iAmMember == true || channel != null)
+    val canWrite = state.phase == EnginePhase.READY && (isSelf || friend != null || group?.iAmMember == true || channel != null)
     var menuOpen by remember { mutableStateOf(false) }
     var clearConfirm by remember { mutableStateOf(false) }
+    var notificationsOpen by remember(conversationId) { mutableStateOf(false) }
+    var mentionsOnly by remember(conversationId) { mutableStateOf(false) }
+    LaunchedEffect(notificationsOpen, conversationId) {
+        if (notificationsOpen && group != null) {
+            mentionsOnly = chatTool?.invoke("mentions_only", conversationId, "")?.getOrNull() == "true"
+        }
+    }
+    fun setMentionMode(enabled: Boolean) {
+        if (group != null) queueChatTool?.invoke("set_mentions_only", conversationId, enabled.toString()) { result ->
+            if (result.isSuccess) {
+                mentionsOnly = enabled
+                if (enabled) { onSetSilent(false); onMuteUntil(0L) }
+            }
+        }
+    }
     var sealedOpen by remember { mutableStateOf(false) }
-    var detailsFor by remember { mutableStateOf<ChatMessage?>(null) }
+    var detailsId by remember(conversationId) { mutableStateOf<String?>(null) }
+    val detailsFor = detailsId?.let { id -> messages.firstOrNull { it.messageId == id } }
     var replyingTo by remember(conversationId) { mutableStateOf<ChatMessage?>(null) }
     val directBlocked = friend != null && !friend.direct
 
     val status = when {
+        isSelf -> "Only you · available on your linked devices"
         friend != null -> when (friend.link) {
             LinkStatus.CONNECTED -> friend.path?.let { "Connected · ${it.label}" } ?: "Connected"
             LinkStatus.CONNECTING -> "Connecting…"
@@ -246,7 +270,7 @@ fun ChatScreen(
                     Box {
                         IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
+                            if (!isSelf) DropdownMenuItem(
                                 text = { Text(if (channel != null) "Leave channel" else if (group != null) "Group details" else "Friend details") },
                                 onClick = { menuOpen = false; if (channel != null) onLeaveChannel() else onOpenDetails() },
                             )
@@ -257,26 +281,9 @@ fun ChatScreen(
                                 text = { Text(if (archived) "Bring back to chats" else "Archive chat") },
                                 onClick = { menuOpen = false; onSetArchived(!archived) },
                             )
-                            if (muteUntil > System.currentTimeMillis()) {
-                                DropdownMenuItem(text = { Text("Turn notifications back on") }, onClick = { menuOpen = false; onMuteUntil(0L) })
-                            } else {
-                                val now = System.currentTimeMillis()
-                                val tomorrow = java.util.Calendar.getInstance().apply {
-                                    add(java.util.Calendar.DAY_OF_YEAR, 1); set(java.util.Calendar.HOUR_OF_DAY, 8); set(java.util.Calendar.MINUTE, 0)
-                                    set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-                                }.timeInMillis
-                                listOf(
-                                    "Mute for 1 hour" to now + 3_600_000L,
-                                    "Mute for 8 hours" to now + 8 * 3_600_000L,
-                                    "Mute until tomorrow" to tomorrow,
-                                    "Mute until I turn it on" to com.duochat.app.data.MUTE_FOREVER,
-                                ).forEach { (label, until) ->
-                                    DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; onMuteUntil(until) })
-                                }
-                            }
-                            DropdownMenuItem(
-                                text = { Text(if (silent) "Notifications with sound" else "Silent notifications") },
-                                onClick = { menuOpen = false; onSetSilent(!silent) },
+                            if (!isSelf) DropdownMenuItem(
+                                text = { Text("Notifications") },
+                                onClick = { menuOpen = false; notificationsOpen = true },
                             )
                             if (friend != null && friend.link != LinkStatus.CONNECTED) {
                                 DropdownMenuItem(
@@ -307,8 +314,12 @@ fun ChatScreen(
                 }
             } else if (canWrite) {
                 Composer(
-                    connected = friend?.link == LinkStatus.CONNECTED || (group?.connectedCount ?: 0) > 0 || channel?.connected == true,
+                    connected = isSelf || friend?.link == LinkStatus.CONNECTED || (group?.connectedCount ?: 0) > 0 || channel?.connected == true,
                     isChannel = channel != null,
+                    draftId = conversationId,
+                    draftTool = chatTool,
+                    draftSave = queueChatTool,
+                    mentions = mentionChoices(group?.members.orEmpty().filter { it.uid != state.uid }),
                     modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
                     replyingTo = replyingTo,
                     replyName = replyingTo?.let { r -> if (r.senderId == state.uid) "yourself" else (group?.members?.firstOrNull { it.uid == r.senderId }?.name ?: friend?.name ?: "them") },
@@ -338,6 +349,37 @@ fun ChatScreen(
             }
         },
     ) { padding ->
+        if (notificationsOpen) {
+            val now = System.currentTimeMillis()
+            val tomorrow = java.util.Calendar.getInstance().apply {
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                set(java.util.Calendar.HOUR_OF_DAY, 8)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { notificationsOpen = false },
+                title = { Text("Chat notifications") },
+                text = {
+                    Column {
+                        Text(if (muteUntil > now) "Muted" else if (mentionsOnly) "Mentions only" else if (silent) "Silent" else "On")
+                        TextButton(onClick = { setMentionMode(false); onSetSilent(false); onMuteUntil(0L) }) { Text("On") }
+                        TextButton(onClick = { setMentionMode(false); onSetSilent(true); onMuteUntil(0L) }) { Text("Silent") }
+                        if (group != null && queueChatTool != null) TextButton(onClick = { setMentionMode(true) }) { Text("Mentions only") }
+                        listOf(
+                            "Mute for 1 hour" to now + 3_600_000L,
+                            "Mute for 8 hours" to now + 8 * 3_600_000L,
+                            "Mute until tomorrow" to tomorrow,
+                            "Mute until I turn it on" to com.duochat.app.data.MUTE_FOREVER,
+                        ).forEach { (label, until) ->
+                            TextButton(onClick = { onMuteUntil(until); notificationsOpen = false }) { Text(label) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { notificationsOpen = false }) { Text("Close") } },
+            )
+        }
         Column(Modifier.fillMaxSize().padding(padding)) {
             state.error?.let { Banner(Icons.Filled.ErrorOutline, it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, onDismiss = onClearNotice) }
             state.notice?.let {
@@ -352,13 +394,23 @@ fun ChatScreen(
             }
             detailsFor?.let { m ->
                 androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { detailsFor = null },
+                    onDismissRequest = { detailsId = null },
                     title = { Text("Delivery details") },
                     text = {
                         Column {
-                            Text("Sent " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(m.clientCreatedAt)), style = MaterialTheme.typography.bodySmall)
+                            Text("Created " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(m.clientCreatedAt)), style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(8.dp))
                             Text(com.duochat.app.data.deliveryWords(m.deliveryState), style = MaterialTheme.typography.titleMedium)
+                            if (m.deliveryState == DeliveryState.QUEUED && friend != null &&
+                                friend.link != LinkStatus.CONNECTED &&
+                                state.signaling != com.duochat.app.signaling.SignalingStatus.ONLINE
+                            ) {
+                                Text(
+                                    "This chat has no direct connection and the connection service isn’t ready. PrivCord will retry.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (m.totalRecipients > 1) Text("Delivered to ${m.deliveredTo} of ${m.totalRecipients} people", style = MaterialTheme.typography.bodyMedium)
                             if (friend != null) {
                                 Text(
@@ -368,7 +420,7 @@ fun ChatScreen(
                                 )
                             }
                             friend?.path?.let { Text("Right now this chat is ${it.label.lowercase()}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            val receipts by produceState(emptyList<com.duochat.app.data.Receipt>(), m.messageId) {
+                            val receipts by produceState(emptyList<com.duochat.app.data.Receipt>(), m.messageId, m.deliveryState) {
                                 value = withContext(Dispatchers.IO) { com.duochat.app.data.parseReceipts(loadReceipts(m.messageId)) }
                             }
                             if (receipts.isNotEmpty()) {
@@ -388,7 +440,7 @@ fun ChatScreen(
                             )
                         }
                     },
-                    confirmButton = { TextButton(onClick = { detailsFor = null }) { Text("Close") } },
+                    confirmButton = { TextButton(onClick = { detailsId = null }) { Text("Close") } },
                 )
             }
             if (channel != null) {
@@ -437,7 +489,7 @@ fun ChatScreen(
                 onDelete = onDeleteMessage,
                 earlier = state.earlier[conversationId] ?: 0,
                 onLoadEarlier = onLoadEarlier,
-                onDetails = { detailsFor = it },
+                onDetails = { detailsId = it.messageId },
                 onReact = onReact,
                 loadFile = loadFile,
                 transfers = state.transfers,
@@ -450,7 +502,7 @@ fun ChatScreen(
         AlertDialog(
             onDismissRequest = { clearConfirm = false },
             title = { Text("Clear this chat?") },
-            text = { Text("The messages are deleted from this phone only. $title keeps their copy.") },
+            text = { Text(if (isSelf) "Clear the saved messages on this device?" else "The messages are deleted from this phone only. $title keeps their copy.") },
             confirmButton = { TextButton(onClick = { clearConfirm = false; onClearChat() }) { Text("Clear") } },
             dismissButton = { TextButton(onClick = { clearConfirm = false }) { Text("Cancel") } },
         )
@@ -725,6 +777,7 @@ private fun MessageBubble(
     canReply: Boolean = true,
     onMute: ((String) -> Unit)? = null,
 ) {
+    val showDelivery = message.conversationId != selfUid
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -832,6 +885,7 @@ private fun MessageBubble(
                     } else if (message.type == MessageType.FILE && message.file != null) {
                         FileContent(message, bodyColor, loadFile, progress, onSave = save, onLongPress = openMenu)
                     } else {
+                        if (message.mentionsMe) Text("Mentioned you", style = MaterialTheme.typography.labelMedium, color = bodyColor)
                         Text(text = message.text, style = MaterialTheme.typography.bodyLarge, color = bodyColor)
                     }
                     val chips = com.duochat.app.data.summarizeReactions(message.reactions, selfUid)
@@ -866,7 +920,7 @@ private fun MessageBubble(
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(formatTime(message.clientCreatedAt), style = MaterialTheme.typography.labelSmall, color = subtle)
-                        if (own) {
+                        if (own && showDelivery) {
                             Spacer(Modifier.width(4.dp))
                             DeliveryIndicator(message.deliveryState, bodyColor) { onRetry(message.messageId) }
                         }
@@ -901,7 +955,7 @@ private fun MessageBubble(
                     text = { Text("Mute this person") },
                     onClick = { menuOpen = false; onMute(message.senderId) },
                 )
-                if (own && !message.deleted) DropdownMenuItem(
+                if (own && showDelivery && !message.deleted) DropdownMenuItem(
                     text = { Text("Delivery details") },
                     onClick = { menuOpen = false; onDetails(message) },
                 )
@@ -1173,7 +1227,7 @@ private fun DeliveryIndicator(state: DeliveryState, ink: Color, onRetry: () -> U
             Icons.Filled.ErrorOutline, contentDescription = "Not delivered. Tap to retry.",
             tint = ink, modifier = Modifier.clickable(onClick = onRetry).padding(6.dp).size(16.dp),
         )
-        DeliveryState.QUEUED -> Icon(Icons.Filled.Schedule, contentDescription = "Waiting to send", tint = color, modifier = Modifier.size(14.dp))
+        DeliveryState.QUEUED -> Icon(Icons.Filled.Schedule, contentDescription = "Waiting for a connection to send", tint = color, modifier = Modifier.size(14.dp))
         DeliveryState.SENT -> Icon(Icons.Filled.Check, contentDescription = "Sent", tint = color, modifier = Modifier.size(14.dp))
         DeliveryState.DELIVERED -> Icon(Icons.Filled.Check, contentDescription = "Delivered to at least one of their devices", tint = color, modifier = Modifier.size(15.dp))
         DeliveryState.READ -> Icon(Icons.Filled.DoneAll, contentDescription = "Read on at least one of their devices", tint = ink, modifier = Modifier.size(15.dp))
@@ -1184,6 +1238,10 @@ private fun DeliveryIndicator(state: DeliveryState, ink: Color, onRetry: () -> U
 private fun Composer(
     connected: Boolean,
     isChannel: Boolean = false,
+    mentions: List<MentionChoice> = emptyList(),
+    draftId: String = "",
+    draftTool: ChatTool? = null,
+    draftSave: ((String, String, String, (Result<String>) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
     replyingTo: ChatMessage?,
     replyName: String?,
@@ -1197,19 +1255,74 @@ private fun Composer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf("") }
+    var text by remember(draftId) { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var draftBase by remember(draftId) { mutableStateOf<String?>(null) }
+    var dirtyDraft by remember(draftId) { mutableStateOf(false) }
+    var savingDraft by remember(draftId) { mutableStateOf(false) }
+    var leavingDraft by remember(draftId) { mutableStateOf(false) }
+    var draftConflict by remember(draftId) { mutableStateOf(false) }
+
+    fun editDraft(value: String) {
+        text = value
+        draftConflict = false
+        dirtyDraft = draftSave != null
+    }
+    fun flushDraft() {
+        val base = draftBase ?: return
+        if (savingDraft || draftConflict || !dirtyDraft || draftSave == null) return
+        val pending = text
+        savingDraft = true
+        val payload = org.json.JSONObject().put("expected", base).put("text", pending)
+        draftSave("set_draft", draftId, payload.toString()) { result ->
+            val saved = result.getOrNull()?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            val ok = saved?.optBoolean("saved") == true
+            draftBase = saved?.getString("current") ?: draftBase
+            if (ok && text == pending) dirtyDraft = false
+            if (!ok) draftConflict = true
+            if (!ok) error = if (saved == null) "Could not save the draft."
+                else "A linked device changed this draft. Keep typing to save this version."
+            savingDraft = false
+            if (leavingDraft && ok && dirtyDraft) flushDraft()
+        }
+    }
+    LaunchedEffect(draftId) {
+        if (draftTool == null) return@LaunchedEffect
+        while (true) {
+            if ((!dirtyDraft || draftBase == null) && !savingDraft) {
+                val raw = draftTool("draft", draftId, "").getOrNull()
+                val current = raw?.let { runCatching { org.json.JSONArray("[$it]").getString(0) }.getOrNull() }
+                if (current != null && !savingDraft) {
+                    draftBase = current
+                    if (!dirtyDraft) text = current
+                }
+            }
+            kotlinx.coroutines.delay(2500)
+        }
+    }
+    LaunchedEffect(text, draftBase, savingDraft) {
+        if (dirtyDraft && !savingDraft && !draftConflict) {
+            kotlinx.coroutines.delay(400)
+            flushDraft()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(draftId) {
+        onDispose { leavingDraft = true; flushDraft() }
+    }
+
     var sending by remember { mutableStateOf(false) }
-    val length = countCodePoints(text)
+    var mentionOpen by remember { mutableStateOf(false) }
+    val outgoing = remember(text, mentions) { encodeMentions(text, mentions) }
+    val length = countCodePoints(outgoing)
     val overLimit = length > MAX_TEXT_LENGTH
     val canSend = !sending && text.trim().isNotEmpty() && !overLimit
 
     fun send() {
         if (!canSend) return
         sending = true
-        onSend(text) { result ->
+        onSend(outgoing) { result ->
             sending = false
-            result.onSuccess { text = ""; error = null }.onFailure { error = it.message ?: "Message could not be queued." }
+            result.onSuccess { editDraft(""); error = null }.onFailure { error = it.message ?: "Message could not be queued." }
         }
     }
 
@@ -1219,8 +1332,8 @@ private fun Composer(
         android.app.DatePickerDialog(context, { _, y, m, d ->
             android.app.TimePickerDialog(context, { _, h, min ->
                 val at = java.util.Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
-                onSchedule(text, at) { result ->
-                    result.onSuccess { text = ""; error = null }.onFailure { error = it.message ?: "Could not schedule that." }
+                onSchedule(outgoing, at) { result ->
+                    result.onSuccess { editDraft(""); error = null }.onFailure { error = it.message ?: "Could not schedule that." }
                 }
             }, now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
         }, now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH), now.get(java.util.Calendar.DAY_OF_MONTH)).show()
@@ -1237,8 +1350,8 @@ private fun Composer(
                     choices.forEach { (label, at) ->
                         TextButton(onClick = {
                             quickChoices = null
-                            onSchedule(text, at) { result ->
-                                result.onSuccess { text = ""; error = null }.onFailure { error = it.message ?: "Could not schedule that." }
+                            onSchedule(outgoing, at) { result ->
+                                result.onSuccess { editDraft(""); error = null }.onFailure { error = it.message ?: "Could not schedule that." }
                             }
                         }) { Text(label + " · " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(at))) }
                     }
@@ -1351,7 +1464,7 @@ private fun Composer(
                 scheduled.forEach { m ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         Text(
-                            fmt.format(java.util.Date(m.at)) + " · " + m.text,
+                            fmt.format(java.util.Date(m.at)) + " · " + displayMentions(m.text).first,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1359,6 +1472,17 @@ private fun Composer(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { onCancelScheduled(m.id) }) { Text("Cancel") }
+                    }
+                }
+            }
+            if (mentions.isNotEmpty()) Box {
+                TextButton(onClick = { mentionOpen = true }, enabled = !sending) { Text("Mention") }
+                DropdownMenu(expanded = mentionOpen, onDismissRequest = { mentionOpen = false }) {
+                    mentions.forEach { choice ->
+                        DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                            editDraft(text.trimEnd().let { before -> if (before.isEmpty()) "" else "$before " } + "@${choice.label} ")
+                            mentionOpen = false
+                        })
                     }
                 }
             }
@@ -1425,7 +1549,7 @@ private fun Composer(
                     value = text,
                     onValueChange = {
                         if (countCodePoints(it) <= MAX_TEXT_LENGTH + 200) {
-                            text = it
+                            editDraft(it)
                             if (error != null) error = null
                         }
                     },
@@ -1566,10 +1690,10 @@ fun avatarHue(seed: String): Int {
     return hash
 }
 
-private class PickedFile(val name: String, val mime: String, val bytes: ByteArray)
+internal class PickedFile(val name: String, val mime: String, val bytes: ByteArray)
 
 /** Reads a file the user picked, refusing anything over the 50 MB limit before it is loaded into memory. */
-private fun readPicked(context: android.content.Context, uri: Uri): PickedFile {
+internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile {
     var name = "file"
     var size = -1L
     context.contentResolver.query(uri, null, null, null, null)?.use { c ->

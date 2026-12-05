@@ -1,3 +1,5 @@
+import { TransfersInbox } from './TransfersInbox';
+import { mentionChoices } from '../lib/mentions';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PANIC_PRESSES, PANIC_WINDOW_MS } from '../lib/limits';
 import type { ChatState, UiMessage } from '../lib/chatTypes';
@@ -94,27 +96,40 @@ export function ChatLayout({
     return () => { current = false; };
   }, [engine, menuOpen]);
   const [dialog, setDialog] = useState<
-    null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery'
+    null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery' | 'notifications'
   >(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
   const [panic, setPanic] = useState(false);
   const [manualUid, setManualUid] = useState('');
   const [verifyUid, setVerifyUid] = useState<string | null>(null);
   const [replying, setReplying] = useState<UiMessage | null>(null);
-  const [detailsFor, setDetailsFor] = useState<UiMessage | null>(null);
+  const [mentionsOnly, setMentionsOnly] = useState(false);
+  const [transfersOpen, setTransfersOpen] = useState(false);
+  useEffect(() => {
+    if (dialog !== 'notifications' || !selected || !engine?.chatTool) return;
+    let active = true;
+    setMentionsOnly(false);
+    void engine.chatTool<boolean>('mentions_only', selected).then((value) => { if (active) setMentionsOnly(value); }, () => undefined);
+    return () => { active = false; };
+  }, [dialog, selected, engine]);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const detailsFor = selected && detailsId
+    ? state?.messages[selected]?.find((message) => message.messageId === detailsId) ?? null
+    : null;
+  const detailsStatus = detailsFor?.deliveryState;
   const prefs = state?.prefs ?? NO_PREFS;
   const [showArchived, setShowArchived] = useState(false);
   /** Per-device receipts of the message in the details dialog (empty when the engine has none). */
   const [receipts, setReceipts] = useState<DeviceReceipt[]>([]);
   useEffect(() => {
     setReceipts([]);
-    if (!detailsFor || !engine?.messageReceipts) return;
+    if (!detailsId || !detailsStatus || !engine?.messageReceipts) return;
     let live = true;
-    void engine.messageReceipts(detailsFor.messageId).then((r) => live && setReceipts(r), () => undefined);
+    void engine.messageReceipts(detailsId).then((r) => live && setReceipts(r), () => undefined);
     return () => {
       live = false;
     };
-  }, [engine, detailsFor]);
+  }, [engine, detailsId, detailsStatus]);
   /** Nearby hops per chat, asked of the engine while a Bluetooth banner is on screen. */
   const [hops, setHops] = useState<Record<string, number>>({});
   const nearbyNow = !!selected && !!state?.contacts.some((c) => c.uid === selected && c.conn === 'connected' && (c.path?.kind === 'bluetooth' || c.via === 'ble'));
@@ -221,7 +236,13 @@ export function ChatLayout({
 
   const rows = useMemo<Row[]>(() => {
     if (!state) return [];
+    const lastSaved = state.messages[state.uid]?.at(-1);
     const list: Row[] = [
+      ...(state.uid && state.phase === 'ready' ? [{
+        id: state.uid, name: 'Saved messages', isGroup: false, online: false, unread: 0,
+        preview: lastSaved?.text ?? 'Send to yourself',
+        at: lastSaved?.clientCreatedAt ?? 0,
+      }] : []),
       ...state.contacts.filter((c) => c.direct).map((c) => ({
         id: c.uid,
         isGroup: false,
@@ -270,13 +291,14 @@ export function ChatLayout({
   const person = state.contacts.find((c) => c.uid === selected) ?? null;
   const group = state.groups.find((g) => g.groupId === selected) ?? null;
   const channel = state.channels.find((c) => c.id === selected) ?? null;
-  const current = person ?? group ?? (channel ? { name: `# ${channel.name}` } : null);
+  const isSelf = selected !== null && selected === state.uid;
+  const current = person ?? group ?? (channel ? { name: `# ${channel.name}` } : isSelf ? { name: 'Saved messages' } : null);
   const verifyPerson = state.contacts.find((c) => c.uid === verifyUid) ?? null;
   const messages = (selected && state.messages[selected]) || [];
   const hasChats = rows.length > 0;
   const readOnly = group !== null && group.status !== 'member';
 
-  const headerStatus = channel
+  const headerStatus = isSelf ? 'Only you · available on your linked devices' : channel
     ? 'Public channel · anyone who knows the name can read this'
     : person
     ? person.status
@@ -293,6 +315,7 @@ export function ChatLayout({
 
   return (
     <div className={`app-shell ${current ? 'has-chat' : ''}`}>
+      {transfersOpen && engine?.chatTool ? <TransfersInbox engine={engine} state={state} close={() => setTransfersOpen(false)} openChat={(id) => { setTransfersOpen(false); open(id); }} /> : null}
       <aside className="sidebar">
         <header className="sidebar-head">
           <BrandMark size={30} />
@@ -317,6 +340,7 @@ export function ChatLayout({
           <button type="button" className="button secondary" aria-label="Public channels" onClick={() => setDialog('channels')}>
             Channels
           </button>
+          {engine?.chatTool ? <button type="button" className="button secondary" onClick={() => setTransfersOpen(true)}>Transfers</button> : null}
         </div>
 
         {(state.legacyGroups ?? []).map((g) => (
@@ -442,7 +466,7 @@ export function ChatLayout({
                 <div>
                   <h2>
                     {current.name}
-                    <SealedBadge engine={engine} kind={person ? 'direct' : group ? 'group' : 'channel'} />
+                    {!isSelf ? <SealedBadge engine={engine} kind={person ? 'direct' : group ? 'group' : 'channel'} /> : null}
                   </h2>
                   <p className="muted small" title={person?.path?.detail}>
                     <span
@@ -487,45 +511,21 @@ export function ChatLayout({
                     >
                       {prefs.archived.includes(selected!) ? 'Bring back to chats' : 'Archive chat'}
                     </button>
-                    {(prefs.muteUntil[selected!] ?? 0) > Date.now() ? (
-                      <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); engine?.setMuteUntil?.(selected!, 0); }}>
-                        Turn notifications back on
-                      </button>
-                    ) : (
+                    {!isSelf ? (
                       <>
-                        {muteChoices().map((m) => (
-                          <button key={m.label} type="button" role="menuitem" onClick={() => { setMenuOpen(false); engine?.setMuteUntil?.(selected!, m.until); }}>
-                            {m.label}
-                          </button>
-                        ))}
-                      </>
-                    )}
-                    {engine?.setSilent ? (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
+                        <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setDialog('notifications'); }}>
+                          Notifications
+                        </button>
+                        <button type="button" role="menuitem" onClick={() => {
                           setMenuOpen(false);
-                          engine.setSilent!(selected!, !prefs.silentChats.includes(selected!));
-                        }}
-                      >
-                        {prefs.silentChats.includes(selected!) ? 'Notifications with sound' : 'Silent notifications'}
-                      </button>
+                          if (person) setVerifyUid(person.uid);
+                          else if (channel) { engine?.leaveChannel(channel.id); setSelected(null); }
+                          else setDialog('details');
+                        }}>
+                          {person ? 'Friend details' : channel ? 'Leave channel' : 'Group details'}
+                        </button>
+                      </>
                     ) : null}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        if (person) setVerifyUid(person.uid);
-                        else if (channel) {
-                          engine?.leaveChannel(channel.id);
-                          setSelected(null);
-                        } else setDialog('details');
-                      }}
-                    >
-                      {person ? 'Friend details' : channel ? 'Leave channel' : 'Group details'}
-                    </button>
                     {person && person.conn !== 'connected' && engine && bluetoothAvailable ? (
                       <button
                         type="button"
@@ -632,7 +632,7 @@ export function ChatLayout({
               canReply={channel === null}
               onMute={channel ? (uid) => engine?.muteSender(uid) : undefined}
               empty={
-                group
+                isSelf ? 'Save a note or file to find it on your linked devices.' : group
                   ? 'No messages yet. Say hello to the group.'
                   : person?.conn === 'connected'
                     ? 'Connected. Say hello.'
@@ -641,17 +641,51 @@ export function ChatLayout({
               onRetry={(id) => void engine?.retry(id)}
               onReact={(id, emoji) => engine?.react(id, emoji)}
               onDelete={(id, everyone) => engine?.deleteMessage(id, everyone)}
-              onDetails={setDetailsFor}
+              showDelivery={!isSelf}
+              onDetails={isSelf ? undefined : (message) => setDetailsId(message.messageId)}
               focusId={focusId}
               onFocused={() => setFocusId(null)}
               onReply={setReplying}
               loadFile={loadFile}
             />
 
-            <Modal open={detailsFor !== null} onClose={() => setDetailsFor(null)} title="Delivery details">
+            <Modal open={dialog === 'notifications'} onClose={() => setDialog(null)} title="Chat notifications">
+              <p className="muted small" role="status">
+                {(prefs.muteUntil[selected!] ?? 0) > Date.now() ? 'Muted' : (group && mentionsOnly) ? 'Mentions only' : prefs.silentChats.includes(selected!) ? 'Silent' : 'On'}
+              </p>
+              <div className="button-row">
+                <button type="button" className="button secondary" onClick={() => {
+                  if (group && engine?.chatTool) void engine.chatTool('set_mentions_only', selected!, 'false').then(() => setMentionsOnly(false), () => undefined);
+                  engine?.setSilent?.(selected!, false);
+                  engine?.setMuteUntil?.(selected!, 0);
+                }}>On</button>
+                <button type="button" className="button secondary" onClick={() => {
+                  if (group && engine?.chatTool) void engine.chatTool('set_mentions_only', selected!, 'false').then(() => setMentionsOnly(false), () => undefined);
+                  engine?.setSilent?.(selected!, true);
+                  engine?.setMuteUntil?.(selected!, 0);
+                }}>Silent</button>
+                {group && engine?.chatTool ? <button type="button" className="button secondary" onClick={() => {
+                  void engine.chatTool!('set_mentions_only', selected!, 'true').then(() => {
+                    setMentionsOnly(true);
+                    engine.setSilent?.(selected!, false);
+                    engine.setMuteUntil?.(selected!, 0);
+                  }, () => undefined);
+                }}>Mentions only</button> : null}
+                {muteChoices().map(({ label, until }) => (
+                  <button key={label} type="button" className="button secondary" onClick={() => engine?.setMuteUntil?.(selected!, until)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Modal>
+
+            <Modal open={detailsFor !== null} onClose={() => setDetailsId(null)} title="Delivery details">
               {detailsFor ? (
                 <div className="delivery-details">
-                  <p className="muted small">Sent {new Date(detailsFor.clientCreatedAt).toLocaleString()}</p>
+                  <p className="muted small">Created {new Date(detailsFor.clientCreatedAt).toLocaleString()}</p>
+                  {detailsStatus === 'QUEUED' && person && person.conn !== 'connected' && state.signaling !== 'online' ? (
+                    <p className="muted small">This chat has no direct connection and the connection service isn’t ready. PrivCord will retry.</p>
+                  ) : null}
                   <ul className="host-list">
                     {deliveryRows(
                       detailsFor.recipients,
@@ -692,9 +726,12 @@ export function ChatLayout({
               <>
               <Composer
                 key={selected}
+                draftConversation={selected!}
+                draftTool={engine?.chatTool}
                 disabled={state.phase !== 'ready'}
-                placeholder={group ? `Message ${group.name}` : `Message ${current.name}`}
+                placeholder={isSelf ? 'Send to yourself' : `Message ${current.name}`}
                 isChannel={channel !== null}
+                mentions={group ? mentionChoices(group.members.filter((member) => !member.isMe)) : undefined}
                 quickTimes={engine?.quickTimes ? () => engine.quickTimes!() : undefined}
                 onSchedule={engine?.scheduleMessage ? (text, at) => engine.scheduleMessage!(selected!, text, at) : undefined}
                 scheduled={(state.scheduled ?? []).filter((m) => m.target === selected)}

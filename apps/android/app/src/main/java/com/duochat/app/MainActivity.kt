@@ -61,6 +61,8 @@ import com.duochat.app.ui.NewGroupScreen
 import com.duochat.app.ui.NukeDialog
 import com.duochat.app.ui.OnboardingScreen
 import com.duochat.app.ui.SettingsDialog
+import com.duochat.app.ui.ShareToChatDialog
+import com.duochat.app.ui.TransfersInbox
 
 class MainActivity : FragmentActivity() {
     private val chatModel by lazy { ViewModelProvider(this)[AppViewModel::class.java] }
@@ -68,6 +70,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) chatModel.receiveShare(intent)
         setContent {
             val viewModel = chatModel
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -77,6 +80,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        chatModel.receiveShare(intent)
     }
 
     // On screen or not is one of the inputs of the shared background policy (how hard Bluetooth scans, for one).
@@ -106,10 +115,13 @@ private fun RootScreen(viewModel: AppViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val killSwitchReport by viewModel.killSwitchReport.collectAsStateWithLifecycle()
     val locked by viewModel.locked.collectAsStateWithLifecycle()
+    val sharedDraft by viewModel.sharedDraft.collectAsStateWithLifecycle()
+    val sendingShare by viewModel.sendingShare.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var route by rememberSaveable { mutableStateOf(HOME) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var transfersOpen by rememberSaveable { mutableStateOf(false) }
     var manualOpen by rememberSaveable { mutableStateOf(false) }
     var nukeOpen by rememberSaveable { mutableStateOf(false) }
     var panic by remember { mutableStateOf(false) }
@@ -289,6 +301,19 @@ private fun RootScreen(viewModel: AppViewModel) {
     }
     val ready = routeDepth(screen) >= 0
     if (ready && state != null) {
+        if (!locked && transfersOpen) TransfersInbox(state, viewModel::chatTool, viewModel::retry, { transfersOpen = false }) { id ->
+            transfersOpen = false
+            route = "chat:$id"
+        }
+        if (!locked) sharedDraft?.let { draft ->
+            ShareToChatDialog(draft, state, sendingShare, viewModel::dismissShare) { destination ->
+                viewModel.sendShare(destination) {
+                    settingsOpen = false
+                    route = "chat:$destination"
+                }
+            }
+        }
+
         // A chat or group that no longer exists sends the user home instead of showing an empty screen.
         if (!exists(state, route)) route = HOME
         // One back handler for the whole app: group details go back to their chat, everything else home.
@@ -380,6 +405,8 @@ private fun RootScreen(viewModel: AppViewModel) {
                     ChatScreen(
                         state = state,
                         conversationId = openChatId,
+                        chatTool = viewModel::chatTool,
+                        queueChatTool = viewModel::queueChatTool,
                         muteUntil = state.prefs.muteUntil[openChatId] ?: 0L,
                         silent = openChatId in state.prefs.silentChats,
                         onSetSilent = { on -> viewModel.setSilent(openChatId, on) },
@@ -433,6 +460,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onNewGroup = { route = "newgroup" },
                     onChannels = { channelsOpen = true },
                     onOpenSettings = { settingsOpen = true },
+                    onTransfers = { transfersOpen = true },
                     onClearNotice = viewModel::clearNotice,
                     onSearch = viewModel::search,
                     onPanic = if (settings.panicWipe) ({ panic = true; nukeOpen = true }) else null,
@@ -511,6 +539,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onConfirmDeviceLink = viewModel::confirmDeviceLink,
                     onCancelDeviceLink = viewModel::cancelDeviceLink,
                     onDeviceRemoval = viewModel::deviceRemoval,
+                    onSyncNow = viewModel::syncNow,
                 )
             }
 

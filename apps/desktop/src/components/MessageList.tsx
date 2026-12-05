@@ -341,7 +341,7 @@ function DeliveryIndicator({
   detail?: string;
 }) {
   const titles: Record<DeliveryState, string> = {
-    QUEUED: 'Waiting to send',
+    QUEUED: 'Waiting for a connection to send',
     SENT: 'Sent',
     DELIVERED: 'Delivered to at least one of their devices',
     READ: 'Read on at least one of their devices',
@@ -385,6 +385,7 @@ export function MessageList({
   onReply,
   loadFile,
   canReply = true,
+  showDelivery = true,
   onMute,
   onReact,
   onDelete,
@@ -413,6 +414,7 @@ export function MessageList({
   loadFile: LoadFile;
   /** Channels have no replies (the quote has nowhere to travel). */
   canReply?: boolean;
+  showDelivery?: boolean;
   /** Channels: hide one person's messages. */
   onMute?: (uid: string) => void;
 }) {
@@ -627,7 +629,10 @@ export function MessageList({
                   {message.deleted ? null : message.type === 'file' ? (
                     <FileBubble message={message} loadFile={loadFile} />
                   ) : (
-                    <p className="bubble-text">{message.text}</p>
+                    <div>
+                      {message.mentionsMe ? <strong className="small">Mentioned you</strong> : null}
+                      <p className="bubble-text">{message.text}</p>
+                    </div>
                   )}
                   {message.reactionChips.length > 0 ? (
                     <div className="reactions">
@@ -681,7 +686,7 @@ export function MessageList({
                       </button>
                     ) : null}
                     <span className="bubble-time">{formatTime(message.clientCreatedAt)}</span>
-                    {own ? (
+                    {own && showDelivery ? (
                       <DeliveryIndicator
                         state={message.tick}
                         detail={isGroup && message.total > 1 ? `${message.delivered} of ${message.total}` : undefined}

@@ -69,6 +69,7 @@ export function fakeEngine(initial: ChatState, overrides: Partial<Record<keyof C
     getFile: async () => null,
     search: () => [],
     quickTimes: async () => [],
+    chatTool: undefined,
     bluetoothAvailable: async () => false,
     localStore: { clearAll: async () => undefined, clearMessages: async () => undefined, destroySchema: async () => undefined },
     ...overrides,

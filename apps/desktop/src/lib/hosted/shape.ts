@@ -1,3 +1,4 @@
+import { displayMentions } from '../mentions';
 /**
  * Turns the Rust engine's snapshot (as JSON) into the `ChatState` the screens already read. This is the desktop's version
  * of what `RustChatEngine.publish` does on Android. It is a pure function so it is tested without Tauri.
@@ -106,6 +107,7 @@ export interface SnapshotJson {
     added_at: number;
     this_device: boolean;
     last_seen?: number | null;
+    sync_confirmed?: boolean | null;
     stale?: boolean;
     removal_at?: number | null;
   }[];
@@ -263,7 +265,7 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
     const isChannel = id.startsWith('chan:');
     if (isChannel && muted.has(l.sender)) return undefined;
     return {
-      text: l.text,
+      text: s.groups.some((group) => group.id === id) ? displayMentions(l.text).text : l.text,
       at: l.at,
       own: l.own,
       ...(isChannel ? { senderName: channelLabel(l.sender) } : id !== l.sender ? { senderName: nameOf(l.sender) } : {}),
@@ -362,6 +364,7 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
   const messages: Record<string, UiMessage[]> = {};
   for (const conv of s.conversations) {
     const isChannel = conv.id.startsWith('chan:');
+    const isGroup = s.groups.some((group) => group.id === conv.id);
     const visible = isChannel ? conv.messages.filter((m) => !muted.has(m.sender)) : conv.messages;
     const unreadFrom = visible.length - conv.unread;
     messages[conv.id] = visible.map((m, index) => {
@@ -373,18 +376,19 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
         for (let i = 0; i < chip.count - (chip.mine ? 1 : 0); i += 1) reactions[`r:${chip.emoji}:${i}`] = chip.emoji;
       }
       const replied = m.reply_to ? conv.messages.find((r) => r.id === m.reply_to) : undefined;
+      const mention = isGroup && !m.is_file ? displayMentions(m.text, me) : { text: m.text, mentionsMe: false };
       const stored: StoredMessage = {
         messageId: m.id,
         clientMessageId: m.id,
         senderId: m.sender,
-        text: m.text,
+        text: mention.text,
         clientCreatedAt: m.created_at,
         type: m.is_file ? 'file' : 'text',
         transport: 'p2p',
         deliveryState: DELIVERY[m.delivery],
         readAt: own || index < unreadFrom ? 1 : null,
         conversationId: conv.id,
-        ...(m.reply_to ? { replyTo: { id: m.reply_to, author: replied?.sender ?? '', preview: replied?.text ?? '' } } : {}),
+        ...(m.reply_to ? { replyTo: { id: m.reply_to, author: replied?.sender ?? '', preview: isGroup ? displayMentions(replied?.text ?? '').text : replied?.text ?? '' } } : {}),
         ...(m.is_file ? { file: { name: m.text, mime: m.file_mime, size: m.file_size, sha256: '' } } : {}),
         ...(isChannel ? { senderName: channelLabel(m.sender) } : {}),
         ...(m.deleted ? { deleted: true } : {}),
@@ -395,6 +399,7 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
         ...stored,
         own,
         senderName: stored.senderName ?? nameOf(m.sender),
+        ...(mention.mentionsMe ? { mentionsMe: true } : {}),
         tick: DELIVERY[m.delivery],
         delivered: Math.max(0, m.total - m.pending),
         total: m.total,
@@ -464,6 +469,7 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
       addedAt: d.added_at,
       thisDevice: d.this_device,
       lastSeen: d.last_seen ?? undefined,
+      syncConfirmed: d.sync_confirmed ?? undefined,
       stale: d.stale === true,
       removalAt: d.removal_at ?? undefined,
     })),

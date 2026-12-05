@@ -1,6 +1,7 @@
 package com.duochat.app.ui
 
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(application)
@@ -257,6 +259,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { engine?.togglePin(conversationId) }
     }
 
+    suspend fun chatTool(action: String, id: String, value: String): Result<String> =
+        engine?.chatTool(action, id, value) ?: Result.failure(IllegalStateException("Chat is not ready."))
+
+    fun queueChatTool(action: String, id: String, value: String, done: (Result<String>) -> Unit) =
+        withEngine(done) { it.chatTool(action, id, value) }
+
+    fun syncNow(onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.syncNow() }
+
     fun setSilent(conversationId: String, silent: Boolean) {
         viewModelScope.launch { engine?.setSilent(conversationId, silent) }
     }
@@ -319,6 +329,64 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch { onResult(runCatching { block(current).getOrThrow() }) }
+    }
+
+    private val _sharedDraft = MutableStateFlow<SharedDraft?>(null)
+    internal val sharedDraft = _sharedDraft.asStateFlow()
+    private val _sendingShare = MutableStateFlow(false)
+    internal val sendingShare = _sendingShare.asStateFlow()
+
+    internal fun receiveShare(intent: Intent) {
+        if (!_sendingShare.value) SharedDraft.read(intent)?.let { _sharedDraft.value = it }
+    }
+
+    internal fun dismissShare() {
+        if (!_sendingShare.value) _sharedDraft.value = null
+    }
+
+    internal fun sendShare(destination: String, onSent: () -> Unit) {
+        val draft = _sharedDraft.value ?: return
+        if (_sendingShare.value || locked.value || draft.destination?.let { it != destination } == true) return
+        val current = engine ?: return
+        val account = chat.value?.uid ?: return
+        _sendingShare.value = true
+        viewModelScope.launch {
+            var remaining = draft.copy(error = null)
+            val app = getApplication<Application>()
+            fun checkSession() {
+                check(!locked.value && engine === current && chat.value?.uid == account) { "Unlock PrivCord and try again." }
+            }
+            try {
+                remaining.text?.let { text ->
+                    checkSession()
+                    current.send(destination, text, null).getOrThrow()
+                    remaining = remaining.copy(text = null, destination = destination)
+                    _sharedDraft.value = remaining
+                }
+                while (remaining.files.isNotEmpty()) {
+                    checkSession()
+                    val uri = remaining.files.first()
+                    val file = withContext(Dispatchers.IO) {
+                        val authority = checkNotNull(uri.authority)
+                        val provider = app.packageManager.resolveContentProvider(authority, 0)
+                        check(provider?.packageName != app.packageName) { "PrivCord’s private files cannot be shared here." }
+                        readPicked(app, uri)
+                    }
+                    checkSession()
+                    current.sendFile(destination, file.name, file.mime, file.bytes, null).getOrThrow()
+                    remaining = remaining.copy(files = remaining.files.drop(1), destination = destination)
+                    _sharedDraft.value = remaining
+                }
+                _sharedDraft.value = null
+                onSent()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _sharedDraft.value = remaining.copy(error = error.message ?: "Could not send the share.")
+            } finally {
+                _sendingShare.value = false
+            }
+        }
     }
 
     fun addFriend(text: String, onResult: (Result<String>) -> Unit) = withEngine(onResult) { it.addFriend(text) }

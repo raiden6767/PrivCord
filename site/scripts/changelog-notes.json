@@ -1,4 +1,36 @@
 {
+  "transfers-linked-drafts-and-mentions": [
+    {
+      "title": "See your file transfers in one place",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Open Transfers to see recent files and their progress, pause outgoing transfers, and resume them later. Android can also wait for Wi-Fi before sending files.",
+      "why": "You can keep track of files across chats and choose when to use your mobile data."
+    },
+    {
+      "title": "Pick up a draft on a linked device",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Unsent text follows your linked devices. Settings also has a Sync now button for when you want to check for updates right away.",
+      "why": "Start writing on your phone and finish on your computer."
+    },
+    {
+      "title": "Mention people and choose which chats notify you",
+      "areas": ["android", "windows", "linux"],
+      "changed": "You can mention a member in a group, set a group to Mentions only, or mute individual chats.",
+      "why": "Stay reachable in busy groups and get fewer alerts for conversations you are catching up on later."
+    },
+    {
+      "title": "Save messages for yourself and share straight to PrivCord",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Saved messages is a chat with yourself for notes and files. On Android, you can also share text or files into PrivCord from another app.",
+      "why": "Keep something for later or send it to a friend without copying it into a chat first."
+    },
+    {
+      "title": "Linked devices catch up more reliably",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Devices can ask for missed messages again if the first copy never arrived. Android reconnects more reliably when the active network changes.",
+      "why": "Your other device can catch up without waiting for your friend to send another message."
+    }
+  ],
   "bluetooth-android-windows-reconnect": [
     {
       "title": "Bluetooth connections recover more reliably on Android and Windows",

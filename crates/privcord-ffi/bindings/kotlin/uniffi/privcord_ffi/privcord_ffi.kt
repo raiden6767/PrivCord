@@ -1160,6 +1160,8 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1230,6 +1232,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_cancel_scheduled(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_chat_tool(`ptr`: Pointer,`action`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_clear_answer(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_confirm_device_link(`ptr`: Pointer,`accept`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -1644,6 +1648,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_cancel_scheduled(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_chat_tool(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_clear_answer(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_confirm_device_link(
@@ -1953,6 +1959,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_cancel_scheduled() != 29662.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_chat_tool() != 34803.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_clear_answer() != 55739.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2067,7 +2076,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_own_card() != 46869.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_prefs_json() != 7823.toShort()) {
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_prefs_json() != 39789.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_preview_invite() != 21260.toShort()) {
@@ -3650,6 +3659,11 @@ public interface PrivcordEngineInterface {
      */
     fun `cancelScheduled`(`id`: kotlin.String)
     
+    /**
+     * The synced preferences as JSON: `{pins, archived, mute_until, quiet}`.
+     */
+    fun `chatTool`(`action`: kotlin.String, `id`: kotlin.String, `value`: kotlin.String): kotlin.String
+    
     fun `clearAnswer`()
     
     /**
@@ -3822,9 +3836,6 @@ public interface PrivcordEngineInterface {
     
     fun `ownCard`(`name`: kotlin.String?): kotlin.String
     
-    /**
-     * The synced preferences as JSON: `{pins, archived, mute_until, quiet}`.
-     */
     fun `prefsJson`(): kotlin.String
     
     /**
@@ -4278,6 +4289,22 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 }
     }
     
+    
+
+    
+    /**
+     * The synced preferences as JSON: `{pins, archived, mute_until, quiet}`.
+     */
+    @Throws(FfiException::class)override fun `chatTool`(`action`: kotlin.String, `id`: kotlin.String, `value`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_chat_tool(
+        it, FfiConverterString.lower(`action`),FfiConverterString.lower(`id`),FfiConverterString.lower(`value`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -4850,9 +4877,6 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     
 
     
-    /**
-     * The synced preferences as JSON: `{pins, archived, mute_until, quiet}`.
-     */
     @Throws(FfiException::class)override fun `prefsJson`(): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -7273,6 +7297,10 @@ data class DeviceDto (
      */
     var `lastSeen`: kotlin.Long?, 
     /**
+     * Whether both devices reported the same durably applied chat history, if checked.
+     */
+    var `syncConfirmed`: kotlin.Boolean?, 
+    /**
      * Not heard from for 90 days: offer "Remove or reconnect".
      */
     var `stale`: kotlin.Boolean, 
@@ -7296,6 +7324,7 @@ public object FfiConverterTypeDeviceDto: FfiConverterRustBuffer<DeviceDto> {
             FfiConverterLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
         )
@@ -7307,6 +7336,7 @@ public object FfiConverterTypeDeviceDto: FfiConverterRustBuffer<DeviceDto> {
             FfiConverterLong.allocationSize(value.`addedAt`) +
             FfiConverterBoolean.allocationSize(value.`thisDevice`) +
             FfiConverterOptionalLong.allocationSize(value.`lastSeen`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`syncConfirmed`) +
             FfiConverterBoolean.allocationSize(value.`stale`) +
             FfiConverterOptionalLong.allocationSize(value.`removalAt`)
     )
@@ -7317,6 +7347,7 @@ public object FfiConverterTypeDeviceDto: FfiConverterRustBuffer<DeviceDto> {
             FfiConverterLong.write(value.`addedAt`, buf)
             FfiConverterBoolean.write(value.`thisDevice`, buf)
             FfiConverterOptionalLong.write(value.`lastSeen`, buf)
+            FfiConverterOptionalBoolean.write(value.`syncConfirmed`, buf)
             FfiConverterBoolean.write(value.`stale`, buf)
             FfiConverterOptionalLong.write(value.`removalAt`, buf)
     }
@@ -10462,6 +10493,38 @@ public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
         } else {
             buf.put(1)
             FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalBoolean: FfiConverterRustBuffer<kotlin.Boolean?> {
+    override fun read(buf: ByteBuffer): kotlin.Boolean? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterBoolean.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Boolean?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterBoolean.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Boolean?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterBoolean.write(value, buf)
         }
     }
 }

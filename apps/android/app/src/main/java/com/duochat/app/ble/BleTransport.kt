@@ -133,13 +133,20 @@ class BleTransport(
     override fun start() {
         handler.post {
             if (started) return@post
-            if (!hasPermissions()) return@post fail("Bluetooth permission not granted.")
-            val bt = adapter
-            if (bt == null || !bt.isEnabled) return@post fail("Bluetooth is off or unavailable.")
             started = true
             // A radio call that throws (a vendor Bluetooth stack, a permission revoked mid-way) must turn Bluetooth off for
             // this friend, never take the whole app down: Bluetooth starts on its own at launch, so a crash here repeats.
             try {
+                if (!hasPermissions()) {
+                    val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Nearby devices" else "Location"
+                    fail("Bluetooth permission was removed. Allow $permission in Android Settings to connect.")
+                    return@post close()
+                }
+                val bt = adapter
+                if (bt == null || !bt.isEnabled) {
+                    fail("Bluetooth is off or unavailable. Turn it on, then try again.")
+                    return@post close()
+                }
                 watchAdapter()
                 startGattServer()
                 if (initiateAsCentral) startScan()
@@ -169,7 +176,7 @@ class BleTransport(
     @SuppressLint("MissingPermission")
     override fun close() {
         handler.post {
-            val wasOpen = isOpen
+            val wasStarted = started
             started = false
             adapterWatch?.let { runCatching { context.unregisterReceiver(it) } }
             adapterWatch = null
@@ -184,7 +191,7 @@ class BleTransport(
             txCharacteristic = null
             serverDevice = null
             resetLink()
-            if (wasOpen) handlers.onClose()
+            if (wasStarted) handlers.onClose()
         }
     }
 
@@ -244,8 +251,8 @@ class BleTransport(
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                 if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
                     handler.post {
-                        if (!started) return@post
-                        fail("Bluetooth was turned off.")
+                        if (!started || runCatching { adapter?.isEnabled }.getOrDefault(false) == true) return@post
+                        fail("Bluetooth was turned off. Turn it on, then try again.")
                         close()
                     }
                 }
@@ -253,7 +260,8 @@ class BleTransport(
         }
         androidx.core.content.ContextCompat.registerReceiver(
             context, receiver, android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            // This protected broadcast can be sent by the Bluetooth process, which has its own UID.
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
         adapterWatch = receiver
     }

@@ -77,7 +77,7 @@ rule(r"desktop/src/lib/(appVersion|limits)\.ts", "The installed app version, and
 rule(r"desktop/src/lib/contracts\.test\.ts", "Fails when the engine and the screens drift apart (link stages, command names)", "Desktop adapter + engine host", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/killSwitch.*\.ts", "Emergency erase steps for the webview (local storage, IndexedDB, files, Tauri commands)", "engine::core::privacy runs the plan and the report; these files only call web and OS APIs", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/signaling/.*", "Page-side relay sockets of the hosted engine: Nostr events (BIP-340), relay client, signaling hub (the state machines live in the engine)", "engine::signaling::{relay,nostr,hub} + crypto::nostr; these files are the socket adapter that feeds them", "Adapter", ADAPTER, "Stays", "relay client against the real relay (tests/real_relay.rs); fake relays for backoff, timeouts, dedupe, Nostr rules")
-rule(r"desktop/src/lib/(notifications|spotlight|clipboard\.test|clipboard|format|settings|settings\.test|themes|themes\.test|updates|updates\.test)\.ts", "Presentation helpers, UI settings, themes, notifications bridge", "UI / adapter (stays)", "UI", UI, "Stays")
+rule(r"desktop/src/lib/(notifications(\.test)?|spotlight|clipboard\.test|clipboard|format|settings|settings\.test|themes|themes\.test|updates|updates\.test)\.ts", "Presentation helpers, UI settings, themes, notifications bridge", "UI / adapter (stays)", "UI", UI, "Stays")
 rule(r"desktop/src/(components|hooks)/.*", "React components and hooks", "UI", "UI", UI, "Stays; hooks become thin wrappers over Tauri commands in M7")
 rule(r"desktop/src/(App|main|config|vite-env)\.tsx?|desktop/src/vite-env\.d\.ts", "App shell", "UI", "UI", UI, "Stays")
 # ---- tauri
@@ -99,7 +99,7 @@ rule(r"desktop/src/lib/hosted/e2e\.test\.ts", "End to end: two hosted engines on
 rule(r"desktop/src/lib/selectedTab\.test\.ts", "Guards the look: later style layers must not repaint selected controls", "Desktop UI", "UI", UI, "Stays")
 rule(r"desktop/src/lib/hosted/prefsExtras\.test\.ts", "Guards how the screens read silent chats, device receipts and mesh hops from the engine", "Desktop adapter + engine host", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/(waveform|receipts|quickSend)(\.test)?\.ts", "Voice-note waveform bars, receipt and nearby wording, quick-send and drop-to-send target lists", "Desktop UI", "UI", UI, "Stays")
-rule(r"desktop/src/lib/(privacyCheckup|pins|networkHosts|quietHours|deliveryDetails|storage)(\.test)?\.ts", "Small pure helpers for the screens: privacy checkup, pinned chats, the hosts the app contacts", "Desktop UI", "UI", UI, "Stays")
+rule(r"desktop/src/lib/(privacyCheckup|pins|networkHosts|quietHours|deliveryDetails|mentions|linkedDraft|storage)(\.test)?\.ts", "Small pure helpers for the screens: privacy checkup, pinned chats, the hosts the app contacts", "Desktop UI", "UI", UI, "Stays")
 rule(r"desktop/src/lib/hosted/linkByScan\.test\.ts", "Linking a new device by scanning: the commands sent and the stages shown", "Desktop adapter + engine host", "Adapter", ADAPTER, "Stays")
 # ---- android
 rule(r"android/.*/diagnostics/PhoneDiagnostics\.kt", "Runs local and paired Android chat diagnostics with generated samples", "Android diagnostic orchestration", "Adapter", ADAPTER, "Stays", "Phone diagnostics smoke checks")
@@ -115,7 +115,7 @@ rule(r"android/.*/data/(Diagnosis|Files|Privacy|NetworkConfig)\.kt", "Domain rul
 rule(r"android/.*/data/Social\.kt", "Delete/react frames, backup", "domain::social, crypto::backup", "Domain/Crypto", PORTED, "M8")
 rule(r"android/.*/data/(Models|MessageStore)\.kt", "Chat state models and the in-memory message store over Room", "engine state (snapshot, events) and storage::SqliteStorage", "Engine", PORTED, "M8: the engine owns this state", "engine and storage tests")
 rule(r"android/.*/data/Preferences\.kt", "App settings storage", "UI state (stays)", "UI", UI, "Stays")
-rule(r"android/.*/data/QuickWins\.kt", "Small pure helpers for the screens: pinned chats, hosts the app contacts, privacy checkup", "UI state (stays)", "UI", UI, "Stays")
+rule(r"android/.*/data/(QuickWins|Mentions)\.kt", "Small pure helpers for the screens: pinned chats, hosts the app contacts, privacy checkup", "UI state (stays)", "UI", UI, "Stays")
 rule(r"android/.*/data/AppUpdate\.kt", "In-app update: reads the release's android.json, version and privacy rules", "UI state (stays)", "UI", UI, "Stays")
 rule(r"android/.*/(AppUpdater|UpdateService)\.kt", "In-app update: downloads the APK into Android's installer", "Platform adapter (stays)", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/data/Waveform\.kt", "Voice-note waveform: peak per bar from decoded samples (drawing only)", "UI state (stays)", "UI", UI, "Stays")

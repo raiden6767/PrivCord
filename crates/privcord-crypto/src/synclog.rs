@@ -771,6 +771,10 @@ impl State {
         self.read.get(conv).copied()
     }
 
+    pub fn setting_keys(&self) -> impl Iterator<Item = &str> {
+        self.settings.keys().map(String::as_str)
+    }
+
     pub fn setting(&self, key: &str) -> Option<Value> {
         self.settings.get(key).and_then(|s| s.value.open())
     }

@@ -11,6 +11,7 @@ One line per thing that happened, oldest first, in plain words with the time (UT
 | `engine` | every event the engine published (a message arrived, a status changed, a dial was requested, a request came in) |
 | `link` | links going up, down or failing (with the reason and the route), connection setup sent |
 | `relay` | what was posted to a relay and whether it worked, what was received (its kind, not its content), mailboxes listened on, a message handed to a relay again |
+| `sync` | history retry, entries queued and saved, and when background sync pauses or resumes. These entries use counts only |
 | `send` | messages sent from the waiting queue, or not |
 | `invite` | "please add me back" asks |
 | `call` | every action a person took through the app (send, add a friend, remove, link a device...), how long it took and how it ended |
