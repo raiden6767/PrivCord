@@ -70,7 +70,7 @@ instead of the TypeScript's metadata object, which is only a carrier.
 ## The signaling clients
 
 `engine::signaling` holds the relay client, the Nostr transport and the hub as state machines with no sockets. The relay
-client is tested against the real `relay/server.js` (live delivery, stored delivery on subscribe, refusal of an oversize
+client is tested against the real Rust server (`crates/privcord-server`, started in the test process) (live delivery, stored delivery on subscribe, refusal of an oversize
 blob); backoff (1 s doubling to 30 s), put timeouts (8 s), reconnect from the newest timestamp, de-duplication across
 services and the Nostr acceptance rules are tested against small fake servers speaking the same protocols. One
 difference: a hub whose services are all stopped reports `idle` (the TypeScript says `error`).

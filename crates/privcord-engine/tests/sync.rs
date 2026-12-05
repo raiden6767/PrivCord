@@ -313,7 +313,10 @@ fn mentions_only_suppresses_ordinary_group_notifications() {
     let clock = FakeClock::at(1_700_000_000_000);
     let (mut ann, mut ben, _, _) = chatting_pair(&clock);
     let (ann_id, ben_id, ann_addr) = link_friend_to_phone(&mut ann, &mut ben, false);
-    let group = ann.core.create_group("Team", &[ben_id.clone()]).unwrap();
+    let group = ann
+        .core
+        .create_group("Team", std::slice::from_ref(&ben_id))
+        .unwrap();
     pump_link(&mut ann, &ann_addr, &mut ben, &ben_id);
     ben.core
         .chat_tool("set_mentions_only", &group, "true")
