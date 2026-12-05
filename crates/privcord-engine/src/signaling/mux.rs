@@ -30,6 +30,16 @@ pub const DEAD_AFTER_MS: i64 = 55_000;
 pub const PING_EVERY_MS: i64 = 20_000;
 /// A relay that holds more subscriptions than this on one connection refuses the rest; stay under the smallest limit seen.
 pub const MAX_MAILBOXES: usize = 20;
+/// A link must stay open this long before its next failure counts as a fresh start (a server that accepts the socket and
+/// drops it at once, or a full one, must not be asked again every second).
+pub const STABLE_AFTER_MS: i64 = 20_000;
+/// Wait after a relay refused our login (HTTP 401/403): the token is wrong or revoked, asking again soon only adds load.
+pub const REFUSED_LOGIN_WAIT_MS: i64 = 300_000;
+/// Wait after a relay said it is busy (HTTP 429/503).
+pub const BUSY_WAIT_MS: i64 = 60_000;
+/// The first wait before a refused subscription is asked for again; it doubles up to [`SUB_RETRY_MAX_MS`].
+const SUB_RETRY_BASE_MS: i64 = 2_000;
+const SUB_RETRY_MAX_MS: i64 = 30_000;
 
 /// Which relays to use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -91,7 +101,10 @@ struct Link {
     retry_at: Option<i64>,
     last_rx: i64,
     last_ping: i64,
+    opened_at: i64,
     requested: BTreeSet<String>,
+    /// Mailboxes the relay refused: when to ask again (`None` once asked) and how many refusals so far.
+    sub_retry: BTreeMap<String, (Option<i64>, u32)>,
 }
 
 #[derive(Debug)]
@@ -141,7 +154,9 @@ impl SignalingMux {
                         retry_at: None,
                         last_rx: 0,
                         last_ping: 0,
+                        opened_at: 0,
                         requested: BTreeSet::new(),
+                        sub_retry: BTreeMap::new(),
                     });
                 }
             }
@@ -343,8 +358,10 @@ impl SignalingMux {
         }
         l.state = State::Open;
         l.requested.clear();
-        l.attempt = 0;
+        l.sub_retry.clear();
+        // `attempt` is not reset here: it is reset once the link has stayed up (see `tick`).
         l.retry_at = None;
+        l.opened_at = now_ms;
         l.last_rx = now_ms;
         l.last_ping = now_ms;
         let mailboxes: Vec<String> = self.subs.keys().cloned().collect();
@@ -372,12 +389,30 @@ impl SignalingMux {
             return out;
         }
         l.state = State::Down;
+        l.sub_retry.clear();
         if !stopped {
             let delay = i64::try_from(socket_backoff_ms(l.attempt)).unwrap_or(i64::MAX);
             l.attempt = l.attempt.saturating_add(1);
             l.retry_at = Some(now_ms + delay);
         }
         out.extend(self.settle_link(url, "Relay connection closed."));
+        out
+    }
+
+    /// The socket could not be opened because the server answered the handshake with an HTTP status. A refused login or a
+    /// busy server is not asked again in a second: the wait is minutes, not seconds.
+    pub fn socket_refused(&mut self, url: &str, status: u16, now_ms: i64) -> MuxOut {
+        let out = self.socket_closed(url, now_ms);
+        let wait = match status {
+            401 | 403 => REFUSED_LOGIN_WAIT_MS,
+            429 | 503 => BUSY_WAIT_MS,
+            _ => return out,
+        };
+        if let Some(l) = self.links.iter_mut().find(|l| l.url == url) {
+            if l.state == State::Down && !self.stopped {
+                l.retry_at = Some(l.retry_at.unwrap_or(0).max(now_ms + wait));
+            }
+        }
         out
     }
 
@@ -395,7 +430,7 @@ impl SignalingMux {
         self.socket_alive(url, now_ms);
         match kind {
             Kind::Nostr => self.nostr_message(url, text, now_ms / 1000, &mut out),
-            Kind::Relay => self.relay_message(url, text, &mut out),
+            Kind::Relay => self.relay_message(url, text, now_ms, &mut out),
         }
         out
     }
@@ -449,7 +484,7 @@ impl SignalingMux {
         }
     }
 
-    fn relay_message(&mut self, url: &str, text: &str, out: &mut MuxOut) {
+    fn relay_message(&mut self, url: &str, text: &str, now_ms: i64, out: &mut MuxOut) {
         use relay::Incoming;
         match relay::parse_incoming(text) {
             Some(Incoming::Event {
@@ -467,6 +502,33 @@ impl SignalingMux {
             Some(Incoming::Unsubscribed { mailbox }) if !self.subs.contains_key(&mailbox) => {
                 if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
                     link.requested.remove(&mailbox);
+                }
+            }
+            Some(Incoming::Subscribed { mailbox }) => {
+                if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
+                    link.sub_retry.remove(&mailbox);
+                }
+            }
+            Some(Incoming::Refused {
+                mailbox: Some(mailbox),
+                retry_ms,
+                ..
+            }) => {
+                // The relay would not take this subscription now (busy, or too many on the connection). Without this it
+                // would stay "requested" and never be asked again.
+                if self.subs.contains_key(&mailbox) {
+                    if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
+                        link.requested.remove(&mailbox);
+                        let attempts = link.sub_retry.get(&mailbox).map_or(0, |(_, n)| *n);
+                        let own = (SUB_RETRY_BASE_MS << attempts.min(4)).min(SUB_RETRY_MAX_MS);
+                        let asked = i64::try_from(retry_ms.unwrap_or(0))
+                            .unwrap_or(i64::MAX)
+                            .min(SUB_RETRY_MAX_MS * 2);
+                        link.sub_retry.insert(
+                            mailbox,
+                            (Some(now_ms + own.max(asked)), attempts.saturating_add(1)),
+                        );
+                    }
                 }
             }
             Some(Incoming::Ok { id }) => out.extend(self.put_answer(&id, url, None)),
@@ -687,6 +749,9 @@ impl SignalingMux {
             if l.state != State::Open {
                 continue;
             }
+            if l.attempt > 0 && now_ms - l.opened_at >= STABLE_AFTER_MS {
+                l.attempt = 0;
+            }
             if now_ms - l.last_rx > self.dead_after_ms {
                 dead.push(l.url.clone());
             } else if now_ms - l.last_ping >= self.ping_every_ms {
@@ -698,6 +763,7 @@ impl SignalingMux {
             out.actions.push(Action::Close { url: url.clone() });
             out.extend(self.socket_closed(&url, now_ms));
         }
+        out.extend(self.resubscribe_refused(now_ms));
         while self.subs.len() < MAX_MAILBOXES {
             let Some(mailbox) = self.waiting_subs.pop_front() else {
                 break;
@@ -705,6 +771,28 @@ impl SignalingMux {
             out.extend(self.activate_subscription(&mailbox, now_ms));
         }
         out.extend(self.connect_down_links(now_ms));
+        out
+    }
+
+    /// Ask again for the subscriptions a relay refused, once their wait is over.
+    fn resubscribe_refused(&mut self, now_ms: i64) -> MuxOut {
+        let mut out = MuxOut::default();
+        let mut due: Vec<(String, String)> = Vec::new();
+        for l in &mut self.links {
+            if l.state != State::Open {
+                continue;
+            }
+            for (mailbox, (at, _)) in &mut l.sub_retry {
+                if at.is_some_and(|t| t <= now_ms) {
+                    *at = None;
+                    due.push((l.url.clone(), mailbox.clone()));
+                }
+            }
+        }
+        for (url, mailbox) in due {
+            out.actions
+                .extend(self.subscribe_frame(&url, &mailbox, now_ms));
+        }
         out
     }
 

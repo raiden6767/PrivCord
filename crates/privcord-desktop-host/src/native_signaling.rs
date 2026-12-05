@@ -485,7 +485,10 @@ impl Worker {
                 }
                 Err(error) => {
                     (self.diagnostic)("connection failed", connect_error_class(&error));
-                    self.mux.socket_closed(&url, now)
+                    match handshake_status(&error) {
+                        Some(status) => self.mux.socket_refused(&url, status, now),
+                        None => self.mux.socket_closed(&url, now),
+                    }
                 }
             };
             self.apply(out);
@@ -605,6 +608,16 @@ impl Worker {
     }
 }
 
+/// The HTTP status a refused WebSocket handshake carried (tungstenite says "HTTP error: 403 Forbidden").
+fn handshake_status(error: &str) -> Option<u16> {
+    let lower = error.to_ascii_lowercase();
+    let rest = lower.split("http error: ").nth(1)?;
+    rest.split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
 fn connect_error_class(error: &str) -> &'static str {
     let error = error.to_ascii_lowercase();
     if error.contains("timeout") || error.contains("timed out") {
@@ -615,6 +628,12 @@ fn connect_error_class(error: &str) -> &'static str {
         "TLS handshake"
     } else if error.contains("proxy") || error.contains("socks") {
         "proxy connection"
+    } else if let Some(status) = handshake_status(&error) {
+        match status {
+            401 | 403 => "login refused by the server",
+            429 | 503 => "server busy",
+            _ => "server refused the connection",
+        }
     } else if error.contains("refused") {
         "connection refused"
     } else {
@@ -728,4 +747,24 @@ fn socks5(proxy: &str, host: &str, port: u16) -> Result<TcpStream, String> {
     let mut skip = vec![0u8; rest];
     s.read_exact(&mut skip).map_err(|e| e.to_string())?;
     Ok(s)
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::{connect_error_class, handshake_status};
+
+    #[test]
+    fn the_status_of_a_refused_handshake_is_read_from_the_error() {
+        assert_eq!(handshake_status("HTTP error: 403 Forbidden"), Some(403));
+        assert_eq!(
+            handshake_status("HTTP error: 429 Too Many Requests"),
+            Some(429)
+        );
+        assert_eq!(handshake_status("connection refused"), None);
+        assert_eq!(handshake_status("HTTP error: "), None);
+        assert_eq!(
+            connect_error_class("HTTP error: 401 Unauthorized"),
+            "login refused by the server"
+        );
+    }
 }

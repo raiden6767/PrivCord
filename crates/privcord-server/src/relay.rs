@@ -393,7 +393,8 @@ impl Relay {
         }
     }
 
-    fn limited(&self, ip: &str, now: i64) -> bool {
+    /// `Some(ms until the window resets)` when this address is over its limit.
+    fn limited(&self, ip: &str, now: i64) -> Option<i64> {
         let mut rates = lock(&self.rates);
         let entry = rates
             .entry(ip.to_owned())
@@ -402,7 +403,8 @@ impl Relay {
             *entry = (0, now + RATE_WINDOW_MS);
         }
         entry.0 += 1;
-        entry.0 > self.limits.frames_per_minute.load(Ordering::Relaxed)
+        (entry.0 > self.limits.frames_per_minute.load(Ordering::Relaxed))
+            .then(|| (entry.1 - now).max(1))
     }
 
     /// One frame from a connection.
@@ -427,9 +429,23 @@ impl Relay {
                     .to_string(),
             );
         }
-        if self.limited(ip, now) {
+        if let Some(retry_ms) = self.limited(ip, now) {
             self.stats.rejected.fetch_add(1, Ordering::Relaxed);
-            return conn.send(json!({ "op": "err", "reason": "rate limited" }).to_string());
+            // Say which frame was refused and when to come back, so the client asks again for a refused `sub` instead of
+            // waiting for an answer that never arrives. A big frame is not parsed just to be refused.
+            let mut o = json!({ "op": "err", "reason": "rate limited", "retry_ms": retry_ms });
+            if raw.len() <= 4096 {
+                if let (Ok(Value::Object(m)), Some(map)) =
+                    (serde_json::from_str::<Value>(raw), o.as_object_mut())
+                {
+                    for key in ["id", "mailbox"] {
+                        if let Some(v) = valid(m.get(key)) {
+                            map.insert(key.into(), json!(v));
+                        }
+                    }
+                }
+            }
+            return conn.send(o.to_string());
         }
         let Ok(m) = serde_json::from_str::<Value>(raw) else {
             return conn.send(json!({ "op": "err", "reason": "bad json" }).to_string());
@@ -445,8 +461,13 @@ impl Relay {
         let fail = |reason: &str| {
             self.stats.rejected.fetch_add(1, Ordering::Relaxed);
             let mut o = json!({ "op": "err", "reason": reason });
-            if let (Some(id), Some(map)) = (&echo, o.as_object_mut()) {
-                map.insert("id".into(), json!(id));
+            if let Some(map) = o.as_object_mut() {
+                if let Some(id) = &echo {
+                    map.insert("id".into(), json!(id));
+                }
+                if let Some(mailbox) = valid(obj.get("mailbox")) {
+                    map.insert("mailbox".into(), json!(mailbox));
+                }
             }
             conn.send(o.to_string());
         };
@@ -522,7 +543,7 @@ impl Relay {
         for text in replay {
             conn.send(text);
         }
-        conn.send(json!({ "op": "ok" }).to_string());
+        conn.send(json!({ "op": "ok", "mailbox": mailbox }).to_string());
     }
 
     fn put(

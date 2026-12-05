@@ -273,13 +273,22 @@ class RelaySockets(
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = ended(webSocket)
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = ended(webSocket)
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+                    ended(webSocket, response?.code?.takeIf { it != 101 })
 
-                private fun ended(webSocket: WebSocket) {
+                // A handshake the server answered with a status (login refused, server busy) is waited out for minutes.
+                private fun ended(webSocket: WebSocket, status: Int? = null) {
                     synchronized(this@RelaySockets) {
                         if (!current()) return
                         sockets.remove(url, webSocket)
-                        apply(client, client.socketClosed(url, now()))
+                        apply(
+                            client,
+                            if (status != null) {
+                                client.socketRefused(url, status.toUShort(), now())
+                            } else {
+                                client.socketClosed(url, now())
+                            },
+                        )
                     }
                 }
             },
