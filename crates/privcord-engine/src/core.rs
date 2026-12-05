@@ -273,6 +273,7 @@ pub struct Core {
     /// Prevent repeated sync-storage failures from flooding the diagnostic log.
     sync_storage_warning: bool,
     internet_sync_allowed: bool,
+    battery_idle: bool,
     /// Linking a device by QR code, while it happens (`core/linking.rs`).
     link: Option<linking::LinkState>,
     /// Files moving between the account's devices (`core/media.rs`).
@@ -408,6 +409,7 @@ impl Core {
             sync: None,
             sync_storage_warning: false,
             internet_sync_allowed: true,
+            battery_idle: false,
             link: None,
             media: media::MediaState::default(),
             account: None,

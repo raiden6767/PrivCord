@@ -177,7 +177,12 @@ impl Core {
             key: kv_for(key),
             value: serde_json::to_vec(&value).map_err(|_| ErrorCode::Storage)?,
         }])?;
-        self.hub.publish(EngineEvent::SettingsChanged);
+        self.hub
+            .publish(if key.starts_with(super::chat_tools::DRAFT_PREFIX) {
+                EngineEvent::DraftsChanged
+            } else {
+                EngineEvent::SettingsChanged
+            });
         Ok(())
     }
 

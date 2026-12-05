@@ -1162,6 +1162,8 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1440,6 +1442,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_privcord_ffi_fn_constructor_signalingclient_new(`nostrRelays`: RustBuffer.ByValue,`relays`: RustBuffer.ByValue,`transportKeepsAlive`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
+    fun uniffi_privcord_ffi_fn_method_signalingclient_next_tick_at(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_signalingclient_open_links(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     fun uniffi_privcord_ffi_fn_method_signalingclient_put(`ptr`: Pointer,`mailbox`: RustBuffer.ByValue,`blob`: RustBuffer.ByValue,`live`: Byte,`ttlSec`: Int,`putId`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1843,6 +1847,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_securestorecallbacks_load_database_key(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_securestorecallbacks_save_database_key(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_signalingclient_next_tick_at(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_signalingclient_open_links(
     ): Short
@@ -2253,6 +2259,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_securestorecallbacks_save_database_key() != 46720.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_next_tick_at() != 43802.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_open_links() != 3450.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2286,7 +2295,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_suspect_all() != 54673.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_tick() != 56234.toShort()) {
+    if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_tick() != 40226.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_unsubscribe() != 4923.toShort()) {
@@ -6235,6 +6244,8 @@ public object FfiConverterTypeSecureStoreCallbacks: FfiConverter<SecureStoreCall
  */
 public interface SignalingClientInterface {
     
+    fun `nextTickAt`(): kotlin.Long?
+    
     /**
      * How many connections are open (for the connection stage shown to the person).
      */
@@ -6274,7 +6285,7 @@ public interface SignalingClientInterface {
     fun `suspectAll`(`nowMs`: kotlin.Long): SignalingStep
     
     /**
-     * Call about twice a second.
+     * Advance due work. Socket callbacks handle new input between deadlines.
      */
     fun `tick`(`nowMs`: kotlin.Long): SignalingStep
     
@@ -6379,6 +6390,18 @@ open class SignalingClient: Disposable, AutoCloseable, SignalingClientInterface 
             UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_clone_signalingclient(pointer!!, status)
         }
     }
+
+    override fun `nextTickAt`(): kotlin.Long? {
+            return FfiConverterOptionalLong.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_signalingclient_next_tick_at(
+        it, _status)
+}
+    }
+    )
+    }
+    
 
     
     /**
@@ -6529,7 +6552,7 @@ open class SignalingClient: Disposable, AutoCloseable, SignalingClientInterface 
 
     
     /**
-     * Call about twice a second.
+     * Advance due work. Socket callbacks handle new input between deadlines.
      */override fun `tick`(`nowMs`: kotlin.Long): SignalingStep {
             return FfiConverterTypeSignalingStep.lift(
     callWithPointer {
@@ -8800,6 +8823,9 @@ sealed class EventDto {
     object SnapshotChanged : EventDto()
     
     
+    object DraftsChanged : EventDto()
+    
+    
     /**
      * Linking a device by QR code: `stage` is "code" (show the 6-digit `code`; on the device holding the account key,
      * `name` is the new device's), then "done", "failed", "cancelled" or "expired".
@@ -8921,31 +8947,32 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterString.read(buf),
                 )
             19 -> EventDto.SnapshotChanged
-            20 -> EventDto.DeviceLink(
+            20 -> EventDto.DraftsChanged
+            21 -> EventDto.DeviceLink(
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            21 -> EventDto.FileProgress(
+            22 -> EventDto.FileProgress(
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            22 -> EventDto.FileIncoming(
+            23 -> EventDto.FileIncoming(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            23 -> EventDto.FileQueued(
+            24 -> EventDto.FileQueued(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            24 -> EventDto.Wiped
-            25 -> EventDto.Lagged(
+            25 -> EventDto.Wiped
+            26 -> EventDto.Lagged(
                 FfiConverterULong.read(buf),
                 )
-            26 -> EventDto.ShutDown
+            27 -> EventDto.ShutDown
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9083,6 +9110,12 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
             )
         }
         is EventDto.SnapshotChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is EventDto.DraftsChanged -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -9246,21 +9279,25 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 buf.putInt(19)
                 Unit
             }
-            is EventDto.DeviceLink -> {
+            is EventDto.DraftsChanged -> {
                 buf.putInt(20)
+                Unit
+            }
+            is EventDto.DeviceLink -> {
+                buf.putInt(21)
                 FfiConverterString.write(value.`stage`, buf)
                 FfiConverterOptionalString.write(value.`code`, buf)
                 FfiConverterOptionalString.write(value.`name`, buf)
                 Unit
             }
             is EventDto.FileProgress -> {
-                buf.putInt(21)
+                buf.putInt(22)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterUInt.write(value.`percent`, buf)
                 Unit
             }
             is EventDto.FileIncoming -> {
-                buf.putInt(22)
+                buf.putInt(23)
                 FfiConverterString.write(value.`conversation`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterString.write(value.`name`, buf)
@@ -9268,23 +9305,23 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 Unit
             }
             is EventDto.FileQueued -> {
-                buf.putInt(23)
+                buf.putInt(24)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterUInt.write(value.`frames`, buf)
                 Unit
             }
             is EventDto.Wiped -> {
-                buf.putInt(24)
+                buf.putInt(25)
                 Unit
             }
             is EventDto.Lagged -> {
-                buf.putInt(25)
+                buf.putInt(26)
                 FfiConverterULong.write(value.`missed`, buf)
                 Unit
             }
             is EventDto.ShutDown -> {
-                buf.putInt(26)
+                buf.putInt(27)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

@@ -1,4 +1,24 @@
 {
+  "battery-test-and-background-delivery": [
+    {
+      "title": "Compare battery use from Android settings",
+      "areas": ["android"],
+      "changed": "The Battery test records how much charge your phone used and how much data PrivCord sent or received. You can keep two runs and compare background delivery modes.",
+      "why": "You can see how your choice affects your own phone under the same conditions."
+    },
+    {
+      "title": "PrivCord does less work while it waits",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Drafts update when a linked device changes them. Android does less idle connection work and scans for nearby friends less often when the screen is off.",
+      "why": "Chats can stay up to date with fewer background wake-ups."
+    },
+    {
+      "title": "Choose how Android receives messages in the background",
+      "areas": ["android", "server"],
+      "changed": "Choose an always-connected runner, periodic checks, or optional push wake from a self-hosted PrivCord relay.",
+      "why": "You can decide how quickly alerts should arrive and how much work the app does when you leave it."
+    }
+  ],
   "transfers-linked-drafts-and-mentions": [
     {
       "title": "See your file transfers in one place",

@@ -24,6 +24,7 @@ import android.os.Looper
 import android.os.ParcelUuid
 import java.security.SecureRandom
 import java.util.UUID
+import uniffi.privcord_ffi.BleScanDto
 
 /**
  * Bluetooth LE mesh radio. UNTESTED ON HARDWARE: compiled against the Android API and exercised only through
@@ -49,7 +50,8 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         const val REQUESTED_MTU = 247
         const val PACE_TIMEOUT_MS = 600L
         const val RETRY_CHUNK_MS = 80L
-        const val RECHECK_MS = 10_000L
+        const val SCAN_WINDOW_MS = 12_000L
+        const val SCAN_REST_MS = 48_000L
     }
 
     private class Link(val id: String, val device: BluetoothDevice, val viaServer: Boolean) {
@@ -78,6 +80,7 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private var started = false
     private var adapterWatch: android.content.BroadcastReceiver? = null
     private var scanWaitTurn = 0
+    private var scanPolicy: BleScanDto? = null
 
     override val linkCount: Int get() = links.values.count { it.ready }
 
@@ -87,9 +90,11 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private val policyChanged: () -> Unit = {
         handler.post {
             if (started) {
-                runCatching { manager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
-                scanCallback = null
-                startScan()
+                val plan = com.duochat.app.engine.BackgroundPolicy.plan.bleScan
+                if (plan != scanPolicy) {
+                    stopScan()
+                    startScan()
+                }
             }
         }
     }
@@ -129,8 +134,7 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private fun teardown() {
         started = false
         runCatching { manager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
-        runCatching { manager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
-        scanCallback = null
+        stopScan()
         for (l in links.values.toList()) drop(l)
         runCatching { server?.close() }
         server = null
@@ -138,14 +142,13 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         connecting.clear()
     }
 
-    /** Starts the radio if Bluetooth is on and permitted; otherwise looks again soon (the user may turn it on later). */
+    /** Bluetooth state broadcasts and the permission flow retry startup when the radio becomes usable. */
+    fun refresh() { handler.post { tryStart() } }
+
     private fun tryStart() {
         if (started || !wanted) return
         val adapter = manager?.adapter
-        if (adapter == null || !adapter.isEnabled || !BlePermissions.granted(context)) {
-            handler.postDelayed({ tryStart() }, RECHECK_MS)
-            return
-        }
+        if (adapter == null || !adapter.isEnabled || !BlePermissions.granted(context)) return
         started = true
         // The mesh starts on its own at launch when it is on, so a radio call that throws must stop the mesh, not crash
         // the app (which would then crash again on every launch).
@@ -253,7 +256,7 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private fun startAdvertising() {
         val advertiser = manager?.adapter?.bluetoothLeAdvertiser ?: return
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
             .setConnectable(true)
             .setTimeout(0)
             .build()
@@ -275,13 +278,16 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     /* ---------------- reaching out ---------------- */
 
     private fun startScan() {
+        if (!started || scanCallback != null) return
         val scanner = manager?.adapter?.bluetoothLeScanner ?: return
         // How hard to scan is the shared background policy's call; "off" means only advertising and the server stay up,
         // so neighbours that scan can still find this phone.
-        val mode = when (com.duochat.app.engine.BackgroundPolicy.plan.bleScan) {
-            uniffi.privcord_ffi.BleScanDto.OFF -> return
-            uniffi.privcord_ffi.BleScanDto.LOW_POWER -> ScanSettings.SCAN_MODE_LOW_POWER
-            uniffi.privcord_ffi.BleScanDto.BALANCED -> ScanSettings.SCAN_MODE_BALANCED
+        val policy = com.duochat.app.engine.BackgroundPolicy.plan.bleScan
+        scanPolicy = policy
+        val mode = when (policy) {
+            BleScanDto.OFF -> return
+            BleScanDto.LOW_POWER -> ScanSettings.SCAN_MODE_LOW_POWER
+            BleScanDto.BALANCED -> ScanSettings.SCAN_MODE_BALANCED
         }
         val wait = ScanLimiter.shared.reserve(System.currentTimeMillis())
         if (wait > 0) {
@@ -301,11 +307,27 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
                 val theirId = result.scanRecord?.getManufacturerSpecificData(COMPANY_ID) ?: return
                 // Only the phone with the smaller node id connects out, so a pair never links twice.
                 if (compare(nodeId, theirId) >= 0) return
-                handler.post { connectTo(result.device) }
+                handler.post { if (scanCallback === this) connectTo(result.device) }
             }
         }
         scanCallback = callback
         scanner.startScan(listOf(filter), settings, callback)
+        if (policy == BleScanDto.LOW_POWER) {
+            handler.postDelayed({
+                if (scanCallback === callback) {
+                    stopScan()
+                    val turn = scanWaitTurn
+                    handler.postDelayed({ if (started && scanWaitTurn == turn) startScan() }, SCAN_REST_MS)
+                }
+            }, SCAN_WINDOW_MS)
+        }
+    }
+
+    private fun stopScan() {
+        scanWaitTurn++
+        val callback = scanCallback ?: return
+        scanCallback = null
+        runCatching { manager?.adapter?.bluetoothLeScanner?.stopScan(callback) }
     }
 
     private fun compare(a: ByteArray, b: ByteArray): Int {

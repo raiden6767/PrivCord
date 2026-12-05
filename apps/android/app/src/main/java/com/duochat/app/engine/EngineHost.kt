@@ -49,9 +49,7 @@ object EngineHost {
     }
 
     fun beginBackgroundCheck(app: Application): Boolean {
-        if (runnerOwner != null || screenStarted || activeChecks > 0 ||
-            !SettingsRepository(app).settings.value.keepRunning
-        ) return false
+        if (runnerOwner != null || screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
         ensureStarted(app)
         activeChecks++
         return true
@@ -74,8 +72,12 @@ object EngineHost {
     }
 
     fun stopIfIdle(app: Application) {
-        val keepRunning = SettingsRepository(app).settings.value.keepRunning
-        if (!screenStarted && replies == 0 && !(keepRunning && (runnerOwner != null || activeChecks > 0))) stop()
+        val running = runnerOwner != null && SettingsRepository(app).settings.value.keepRunning
+        if (!screenStarted && replies == 0 && !running && !(activeChecks > 0 && allowsBackgroundChecks(app))) stop()
+    }
+
+    private fun allowsBackgroundChecks(app: Application): Boolean = SettingsRepository(app).settings.value.let {
+        it.keepRunning || it.periodicDelivery || it.pushDelivery
     }
 
     suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
@@ -147,7 +149,7 @@ object EngineHost {
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
-                if (screenStarted || now.keepRunning && (runnerOwner != null || activeChecks > 0)) {
+                if (screenStarted || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },

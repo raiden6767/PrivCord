@@ -130,6 +130,7 @@ export class HostedChatEngine implements ChatEngineApi {
   private lookup: { resolve: (p: { uid: string; name: string; safetyNumber: string; already: boolean }) => void; reject: (e: Error) => void } | null = null;
   private off: (() => void) | null = null;
   private offFocus: (() => void) | undefined;
+  private draftRevision = 0;
 
   constructor(private readonly deps: HostedDeps) {
     this.engine = new HostedEngine(deps.bridge);
@@ -171,7 +172,7 @@ export class HostedChatEngine implements ChatEngineApi {
       error: this.error,
       notice: this.notice,
     });
-    return { ...shaped, deviceLink: this.deviceLink, prefs: this.prefs };
+    return { ...shaped, deviceLink: this.deviceLink, prefs: this.prefs, draftRevision: this.draftRevision };
   }
 
   private emit(): void {
@@ -354,6 +355,11 @@ export class HostedChatEngine implements ChatEngineApi {
   /* ------------------------------------------------------------------ engine events the screens care about */
 
   private onEvent(event: unknown): void {
+    if (event === 'DraftsChanged' || (typeof event === 'object' && event !== null && 'Lagged' in event)) {
+      this.draftRevision++;
+      this.emit();
+      if (event === 'DraftsChanged') return;
+    }
     if (typeof event === 'object' && event !== null) {
       const e = event as Record<string, Record<string, unknown>>;
       if (e.InviteFound && this.lookup) {

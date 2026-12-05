@@ -125,6 +125,7 @@ rule(r"android/.*/engine/(Diag|LoggedEngine)\.kt", "Writes what the screens do t
 rule(r"desktop/src/lib/diag(\.test)?\.ts", "Writes what the screens do to the engine's diagnostic log", "Platform seam (stays)", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/engine/ChatEngineApi\.kt", "The interface the screens use to talk to a chat engine (the Rust engine)", "Platform seam (stays)", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/engine/BackgroundPolicy\.kt", "Reports battery, network and screen state to the shared background policy and passes its decision on", "domain::background (decision); platform adapter (reading the phone)", "Adapter", ADAPTER, "Stays")
+rule(r"android/.*/engine/BatteryTest\.kt", "Samples Android battery and app network traffic counters on demand", "Android battery and network counters", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/engine/EngineHost\.kt", "Keeps the running engine in the process so it outlives the screen", "Platform seam (stays)", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/notifications/.*", "Notifications and background service", "Notifier adapter", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/p2p/(IceServers|LinkTransport|WebRtcTransport)\.kt", "ICE servers, WebRTC data channel", "WebRTC adapter", "Adapter", ADAPTER, "Stays")

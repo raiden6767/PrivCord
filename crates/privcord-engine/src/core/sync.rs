@@ -485,6 +485,7 @@ pub(super) struct SyncState {
     remote_summaries: BTreeMap<String, Summary>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
+    background_batch_at: Option<i64>,
     /// How many events of each group were last put in the log.
     group_counts: BTreeMap<String, usize>,
     /// The account's sync key; `None` on a linked device until another device of the account hands it over.
@@ -724,6 +725,7 @@ impl Core {
             pending_answers: BTreeMap::new(),
             remote_summaries: BTreeMap::new(),
             pushed,
+            background_batch_at: None,
             group_counts,
             key,
             key_sig,
@@ -1313,6 +1315,7 @@ impl Core {
             s.last_hello = i64::MIN / 2;
             s.quick_hellos = 0;
             s.link_told.clear();
+            s.background_batch_at = Some(self.ports.clock.now_ms());
         }
     }
 
@@ -1470,9 +1473,28 @@ impl Core {
         let Some(top) = mine.last().map(|e| e.seq) else {
             return;
         };
+        if self.battery_idle
+            && mine.len() < ANSWER_MAX
+            && mine.iter().all(|entry| {
+                matches!(
+                    entry.kind.as_str(),
+                    kind::READ | kind::SEEN | kind::TICK | kind::SETTING
+                )
+            })
+        {
+            if let Some(s) = self.sync.as_mut() {
+                let due = *s
+                    .background_batch_at
+                    .get_or_insert(now.saturating_add(8_000));
+                if now < due {
+                    return;
+                }
+            }
+        }
         if self.post_entries(mine) {
             if let Some(s) = self.sync.as_mut() {
                 s.pushed = top;
+                s.background_batch_at = None;
                 s.hello_due_at.get_or_insert(now + HELLO_AFTER_PUT_MS);
             }
             let _ = self.ports.storage.apply(&[StorageOp::SetKv {
@@ -2664,6 +2686,12 @@ impl Core {
             return false;
         }
         self.sync_storage_status(true);
+        if pref_settings
+            .iter()
+            .any(|key| key.starts_with(super::chat_tools::DRAFT_PREFIX))
+        {
+            self.hub.publish(EngineEvent::DraftsChanged);
+        }
         self.hub.publish(EngineEvent::Restored);
         true
     }

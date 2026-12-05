@@ -5,7 +5,8 @@ type ChatTool = <T>(action: string, id: string, value?: string) => Promise<T>;
 
 /** Save quiet periods and the final edit on leaving. Clean composers follow changes from other devices. */
 export function useLinkedDraft(
-  tool: ChatTool | undefined, id: string | undefined, show: (text: string) => void, error: (message: string) => void,
+  tool: ChatTool | undefined, id: string | undefined, revision: number | undefined,
+  show: (text: string) => void, error: (message: string) => void,
 ): (text: string) => void {
   const value = useRef('');
   const known = useRef<string | undefined>(undefined);
@@ -35,7 +36,8 @@ export function useLinkedDraft(
     if (!tool || !id) return;
     let active = true;
     const check = async () => {
-      if (dirty.current) return;
+      await saving.current;
+      if (!active || dirty.current) return;
       const before = known.current;
       const text = await tool<string>('draft', id).catch(() => undefined);
       if (!active || dirty.current || before !== known.current || typeof text !== 'string') return;
@@ -44,14 +46,17 @@ export function useLinkedDraft(
       show(text);
     };
     void check();
-    const poll = setInterval(() => void check(), 2500);
     return () => {
       active = false;
-      clearInterval(poll);
-      clearTimeout(timer.current);
-      if (dirty.current) write();
     };
     // The composer is keyed by its conversation, and HostedChatEngine binds the tool once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool, id, revision]);
+
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    if (dirty.current) write();
+    // The composer is keyed by its conversation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool, id]);
 

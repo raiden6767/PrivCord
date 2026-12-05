@@ -658,6 +658,28 @@ impl SignalingMux {
         out
     }
 
+    /// Earliest protocol work, or None while the owner can block on its sockets.
+    pub fn next_tick_at(&self) -> Option<i64> {
+        if self.stopped {
+            return None;
+        }
+        if self.subs.len() < MAX_MAILBOXES && !self.waiting_subs.is_empty() {
+            return Some(0);
+        }
+        let puts = self.puts.values().map(|put| put.deadline);
+        let links = self.links.iter().filter_map(|link| match link.state {
+            State::Down if !self.subs.is_empty() => link.retry_at,
+            State::Open if self.ping_every_ms != i64::MAX / 4 => Some(
+                link.last_rx
+                    .saturating_add(self.dead_after_ms)
+                    .saturating_add(1)
+                    .min(link.last_ping.saturating_add(self.ping_every_ms)),
+            ),
+            _ => None,
+        });
+        puts.chain(links).min()
+    }
+
     /// Time passes: reconnect what is due, give up on puts nobody answered, ping quiet links and replace silent ones.
     pub fn tick(&mut self, now_ms: i64) -> MuxOut {
         let mut out = MuxOut::default();

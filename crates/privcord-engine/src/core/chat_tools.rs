@@ -12,6 +12,10 @@ const PAUSED_KEY: &str = "transfers.paused.v1";
 const WIFI_KEY: &str = "transfers.wifi.v1";
 
 impl Core {
+    pub(crate) fn idle_on_battery(&self) -> bool {
+        self.battery_idle && self.outbox.is_empty() && self.file_streams.is_empty()
+    }
+
     pub(super) fn load_transfer_preferences(&mut self) {
         self.paused_files = self.kv_json(PAUSED_KEY).unwrap_or_default();
         self.transfer_wifi_only = self.kv_json(WIFI_KEY).unwrap_or(false);
@@ -68,6 +72,10 @@ impl Core {
     /// A file inbox, drafts and notification preferences share one small bridge on desktop and Android.
     pub fn chat_tool(&mut self, action: &str, id: &str, value: &str) -> Result<String, ErrorCode> {
         self.require_live()?;
+        if action == "battery_idle" {
+            self.battery_idle = value == "true";
+            return Ok("null".into());
+        }
         let own = self.uid.as_ref().ok_or(ErrorCode::NoIdentity)?;
         let group = self
             .groups
@@ -85,6 +93,16 @@ impl Core {
             )
         };
         let result = match action {
+            "wake_mailboxes" => {
+                let mut mailboxes = Vec::new();
+                if self.identity.is_some() {
+                    mailboxes.extend(self.own_inbox_mailbox(own));
+                }
+                if let Some(address) = self.own_address().filter(|address| address != own) {
+                    mailboxes.extend(self.own_inbox_mailbox(&address));
+                }
+                json!(mailboxes)
+            }
             "draft" | "set_draft" if group || direct || channel => {
                 let key = draft_key();
                 let current = self

@@ -860,6 +860,7 @@ pub enum EventDto {
     },
     /// A backup was restored, or a setting changed: ask for a snapshot.
     SnapshotChanged,
+    DraftsChanged,
     /// Linking a device by QR code: `stage` is "code" (show the 6-digit `code`; on the device holding the account key,
     /// `name` is the new device's), then "done", "failed", "cancelled" or "expired".
     DeviceLink {
@@ -955,6 +956,7 @@ fn event_dto(e: EngineEvent) -> EventDto {
             message_id: message_id.to_string(),
         },
         EngineEvent::Restored | EngineEvent::SettingsChanged => EventDto::SnapshotChanged,
+        EngineEvent::DraftsChanged => EventDto::DraftsChanged,
         EngineEvent::DeviceLink { stage, code, name } => EventDto::DeviceLink { stage, code, name },
         EngineEvent::FileProgress {
             message_id,
@@ -2674,7 +2676,11 @@ impl SignalingClient {
         step_of(lock(&self.mux).suspect_all(now_ms))
     }
 
-    /// Call about twice a second.
+    pub fn next_tick_at(&self) -> Option<i64> {
+        lock(&self.mux).next_tick_at()
+    }
+
+    /// Advance due work. Socket callbacks handle new input between deadlines.
     pub fn tick(&self, now_ms: i64) -> SignalingStep {
         step_of(lock(&self.mux).tick(now_ms))
     }

@@ -130,7 +130,8 @@ Read this before trusting the Android app.
   connect after the update. Until then they cannot be added to a group (the app says so).
 * **Bluetooth** is wired per friend but only one friend at a time may use it, and it has still never met a real
   radio (see BLE_TRANSPORT.md section 12). Android runs it only while the app process is alive.
-* **Background reconnect**: everything runs in the ViewModel scope while the app process is alive; there is no push.
+* **Background delivery**: Android can use an always-connected service, system-scheduled checks, or optional push wake
+  with an operator-configured relay. Real push latency and battery drain depend on the phone and distributor.
 * **Cleartext**: Android blocks plain `ws://`; relays must be `wss://`. The JVM tests use `ws://`.
 * **The recovery phrase is shown on screen with no `FLAG_SECURE`.** Not added yet.
 * **Replacing the identity from Settings** is not offered (only on first run); use *Erase everything*, then restore.

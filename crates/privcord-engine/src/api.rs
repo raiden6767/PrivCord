@@ -296,6 +296,7 @@ pub enum EngineEvent {
     },
     /// A setting the snapshot shows changed (the muted list).
     SettingsChanged,
+    DraftsChanged,
     /// A file is arriving: how much of it is here, in percent.
     FileProgress {
         message_id: MessageId,

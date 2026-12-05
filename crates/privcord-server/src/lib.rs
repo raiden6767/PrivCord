@@ -18,6 +18,7 @@ pub mod nostr;
 pub mod peers;
 pub mod portmap;
 pub mod protocols;
+mod push_wake;
 pub mod record;
 pub mod relay;
 pub mod s3;

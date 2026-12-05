@@ -30,6 +30,11 @@ data class AppSettings(
     val mesh: Boolean = false,
     /** Keep PrivCord running in the background (shows a small permanent notification) so messages arrive with the app closed. */
     val keepRunning: Boolean = false,
+    /** Let Android check the relay opportunistically without holding a foreground service open. */
+    val periodicDelivery: Boolean = false,
+    val pushDelivery: Boolean = false,
+    val pushEndpoint: String = "",
+    val pushSecret: String = "",
     /** Panic wipe: tapping the app title three times quickly erases everything on this phone, with no questions. */
     val panicWipe: Boolean = false,
     /** Ask for fingerprint, face or the screen-lock PIN/pattern/password to open the app (when the phone has one). */
@@ -93,6 +98,8 @@ class SettingsRepository(context: Context) {
         .put("notificationsEnabled", s.notificationsEnabled).put("notificationPreviews", s.notificationPreviews)
         .put("peerNickname", s.peerNickname).put("displayName", s.displayName)
         .put("groupOnly", s.groupOnly).put("mesh", s.mesh).put("keepRunning", s.keepRunning)
+        .put("periodicDelivery", s.periodicDelivery).put("pushDelivery", s.pushDelivery)
+        .put("pushEndpoint", s.pushEndpoint).put("pushSecret", s.pushSecret)
         .put("panicWipe", s.panicWipe).put("appLock", s.appLock)
         .put("mutedChats", JSONArray(s.mutedChats.toList()))
         .put("lastBackupAt", s.lastBackupAt).put("lastSeenVersion", s.lastSeenVersion)
@@ -127,6 +134,10 @@ class SettingsRepository(context: Context) {
             groupOnly = o.optBoolean("groupOnly", false),
             mesh = o.optBoolean("mesh", false),
             keepRunning = o.optBoolean("keepRunning", false),
+            periodicDelivery = o.optBoolean("periodicDelivery", false),
+            pushDelivery = o.optBoolean("pushDelivery", false),
+            pushEndpoint = o.optString("pushEndpoint"),
+            pushSecret = o.optString("pushSecret"),
             panicWipe = o.optBoolean("panicWipe", false),
             appLock = o.optBoolean("appLock", true),
             mutedChats = o.optJSONArray("mutedChats")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),

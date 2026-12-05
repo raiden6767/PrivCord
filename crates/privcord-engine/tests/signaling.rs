@@ -15,12 +15,39 @@ use privcord_crypto::{
 use privcord_domain::{blob::SealedBlob, signaling::PutKind};
 use privcord_engine::signaling::{
     hub::{Service, SignalingHub},
+    mux::{MuxConfig, SignalingMux},
     nostr::NostrTransport,
     relay::RelayClient,
     Action, Event, Out, PutRequest, SignalingStatus,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+#[test]
+fn native_socket_adapters_only_need_a_timer_for_actual_relay_work() {
+    let url = "wss://relay.example.test";
+    let mut mux = SignalingMux::new(&MuxConfig {
+        relays: vec![url.into()],
+        nostr: vec![],
+    })
+    .with_transport_liveness();
+    assert_eq!(mux.next_tick_at(), None);
+    assert!(!mux.subscribe("mailbox", 1000).actions.is_empty());
+    mux.socket_opened(url, 1000);
+    assert_eq!(mux.next_tick_at(), None);
+
+    mux.socket_closed(url, 2000);
+    let retry = mux.next_tick_at().unwrap();
+    assert!(retry > 2000);
+    assert!(mux.tick(retry - 1).actions.is_empty());
+    assert!(!mux.tick(retry).actions.is_empty());
+    mux.socket_opened(url, retry);
+    assert_eq!(mux.next_tick_at(), None);
+    mux.suspect_all(retry + 1000);
+    assert_eq!(mux.next_tick_at(), Some(retry + 1000));
+    mux.unsubscribe("mailbox");
+    assert_eq!(mux.next_tick_at(), None);
+}
 
 fn blob_for(seed: &str, to: &Identity) -> (SealedBlob, String) {
     let mut rng = SeededEntropy::new(seed);

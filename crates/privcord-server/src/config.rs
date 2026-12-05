@@ -175,6 +175,8 @@ pub struct RelayConfig {
     /// Say "ok" to a stored message only after the disk has it (survives a power cut; slower). Off: the message is written
     /// at once but the disk is asked to keep it about every second, so a power cut can lose the last second of messages.
     pub durable: bool,
+    /// Optional operator-owned JSON file of private mailbox to HTTPS push bindings.
+    pub push_wake_file: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,6 +247,7 @@ impl Default for RelayConfig {
             backpressure_bytes: 32 * 1024 * 1024,
             stall_secs: 30,
             durable: false,
+            push_wake_file: None,
         }
     }
 }

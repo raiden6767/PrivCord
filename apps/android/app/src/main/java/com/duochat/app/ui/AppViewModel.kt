@@ -185,7 +185,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** (Re)starts the chat engine. Also used by the "Try again" button. */
     fun startEngine() {
         stopEngine()
-        if (!EngineHost.screenStarted && !settingsRepository.settings.value.keepRunning) return
+        val delivery = settingsRepository.settings.value
+        if (!EngineHost.screenStarted && !(delivery.keepRunning || delivery.periodicDelivery || delivery.pushDelivery)) return
         // The same starter the background service uses, so either can bring the engine up.
         val created = EngineHost.ensureStarted(getApplication())
         if (visible) created.setVisible(true)
@@ -239,16 +240,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(patch: AppSettings.() -> AppSettings) {
         val before = settingsRepository.settings.value
-        settingsRepository.update(patch)
+        settingsRepository.update {
+            val next = patch()
+            if (next.network.torMode && next.pushDelivery) {
+                next.copy(pushDelivery = false, periodicDelivery = true, pushEndpoint = "", pushSecret = "")
+            } else next
+        }
         val after = settingsRepository.settings.value
         if (after.network != before.network || after.servers != before.servers) engine?.reloadNetwork()
         if (after.displayName != before.displayName) engine?.onOwnNameChanged()
         if (after.groupOnly != before.groupOnly) engine?.setGroupOnly(after.groupOnly)
         if (after.mesh != before.mesh) engine?.setMeshEnabled(after.mesh)
         val app = getApplication<Application>()
+        com.duochat.app.engine.BatteryTest.deliveryChanged(app, before, after)
+        if (before.pushDelivery && !after.pushDelivery) {
+            runCatching { com.duochat.app.notifications.PrivCordPushService.unregister(app) }
+        }
         DuoNotifications.reconcilePrivacy(app, before, after)
-        if (after.keepRunning != before.keepRunning || after.notificationsEnabled != before.notificationsEnabled) {
+        if (after.keepRunning != before.keepRunning || after.periodicDelivery != before.periodicDelivery ||
+            after.pushDelivery != before.pushDelivery || after.notificationsEnabled != before.notificationsEnabled) {
             BackgroundCheck.reconcile(app)
+            EngineHost.stopIfIdle(app)
         }
         if (after.keepRunning != before.keepRunning) {
             if (after.keepRunning) DuoBackgroundService.start(app) else DuoBackgroundService.stop(app)
@@ -540,6 +552,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun runNuke() {
         val application = getApplication<Application>()
         viewModelScope.launch {
+            updateSettings { copy(keepRunning = false, periodicDelivery = false, pushDelivery = false, pushEndpoint = "", pushSecret = "") }
+            BackgroundCheck.cancel(application)
             // The Rust build keeps its data in the engine's own database and Keystore slot: erase those first.
             runCatching { engine?.clearLocalData() }
             // Stop all networking before anything is erased.

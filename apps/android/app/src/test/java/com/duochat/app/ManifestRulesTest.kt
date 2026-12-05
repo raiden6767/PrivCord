@@ -64,6 +64,13 @@ class ManifestRulesTest {
         for (s in ours) Class.forName(s.name)
     }
 
+    @Test fun pushWakeDoesNotExposeAForegroundService() {
+        @Suppress("DEPRECATION")
+        val services = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_SERVICES).services.orEmpty()
+        assertTrue(services.any { it.name.endsWith(".PrivCordPushService") && !it.exported })
+        assertTrue(services.none { it.name.endsWith(".RaiseToForegroundService") })
+    }
+
     @Test fun everyForegroundServiceTypeHasItsPermission() {
         @Suppress("DEPRECATION")
         val granted = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)

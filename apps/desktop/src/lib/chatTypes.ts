@@ -223,6 +223,7 @@ export interface WipeStore {
 export interface ChatState {
   /** Pins, archive, mutes and quiet hours (from the engine). */
   prefs?: PrefsView;
+  draftRevision?: number;
   /** The account's devices, and whether this one holds the account key (hosted engine only). */
   devices?: DeviceInfo[];
   holdsAccountKey?: boolean;

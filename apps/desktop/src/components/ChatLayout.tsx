@@ -728,6 +728,7 @@ export function ChatLayout({
                 key={selected}
                 draftConversation={selected!}
                 draftTool={engine?.chatTool}
+                draftRevision={state.draftRevision}
                 disabled={state.phase !== 'ready'}
                 placeholder={isSelf ? 'Send to yourself' : `Message ${current.name}`}
                 isChannel={channel !== null}

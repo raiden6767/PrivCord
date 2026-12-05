@@ -21,6 +21,7 @@ export function Composer({
   mentions = [],
   draftTool,
   draftConversation,
+  draftRevision,
 }: {
   /** Send later (friends and groups; not channels). */
   onSchedule?: (text: string, at: number) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -34,6 +35,7 @@ export function Composer({
   mentions?: MentionChoice[];
   draftTool?: ChatEngineApi["chatTool"];
   draftConversation?: string;
+  draftRevision?: number;
   onSend: (text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   onSendFile: (file: File) => Promise<{ ok: true } | { ok: false; error: string }>;
   disabled: boolean;
@@ -51,7 +53,7 @@ export function Composer({
   const [uploading, setUploading] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const changeText = useLinkedDraft(draftTool, draftConversation, setText, setError);
+  const changeText = useLinkedDraft(draftTool, draftConversation, draftRevision, setText, setError);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sendingRef = useRef(false);

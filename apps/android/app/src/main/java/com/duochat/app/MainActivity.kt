@@ -506,6 +506,7 @@ private fun RootScreen(viewModel: AppViewModel) {
 
             if (settingsOpen) {
                 SettingsDialog(
+                    wakeMailboxes = { viewModel.chatTool("wake_mailboxes", "", "").getOrThrow() },
                     state = state,
                     settings = settings,
                     onDismiss = { settingsOpen = false },

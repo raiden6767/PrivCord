@@ -317,6 +317,7 @@ fun ChatScreen(
                     connected = isSelf || friend?.link == LinkStatus.CONNECTED || (group?.connectedCount ?: 0) > 0 || channel?.connected == true,
                     isChannel = channel != null,
                     draftId = conversationId,
+                    draftRevision = state.draftRevision,
                     draftTool = chatTool,
                     draftSave = queueChatTool,
                     mentions = mentionChoices(group?.members.orEmpty().filter { it.uid != state.uid }),
@@ -1240,6 +1241,7 @@ private fun Composer(
     isChannel: Boolean = false,
     mentions: List<MentionChoice> = emptyList(),
     draftId: String = "",
+    draftRevision: Long = 0L,
     draftTool: ChatTool? = null,
     draftSave: ((String, String, String, (Result<String>) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1286,18 +1288,13 @@ private fun Composer(
             if (leavingDraft && ok && dirtyDraft) flushDraft()
         }
     }
-    LaunchedEffect(draftId) {
-        if (draftTool == null) return@LaunchedEffect
-        while (true) {
-            if ((!dirtyDraft || draftBase == null) && !savingDraft) {
-                val raw = draftTool("draft", draftId, "").getOrNull()
-                val current = raw?.let { runCatching { org.json.JSONArray("[$it]").getString(0) }.getOrNull() }
-                if (current != null && !savingDraft) {
-                    draftBase = current
-                    if (!dirtyDraft) text = current
-                }
-            }
-            kotlinx.coroutines.delay(2500)
+    LaunchedEffect(draftId, draftRevision, savingDraft) {
+        if (draftTool == null || savingDraft || dirtyDraft && draftBase != null) return@LaunchedEffect
+        val raw = draftTool("draft", draftId, "").getOrNull()
+        val current = raw?.let { runCatching { org.json.JSONArray("[$it]").getString(0) }.getOrNull() }
+        if (current != null && !savingDraft) {
+            draftBase = current
+            if (!dirtyDraft) text = current
         }
     }
     LaunchedEffect(text, draftBase, savingDraft) {

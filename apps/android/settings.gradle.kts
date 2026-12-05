@@ -11,6 +11,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository { mavenCentral() }
+            filter { includeGroup("org.unifiedpush.android") }
+        }
     }
 }
 

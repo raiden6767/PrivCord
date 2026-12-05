@@ -4,9 +4,10 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.privcord_ffi.LanPeerDto
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -32,6 +33,7 @@ class AndroidLan(
     private val scope: CoroutineScope,
     private val beacon: (port: Int) -> String?,
     private val discover: () -> Boolean,
+    private val onScreen: () -> Boolean,
     private val seen: (beacon: String) -> LanPeerDto?,
     private val onUp: (peer: String) -> Unit,
     private val onFrame: (peer: String, text: String) -> Unit,
@@ -45,6 +47,7 @@ class AndroidLan(
     private var server: ServerSocket? = null
     private var udp: DatagramSocket? = null
     private var lock: WifiManager.MulticastLock? = null
+    private val discoveryChanged = Channel<Unit>(Channel.CONFLATED)
 
     fun start() {
         if (running) return
@@ -81,7 +84,13 @@ class AndroidLan(
                     }
                 }
                 hello?.toByteArray()?.let { b -> runCatching { socket.send(DatagramPacket(b, b.size, to, BEACON_PORT)) } }
-                delay(EVERY_MS)
+                when {
+                    !discover() -> discoveryChanged.receive()
+                    else -> {
+                        val wait = if (hello != null && onScreen()) ACTIVE_BEACON_MS else IDLE_BEACON_MS
+                        withTimeoutOrNull(wait) { discoveryChanged.receive() }
+                    }
+                }
             }
         }
         // Beacons in: the side the engine picks connects.
@@ -170,6 +179,7 @@ class AndroidLan(
 
     /** Stop existing LAN links as soon as the selected network policy disallows discovery. */
     fun refreshPolicy() {
+        discoveryChanged.trySend(Unit)
         if (discover()) return
         synchronized(connectionLock) {
             for (socket in handshakes.toList()) runCatching { socket.close() }
@@ -216,11 +226,13 @@ class AndroidLan(
         }
         runCatching { server?.close() }
         runCatching { udp?.close() }
+        discoveryChanged.trySend(Unit)
     }
 
     private companion object {
         const val BEACON_PORT = 47_811
-        const val EVERY_MS = 5_000L
+        const val ACTIVE_BEACON_MS = 5_000L
+        const val IDLE_BEACON_MS = 30_000L
         const val MAX_HANDSHAKES = 8
         const val MAX_LINE = 512 * 1024
 

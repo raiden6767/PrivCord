@@ -388,6 +388,7 @@ fn drafts_catch_up_by_conversation_and_do_not_overwrite_a_newer_local_edit() {
     phone.core.create_identity().unwrap();
     let own = phone.core.own_uid().unwrap().to_string();
     let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let mut draft_events = laptop.core.subscribe();
     let set = |device: &mut Device, expected: &str, text: &str| {
         let input = serde_json::json!({ "expected": expected, "text": text }).to_string();
         let raw = device.core.chat_tool("set_draft", &own, &input).unwrap();
@@ -403,6 +404,8 @@ fn drafts_catch_up_by_conversation_and_do_not_overwrite_a_newer_local_edit() {
         laptop.core.chat_tool("draft", &own, "").unwrap(),
         "\"phone draft\""
     );
+    assert!(std::iter::from_fn(|| draft_events.try_recv().ok())
+        .any(|(_, event)| matches!(event, privcord_engine::api::EngineEvent::DraftsChanged)));
     assert_eq!(set(&mut laptop, "", "stale draft")["saved"], false);
     assert_eq!(set(&mut laptop, "phone draft", "")["saved"], true);
     for _ in 0..5 {
