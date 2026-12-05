@@ -988,9 +988,11 @@ async fn an_admin_ban_survives_a_crash_and_a_restart_and_nothing_accepts_odd_hex
         // copied rather than reused: a crashed process gives up its lock on the folder, a leaked server in this process
         // would not.)
         let crashed = tempfile::tempdir().unwrap();
-        for f in ["nostr-events.jsonl"] {
-            std::fs::copy(dir.path().join(f), crashed.path().join(f)).unwrap();
-        }
+        std::fs::copy(
+            dir.path().join("nostr-events.jsonl"),
+            crashed.path().join("nostr-events.jsonl"),
+        )
+        .unwrap();
         std::mem::forget(r);
         std::mem::forget(cl);
         after_crash = crashed;
