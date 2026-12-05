@@ -69,23 +69,6 @@
   text-align: center;
 }
 
-/* A quiet aurora behind the conversation: two slow plum and apricot lights. */
-.chat-panel {
-  position: relative;
-  isolation: isolate;
-}
-.chat-panel::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.55;
-  background:
-    radial-gradient(520px 340px at 12% 8%, var(--accent-soft), transparent 70%),
-    radial-gradient(460px 300px at 92% 92%, color-mix(in srgb, var(--apricot) 14%, transparent), transparent 70%);
-}
-
 /* My messages: the plum has depth, theirs stay flat. */
 .bubble.own {
   background: linear-gradient(160deg, color-mix(in srgb, var(--accent-fill) 88%, white), var(--accent-fill) 55%, color-mix(in srgb, var(--accent-fill) 82%, black));

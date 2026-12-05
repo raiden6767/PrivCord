@@ -285,7 +285,7 @@ h3 {
 
 /* The composer: one rounded field on the ground (attach and record inside), the round send button beside it. */
 .composer-shell {
-  background: var(--bg);
+  background: transparent;
   padding: 8px 22px 16px;
 }
 .composer {
