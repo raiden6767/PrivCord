@@ -187,6 +187,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // WebSocket client for the signaling relay and Nostr relays.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.unifiedpush.android:connector:3.3.6")
     // The generated bindings call the Rust library through JNA.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
 

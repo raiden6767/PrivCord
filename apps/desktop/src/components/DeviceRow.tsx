@@ -41,6 +41,15 @@ export function DeviceRow({ device, engine }: { device: DeviceInfo; engine: Chat
         </span>
         <span className="muted small">since {new Date(device.addedAt).toLocaleDateString()}</span>
       </div>
+      {!device.thisDevice && !device.stale && !device.removalAt ? (
+        <p className="muted small device-row-note">
+          {device.syncConfirmed === true
+            ? 'Chat history matched at last check'
+            : device.syncConfirmed === false
+              ? 'Chat history still catching up'
+              : 'Waiting for sync confirmation. Open PrivCord on this device to check.'}
+        </p>
+      ) : null}
       {device.removalAt ? (
         <div className="device-row-note">
           <span className="small">Will be removed {when(device.removalAt)}.</span>

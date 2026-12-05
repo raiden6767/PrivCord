@@ -24,6 +24,7 @@ use zeroize::Zeroizing;
 /// Commands waiting for the engine. A full queue rejects with [`ErrorCode::Busy`] instead of growing without bound.
 pub const COMMAND_QUEUE: usize = 256;
 const TICK: Duration = Duration::from_secs(1);
+const BATTERY_IDLE_TICK: Duration = Duration::from_secs(4);
 
 type Reply<T> = oneshot::Sender<Result<T, ErrorCode>>;
 
@@ -183,6 +184,11 @@ pub enum Op {
     },
     /// The account's synced preferences, as JSON.
     Prefs,
+    ChatTool {
+        action: String,
+        id: String,
+        value: String,
+    },
     /// Per-device receipts of one message, as JSON.
     MessageReceipts(MessageId),
     /// Radio hops of the latest mesh message per channel, as JSON.
@@ -457,6 +463,9 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
                 Op::MeshHops => Ok(Answer::Text(
                     serde_json::to_string(&core.mesh_hops()).unwrap_or_default(),
                 )),
+                Op::ChatTool { action, id, value } => {
+                    core.chat_tool(&action, &id, &value).map(Answer::Text)
+                }
                 Op::Prefs => Ok(Answer::Text(
                     serde_json::to_string(&core.prefs()).unwrap_or_default(),
                 )),
@@ -683,14 +692,27 @@ impl EngineHandle {
                     return;
                 };
                 rt.block_on(async move {
-                    let mut timer = tokio::time::interval(TICK);
+                    let mut next = tokio::time::Instant::now();
+                    let mut cadence = TICK;
                     loop {
                         tokio::select! {
                             cmd = rx.recv() => match cmd {
                                 Some(cmd) => { if !pump(&mut core, cmd) { break; } }
                                 None => { core.shutdown(); break; }
                             },
-                            _ = timer.tick() => core.tick(),
+                            _ = tokio::time::sleep_until(next) => {
+                                core.tick();
+                                next = tokio::time::Instant::now() + cadence;
+                            }
+                        }
+                        let new_cadence = if core.idle_on_battery() {
+                            BATTERY_IDLE_TICK
+                        } else {
+                            TICK
+                        };
+                        if new_cadence != cadence {
+                            cadence = new_cadence;
+                            next = tokio::time::Instant::now() + cadence;
                         }
                     }
                 });

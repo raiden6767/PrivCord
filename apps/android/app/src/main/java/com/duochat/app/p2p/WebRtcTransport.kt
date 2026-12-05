@@ -22,6 +22,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class WebRtcTransport(
+    private val context: Context,
     private val iceServers: List<PeerConnection.IceServer>,
     private val forceRelay: Boolean,
     private val handlers: Handlers,
@@ -186,7 +187,7 @@ class WebRtcTransport(
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             if (forceRelay) iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
-        val pc = PeerConnectionFactoryHolder.factory().createPeerConnection(
+        val pc = PeerConnectionFactoryHolder.factory(context).createPeerConnection(
             configuration,
             object : PeerConnection.Observer {
                 override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
@@ -414,25 +415,19 @@ class WebRtcTransport(
     }
 }
 
-object PeerConnectionFactoryHolder {
+private object PeerConnectionFactoryHolder {
     @Volatile
     private var peerConnectionFactory: PeerConnectionFactory? = null
 
-    fun initialize(context: Context) {
-        if (peerConnectionFactory != null) return
-        synchronized(this) {
-            if (peerConnectionFactory != null) return
+    fun factory(context: Context): PeerConnectionFactory = peerConnectionFactory ?: synchronized(this) {
+        peerConnectionFactory ?: run {
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
                     .createInitializationOptions(),
             )
-            peerConnectionFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+            PeerConnectionFactory.builder().createPeerConnectionFactory().also { peerConnectionFactory = it }
         }
     }
-
-    fun factory(): PeerConnectionFactory =
-        peerConnectionFactory
-            ?: throw IllegalStateException("WebRTC has not been initialized.")
 }
 
 /** How long a link may stay ICE-disconnected before it is given up (a short blip recovers well within this). */

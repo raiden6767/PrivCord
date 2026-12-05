@@ -64,10 +64,14 @@ pub struct LinkInfo {
     /// How many tries in a row failed.
     pub attempts: u32,
     pub dialable: bool,
+    /// Smaller values are preferred among links that are due.
+    pub priority: u8,
+    /// Optional floor for repeat attempts. The first attempt gets the normal retry delay.
+    pub min_retry_ms: i64,
 }
 
 /// Which contacts to reach out to now: at most `max_connecting` attempts at once, never more than `max_links` open, each
-/// contact backs off on its own (5 s doubling to 120 s) and the longest-waiting goes first so nobody starves.
+/// contact backs off on its own (5 s doubling to 120 s). Among due links of equal priority, the longest-waiting goes first.
 pub fn due_links(
     links: &[LinkInfo],
     now: i64,
@@ -87,10 +91,16 @@ pub fn due_links(
                 && !l.ready
                 && !l.connecting
                 && (now - l.last_attempt_at) as f64
-                    >= reconnect_delay_ms(f64::from(l.attempts), None, None)
+                    >= reconnect_delay_ms(f64::from(l.attempts), None, None).max(
+                        if l.attempts > 0 {
+                            l.min_retry_ms as f64
+                        } else {
+                            0.0
+                        },
+                    )
         })
         .collect();
-    candidates.sort_by_key(|l| l.last_attempt_at); // stable, like Kotlin's sortedBy
+    candidates.sort_by_key(|l| (l.priority, l.last_attempt_at));
     let out: Vec<String> = candidates
         .into_iter()
         .take(slots)

@@ -234,10 +234,9 @@ installs on phones without BLE.
 
 Behaviour:
 
-* A Bluetooth attempt only starts for a **pinned** contact (it needs their ECDH key), with the
-  *Bluetooth* switch in Settings > Network on, and with permission and the adapter already available. The
-  app never prompts by itself: the prompt appears only from the button in Settings after an
-  explanation, and a denial shows how to allow it in Android's app settings.
+* **Connect via Bluetooth** in a pinned contact’s chat starts a manual search. On Android it asks for any
+  missing permission or prompts to turn on the radio. If permission is denied, the app explains how to
+  grant it in Android Settings. Automatic searches use the Bluetooth preference and existing permissions.
 * Automatic attempts back off 15 s, 30 s, 60 s, then every 120 s (`bleReconnectDelayMs`); each
   search lasts 20 s. While a search or a WebRTC offer is in progress the other is skipped.
 * Two phones: the phone with the lower uid also scans and connects; the other one is found. A desktop is
@@ -263,17 +262,17 @@ Rust side (`apps/desktop/src-tauri/src/ble.rs`, commands in `lib.rs`):
 on `duochat://ble` (`open` / `chunk` / `close` / `error`). `btleplug` is pinned to
 `=0.13.5`.
 
-## 12. On-device test checklist (nobody has run this yet)
+## 12. On-device test checklist
 
-Setup for every test: both devices have DuoChat, were **paired earlier** (contact card + safety number),
-and *Settings > Network > Bluetooth* is on. For the "no internet" cases switch on airplane mode and then
-turn Bluetooth back on, and make sure no WebRTC connection existed before.
+Both devices need PrivCord and must have **paired earlier** using a contact card and safety number.
+For automatic reconnection checks, enable Bluetooth in PrivCord’s Connection settings. To test without
+internet, turn on airplane mode, turn Bluetooth back on, and check that the devices have no WebRTC
+connection.
 
 **A. Phone to phone (two Android phones, API 31+).**
-1. Open DuoChat on both. In Settings > Connection the *Bluetooth* row should say *Needs permission*; tap
-   *Allow Bluetooth*, read the explanation, accept. The row becomes *Ready*.
-2. Within about two minutes (or immediately via *Connect over Bluetooth*) the row shows *Searching nearby...*,
-   then *Connected*, and *Route* says **Bluetooth, no internet**. Look for: no crash, no permission loop.
+1. Open PrivCord on both, open the friend’s chat and tap **Connect via Bluetooth**. Accept the nearby-device permission when Android asks.
+2. During the search the Bluetooth row shows *Searching nearby...*,
+   then *Connected*, and *Route* says **Bluetooth, no internet**. Check that the request appears only once.
 3. Send a message each way. It should arrive, with delivery ticks.
 4. Send a long message (about 4000 characters). It should arrive intact.
 5. Walk out of range for a minute, come back: the link drops (within about 15 s) and reconnects on its own,
@@ -282,9 +281,11 @@ turn Bluetooth back on, and make sure no WebRTC connection existed before.
 7. Deny the permission on purpose: row stays *Permission needed* with the "Open app settings" button.
 
 **B. Phone to Windows desktop.**
-1. Phone: as above. Desktop (Tauri build, *not* the browser): Settings > Connection shows *Connect over Bluetooth*.
-2. Click it. Expect *Connected* on both and *Bluetooth, no internet* on both.
-3. Messages both ways; repeat the out-of-range test.
+1. On Android, open the chat and tap **Connect via Bluetooth** to advertise. Start with the Windows Bluetooth radio off.
+2. On Windows, open the same chat’s **More** menu and select **Connect via Bluetooth**. Check that the app identifies the radio as off.
+3. Turn the Windows radio on and search again. Expect **Bluetooth, no internet** on both devices.
+   Send a message each way, then repeat after turning Bluetooth off during an active search and after
+   moving the phone out of range.
 4. Remember the desktop is central only, so a desktop-to-desktop attempt cannot work.
 
 **C. Safety checks.**
@@ -296,7 +297,7 @@ turn Bluetooth back on, and make sure no WebRTC connection existed before.
 **D. Android 11 or older (optional).** Scanning works with Location on; with Location off a clear message appears.
 
 Record for each: device model, Android version, what the row said, time to connect. Please report failures
-exactly as they appear; this is the first time the code meets a radio.
+exactly as they appear. The automated tests use simulated radios.
 
 ## 13. What was and was not verified
 

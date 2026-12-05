@@ -28,6 +28,8 @@ object BackgroundPolicy {
         private set
 
     @Volatile private var foreground = false
+    @Volatile var idleOnBattery = false
+        private set
     private var watching = false
     private var app: Context? = null
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
@@ -53,6 +55,7 @@ object BackgroundPolicy {
                 private var lastBatteryLevel: Int? = null
 
                 override fun onReceive(c: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_POWER_CONNECTED) BatteryTest.connectedToPower(appContext)
                     if (intent.action == Intent.ACTION_BATTERY_CHANGED) {
                         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                         if (lastBatteryLevel == level) return
@@ -75,8 +78,11 @@ object BackgroundPolicy {
     @Synchronized
     fun refresh() {
         val context = app ?: return
-        val next = runCatching { backgroundPlan(read(context)) }.getOrElse { DEFAULT }
-        if (next == plan) return
+        val state = read(context)
+        val idle = !state.foreground && !state.charging
+        val next = runCatching { backgroundPlan(state) }.getOrElse { DEFAULT }
+        if (next == plan && idle == idleOnBattery) return
+        idleOnBattery = idle
         plan = next
         listeners.forEach { runCatching { it() } }
     }

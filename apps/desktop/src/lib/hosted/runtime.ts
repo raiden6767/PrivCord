@@ -258,6 +258,7 @@ export class HostedRuntime {
     if (this.ble.size > 0) throw new Error('Bluetooth is already in use for another friend.');
     // Claim the single scan slot before the first await: simultaneous dial requests must not start concurrent scans.
     this.bleBusy = true;
+    diag('ble', 'nearby search started', `manual=${manual}`);
     let link: BleLike | null = null;
     let inbound = Promise.resolve();
     const handlers: BleHandlers = {
@@ -269,6 +270,7 @@ export class HostedRuntime {
           return;
         }
         this.bleNext.delete(peer);
+        diag('ble', 'nearby link opened');
         // Bluetooth is not encrypted: the engine does the secure-channel handshake itself ("layered").
         inbound = this.o.engine.linkUp(peer, 'bluetooth', 'layered').catch(() => undefined);
         this.o.changed();
@@ -276,6 +278,7 @@ export class HostedRuntime {
       onClose: () => {
         if (this.ble.get(peer) !== link) return;
         this.ble.delete(peer);
+        diag('ble', 'nearby link closed');
         if (!this.stopped && !this.isOpen(peer)) void this.o.engine.linkDown(peer).catch(() => undefined);
         this.o.changed();
       },
@@ -298,6 +301,7 @@ export class HostedRuntime {
       this.ble.set(peer, link);
       await link.connect(Uint8Array.from(secretHex.match(/../g) ?? [], (h) => Number.parseInt(h, 16)));
     } catch (error) {
+      diag('ble', 'nearby search ended without a link', `manual=${manual}`);
       if (this.ble.get(peer) === link) this.ble.delete(peer);
       link?.close();
       throw error;
@@ -314,9 +318,7 @@ export class HostedRuntime {
     const next = this.bleNext.get(peer) ?? { at: 0, attempt: 0 };
     if (now < next.at) return;
     this.bleNext.set(peer, { at: now + Math.min(120_000, 15_000 * 2 ** Math.min(next.attempt, 3)), attempt: next.attempt + 1 });
-    void this.connectBluetooth(peer, false).catch(() => {
-      diag('ble', 'automatic connection attempt failed');
-    }); // not in range / not available: the next try backs off further
+    void this.connectBluetooth(peer, false).catch(() => undefined); // the next try backs off further
   }
 
   /* ------------------------------------------------------------------ manual connection codes */

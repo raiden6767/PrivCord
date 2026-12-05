@@ -293,7 +293,7 @@ impl Core {
     /// Bulk work for media, when allowed: one file's pieces go up per tick, and every file still to come down is
     /// listened for.
     pub(super) fn tick_media(&mut self) {
-        if !self.media.bulk {
+        if !self.media.bulk || self.transfer_waits_for_wifi() {
             return;
         }
         let relay = self.ports.transport.signal_available();
@@ -654,7 +654,7 @@ impl Core {
     /// Another device of ours asks for a file over our direct link: if we hold its bytes, cut them with the key its
     /// reference names (the same pieces whoever cuts them) and send them, unless they do not match its root.
     pub(super) fn on_media_want(&mut self, peer: &UserId, frame: &Value) {
-        if !self.media.bulk {
+        if !self.media.bulk || self.transfer_waits_for_wifi() {
             return;
         }
         let (Some(id), Some(r)) = (

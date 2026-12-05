@@ -1,4 +1,70 @@
 {
+  "prioritize-android-reconnects": [
+    {
+      "title": "Chats with messages to send reconnect first",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The open chat and waiting messages get first use of connection slots. While Android is idle on battery and the relay is connected, quiet chats retry less often.",
+      "why": "Android does less connection work in the background while it keeps checking for messages."
+    },
+    {
+      "title": "Linked devices use shorter Wi-Fi discovery windows",
+      "areas": ["android"],
+      "changed": "Once all expected devices are connected on the local network, Android checks for other devices during short windows. A dropped connection or Sync now restarts discovery right away.",
+      "why": "The phone spends less time keeping Wi-Fi discovery active while existing local connections can still sync."
+    }
+  ],
+  "battery-test-and-background-delivery": [
+    {
+      "title": "Compare battery use from Android settings",
+      "areas": ["android"],
+      "changed": "The Battery test records how much charge your phone used and how much data PrivCord sent or received. You can keep two runs and compare background delivery modes.",
+      "why": "You can see how your choice affects your own phone under the same conditions."
+    },
+    {
+      "title": "PrivCord does less work while it waits",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Drafts update when a linked device changes them. Android does less idle connection work and scans for nearby friends less often when the screen is off.",
+      "why": "Chats can stay up to date with fewer background wake-ups."
+    },
+    {
+      "title": "Choose how Android receives messages in the background",
+      "areas": ["android", "server"],
+      "changed": "Choose an always-connected runner, periodic checks, or optional push wake from a self-hosted PrivCord relay.",
+      "why": "You can decide how quickly alerts should arrive and how much work the app does when you leave it."
+    }
+  ],
+  "transfers-linked-drafts-and-mentions": [
+    {
+      "title": "See your file transfers in one place",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Open Transfers to see recent files and their progress, pause outgoing transfers, and resume them later. Android can also wait for Wi-Fi before sending files.",
+      "why": "You can keep track of files across chats and choose when to use your mobile data."
+    },
+    {
+      "title": "Pick up a draft on a linked device",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Unsent text follows your linked devices. Settings also has a Sync now button for when you want to check for updates right away.",
+      "why": "Start writing on your phone and finish on your computer."
+    },
+    {
+      "title": "Mention people and choose which chats notify you",
+      "areas": ["android", "windows", "linux"],
+      "changed": "You can mention a member in a group, set a group to Mentions only, or mute individual chats.",
+      "why": "Stay reachable in busy groups and get fewer alerts for conversations you are catching up on later."
+    },
+    {
+      "title": "Save messages for yourself and share straight to PrivCord",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Saved messages is a chat with yourself for notes and files. On Android, you can also share text or files into PrivCord from another app.",
+      "why": "Keep something for later or send it to a friend without copying it into a chat first."
+    },
+    {
+      "title": "Linked devices catch up more reliably",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Devices can ask for missed messages again if the first copy never arrived. Android reconnects more reliably when the active network changes.",
+      "why": "Your other device can catch up without waiting for your friend to send another message."
+    }
+  ],
   "bluetooth-android-windows-reconnect": [
     {
       "title": "Bluetooth connections recover more reliably on Android and Windows",

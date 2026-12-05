@@ -19,6 +19,7 @@ import type { PeerTransportHandlers } from '../p2p';
 import { HostedChatEngine, type HostedDeps } from './hostedEngine';
 import type { BleLike, LinkTransport, RelayHub } from './runtime';
 import type { BleHandlers } from '../ble';
+import { encodeMentions, mentionChoices } from '../mentions';
 
 const BIN = path.resolve(__dirname, '../../../../../target/debug/examples/host_stdio');
 const present = existsSync(BIN);
@@ -198,7 +199,7 @@ async function makeSides(opts: Options) {
   const bus = new Bus();
   const wire = new Wire();
   const air = new Air();
-  const sides: { name: string; bridge: EngineBridge; engine: HostedChatEngine; kill: () => void }[] = [];
+  const sides: { name: string; bridge: EngineBridge; engine: HostedChatEngine; kill: () => void; notifications: string[] }[] = [];
   for (const [index, name] of ['Ann', 'Bob'].entries()) {
     const { bridge, kill } = stdioBridge();
     let identity: HostedDeps['identity'];
@@ -214,12 +215,13 @@ async function makeSides(opts: Options) {
         identityProof: d.identity.identityProof,
       };
     }
+    const notifications: string[] = [];
     const engine = new HostedChatEngine({
       bridge,
       network: () => DEFAULT_NETWORK_CONFIG,
       rtcConfig: () => ({}),
       ownName: () => name,
-      onNotify: () => undefined,
+      onNotify: (message) => notifications.push(message.text),
       persistStoreForward: () => undefined,
       deleteSecret: async () => undefined,
       identity,
@@ -234,7 +236,7 @@ async function makeSides(opts: Options) {
     if (phrase) await bridge.invoke('recover_identity', { phrase, passphrase: '' });
     else await bridge.invoke('create_identity');
     await engine.start();
-    sides.push({ name, bridge, engine, kill });
+    sides.push({ name, bridge, engine, kill, notifications });
   }
   return { sides, stop: () => sides.forEach((s) => { s.engine.stop(); s.kill(); }) };
 }
@@ -261,12 +263,21 @@ describe.skipIf(!present)('hosted engine end to end (real Rust engine, in-memory
       await until('both sides connected', () =>
         ann.engine.getState().contacts[0]?.conn === 'connected' && bob.engine.getState().contacts[0]?.conn === 'connected');
       expect(ann.engine.getState().contacts[0]!.name).toBe('Bob');
+      expect(await ann.engine.send(annUid, 'saved from desktop')).toEqual({ ok: true });
+      await until('the note appears in saved messages', () =>
+        ann.engine.getState().messages[annUid]?.some((m) => m.text === 'saved from desktop'));
+      expect(ann.engine.getState().queued).toBe(0);
 
-      // A text message.
+      // The selected chat is in the background until Bob brings it back to the screen.
+      bob.engine.setVisible(false);
+      bob.engine.openConversation(annUid);
       const sent = await ann.engine.send(bobUid, 'hello bob');
       expect(sent).toEqual({ ok: true });
       await until('bob has the message', () => bob.engine.getState().messages[annUid]?.some((m) => m.text === 'hello bob'));
-      await until('ann sees it delivered', () => ann.engine.getState().messages[bobUid]?.[0]?.tick === 'DELIVERED' || ann.engine.getState().messages[bobUid]?.[0]?.tick === 'READ');
+      await until('ann sees delivery only', () => ann.engine.getState().messages[bobUid]?.[0]?.tick === 'DELIVERED');
+      await until('bob sees a notification', () => bob.notifications.includes('hello bob'));
+      bob.engine.setVisible(true);
+      await until('ann sees a read receipt', () => ann.engine.getState().messages[bobUid]?.[0]?.tick === 'READ');
 
       // A file, byte for byte.
       const bytes = Uint8Array.from({ length: 50_000 }, (_, i) => i % 251);
@@ -289,6 +300,19 @@ describe.skipIf(!present)('hosted engine end to end (real Rust engine, in-memory
       await until('bob is in the group', () => bob.engine.getState().groups.some((g) => g.groupId === groupId && g.status === 'member'));
       expect((await ann.engine.send(groupId, 'group hello')).ok).toBe(true);
       await until('bob has the group message', () => bob.engine.getState().messages[groupId]?.some((m) => m.text === 'group hello'));
+      const tagged = encodeMentions('Hello @Bob', mentionChoices([{ uid: bobUid, name: 'Bob' }]));
+      expect((await ann.engine.send(groupId, tagged)).ok).toBe(true);
+      await until('bob sees the group mention', () =>
+        bob.engine.getState().messages[groupId]?.some((m) => m.mentionsMe && m.text === 'Hello @Bob'));
+
+      bob.engine.setVisible(false);
+      bob.engine.setMuteUntil(annUid, Date.now() + 60_000);
+      await until('desktop shows the peer chat is muted', () => (bob.engine.getState().prefs?.muteUntil[annUid] ?? 0) > Date.now());
+      expect((await ann.engine.send(bobUid, 'quiet private message')).ok).toBe(true);
+      await until('bob receives the muted message', () =>
+        bob.engine.getState().messages[annUid]?.some((m) => m.text === 'quiet private message'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(bob.notifications).not.toContain('quiet private message');
     } finally {
       stop();
     }

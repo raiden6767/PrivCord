@@ -52,6 +52,7 @@ fun DevicesSection(
     state: ChatState,
     onLinkNew: () -> Unit,
     onRemoval: (DeviceRemoval, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) },
+    onSyncNow: ((Result<Unit>) -> Unit) -> Unit = { done -> done(Result.failure(IllegalStateException("Sync is unavailable."))) },
 ) {
     var removing by remember { mutableStateOf<DeviceInfo?>(null) }
     Text(
@@ -66,6 +67,19 @@ fun DevicesSection(
     Spacer(Modifier.height(10.dp))
     if (state.devices.isEmpty()) {
         Text("Only this device so far.", style = MaterialTheme.typography.bodyMedium)
+    }
+    if (state.devices.size > 1) {
+        var syncing by remember { mutableStateOf(false) }
+        var syncStatus by remember { mutableStateOf<String?>(null) }
+        TextButton(enabled = !syncing, onClick = {
+            syncing = true
+            onSyncNow { result ->
+                syncing = false
+                syncStatus = if (result.isSuccess) "Sync requested. Open PrivCord on your other devices."
+                else "Could not request sync. Try again."
+            }
+        }) { Text("Sync now") }
+        syncStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
     val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,6 +103,16 @@ fun DevicesSection(
                         } else if (d.stale && !d.thisDevice) {
                             Text(
                                 "Not seen for 90 days. Remove it, or open the app on it to reconnect.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (!d.thisDevice) {
+                            Text(
+                                when (d.syncConfirmed) {
+                                    true -> "Chat history matched at last check"
+                                    false -> "Chat history still catching up"
+                                    null -> "Waiting for sync confirmation. Open PrivCord on this device to check."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

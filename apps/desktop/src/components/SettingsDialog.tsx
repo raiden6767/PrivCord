@@ -406,6 +406,7 @@ export function SettingsDialog({
         {section === 'devices' ? (
           <section className="settings-section">
             <DevicesStrip engine={engine} state={state} />
+            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} /> : null}
             {state.devices && state.devices.length > 0 ? (
               <ul className="device-list" aria-label="Your devices">
                 {state.devices.map((d) => (
@@ -779,4 +780,21 @@ function minutesToTime(m: number): string {
 function timeToMinutes(t: string): number {
   const [h, m] = t.split(':').map(Number);
   return (h ?? 0) * 60 + (m ?? 0);
+}
+
+
+function SyncNow({ request }: { request: () => Promise<void> }) {
+  const [status, setStatus] = useState<'idle' | 'requesting' | 'requested' | 'error'>('idle');
+  return (
+    <div className="button-row">
+      <button type="button" className="button secondary" disabled={status === 'requesting'} onClick={() => {
+        setStatus('requesting');
+        void request().then(() => setStatus('requested'), () => setStatus('error'));
+      }}>
+        Sync now
+      </button>
+      {status === 'requested' ? <span className="muted small" role="status">Sync requested. Open PrivCord on your other devices.</span> : null}
+      {status === 'error' ? <span className="error-text small" role="alert">Could not request sync. Try again.</span> : null}
+    </div>
+  );
 }

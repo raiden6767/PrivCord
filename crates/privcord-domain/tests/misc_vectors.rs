@@ -375,6 +375,8 @@ fn liveness_scheduling_and_buffers_follow_the_apps_rules() {
         last_attempt_at: at,
         attempts,
         dialable: true,
+        priority: 0,
+        min_retry_ms: 0,
     };
     let now = 1_000_000;
     // Backoff: 5 s doubling; the longest-waiting goes first; at most 3 at once.
@@ -400,6 +402,28 @@ fn liveness_scheduling_and_buffers_follow_the_apps_rules() {
         due_links(&links, now, 10, 2),
         Vec::<String>::new(),
         "the link cap leaves no room"
+    );
+    let mut quiet = link("quiet", false, false, now - 40_000, 1);
+    quiet.priority = 2;
+    quiet.min_retry_ms = 60_000;
+    let mut focused = link("focused", false, false, now - 15_000, 1);
+    focused.priority = 0;
+    let mut queued = link("queued", false, false, now - 20_000, 1);
+    queued.priority = 1;
+    let mut prioritized = vec![quiet, focused, queued];
+    assert_eq!(due_links(&prioritized, now, 1, MAX_LINKS), ["focused"]);
+    assert_eq!(
+        due_links(&prioritized, now, 3, MAX_LINKS),
+        ["focused", "queued"]
+    );
+    assert_eq!(
+        due_links(&prioritized, now + 20_000, 3, MAX_LINKS),
+        ["focused", "queued", "quiet"]
+    );
+    prioritized[0].min_retry_ms = 0;
+    assert_eq!(
+        due_links(&prioritized, now, 3, MAX_LINKS),
+        ["focused", "queued", "quiet"]
     );
     assert!(accept_incoming(29, MAX_LINKS) && !accept_incoming(30, MAX_LINKS));
     assert_eq!(group_delivery_detail(5, 2), (3, 5));

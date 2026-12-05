@@ -101,6 +101,7 @@ export interface GroupView {
 export interface UiMessage extends StoredMessage {
   own: boolean;
   senderName: string;
+  mentionsMe?: boolean;
   /** What the tick shows: the weakest recipient. */
   tick: DeliveryState;
   delivered: number;
@@ -172,6 +173,7 @@ export interface DeviceInfo {
   thisDevice: boolean;
   /** When it last wrote anything this device has, if ever. */
   lastSeen?: number;
+  syncConfirmed?: boolean;
   /** Not heard from for 90 days: "Remove or reconnect". */
   stale?: boolean;
   /** A removal was asked for: when it takes effect, unless taken back. */
@@ -221,6 +223,7 @@ export interface WipeStore {
 export interface ChatState {
   /** Pins, archive, mutes and quiet hours (from the engine). */
   prefs?: PrefsView;
+  draftRevision?: number;
   /** The account's devices, and whether this one holds the account key (hosted engine only). */
   devices?: DeviceInfo[];
   holdsAccountKey?: boolean;

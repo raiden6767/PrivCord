@@ -74,8 +74,8 @@ cd apps/android
   the arm CPU types. CI test builds pass `-Pduochat.ciSign=true` to sign with the committed debug key; a real release
   is signed only with the key from the secrets above. The Rust core must be in `app/src/main/jniLibs` first (CI does
   this with `cargo ndk`; see [rust/ANDROID.md](rust/ANDROID.md)).
-* There is no push service: Android receives messages only while the app is running and
-  connected. See [ANDROID_STATUS.md](ANDROID_STATUS.md) for what is implemented and untested.
+* Android can stay connected, let Android schedule periodic checks, or use optional push wake with a self-hosted relay.
+  **Settings → Notifications → Background delivery** selects the mode. **Battery test** keeps two local runs for comparing them.
 
 ## 4. Server (optional): `privcord-server`
 
@@ -106,6 +106,27 @@ Then enter the server's address under *Settings > Network > your own relay*.
 * Store-and-forward is a setting (`relay.store_and_forward`). When on, sealed messages are kept on disk for up to 7 days;
   keep `/data` on a persistent volume.
 * Health check: `GET /healthz`. Put it behind a firewall or give it access tokens if you do not want it public.
+
+### Optional Android push wake
+
+1. On the phone, install a UnifiedPush distributor that supports raw HTTPS wake messages, such as ntfy. In PrivCord,
+   add your self-hosted PrivCord relay, enable store-and-forward, then choose **Push wake** under **Background delivery**.
+2. Choose a distributor and use **Copy relay configuration** once it registers. Save that JSON array to a file readable
+   only by the relay service account. For several phones, put each phone's binding object in the same JSON array.
+3. Add the file's absolute path inside the existing `[relay]` section of `privcord-server.toml`, then restart the server.
+
+   ```toml
+   push_wake_file = "/var/lib/privcord/push-wake.json"
+   ```
+
+4. Close PrivCord on the phone and have a contact who uses this relay send a message. The distributor wakes an Android
+   background check, which fetches and verifies the sealed message before PrivCord shows a notification. Android can
+   defer that check. Periodic checks also cover public relays, missed wake hints, and older contacts using public inboxes.
+
+The relay sends an opaque wake token to the distributor. The distributor sees the destination and wake timing. Only the
+configured private inboxes on this relay trigger wakes. Keep the bindings file private and replace a phone's entry if its
+distributor endpoint or private inbox changes. Remove its entry when disabling push for that phone. No push provider or
+provider account is required for the other delivery modes.
 
 ## 5. TURN server (optional, recommended for strict networks)
 
@@ -151,6 +172,4 @@ The development sandbox could not test these; do them before you call a build pr
 
 ## 7. What is *not* provided
 
-No push notifications (there is no server to send them), no iOS or macOS/Linux builds
-(the desktop code is portable but unbuilt and untested there), no multi-device sync, and no
-Bluetooth mesh. Deleting local data never deletes the other person's copy.
+The project currently publishes Android, Windows, and Linux apps. Local erasure affects the device where you run it.

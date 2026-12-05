@@ -96,6 +96,8 @@ export interface ChatEngineApi {
   setMuteUntil?(conversation: string, untilMs: number): void;
   /** Notify without a sound for a chat (a preference that follows the account). */
   setSilent?(conversation: string, silent: boolean): void;
+  syncNow?(): Promise<void>;
+  chatTool?<T>(action: string, id: string, value?: string): Promise<T>;
   /** Per-device receipts of one of our messages: one line per device of the person (the engine builds them). */
   messageReceipts?(messageId: string): Promise<DeviceReceipt[]>;
   /** How many nearby hops each chat's messages take over the Bluetooth/Wi-Fi mesh, by conversation id. */

@@ -78,6 +78,7 @@ fun SettingsDialog(
     settings: AppSettings,
     onDismiss: () -> Unit,
     onRequestNotifications: () -> Unit,
+    wakeMailboxes: suspend () -> String = { "[]" },
     onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit,
     onClearLocalData: ((Result<Unit>) -> Unit) -> Unit,
     onDeleteMessages: (List<String>) -> Unit = {},
@@ -97,6 +98,7 @@ fun SettingsDialog(
     onHostScannedLink: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     onConfirmDeviceLink: (Boolean) -> Unit = {},
     onCancelDeviceLink: () -> Unit = {},
+    onSyncNow: ((Result<Unit>) -> Unit) -> Unit = { done -> done(Result.failure(IllegalStateException("Sync is unavailable."))) },
     onDeviceRemoval: (com.duochat.app.data.DeviceRemoval, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     diagStatus: suspend () -> String = { "{}" },
     diagExport: suspend (String) -> String = { "" },
@@ -206,7 +208,7 @@ fun SettingsDialog(
                     DevicesStrip(it)
                     Spacer(Modifier.height(10.dp))
                 }
-                DevicesSection(state, onLinkNew = { onCancelDeviceLink(); linking = true }, onRemoval = onDeviceRemoval)
+                DevicesSection(state, onLinkNew = { onCancelDeviceLink(); linking = true }, onRemoval = onDeviceRemoval, onSyncNow = onSyncNow)
                 if (linking) {
                     LinkHostDialog(
                         state = state,
@@ -298,17 +300,12 @@ fun SettingsDialog(
                     }
                 }
                 val bgContext = LocalContext.current
-                ToggleRow(
-                    "Keep running in the background",
-                    "Shows a small permanent notification and keeps PrivCord connected so messages arrive with the app closed, also after a restart. Uses some battery.",
-                    settings.keepRunning,
-                ) { on ->
-                    onUpdateSettings { copy(keepRunning = on) }
-                    // Without this the battery saver stops it within minutes on most phones: ask right away.
-                    if (on && !com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(bgContext)) {
-                        com.duochat.app.notifications.BackgroundHelp.askBatteryUnrestricted(bgContext)
-                    }
-                }
+                BatteryAndDelivery(settings, onUpdateSettings, wakeMailboxes)
+                Text(
+                    "With store-and-forward on, encrypted messages can wait on the relay for up to 7 days.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (settings.keepRunning) {
                     val unrestricted = com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(bgContext)
                     OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.askBatteryUnrestricted(bgContext) }) {
@@ -317,23 +314,7 @@ fun SettingsDialog(
                     OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.openMakerBackgroundSettings(bgContext) }) {
                         Text("Allow autostart (phone settings)")
                     }
-                    Text(
-                        "Vivo, Xiaomi, Oppo, Realme, OnePlus and Huawei phones also stop apps that are not allowed to " +
-                            "autostart. If messages only arrive when you open PrivCord, turn on autostart / background " +
-                            "running for PrivCord on the page this button opens.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "There is no push service (that would need a server that knows when you get a message). Instead, " +
-                        "PrivCord stays connected while it is open. With \"Keep running\" off, checks and notifications stop when you leave the app. " +
-                        "With store-and-forward on (Connection > " +
-                        "Advanced options), messages wait on the relays for 7 days.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 Spacer(Modifier.height(20.dp))
 

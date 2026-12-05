@@ -172,12 +172,17 @@ impl Core {
         self.prefs = next;
     }
 
-    fn save_pref(&mut self, key: &str, value: Value) -> Result<(), ErrorCode> {
+    pub(super) fn save_pref(&mut self, key: &str, value: Value) -> Result<(), ErrorCode> {
         self.ports.storage.apply(&[StorageOp::SetKv {
             key: kv_for(key),
             value: serde_json::to_vec(&value).map_err(|_| ErrorCode::Storage)?,
         }])?;
-        self.hub.publish(EngineEvent::SettingsChanged);
+        self.hub
+            .publish(if key.starts_with(super::chat_tools::DRAFT_PREFIX) {
+                EngineEvent::DraftsChanged
+            } else {
+                EngineEvent::SettingsChanged
+            });
         Ok(())
     }
 
@@ -317,7 +322,15 @@ impl Core {
 
     /// Every notification goes through here: the engine itself keeps quiet for muted chats and in quiet hours, so no
     /// app has to.
-    pub(super) fn notify_message(&self, mut n: privcord_ports::Notification) {
+    pub(super) fn notify_message(&self, n: privcord_ports::Notification) {
+        self.notify_message_with_mention(n, false);
+    }
+
+    pub(super) fn notify_message_with_mention(
+        &self,
+        mut n: privcord_ports::Notification,
+        mentioned: bool,
+    ) {
         let privcord_ports::Notification::MessageReceived {
             conversation,
             silent,
@@ -325,7 +338,11 @@ impl Core {
         } = &mut n;
         let key = conversation.storage_key();
         *silent = self.prefs.silent_chats.contains(&key);
-        if self.should_notify(&key) {
+        if self.should_notify(&key)
+            && (mentioned
+                || !matches!(conversation, privcord_domain::ConversationId::Group(_))
+                || !self.mentions_only(&key))
+        {
             self.ports.notifier.notify(n);
         }
     }

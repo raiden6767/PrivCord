@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.duochat.app.MainActivity
 import com.duochat.app.R
 import com.duochat.app.data.SettingsRepository
+import com.duochat.app.engine.Diag
 import com.duochat.app.engine.EngineHost
 
 /**
@@ -52,9 +53,10 @@ class DuoBackgroundService : Service() {
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
-            EngineHost.ensureStarted(application)
-            EngineHost.setRunnerActive(application, true)
+            EngineHost.startRunner(application, this)
+            Diag.log("app", "background runner started")
         } catch (_: Throwable) {
+            Diag.log("app", "could not start the background runner")
             disableAfterFailedStart(this)
             stopSelf()
             return START_NOT_STICKY
@@ -72,7 +74,7 @@ class DuoBackgroundService : Service() {
 
     override fun onDestroy() {
         stopForeground(STOP_FOREGROUND_REMOVE)
-        EngineHost.setRunnerActive(application, false)
+        EngineHost.stopRunner(application, this)
         super.onDestroy()
     }
 
@@ -134,9 +136,12 @@ class DuoBackgroundService : Service() {
             BackgroundCheck.reconcile(context)
         }
 
-        fun stop(context: Context) {
-            val intent = Intent(context, DuoBackgroundService::class.java)
-            context.stopService(intent)
+        fun stop(app: android.app.Application) {
+            // Release background ownership immediately, even if Android delays service destruction.
+            Diag.log("app", "background runner disabled")
+            EngineHost.stopRunner(app)
+            app.stopService(Intent(app, DuoBackgroundService::class.java))
+            app.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         }
     }
 }

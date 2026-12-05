@@ -183,11 +183,17 @@ pub fn import(
     let mut ops: Vec<StorageOp> = Vec::new();
     let mut pending_messages = 0usize;
     for m in &bundle.messages {
-        let Some((conversation, message)) =
-            convert_message(m, &known, &group_ids, only_contact.as_ref(), &mut report)
-        else {
+        let Some((conversation, message)) = convert_message(
+            m,
+            own_uid,
+            &known,
+            &group_ids,
+            only_contact.as_ref(),
+            &mut report,
+        ) else {
             continue;
         };
+        let to_self = matches!(&conversation, ConversationId::Direct(peer) if peer == own_uid);
         let id = message.message_id.clone();
         ops.push(StorageOp::InsertMessage(StoredMessage {
             conversation,
@@ -232,6 +238,7 @@ pub fn import(
             }
         }
         if !m.deleted
+            && !to_self
             && matches!(
                 message.delivery_state,
                 DeliveryState::Queued | DeliveryState::Sent | DeliveryState::Failed
@@ -300,6 +307,7 @@ pub fn import(
 /// One old message as the engine stores it, or `None` (counted) if it cannot come over.
 fn convert_message(
     m: &LegacyMessage,
+    own_uid: &UserId,
     known: &BTreeSet<UserId>,
     groups: &BTreeSet<&str>,
     only_contact: Option<&UserId>,
@@ -334,7 +342,9 @@ fn convert_message(
         }
     } else {
         match UserId::new(m.conversation.as_str()) {
-            Ok(u) if known.contains(&u) => ConversationId::Direct(u),
+            Ok(u) if known.contains(&u) || (u == *own_uid && sender == *own_uid) => {
+                ConversationId::Direct(u)
+            }
             _ => {
                 report.skip("conversation_with_nobody_we_know");
                 return None;

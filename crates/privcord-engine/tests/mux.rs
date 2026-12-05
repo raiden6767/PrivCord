@@ -787,3 +787,29 @@ fn a_drop_in_the_middle_of_a_replay_does_not_skip_what_had_not_arrived() {
         "the stored items may not all have arrived"
     );
 }
+
+#[test]
+fn native_socket_adapters_only_need_a_timer_for_actual_relay_work() {
+    let url = "wss://relay.example.test";
+    let mut mux = SignalingMux::new(&MuxConfig {
+        relays: vec![url.into()],
+        nostr: vec![],
+    })
+    .with_transport_liveness();
+    assert_eq!(mux.next_tick_at(), None);
+    assert!(!mux.subscribe("mailbox", 1000).actions.is_empty());
+    mux.socket_opened(url, 1000);
+    assert_eq!(mux.next_tick_at(), None);
+
+    mux.socket_closed(url, 2000);
+    let retry = mux.next_tick_at().unwrap();
+    assert!(retry > 2000);
+    assert!(mux.tick(retry - 1).actions.is_empty());
+    assert!(!mux.tick(retry).actions.is_empty());
+    mux.socket_opened(url, retry);
+    assert_eq!(mux.next_tick_at(), None);
+    mux.suspect_all(retry + 1000);
+    assert_eq!(mux.next_tick_at(), Some(retry + 1000));
+    mux.unsubscribe("mailbox");
+    assert_eq!(mux.next_tick_at(), None);
+}

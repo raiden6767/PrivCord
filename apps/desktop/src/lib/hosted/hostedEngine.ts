@@ -130,6 +130,7 @@ export class HostedChatEngine implements ChatEngineApi {
   private lookup: { resolve: (p: { uid: string; name: string; safetyNumber: string; already: boolean }) => void; reject: (e: Error) => void } | null = null;
   private off: (() => void) | null = null;
   private offFocus: (() => void) | undefined;
+  private draftRevision = 0;
 
   constructor(private readonly deps: HostedDeps) {
     this.engine = new HostedEngine(deps.bridge);
@@ -171,7 +172,7 @@ export class HostedChatEngine implements ChatEngineApi {
       error: this.error,
       notice: this.notice,
     });
-    return { ...shaped, deviceLink: this.deviceLink, prefs: this.prefs };
+    return { ...shaped, deviceLink: this.deviceLink, prefs: this.prefs, draftRevision: this.draftRevision };
   }
 
   private emit(): void {
@@ -219,6 +220,13 @@ export class HostedChatEngine implements ChatEngineApi {
               next = applyChatRefresh(null, null, update);
             }
             if (next) {
+              const active = this.visible ? this.active : null;
+              if (active) {
+                const before = this.snapshot?.conversations.find((chat) => chat.id === active);
+                const after = next.conversations.find((chat) => chat.id === active);
+                // Linked-device history can arrive without a live MessageAdded event.
+                if (after && after.unread > (before?.unread ?? 0)) this.markOpenConversation(active);
+              }
               this.snapshot = next;
               this.revision = update.revision;
               this.runtime?.setOwnUid(next.own_uid ?? '');
@@ -277,6 +285,7 @@ export class HostedChatEngine implements ChatEngineApi {
       await this.runtime.attach();
       this.off = await this.engine.on('event', (e) => this.onEvent(e));
       await this.engine.start();
+      this.updateDialFocus();
       const name = this.deps.ownName();
       if (name) await this.engine.call('set_display_name', { name }).catch(() => undefined);
       // The engine keeps quiet in quiet hours itself, in the person's own time (daylight saving and travel included).
@@ -330,13 +339,22 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   setVisible(visible: boolean): void {
+    const changed = this.visible !== visible;
     this.visible = visible;
+    if (changed) this.updateDialFocus();
     if (visible && this.active) this.markOpenConversation(this.active);
   }
 
   openConversation(convId: string | null): void {
+    const changed = this.active !== convId;
     this.active = convId;
+    if (changed) this.updateDialFocus();
     if (convId && this.visible) this.markOpenConversation(convId);
+  }
+
+  private updateDialFocus(): void {
+    if (this.stopped) return;
+    void this.chatTool('dial_policy', this.visible ? this.active ?? '' : '', 'false').catch(() => undefined);
   }
 
   private markOpenConversation(conversation: string): void {
@@ -347,6 +365,11 @@ export class HostedChatEngine implements ChatEngineApi {
   /* ------------------------------------------------------------------ engine events the screens care about */
 
   private onEvent(event: unknown): void {
+    if (event === 'DraftsChanged' || (typeof event === 'object' && event !== null && 'Lagged' in event)) {
+      this.draftRevision++;
+      this.emit();
+      if (event === 'DraftsChanged') return;
+    }
     if (typeof event === 'object' && event !== null) {
       const e = event as Record<string, Record<string, unknown>>;
       if (e.InviteFound && this.lookup) {
@@ -376,18 +399,19 @@ export class HostedChatEngine implements ChatEngineApi {
 
   /** A message arrived: read at once if that chat is open on screen, otherwise a notification. */
   private async incoming(conversation: string, messageId: string): Promise<void> {
-    if (this.visible && this.active === conversation) {
-      await this.engine.call('mark_conversation_read', { conversation }).catch(() => undefined);
-      return;
-    }
+    if (this.visible && this.active === conversation) return;
     await this.refresh();
+    if (this.visible && this.active === conversation) return;
     const message = this.state.messages[conversation]?.find((m) => m.messageId === messageId);
     if (!message) return;
     const person = this.state.contacts.find((c) => c.uid === conversation)?.name;
     const group = this.state.groups.find((g) => g.groupId === conversation);
     const channel = this.state.channels.find((c) => c.id === conversation);
-    const title = person ?? (group ? `${message.senderName} in ${group.name}` : channel ? `${message.senderName} in #${channel.name}` : message.senderName);
-    this.deps.onNotify(message, title, this.prefs.silentChats.includes(conversation));
+    const title = message.mentionsMe && group ? `Mentioned you in ${group.name}` : person ?? (group ? `${message.senderName} in ${group.name}` : channel ? `${message.senderName} in #${channel.name}` : message.senderName);
+    const allowed = await this.chatTool<boolean>('notify', conversation, String(message.mentionsMe === true)).catch(() => false);
+    if (allowed && (!this.visible || this.active !== conversation)) {
+      this.deps.onNotify(message, title, this.prefs.silentChats.includes(conversation));
+    }
   }
 
   /* ------------------------------------------------------------------ devices of the account */
@@ -556,6 +580,15 @@ export class HostedChatEngine implements ChatEngineApi {
 
   setMuteUntil(conversation: string, untilMs: number): void {
     void this.engine.call('set_mute_until', { conversation, until_ms: Math.max(0, Math.round(untilMs)) }).then(() => this.refresh(), () => undefined);
+  }
+
+  chatTool = async <T>(action: string, id: string, value = ''): Promise<T> => {
+    return JSON.parse(await this.engine.call<string>('chat_tool', { action, id, value })) as T;
+  };
+
+  async syncNow(): Promise<void> {
+    await this.engine.call('reset_dial_backoff', {});
+    this.scheduleRefresh();
   }
 
   setSilent(conversation: string, silent: boolean): void {
@@ -823,7 +856,7 @@ export class HostedChatEngine implements ChatEngineApi {
     const hits: SearchHit[] = [];
     for (const [convId, list] of Object.entries(this.state.messages)) {
       const convName =
-        this.state.contacts.find((c) => c.uid === convId)?.name ??
+        (convId === this.state.uid ? 'Saved messages' : this.state.contacts.find((c) => c.uid === convId)?.name) ??
         this.state.groups.find((g) => g.groupId === convId)?.name ??
         (convId.startsWith('chan:') ? `#${convId.slice(5)}` : convId);
       for (const m of list) {

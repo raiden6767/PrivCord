@@ -54,6 +54,8 @@ class RelaySockets(
     private val waiting = ArrayList<Pending>()
     private val inFlight = ConcurrentHashMap<String, Pending>()
     private var ticker: Job? = null
+    private var tickAt: Long? = null
+    private var networkUp = true
     @Volatile private var lastStatus = RelayStatus.IDLE
     @Volatile private var stopped = false
 
@@ -69,7 +71,7 @@ class RelaySockets(
         waiting.addAll(inFlight.values)
         inFlight.clear()
         setStatus(RelayStatus.IDLE)
-        if (!configured()) return
+        if (!configured() || !networkUp) return
         val cfg = network()
         val nostr = cfg.signaling.filterIsInstance<SignalingConfig.Nostr>().flatMap { it.relays }
         val relays = cfg.signaling.filterIsInstance<SignalingConfig.Relay>().map { it.url }
@@ -77,12 +79,12 @@ class RelaySockets(
         val client = SignalingClient(nostr, relays, true)
         rust = client
         for (m in mailboxes.toList()) apply(client, client.subscribe(m, now()))
-        startTicker()
     }
 
     private fun closeEverything() {
         ticker?.cancel()
         ticker = null
+        tickAt = null
         val old = rust
         rust = null
         if (old != null) runCatching { apply(old, old.stop()) }
@@ -94,16 +96,25 @@ class RelaySockets(
         runCatching { old?.close() }
     }
 
-    private fun startTicker() {
+    /** All callers hold the socket lock. Open sockets with nothing pending need no timer. */
+    private fun scheduleTick(client: SignalingClient) {
+        if (rust !== client) return
+        val online = client.status() == RelayStatus.ONLINE
+        val next = (sequenceOf(client.nextTickAt()) + waiting.asSequence().map {
+            if (online) minOf(it.retryAt, it.until) else it.until
+        }).filterNotNull().minOrNull()
+        if (next == tickAt) return
         ticker?.cancel()
-        ticker = scope.launch(Dispatchers.IO) {
-            while (isActive && !stopped) {
-                delay(TICK_MS)
+        tickAt = next
+        ticker = next?.let { deadline ->
+            scope.launch(Dispatchers.IO) {
+                delay((deadline - now()).coerceAtLeast(1L))
                 synchronized(this@RelaySockets) {
-                    rust?.let { client ->
-                        apply(client, client.tick(now()))
-                        flush(client)
-                    }
+                    if (!isActive || rust !== client || tickAt != deadline) return@synchronized
+                    ticker = null
+                    tickAt = null
+                    apply(client, client.tick(now()))
+                    flush(client)
                 }
             }
         }
@@ -113,6 +124,7 @@ class RelaySockets(
     fun subscribe(mailbox: String): Boolean {
         if (stopped || !configured()) return false
         if (!mailboxes.add(mailbox) && rust != null) return true
+        if (!networkUp) return true
         val client = rust ?: run {
             rebuild()
             return rust != null
@@ -136,7 +148,13 @@ class RelaySockets(
 
     /** The phone moved to another network or woke up: every connection is suspect, so replace them all now. */
     @Synchronized
-    fun networkChanged() {
+    fun networkChanged(available: Boolean) {
+        if (stopped) return
+        if (networkUp != available) {
+            networkUp = available
+            rebuild()
+            return
+        }
         val client = rust ?: return
         apply(client, client.suspectAll(now()))
     }
@@ -186,15 +204,17 @@ class RelaySockets(
     private fun flush(client: SignalingClient) {
         val at = now()
         waiting.removeAll { it.until <= at }
-        if (client.status() != RelayStatus.ONLINE) return
-        val due = waiting.filter { it.retryAt <= at }
-        waiting.removeAll(due.toSet())
-        for (p in due) {
-            inFlight[p.id] = p
-            runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, at) }
-                .onSuccess { apply(client, it) }
-                .onFailure { inFlight.remove(p.id) }
+        if (client.status() == RelayStatus.ONLINE) {
+            val due = waiting.filter { it.retryAt <= at }
+            waiting.removeAll(due.toSet())
+            for (p in due) {
+                inFlight[p.id] = p
+                runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, at) }
+                    .onSuccess { apply(client, it) }
+                    .onFailure { inFlight.remove(p.id) }
+            }
         }
+        scheduleTick(client)
     }
 
     private fun setStatus(status: RelayStatus) {
@@ -241,7 +261,10 @@ class RelaySockets(
                 }
             }
         }
-        if (rust === client) setStatus(client.status())
+        if (rust === client) {
+            setStatus(client.status())
+            scheduleTick(client)
+        }
     }
 
     private fun connect(client: SignalingClient, url: String, queue: ArrayDeque<SignalingStep>) {
@@ -298,7 +321,6 @@ class RelaySockets(
 
     private companion object {
         const val MAX_PENDING = 256
-        const val TICK_MS = 500L
         const val PUT_WAIT_MS = 30_000L
     }
 }

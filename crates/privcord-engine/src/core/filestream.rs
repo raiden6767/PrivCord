@@ -147,7 +147,7 @@ impl Core {
 
     /// The offer frame for a file message.
     pub(super) fn file_offer_frame(&mut self, id: &MessageId) -> Option<Value> {
-        if !self.ensure_send(id) {
+        if self.file_blocked(id) || !self.ensure_send(id) {
             return None;
         }
         Some(self.file_sends.get(id)?.offer.to_frame())
@@ -165,6 +165,9 @@ impl Core {
 
     /// Sends the next window of chunks to one recipient: up to `FILE_WINDOW_CHUNKS` past what they have.
     fn pump_stream(&mut self, peer: &UserId, id: &MessageId) {
+        if self.file_blocked(id) {
+            return;
+        }
         let key = (peer.clone(), id.clone());
         let Some(st) = self.file_streams.get(&key) else {
             return;
@@ -309,6 +312,9 @@ impl Core {
             .collect();
         for (peer, id) in due {
             self.file_waits.remove(&(peer.clone(), id.clone()));
+            if self.file_blocked(&id) {
+                continue;
+            }
             let small = self
                 .file_sends
                 .get(&id)

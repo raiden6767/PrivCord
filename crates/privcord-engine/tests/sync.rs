@@ -29,7 +29,9 @@ struct Relay {
 struct Device {
     core: Core,
     storage: Arc<MemoryStorage>,
+    secure: Arc<MemorySecureStore>,
     transport: Arc<RecordingTransport>,
+    notifier: Arc<RecordingNotifier>,
     subscribed: BTreeSet<String>,
     /// How far each mailbox has been delivered to this device.
     read: HashMap<String, usize>,
@@ -49,19 +51,22 @@ impl Device {
     ) -> Self {
         let transport = RecordingTransport::new();
         transport.set_signaling(true);
+        let notifier = RecordingNotifier::new();
         let core = Core::new(Ports {
             storage: storage.clone(),
-            secure,
+            secure: secure.clone(),
             transport: transport.clone(),
             clock: clock.clone(),
-            notifier: RecordingNotifier::new(),
+            notifier: notifier.clone(),
             entropy: Box::new(SeededEntropy::new(seed)),
         })
         .unwrap();
         Self {
             core,
             storage,
+            secure,
             transport,
+            notifier,
             subscribed: BTreeSet::new(),
             read: HashMap::new(),
         }
@@ -304,6 +309,178 @@ fn phone_and_laptop_catch_up_with_each_other_without_ever_being_online_together(
 }
 
 #[test]
+fn mentions_only_suppresses_ordinary_group_notifications() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut ben, _, _) = chatting_pair(&clock);
+    let (ann_id, ben_id, ann_addr) = link_friend_to_phone(&mut ann, &mut ben, false);
+    let group = ann.core.create_group("Team", &[ben_id.clone()]).unwrap();
+    pump_link(&mut ann, &ann_addr, &mut ben, &ben_id);
+    ben.core
+        .chat_tool("set_mentions_only", &group, "true")
+        .unwrap();
+    ben.notifier.taken();
+    ann.core
+        .send_group_message(&group, "ordinary group chatter", None)
+        .unwrap();
+    pump_link(&mut ann, &ann_addr, &mut ben, &ben_id);
+    assert!(ben.notifier.taken().is_empty());
+    assert!(ben.texts().iter().any(|m| m == "ordinary group chatter"));
+    let mention = format!("@[Ben]({ben_id}) can you check this?");
+    ann.core.send_group_message(&group, &mention, None).unwrap();
+    pump_link(&mut ann, &ann_id, &mut ben, &ben_id);
+    assert_eq!(ben.notifier.taken().len(), 1);
+    assert_eq!(
+        ben.core.chat_tool("notify", &group, "false").unwrap(),
+        "false"
+    );
+    assert_eq!(
+        ben.core.chat_tool("notify", &group, "true").unwrap(),
+        "true"
+    );
+}
+
+#[test]
+fn transfer_inbox_pauses_uploads_and_resumes_when_wifi_is_available() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut ben, _, _) = chatting_pair(&clock);
+    let (_, ben_id, ann_addr) = link_friend_to_phone(&mut ann, &mut ben, false);
+    ann.core.chat_tool("wifi_only", "", "true").unwrap();
+    let file = ann
+        .core
+        .send_file(
+            &ben_id,
+            "sample.txt",
+            "text/plain",
+            b"shared file".to_vec(),
+            None,
+        )
+        .unwrap();
+    ann.core.chat_tool("pause", file.as_str(), "").unwrap();
+    let inbox = ann.core.chat_tool("transfers", "", "").unwrap();
+    assert!(inbox.contains("paused"));
+    ann.core.chat_tool("resume", file.as_str(), "").unwrap();
+    assert!(ann
+        .core
+        .chat_tool("transfers", "", "")
+        .unwrap()
+        .contains("\"wifi\""));
+    pump_link(&mut ann, &ann_addr, &mut ben, &ben_id);
+    assert!(ben.core.file(&file).unwrap().is_none());
+    ann.core.chat_tool("wifi_available", "", "true").unwrap();
+    for _ in 0..4 {
+        clock.advance(2_000);
+        ann.core.tick();
+        pump_link(&mut ann, &ann_addr, &mut ben, &ben_id);
+    }
+    assert_eq!(ben.core.file(&file).unwrap().unwrap().bytes, b"shared file");
+    assert!(ann
+        .core
+        .chat_tool("transfers", "", "")
+        .unwrap()
+        .contains("complete"));
+}
+
+#[test]
+fn drafts_catch_up_by_conversation_and_do_not_overwrite_a_newer_local_edit() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("drafts phone", &clock);
+    phone.core.create_identity().unwrap();
+    let own = phone.core.own_uid().unwrap().to_string();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let mut draft_events = laptop.core.subscribe();
+    let set = |device: &mut Device, expected: &str, text: &str| {
+        let input = serde_json::json!({ "expected": expected, "text": text }).to_string();
+        let raw = device.core.chat_tool("set_draft", &own, &input).unwrap();
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()
+    };
+    assert_eq!(set(&mut phone, "", "phone draft")["saved"], true);
+    for _ in 0..5 {
+        clock.advance(4_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert_eq!(
+        laptop.core.chat_tool("draft", &own, "").unwrap(),
+        "\"phone draft\""
+    );
+    assert!(std::iter::from_fn(|| draft_events.try_recv().ok())
+        .any(|(_, event)| matches!(event, privcord_engine::api::EngineEvent::DraftsChanged)));
+    assert_eq!(set(&mut laptop, "", "stale draft")["saved"], false);
+    assert_eq!(set(&mut laptop, "phone draft", "")["saved"], true);
+    for _ in 0..5 {
+        clock.advance(4_000);
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    assert_eq!(phone.core.chat_tool("draft", &own, "").unwrap(), "\"\"");
+    assert!(phone.texts().is_empty());
+}
+
+#[test]
+fn saved_notes_and_files_reach_linked_devices_without_a_friend_outbox() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("saved messages phone", &clock);
+    phone.core.create_identity().unwrap();
+    let own = phone.core.own_uid().unwrap().clone();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+
+    phone
+        .core
+        .send_message(&own, "a note to myself", None)
+        .unwrap();
+    let file = phone
+        .core
+        .send_file(&own, "note.txt", "text/plain", b"saved file".to_vec(), None)
+        .unwrap();
+    assert_eq!(phone.core.snapshot().queued, 0);
+    assert!(phone.core.snapshot().contacts.is_empty());
+    for _ in 0..12 {
+        clock.advance(2_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        if laptop.core.file(&file).unwrap().is_some() {
+            break;
+        }
+    }
+    assert!(laptop.texts().contains(&"a note to myself".to_owned()));
+    assert_eq!(
+        laptop.core.file(&file).unwrap().unwrap().bytes,
+        b"saved file"
+    );
+    assert_eq!(laptop.core.snapshot().queued, 0);
+    assert!(laptop.notifier.taken().is_empty());
+
+    laptop
+        .core
+        .send_message(&own, "from the laptop", None)
+        .unwrap();
+    for _ in 0..4 {
+        clock.advance(2_000);
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    assert!(phone.texts().contains(&"from the laptop".to_owned()));
+
+    // An older build recorded the received sync cursor but skipped the personal conversation.
+    let note = laptop.message_id("a note to myself");
+    let (storage, secure) = (laptop.storage.clone(), laptop.secure.clone());
+    drop(laptop);
+    storage
+        .apply(&[
+            StorageOp::DeleteMessage(note),
+            StorageOp::SetKv {
+                key: "sync.projected.saved.v1".into(),
+                value: b"false".to_vec(),
+            },
+        ])
+        .unwrap();
+    let upgraded = Device::on("upgraded laptop", &clock, storage, secure);
+    assert!(upgraded.texts().contains(&"a note to myself".to_owned()));
+}
+
+#[test]
 fn hiding_a_message_before_its_remote_deletion_does_not_stall_sync() {
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();
@@ -420,6 +597,142 @@ fn an_idle_linked_device_catches_up_after_the_first_copy_of_a_friends_message_is
         laptop.online(&mut relay);
     }
     assert!(laptop.texts().iter().any(|t| t == "one inbound message"));
+}
+
+#[test]
+fn a_lost_catch_up_response_is_retried_and_confirmed_without_another_message() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut phone, mut friend, _, mut relay) = chatting_pair(&clock);
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let confirmation = |from: &Device, other: &Device| {
+        let id = other.core.this_device_id().unwrap();
+        from.core
+            .snapshot()
+            .devices
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap()
+            .sync_confirmed
+    };
+    for _ in 0..5 {
+        clock.advance(30_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        friend.online(&mut relay);
+    }
+    assert_eq!(confirmation(&phone, &laptop), Some(true));
+
+    let (account, friend_addr, phone_addr) = link_friend_to_phone(&mut phone, &mut friend, true);
+    friend
+        .core
+        .send_message(&account, "one missed message", None)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut friend, &friend_addr);
+    assert_eq!(confirmation(&phone, &laptop), Some(false));
+
+    // Drop the first upload, then let the laptop see only the phone's new cursor.
+    relay.lose = true;
+    phone.online(&mut relay);
+    relay.lose = false;
+    clock.advance(5_000);
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert_eq!(confirmation(&laptop, &phone), Some(false));
+
+    // Also lose the response to the first catch-up request, after the adapter accepts it.
+    relay.lose = true;
+    phone.online(&mut relay);
+    relay.lose = false;
+    assert!(!laptop
+        .texts()
+        .iter()
+        .any(|text| text == "one missed message"));
+
+    for _ in 0..5 {
+        clock.advance(10_000);
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    assert_eq!(
+        laptop
+            .texts()
+            .iter()
+            .filter(|text| *text == "one missed message")
+            .count(),
+        1
+    );
+    assert_eq!(confirmation(&laptop, &phone), Some(true));
+    assert_eq!(confirmation(&phone, &laptop), Some(true));
+}
+
+#[test]
+fn a_notification_is_not_read_and_opening_the_chat_on_a_linked_device_sends_the_receipt() {
+    use privcord_domain::message::DeliveryState::{Delivered, Read};
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut phone, mut friend, _, mut relay) = chatting_pair(&clock);
+    let friend_uid = friend.core.own_uid().unwrap().clone();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..4 {
+        clock.advance(30_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        friend.online(&mut relay);
+    }
+    phone.notifier.taken();
+
+    let (account, friend_addr, phone_addr) = link_friend_to_phone(&mut phone, &mut friend, true);
+    friend
+        .core
+        .send_message(&account, "notification only", None)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut friend, &friend_addr);
+    assert_eq!(phone.notifier.taken().len(), 1);
+    assert_eq!(delivery(&friend, "notification only"), Delivered);
+
+    laptop.core.set_background_policy(false, false);
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(!laptop
+        .texts()
+        .iter()
+        .any(|text| text == "notification only"));
+
+    // Model a network handoff with a fresh relay subscription. The friend sends nothing more.
+    laptop.transport.set_signaling(false);
+    laptop.online(&mut relay);
+    laptop.transport.set_signaling(true);
+    laptop.core.set_background_policy(true, true);
+    laptop.core.reset_dial_backoff(None);
+    for _ in 0..4 {
+        clock.advance(5_000);
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+        friend.online(&mut relay);
+    }
+    assert_eq!(delivery(&friend, "notification only"), Delivered);
+    assert_eq!(
+        laptop
+            .texts()
+            .iter()
+            .filter(|text| *text == "notification only")
+            .count(),
+        1
+    );
+    laptop.core.mark_read(&friend_uid).unwrap();
+    for _ in 0..4 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+        friend.online(&mut relay);
+    }
+    assert_eq!(delivery(&friend, "notification only"), Read);
+    assert_eq!(
+        phone
+            .texts()
+            .iter()
+            .filter(|text| *text == "notification only")
+            .count(),
+        1
+    );
 }
 
 #[test]

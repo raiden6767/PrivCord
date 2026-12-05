@@ -4,9 +4,10 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.privcord_ffi.LanPeerDto
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -32,6 +33,8 @@ class AndroidLan(
     private val scope: CoroutineScope,
     private val beacon: (port: Int) -> String?,
     private val discover: () -> Boolean,
+    private val onScreen: () -> Boolean,
+    private val expectedPeers: () -> Set<String>,
     private val seen: (beacon: String) -> LanPeerDto?,
     private val onUp: (peer: String) -> Unit,
     private val onFrame: (peer: String, text: String) -> Unit,
@@ -45,6 +48,7 @@ class AndroidLan(
     private var server: ServerSocket? = null
     private var udp: DatagramSocket? = null
     private var lock: WifiManager.MulticastLock? = null
+    private val discoveryChanged = Channel<Unit>(Channel.CONFLATED)
 
     fun start() {
         if (running) return
@@ -68,20 +72,34 @@ class AndroidLan(
             val to = InetAddress.getByName("255.255.255.255")
             while (running && isActive) {
                 val hello = if (discover()) beacon(port) else null
+                val settled = allLanPeersConnected(expectedPeers(), connections.keys)
                 synchronized(connectionLock) {
                     // A lone device has no one to find. Keep the Wi-Fi multicast lock only while LAN sync is usable.
-                    if (running && hello != null && lock == null) {
+                    if (running && discover() && hello != null && lock == null) {
                         lock = runCatching {
                             (app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
                                 .createMulticastLock("duocord-lan").apply { setReferenceCounted(false); acquire() }
                         }.getOrNull()
-                    } else if (hello == null) {
-                        runCatching { lock?.release() }
-                        lock = null
+                    } else if (hello == null || !discover()) {
+                        releaseDiscoveryLock()
                     }
                 }
                 hello?.toByteArray()?.let { b -> runCatching { socket.send(DatagramPacket(b, b.size, to, BEACON_PORT)) } }
-                delay(EVERY_MS)
+                when {
+                    !discover() -> discoveryChanged.receive()
+                    hello != null && settled -> {
+                        // Connected TCP peers don't need a multicast lock. Still listen regularly for returning devices.
+                        val changed = withTimeoutOrNull(CONNECTED_WINDOW_MS) { discoveryChanged.receive() }
+                        synchronized(connectionLock) { releaseDiscoveryLock() }
+                        if (changed == null) withTimeoutOrNull(IDLE_BEACON_MS - CONNECTED_WINDOW_MS) {
+                            discoveryChanged.receive()
+                        }
+                    }
+                    else -> {
+                        val wait = if (hello != null && onScreen()) ACTIVE_BEACON_MS else IDLE_BEACON_MS
+                        withTimeoutOrNull(wait) { discoveryChanged.receive() }
+                    }
+                }
             }
         }
         // Beacons in: the side the engine picks connects.
@@ -148,6 +166,7 @@ class AndroidLan(
                 return
             }
             onUp(peer)
+            discoveryChanged.trySend(Unit)
         }
         scope.launch(Dispatchers.IO) {
             try {
@@ -170,8 +189,10 @@ class AndroidLan(
 
     /** Stop existing LAN links as soon as the selected network policy disallows discovery. */
     fun refreshPolicy() {
+        discoveryChanged.trySend(Unit)
         if (discover()) return
         synchronized(connectionLock) {
+            releaseDiscoveryLock()
             for (socket in handshakes.toList()) runCatching { socket.close() }
             for ((peer, connection) in connections.entries.toList()) {
                 if (connections.remove(peer, connection)) {
@@ -195,13 +216,19 @@ class AndroidLan(
     private fun forget(peer: String, connection: Connection) {
         runCatching { connection.socket.close() }
         synchronized(connectionLock) {
-            if (connections.remove(peer, connection)) onDown(peer)
+            if (connections.remove(peer, connection)) {
+                discoveryChanged.trySend(Unit)
+                onDown(peer)
+            }
         }
     }
 
     fun close(peer: String) {
         synchronized(connectionLock) {
-            connections.remove(peer)?.let { runCatching { it.socket.close() } }
+            connections.remove(peer)?.let {
+                discoveryChanged.trySend(Unit)
+                runCatching { it.socket.close() }
+            }
         }
     }
 
@@ -211,16 +238,24 @@ class AndroidLan(
             for (peer in connections.keys.toList()) close(peer)
             handshakes.forEach { runCatching { it.close() } }
             handshakes.clear()
-            runCatching { lock?.release() }
-            lock = null
+            releaseDiscoveryLock()
         }
         runCatching { server?.close() }
         runCatching { udp?.close() }
+        discoveryChanged.trySend(Unit)
+    }
+
+    /** Caller holds connectionLock. */
+    private fun releaseDiscoveryLock() {
+        runCatching { lock?.release() }
+        lock = null
     }
 
     private companion object {
         const val BEACON_PORT = 47_811
-        const val EVERY_MS = 5_000L
+        const val ACTIVE_BEACON_MS = 5_000L
+        const val IDLE_BEACON_MS = 30_000L
+        const val CONNECTED_WINDOW_MS = 8_000L
         const val MAX_HANDSHAKES = 8
         const val MAX_LINE = 512 * 1024
 
@@ -228,6 +263,9 @@ class AndroidLan(
         const val MAX_HELLO = 4096
     }
 }
+
+internal fun allLanPeersConnected(expected: Set<String>, connected: Set<String>): Boolean =
+    expected.isNotEmpty() && connected.containsAll(expected)
 
 /** A line of at most `max` characters, or null at the end of the stream or when it runs longer (never read to its end). */
 internal fun BufferedReader.readLineMax(max: Int): String? {

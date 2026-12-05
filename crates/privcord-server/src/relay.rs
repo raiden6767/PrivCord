@@ -4,6 +4,7 @@
 //! connections do not wait on one lock.
 
 use crate::config::RelayConfig;
+use crate::push_wake::PushWake;
 use crate::store::Store;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -104,6 +105,7 @@ pub struct RelayLimits {
 }
 
 pub struct Relay {
+    push: Option<PushWake>,
     limits: RelayLimits,
     cfg: RelayConfig,
     shards: Vec<Mutex<Shard>>,
@@ -153,6 +155,7 @@ impl Relay {
     /// `store` is `Some` when messages are kept for offline people.
     pub fn new(cfg: RelayConfig, store: Option<Store>, now_ms: i64) -> Self {
         let relay = Self {
+            push: cfg.push_wake_file.as_deref().and_then(PushWake::load),
             limits: RelayLimits {
                 keep_offline: std::sync::atomic::AtomicBool::new(true),
                 frames_per_minute: AtomicU64::new(cfg.rate_limit),
@@ -643,6 +646,11 @@ impl Relay {
             stored_event_ts = now;
         }
         self.stats.put.fetch_add(1, Ordering::Relaxed);
+        if kind == Some("msg") {
+            if let Some(push) = &self.push {
+                push.accepted(mailbox, now);
+            }
+        }
         // Everyone listening gets it (a copy of each connection's handle, so no lock is held while sending).
         let listeners: Vec<Conn> = lock(self.shard(mailbox))
             .subs

@@ -854,6 +854,53 @@ fn resetting_the_dial_backoff_dials_again_at_the_next_tick_instead_of_waiting() 
 }
 
 #[test]
+fn idle_relay_reconnects_preserve_quiet_backoff_but_allow_focus_and_direct_fallback() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut me = node("idle-phone", &clock);
+    let mut friend = node("quiet-friend", &clock);
+    befriend(&mut me, &mut friend);
+    let dials = |me: &mut Node| {
+        drain_events(me)
+            .into_iter()
+            .filter(|event| matches!(event, EngineEvent::DialRequested { .. }))
+            .count()
+    };
+    me.core.chat_tool("battery_idle", "", "true").unwrap();
+    me.core.chat_tool("dial_policy", "", "true").unwrap();
+    me.core.tick();
+    assert_eq!(dials(&mut me), 1);
+
+    clock.advance(11_000);
+    me.core.reset_dial_backoff(None);
+    me.core.tick();
+    assert_eq!(
+        dials(&mut me),
+        0,
+        "an online relay does not restart quiet retries"
+    );
+
+    me.core
+        .chat_tool("dial_policy", friend.uid.as_str(), "true")
+        .unwrap();
+    me.core.tick();
+    assert_eq!(
+        dials(&mut me),
+        1,
+        "the focused chat can reconnect without the quiet delay"
+    );
+
+    clock.advance(1_000);
+    me.core.chat_tool("dial_policy", "", "false").unwrap();
+    me.core.reset_dial_backoff(None);
+    me.core.tick();
+    assert_eq!(
+        dials(&mut me),
+        1,
+        "direct-only operation still resets normal backoff"
+    );
+}
+
+#[test]
 fn replayed_offers_and_answers_to_replaced_offers_are_ignored_and_a_quiet_link_gives_way() {
     use privcord_engine::SignalMessage;
     let clock = FakeClock::at(1_700_000_000_000);

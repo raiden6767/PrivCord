@@ -68,7 +68,7 @@ impl BleLink {
         )
         .await
         .map_err(|_| "Bluetooth write timed out.".to_owned())?
-        .map_err(|e| e.to_string())
+        .map_err(radio_error)
     }
 
     pub async fn disconnect(self) {
@@ -86,6 +86,19 @@ fn payload_size(mtu: u16) -> usize {
     }
 }
 
+fn radio_error(error: btleplug::Error) -> String {
+    match error {
+        btleplug::Error::PermissionDenied => {
+            "Bluetooth access was denied. Allow Bluetooth in system settings, then try again."
+                .into()
+        }
+        btleplug::Error::DeviceNotFound | btleplug::Error::NotConnected => {
+            "The nearby device disconnected. Move closer and try again.".into()
+        }
+        _ => error.to_string(),
+    }
+}
+
 /// Scan until a device advertises one of `accept` (8-byte tags), then connect and wire up notifications.
 pub async fn scan_and_connect(
     accept: Vec<Vec<u8>>,
@@ -95,53 +108,50 @@ pub async fn scan_and_connect(
     if accept.is_empty() || accept.iter().any(|t| t.len() != TAG_BYTES) {
         return Err("accept list must contain 8-byte tags".into());
     }
-    let manager = Manager::new().await.map_err(|e| e.to_string())?;
+    let manager = Manager::new().await.map_err(radio_error)?;
     let adapter = manager
         .adapters()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(radio_error)?
         .into_iter()
         .next()
         .ok_or("No Bluetooth adapter found.")?;
     if adapter.adapter_state().await.ok() == Some(CentralState::PoweredOff) {
         return Err("Bluetooth is off. Turn it on in system settings, then try again.".into());
     }
-    let mut events = adapter.events().await.map_err(|e| e.to_string())?;
+    let mut events = adapter.events().await.map_err(radio_error)?;
     // No service filter: the tag, not the service UUID, identifies our contact (the service is not advertised).
     adapter
         .start_scan(ScanFilter::default())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(radio_error)?;
 
     let found = tokio::time::timeout(timeout, async {
         while let Some(event) = events.next().await {
-            if let CentralEvent::ManufacturerDataAdvertisement {
-                id,
-                manufacturer_data,
-            } = event
-            {
-                if let Some(data) = manufacturer_data.get(&COMPANY_ID) {
-                    if accept.iter().any(|tag| tag.as_slice() == data.as_slice()) {
-                        return Some(id);
-                    }
+            match event {
+                CentralEvent::StateUpdate(CentralState::PoweredOff) => {
+                    return Err("Bluetooth was turned off. Turn it on, then try again.");
                 }
+                CentralEvent::ManufacturerDataAdvertisement { id, manufacturer_data }
+                    if manufacturer_data.get(&COMPANY_ID).is_some_and(|data| accept.contains(data)) =>
+                {
+                    return Ok(id);
+                }
+                _ => {}
             }
         }
-        None
+        Err("The system stopped the Bluetooth search. Check Bluetooth in system settings and try again.")
     })
     .await;
-    let _ = adapter.stop_scan().await;
-    let id = found
-        .map_err(|_| "scan timed out: contact not nearby".to_string())?
-        .ok_or("Bluetooth event stream ended")?;
+    let _ = tokio::time::timeout(SETUP_TIMEOUT, adapter.stop_scan()).await;
+    let id = found.map_err(|_| {
+        "No nearby device found. Move closer and tap Connect via Bluetooth in the chat on the phone."
+    })??;
 
-    let peripheral = adapter.peripheral(&id).await.map_err(|e| e.to_string())?;
+    let peripheral = adapter.peripheral(&id).await.map_err(radio_error)?;
     let setup = tokio::time::timeout(SETUP_TIMEOUT, async {
-        peripheral.connect().await.map_err(|e| e.to_string())?;
-        peripheral
-            .discover_services()
-            .await
-            .map_err(|e| e.to_string())?;
+        peripheral.connect().await.map_err(radio_error)?;
+        peripheral.discover_services().await.map_err(radio_error)?;
         let chars = peripheral.characteristics();
         let find = |uuid: Uuid| {
             chars
@@ -151,11 +161,8 @@ pub async fn scan_and_connect(
                 .ok_or_else(|| format!("characteristic {uuid} missing"))
         };
         let (rx, tx) = (find(RX_UUID)?, find(TX_UUID)?);
-        let notifications = peripheral
-            .notifications()
-            .await
-            .map_err(|e| e.to_string())?;
-        peripheral.subscribe(&tx).await.map_err(|e| e.to_string())?;
+        let notifications = peripheral.notifications().await.map_err(radio_error)?;
+        peripheral.subscribe(&tx).await.map_err(radio_error)?;
         Ok::<_, String>((rx, notifications, payload_size(peripheral.mtu())))
     })
     .await
@@ -181,6 +188,10 @@ pub async fn scan_and_connect(
                 },
                 event = events.next() => match event {
                     Some(CentralEvent::DeviceDisconnected(peer)) if peer == id => break,
+                    Some(CentralEvent::StateUpdate(CentralState::PoweredOff)) => {
+                        sink(BleEvent::Error("Bluetooth was turned off.".into()));
+                        break;
+                    }
                     Some(_) => {}
                     None => break,
                 },

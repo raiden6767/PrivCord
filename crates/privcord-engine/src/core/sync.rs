@@ -71,6 +71,7 @@ const KIND_CONTACT: &str = "contact";
 const KIND_GROUP: &str = "group";
 /// Set once this install has put the history it had before sync into its log.
 const KV_BACKFILLED: &str = "sync.backfilled";
+const KV_SAVED_PROJECTED: &str = "sync.projected.saved.v1";
 /// Existing installs may have marked history backfilled before contacts were included.
 const KV_CONTACTS_BACKFILLED: &str = "sync.backfilled.contacts.v1";
 const MAX_PENDING_OPS: usize = 100_000;
@@ -78,6 +79,9 @@ const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
 /// The transport can accept a put before a relay stores it. Advertise the new head separately.
 const HELLO_AFTER_PUT_MS: i64 = 3 * 1000;
+/// Retry known gaps without waiting for the periodic hello.
+const HELLO_WITH_GAPS_MS: i64 = 25 * 1000;
+const MAX_QUICK_HELLOS: u8 = 4;
 /// Limit catch-up responses to each device independently.
 const ANSWER_GAP_MS: i64 = 20 * 1000;
 const RELAY_TTL_SEC: u32 = 7 * 24 * 3600;
@@ -474,10 +478,14 @@ pub(super) struct SyncState {
     resubscribe: bool,
     last_hello: i64,
     hello_due_at: Option<i64>,
+    quick_hellos: u8,
     last_answer: BTreeMap<String, i64>,
     pending_answers: BTreeMap<String, Summary>,
+    /// Authenticated cursors that the other devices have actually reported applying.
+    remote_summaries: BTreeMap<String, Summary>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
+    background_batch_at: Option<i64>,
     /// How many events of each group were last put in the log.
     group_counts: BTreeMap<String, usize>,
     /// The account's sync key; `None` on a linked device until another device of the account hands it over.
@@ -531,7 +539,8 @@ impl Core {
             })
             .filter_map(|m| match &m.conversation {
                 ConversationId::Direct(p)
-                    if !self.understands_devices(p)
+                    if self.uid.as_ref() != Some(p)
+                        && !self.understands_devices(p)
                         && !self
                             .outbox
                             .iter()
@@ -711,9 +720,12 @@ impl Core {
             resubscribe: false,
             last_hello: i64::MIN / 2,
             hello_due_at: None,
+            quick_hellos: 0,
             last_answer: BTreeMap::new(),
             pending_answers: BTreeMap::new(),
+            remote_summaries: BTreeMap::new(),
             pushed,
+            background_batch_at: None,
             group_counts,
             key,
             key_sig,
@@ -727,7 +739,35 @@ impl Core {
         if recover_journal {
             self.take_entries(Vec::new(), now);
         }
+        self.recover_saved_messages();
         Ok(())
+    }
+
+    /// Older apps could keep a saved message in the sync log but skip it when applying it to chat history.
+    fn recover_saved_messages(&mut self) {
+        if self.kv_json::<bool>(KV_SAVED_PROJECTED) == Some(true) {
+            return;
+        }
+        let (Some(sync), Some(own)) = (self.sync.as_ref(), self.uid.as_ref()) else {
+            return;
+        };
+        let saved: Vec<Value> = sync
+            .replica
+            .state()
+            .message_bodies()
+            .filter_map(|(id, body)| {
+                let personal = body.get("conv").and_then(Value::as_str) == Some(own.as_str())
+                    && body.get("senderId").and_then(Value::as_str) == Some(own.as_str());
+                (personal && MessageId::new(id).is_ok_and(|id| !self.messages.contains_key(&id)))
+                    .then_some(body)
+            })
+            .collect();
+        if self.project_sync_changes(&[], &saved) {
+            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                key: KV_SAVED_PROJECTED.into(),
+                value: b"true".to_vec(),
+            }]);
+        }
     }
 
     fn store_key(
@@ -1173,6 +1213,64 @@ impl Core {
         ok
     }
 
+    /// Whether each known device reported the same durably applied chat history.
+    pub(super) fn device_sync_confirmations(&self) -> BTreeMap<&str, bool> {
+        let Some(sync) = self
+            .sync
+            .as_ref()
+            .filter(|s| !s.remote_summaries.is_empty())
+        else {
+            return BTreeMap::new();
+        };
+        let ours = sync.replica.summary();
+        let mut locally_complete = None;
+        sync.remote_summaries
+            .iter()
+            .map(|(device, theirs)| {
+                let confirmed = ours == *theirs
+                    && *locally_complete.get_or_insert_with(|| {
+                        !self.sync_projection_pending()
+                            && !self.waiting_for_key()
+                            && sync.pending_items.is_empty()
+                            && self.ports.storage.kv(KV_PENDING).is_ok_and(|pending| {
+                                pending.as_deref().is_none_or(|bytes| bytes == b"[]")
+                            })
+                    });
+                (device.as_str(), confirmed)
+            })
+            .collect()
+    }
+
+    fn remember_sync_summary(&mut self, device: &str, reported: &Summary) {
+        let Some(sync) = self.sync.as_mut() else {
+            return;
+        };
+        if !self
+            .device_list
+            .as_ref()
+            .and_then(|list| list.get(device))
+            .is_some_and(privcord_crypto::devices::DeviceEntry::active)
+        {
+            return;
+        }
+        let summaries = &mut sync.remote_summaries;
+        let previous = summaries.get(device);
+        if previous == Some(reported) {
+            return;
+        }
+        // A relay can replay older hellos after a reconnect. Do not turn back a cursor because of one.
+        if previous.is_some_and(|heads| {
+            heads
+                .iter()
+                .any(|(stream, seq)| reported.get(stream).copied().unwrap_or_default() < *seq)
+        }) {
+            return;
+        }
+        summaries.insert(device.to_owned(), reported.clone());
+        sync.quick_hellos = 0;
+        self.hub.publish(EngineEvent::SettingsChanged);
+    }
+
     fn post_hello(&mut self) {
         if self.sync_projection_pending() {
             return;
@@ -1182,17 +1280,42 @@ impl Core {
         };
         let payload =
             json!({ "t": "hello", "list": list.to_json(), "summary": sync.replica.summary() });
-        if self.post_self(&payload) {
-            if let Some(s) = self.sync.as_mut() {
-                s.last_hello = self.ports.clock.now_ms();
-                s.hello_due_at = None;
-            }
+        let posted = self.post_self(&payload);
+        if let Some(s) = self.sync.as_mut() {
+            let now = self.ports.clock.now_ms();
+            s.last_hello = now;
+            s.hello_due_at = (!posted).then_some(now + HELLO_WITH_GAPS_MS);
         }
+    }
+
+    fn retry_relay_sync(&self, now: i64) -> bool {
+        let Some(sync) = self.sync.as_ref() else {
+            return false;
+        };
+        if now.saturating_sub(sync.last_hello) < HELLO_WITH_GAPS_MS
+            || sync.remote_summaries.is_empty()
+            || sync.quick_hellos >= MAX_QUICK_HELLOS
+        {
+            return false;
+        }
+        let ours = sync.replica.summary();
+        sync.remote_summaries.iter().any(|(device, theirs)| {
+            self.device_list
+                .as_ref()
+                .and_then(|list| list.get(device))
+                .is_some_and(privcord_crypto::devices::DeviceEntry::active)
+                && theirs
+                    .iter()
+                    .any(|(stream, seq)| ours.get(stream).copied().unwrap_or_default() < *seq)
+        })
     }
 
     pub(super) fn refresh_account_sync(&mut self) {
         if let Some(s) = self.sync.as_mut() {
             s.last_hello = i64::MIN / 2;
+            s.quick_hellos = 0;
+            s.link_told.clear();
+            s.background_batch_at = Some(self.ports.clock.now_ms());
         }
     }
 
@@ -1203,9 +1326,19 @@ impl Core {
             return;
         }
         self.internet_sync_allowed = internet_sync;
+        self.diag(
+            "sync",
+            if internet_sync {
+                "internet sync resumed"
+            } else {
+                "internet sync paused"
+            },
+            "",
+        );
         if let Some(sync) = self.sync.as_mut() {
             if internet_sync {
                 sync.last_hello = i64::MIN / 2;
+                sync.quick_hellos = 0;
                 sync.link_told.clear();
             } else {
                 for label in sync.subscribed.drain(..) {
@@ -1306,7 +1439,20 @@ impl Core {
             now - s.last_hello >= HELLO_EVERY_MS || s.hello_due_at.is_some_and(|at| now >= at)
         });
         if talk && (fresh || due) {
+            let periodic = self
+                .sync
+                .as_ref()
+                .is_some_and(|s| now - s.last_hello >= HELLO_EVERY_MS);
             self.post_hello();
+            if let Some(s) = self.sync.as_mut().filter(|_| fresh || periodic) {
+                s.quick_hellos = 0;
+            }
+        } else if talk && !self.sync_projection_pending() && self.retry_relay_sync(now) {
+            self.diag("sync", "requesting missing history again", "");
+            self.post_hello();
+            if let Some(s) = self.sync.as_mut() {
+                s.quick_hellos += 1;
+            }
         }
         self.flush_sync_answers(now);
         // Our own new entries, once there is another device to read them.
@@ -1327,9 +1473,28 @@ impl Core {
         let Some(top) = mine.last().map(|e| e.seq) else {
             return;
         };
+        if self.battery_idle
+            && mine.len() < ANSWER_MAX
+            && mine.iter().all(|entry| {
+                matches!(
+                    entry.kind.as_str(),
+                    kind::READ | kind::SEEN | kind::TICK | kind::SETTING
+                )
+            })
+        {
+            if let Some(s) = self.sync.as_mut() {
+                let due = *s
+                    .background_batch_at
+                    .get_or_insert(now.saturating_add(8_000));
+                if now < due {
+                    return;
+                }
+            }
+        }
         if self.post_entries(mine) {
             if let Some(s) = self.sync.as_mut() {
                 s.pushed = top;
+                s.background_batch_at = None;
                 s.hello_due_at.get_or_insert(now + HELLO_AFTER_PUT_MS);
             }
             let _ = self.ports.storage.apply(&[StorageOp::SetKv {
@@ -1382,10 +1547,15 @@ impl Core {
         }
         match frame.get("t").and_then(Value::as_str) {
             Some("hello") if self.direct_sync_allowed(peer) && !self.sync_projection_pending() => {
-                let theirs: Summary = frame
+                let Some(theirs) = frame
                     .get("summary")
-                    .and_then(|s| serde_json::from_value(s.clone()).ok())
-                    .unwrap_or_default();
+                    .and_then(|s| serde_json::from_value::<Summary>(s.clone()).ok())
+                else {
+                    return;
+                };
+                if let Some(device) = Self::device_of(peer) {
+                    self.remember_sync_summary(device, &theirs);
+                }
                 let Some(s) = self.sync.as_ref() else { return };
                 let base_note = s
                     .replica
@@ -1620,10 +1790,13 @@ impl Core {
         }
         match payload.get("t").and_then(Value::as_str) {
             Some("hello") => {
-                let theirs: Summary = payload
+                let Some(theirs) = payload
                     .get("summary")
-                    .and_then(|s| serde_json::from_value(s.clone()).ok())
-                    .unwrap_or_default();
+                    .and_then(|s| serde_json::from_value::<Summary>(s.clone()).ok())
+                else {
+                    return;
+                };
+                self.remember_sync_summary(device, &theirs);
                 // A relay drain can include both an old summary and that device's current one.
                 // Answer once on the next tick, after all summaries in the drain have arrived.
                 if let Some(sync) = self.sync.as_mut() {
@@ -2081,7 +2254,17 @@ impl Core {
             .any(|(k, v)| ours.get(k).copied().unwrap_or(0) < *v);
         if !missing.is_empty() {
             let full_batch = missing.len() == ANSWER_MAX;
+            let count = missing.len();
             let posted = self.post_entries(missing);
+            self.diag(
+                "sync",
+                if posted {
+                    "queued catch-up entries"
+                } else {
+                    "catch-up send will retry"
+                },
+                &format!("entries={count}"),
+            );
             if let Some(s) = self.sync.as_mut() {
                 // Back off even if the transport rejected the send, then retry with this summary.
                 s.last_answer.insert(device.to_owned(), now);
@@ -2095,7 +2278,12 @@ impl Core {
                 }
             }
         }
-        if behind {
+        if behind
+            && self
+                .sync
+                .as_ref()
+                .is_some_and(|s| now.saturating_sub(s.last_hello) >= HELLO_AFTER_PUT_MS)
+        {
             self.post_hello();
         }
         if let Some(id) = needs {
@@ -2159,6 +2347,18 @@ impl Core {
         }
         if let Some(s) = self.sync.as_mut() {
             s.projection_pending = false;
+            if !applied.is_empty() {
+                s.quick_hellos = 0;
+                // The other device can confirm convergence only after our durable cursor is advertised.
+                s.hello_due_at.get_or_insert(now + HELLO_AFTER_PUT_MS);
+            }
+        }
+        if !applied.is_empty() {
+            self.diag(
+                "sync",
+                "saved linked-device history",
+                &format!("entries={}", applied.len()),
+            );
         }
         self.sync_storage_status(true);
     }
@@ -2172,7 +2372,11 @@ impl Core {
 
     /// Writes other devices' entries into storage, without recording them again.
     pub(super) fn apply_entries(&mut self, entries: &[Entry]) -> bool {
-        if entries.is_empty() {
+        self.project_sync_changes(entries, &[])
+    }
+
+    fn project_sync_changes(&mut self, entries: &[Entry], saved: &[Value]) -> bool {
+        if entries.is_empty() && saved.is_empty() {
             return true;
         }
         let Some(own) = self.uid.clone() else {
@@ -2190,10 +2394,14 @@ impl Core {
         let mut muted: Option<Value> = None;
         let mut pref_settings: BTreeSet<String> = BTreeSet::new();
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-        for e in entries {
-            match e.kind.as_str() {
+        for (kind, body) in entries
+            .iter()
+            .map(|entry| (entry.kind.as_str(), &entry.body))
+            .chain(saved.iter().map(|body| (kind::MESSAGE, body)))
+        {
+            match kind {
                 kind::MESSAGE => {
-                    if let Some(id) = e.body.get("id").and_then(Value::as_str) {
+                    if let Some(id) = body.get("id").and_then(Value::as_str) {
                         touched.insert(id.to_owned());
                         if self.sync.as_ref().is_some_and(|sync| {
                             let state = sync.replica.state();
@@ -2201,29 +2409,29 @@ impl Core {
                         }) {
                             continue;
                         }
-                        if e.body.get(FIELD_HELP).and_then(Value::as_bool) == Some(true) {
+                        if body.get(FIELD_HELP).and_then(Value::as_bool) == Some(true) {
                             by_device.insert(id.to_owned());
                         }
                     }
-                    if e.body.get("media").is_some() {
-                        with_media.push(e.body.clone());
+                    if body.get("media").is_some() {
+                        with_media.push(body.clone());
                     }
-                    messages.push(e.body.clone());
+                    messages.push(body.clone());
                 }
                 kind::DELETE | kind::HIDE | kind::REACT => {
-                    if let Some(id) = e.body.get("target").and_then(Value::as_str) {
+                    if let Some(id) = body.get("target").and_then(Value::as_str) {
                         touched.insert(id.to_owned());
                     }
                 }
                 KIND_CONTACT | kind::CONTACT_REMOVE => {
-                    if let Some(uid) = e.body.get("uid").and_then(Value::as_str) {
+                    if let Some(uid) = body.get("uid").and_then(Value::as_str) {
                         contact_uids.insert(uid.to_owned());
                     }
                 }
                 KIND_GROUP => {
                     if let (Some(id), Some(events)) = (
-                        e.body.get("id").and_then(Value::as_str),
-                        e.body.get("events").and_then(Value::as_array),
+                        body.get("id").and_then(Value::as_str),
+                        body.get("events").and_then(Value::as_array),
                     ) {
                         groups
                             .entry(id.to_owned())
@@ -2232,23 +2440,21 @@ impl Core {
                     }
                 }
                 kind::SEEN | kind::TICK => {
-                    if let Some(id) = e.body.get("target").and_then(Value::as_str) {
+                    if let Some(id) = body.get("target").and_then(Value::as_str) {
                         touched.insert(id.to_owned());
                     }
                 }
                 kind::SETTING
-                    if e.body
+                    if body
                         .get("key")
                         .and_then(Value::as_str)
                         .is_some_and(|k| k.starts_with(super::prefs::PREFIX)) =>
                 {
-                    if let Some(k) = e.body.get("key").and_then(Value::as_str) {
+                    if let Some(k) = body.get("key").and_then(Value::as_str) {
                         pref_settings.insert(k.to_owned());
                     }
                 }
-                kind::SETTING
-                    if e.body.get("key").and_then(Value::as_str) == Some(SETTING_MUTED) =>
-                {
+                kind::SETTING if body.get("key").and_then(Value::as_str) == Some(SETTING_MUTED) => {
                     muted = self
                         .sync
                         .as_ref()
@@ -2480,6 +2686,12 @@ impl Core {
             return false;
         }
         self.sync_storage_status(true);
+        if pref_settings
+            .iter()
+            .any(|key| key.starts_with(super::chat_tools::DRAFT_PREFIX))
+        {
+            self.hub.publish(EngineEvent::DraftsChanged);
+        }
         self.hub.publish(EngineEvent::Restored);
         true
     }

@@ -44,6 +44,7 @@ data class ChatMessage(
     val file: FileMeta? = null,
     /** Channel messages: the sender's self-chosen name plus a short id (they are not in our contacts). */
     val senderName: String? = null,
+    val mentionsMe: Boolean = false,
     /** Deleted for everyone: only a tombstone is kept. */
     val deleted: Boolean = false,
     /** Who reacted with what (uid to emoji). */
@@ -232,6 +233,7 @@ fun parsePrefs(json: String): Prefs = runCatching {
 }.getOrDefault(Prefs())
 
 data class ChatState(
+    val draftRevision: Long = 0L,
     /** Pins, archive, mutes and quiet hours (from the engine). */
     val prefs: Prefs = Prefs(),
     val phase: EnginePhase = EnginePhase.STARTING,
@@ -406,6 +408,7 @@ data class DeviceInfo(
     val stale: Boolean = false,
     /** A removal was asked for: when it takes effect, unless taken back. */
     val removalAt: Long? = null,
+    val syncConfirmed: Boolean? = null,
 )
 
 /** A message waiting for its time (kept on this phone, sent by it). [target] is a friend's uid or a group's id. */

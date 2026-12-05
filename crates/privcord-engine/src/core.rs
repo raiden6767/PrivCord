@@ -59,6 +59,7 @@ use std::{
 use zeroize::Zeroizing;
 
 mod backup;
+mod chat_tools;
 mod devices;
 mod diag;
 mod filestream;
@@ -98,6 +99,7 @@ const PQ_SETUP_MS: i64 = 10_000;
 /// is dropped after this long, so it cannot hold one of the few dial slots for ever.
 /// The shortest time between two forced retries of one friend (half a second) (see `reset_dial_backoff`).
 const RESET_MIN_GAP_MS: i64 = 500;
+const IDLE_RELAY_RETRY_MS: i64 = 60_000;
 const LINK_HANDSHAKE_MS: i64 = 20_000;
 /// How long to wait for a delivery receipt before sending a message again.
 pub const RETRY_AFTER_MS: i64 = 20_000;
@@ -272,6 +274,9 @@ pub struct Core {
     /// Prevent repeated sync-storage failures from flooding the diagnostic log.
     sync_storage_warning: bool,
     internet_sync_allowed: bool,
+    battery_idle: bool,
+    dial_relay_online: bool,
+    dial_focus: Option<String>,
     /// Linking a device by QR code, while it happens (`core/linking.rs`).
     link: Option<linking::LinkState>,
     /// Files moving between the account's devices (`core/media.rs`).
@@ -285,6 +290,9 @@ pub struct Core {
     /// The diagnostic log (`core/diag.rs`).
     diag: diag::DiagState,
     /// Files offered again whose receiver has not said where it is yet: (who, message) -> when to send it all.
+    paused_files: BTreeSet<MessageId>,
+    transfer_wifi: bool,
+    transfer_wifi_only: bool,
     file_waits: std::collections::HashMap<(UserId, MessageId), i64>,
     /// Files being sent, sealed in memory (shared by every recipient of the message).
     file_sends: std::collections::HashMap<MessageId, filestream::FileSend>,
@@ -333,6 +341,37 @@ impl std::fmt::Debug for Core {
     }
 }
 
+fn group_mention_preview(text: &str, own: Option<&UserId>) -> (String, bool) {
+    let mut parts = text.split("@[");
+    let mut preview = parts.next().unwrap_or_default().to_owned();
+    let mut mentioned = false;
+    for part in parts {
+        let mention = part.split_once("](").and_then(|(name, rest)| {
+            let (uid, tail) = rest.split_once(')')?;
+            let valid = !name.is_empty()
+                && !name.contains(['\n', '\r', ']'])
+                && uid.len() == 64
+                && uid
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'));
+            valid.then_some((name, uid, tail))
+        });
+        if let Some((name, uid, tail)) = mention {
+            preview.push('@');
+            preview.push_str(name);
+            preview.push_str(tail);
+            mentioned |= own.is_some_and(|id| id.as_str() == uid);
+        } else {
+            preview.push_str("@[");
+            preview.push_str(part);
+        }
+    }
+    if mentioned {
+        preview.insert_str(0, "Mentioned you: ");
+    }
+    (preview, mentioned)
+}
+
 impl Core {
     /// Load everything persisted. Corrupt or unverifiable contact records are skipped, never trusted.
     pub fn new(ports: Ports) -> Result<Self, ErrorCode> {
@@ -373,12 +412,18 @@ impl Core {
             sync: None,
             sync_storage_warning: false,
             internet_sync_allowed: true,
+            battery_idle: false,
+            dial_relay_online: false,
+            dial_focus: None,
             link: None,
             media: media::MediaState::default(),
             account: None,
             recorder,
             sealed: signaling::SealedState::default(),
             diag: diag::DiagState::default(),
+            paused_files: BTreeSet::new(),
+            transfer_wifi: false,
+            transfer_wifi_only: false,
             file_waits: std::collections::HashMap::new(),
             channel_subscribed: HashSet::new(),
             channel_people: BTreeMap::new(),
@@ -488,6 +533,7 @@ impl Core {
         self.deleted = self.ports.storage.deleted()?.into_iter().collect();
         self.load_muted()?;
         self.load_prefs();
+        self.load_transfer_preferences();
         self.group_only = self
             .ports
             .storage
@@ -1651,10 +1697,11 @@ impl Core {
     ) -> Result<MessageId, ErrorCode> {
         self.require_live()?;
         let own = self.uid.clone().ok_or(ErrorCode::NoIdentity)?;
-        if !self.contacts.contains_key(peer) {
+        let to_self = &own == peer;
+        if !to_self && !self.contacts.contains_key(peer) {
             return Err(ErrorCode::UnknownContact);
         }
-        if !self.may_start_direct(peer) {
+        if !to_self && !self.may_start_direct(peer) {
             return Err(ErrorCode::DirectNotAllowed);
         }
         let reply = match reply_to {
@@ -1670,34 +1717,43 @@ impl Core {
         };
         let id = self.new_message_id()?;
         let now = self.now();
-        let message =
+        let mut message =
             ChatMessage::outgoing(own, text, now, id.clone(), reply).map_err(|e| match e {
                 privcord_domain::DomainError::EmptyMessage => ErrorCode::EmptyMessage,
                 _ => ErrorCode::MessageTooLong,
             })?;
         let conversation = ConversationId::Direct(peer.clone());
+        if to_self {
+            message.delivery_state = DeliveryState::Read;
+            message.read_at = Some(now);
+        }
         let row = StoredMessage {
             conversation: conversation.clone(),
             message,
         };
-        let entry = OutboxEntry {
+        let mut ops = vec![StorageOp::InsertMessage(row.clone())];
+        let recipient = (!to_self).then(|| OutboxEntry {
             message_id: id.clone(),
             recipient: peer.clone(),
             attempts: 0,
             next_try_ms: now,
-        };
-        self.ports.storage.apply(&[
-            StorageOp::InsertMessage(row.clone()),
-            StorageOp::PutOutbox(entry.clone()),
-        ])?;
+        });
+        if let Some(entry) = &recipient {
+            ops.push(StorageOp::PutOutbox(entry.clone()));
+        }
+        self.ports.storage.apply(&ops)?;
         self.remember(row);
-        self.outbox.push(entry);
+        if let Some(entry) = recipient {
+            self.outbox.push(entry);
+        }
         self.hub.publish(EngineEvent::MessageAdded {
             conversation,
             message_id: id.clone(),
             own: true,
         });
-        self.flush_person(peer);
+        if !to_self {
+            self.flush_person(peer);
+        }
         Ok(id)
     }
 
@@ -1888,8 +1944,18 @@ impl Core {
             self.refresh_account_sync();
         }
         let now = self.now();
+        let conserve = peer.is_none() && self.conserve_relay_dials();
+        let active = conserve.then(|| self.active_dial_people(now));
+        let own = self.uid.as_ref();
         for (uid, p) in &mut self.peers {
             if p.ready() || peer.is_some_and(|only| only != uid && only != &Self::person_of(uid)) {
+                continue;
+            }
+            let person = Self::person_of(uid);
+            if active
+                .as_ref()
+                .is_some_and(|people| Some(&person) != own && !people.contains(&person))
+            {
                 continue;
             }
             // A dial asked for under half a second ago is still being tried: many reasons to retry arriving together (a
@@ -1900,6 +1966,55 @@ impl Core {
             p.attempts = 0;
             p.last_attempt_at = 0;
         }
+    }
+
+    fn conserve_relay_dials(&self) -> bool {
+        self.battery_idle && self.dial_relay_online && self.internet_sync_allowed
+    }
+
+    fn focused_dial_people(&self) -> BTreeSet<UserId> {
+        let Some(chat) = self.dial_focus.as_deref() else {
+            return BTreeSet::new();
+        };
+        if let Ok(peer) = UserId::new(chat) {
+            if self.contacts.contains_key(&peer) {
+                return BTreeSet::from([peer]);
+            }
+        }
+        self.groups
+            .as_ref()
+            .filter(|groups| {
+                self.uid
+                    .as_ref()
+                    .is_some_and(|me| groups.is_member(chat, me.as_str()))
+            })
+            .map(|groups| {
+                groups
+                    .recipients(chat)
+                    .iter()
+                    .filter_map(|id| UserId::new(id.as_str()).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn queued_dial_people(&self, now: i64) -> BTreeSet<UserId> {
+        self.outbox
+            .iter()
+            .filter(|row| row.next_try_ms <= now)
+            .filter(|row| {
+                self.messages.meta(&row.message_id).is_some_and(|message| {
+                    message.kind != MessageKind::File || !self.file_blocked(&row.message_id)
+                })
+            })
+            .map(|row| Self::person_of(&row.recipient))
+            .collect()
+    }
+
+    fn active_dial_people(&self, now: i64) -> BTreeSet<UserId> {
+        let mut people = self.focused_dial_people();
+        people.extend(self.queued_dial_people(now));
+        people
     }
 
     /// Time passes: ping live links, drop silent ones, ask adapters to dial what is due, resend what was never
@@ -1987,6 +2102,9 @@ impl Core {
     /// Ask for a dial to each person whose link is down and whose backoff has passed (5 s doubling to 2 minutes, a few
     /// at a time, never past the open-link cap).
     fn request_dials(&mut self, now: i64) {
+        let focused = self.focused_dial_people();
+        let queued = self.queued_dial_people(now);
+        let conserve = self.conserve_relay_dials();
         let mut addresses: Vec<UserId> = self
             .contacts
             .keys()
@@ -1998,6 +2116,15 @@ impl Core {
             .iter()
             .map(|uid| {
                 let p = self.peers.get(uid);
+                let person = Self::person_of(uid);
+                let priority = if focused.contains(&person) {
+                    0
+                } else if queued.contains(&person) {
+                    1
+                } else {
+                    2
+                };
+                let quiet = conserve && priority == 2 && self.uid.as_ref() != Some(&person);
                 // Someone we added from their card who has not added us back yet cannot answer an offer: it would be
                 // thrown away, and would use up the retry delay the real attempt then has to wait out. Their own
                 // "ready" (sent as soon as they accept) starts the dial. Only the side that offers waits.
@@ -2018,6 +2145,8 @@ impl Core {
                     last_attempt_at: p.map_or(0, |p| p.last_attempt_at),
                     attempts: p.map_or(0, |p| p.attempts),
                     dialable: !waiting_for_them,
+                    priority,
+                    min_retry_ms: if quiet { IDLE_RELAY_RETRY_MS } else { 0 },
                 }
             })
             .collect();
@@ -2544,12 +2673,16 @@ impl Core {
             message_id: message.message_id.clone(),
             own: false,
         });
-        self.notify_message(Notification::MessageReceived {
-            conversation,
-            sender: who.clone(),
-            preview: message.text.chars().take(80).collect(),
-            silent: false,
-        });
+        let (preview, mentioned) = group_mention_preview(&message.text, self.uid.as_ref());
+        self.notify_message_with_mention(
+            Notification::MessageReceived {
+                conversation,
+                sender: who.clone(),
+                preview: preview.chars().take(80).collect(),
+                silent: false,
+            },
+            mentioned,
+        );
         ack(self, &message.message_id);
     }
 
@@ -2581,6 +2714,7 @@ impl Core {
         let now = self.now();
         let offer = FileOffer::make(id.clone(), None, name, mime, &bytes, now, reply.clone())
             .map_err(|_| ErrorCode::BadFile)?;
+        let to_self = matches!(&conversation, ConversationId::Direct(peer) if peer == &own);
         let message = ChatMessage {
             message_id: id.clone(),
             client_message_id: id.clone(),
@@ -2590,9 +2724,13 @@ impl Core {
             client_created_at: now,
             kind: MessageKind::File,
             transport: TransportKind::P2p,
-            delivery_state: DeliveryState::Queued,
+            delivery_state: if to_self {
+                DeliveryState::Read
+            } else {
+                DeliveryState::Queued
+            },
             reply_to: reply,
-            read_at: None,
+            read_at: to_self.then_some(now),
         };
         let row = StoredMessage {
             conversation: conversation.clone(),
@@ -2642,15 +2780,20 @@ impl Core {
         reply_to: Option<&MessageId>,
     ) -> Result<MessageId, ErrorCode> {
         self.require_live()?;
-        if !self.contacts.contains_key(peer) {
+        let to_self = self.uid.as_ref() == Some(peer);
+        if !to_self && !self.contacts.contains_key(peer) {
             return Err(ErrorCode::UnknownContact);
         }
-        if !self.may_start_direct(peer) {
+        if !to_self && !self.may_start_direct(peer) {
             return Err(ErrorCode::DirectNotAllowed);
         }
         self.queue_file(
             ConversationId::Direct(peer.clone()),
-            vec![peer.clone()],
+            if to_self {
+                Vec::new()
+            } else {
+                vec![peer.clone()]
+            },
             name,
             mime,
             bytes,
@@ -3323,6 +3466,7 @@ impl Core {
         known: Option<&BTreeMap<String, u64>>,
     ) -> (Snapshot, Vec<(String, u64)>) {
         let removals = self.pending_removals();
+        let sync_confirmations = self.device_sync_confirmations();
         // Safety numbers cover the account key, which every device of the account knows.
         let own = self.account.as_ref().map(|(sign, _)| sign);
         let contacts = self
@@ -3469,6 +3613,7 @@ impl Core {
                                 added_at: d.added_at,
                                 this_device: self.device_id.as_deref() == Some(d.id.as_str()),
                                 last_seen,
+                                sync_confirmed: sync_confirmations.get(d.id.as_str()).copied(),
                                 stale: now - last_seen.unwrap_or(d.added_at)
                                     >= removal::STALE_AFTER_MS,
                                 removal_at: removals

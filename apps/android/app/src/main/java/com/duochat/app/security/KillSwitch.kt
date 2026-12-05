@@ -366,7 +366,7 @@ class AppWideHooks(
             }
             "settings.erase" -> {
                 var failures = 0
-                for (prefsName in listOf("duochat.settings.v1", "duochat.identity.v1")) {
+                for (prefsName in listOf("duochat.settings.v1", "duochat.identity.v1", com.duochat.app.engine.BatteryTest.PREFS)) {
                     try {
                         val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
                         prefs.edit().clear().apply()

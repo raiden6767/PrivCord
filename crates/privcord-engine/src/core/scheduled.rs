@@ -112,7 +112,9 @@ impl Core {
             }) {
                 return Err(ErrorCode::NoSuchGroup);
             }
-        } else if !UserId::new(target).is_ok_and(|u| self.contacts.contains_key(&u)) {
+        } else if !UserId::new(target)
+            .is_ok_and(|u| self.uid.as_ref() == Some(&u) || self.contacts.contains_key(&u))
+        {
             return Err(ErrorCode::UnknownContact);
         }
         let now = self.now();
