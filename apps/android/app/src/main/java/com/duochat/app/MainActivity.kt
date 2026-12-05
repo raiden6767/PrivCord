@@ -614,9 +614,10 @@ private fun RootScreen(viewModel: AppViewModel) {
 }
 
 /** Whether the conversation or group a route points at still exists (other routes always do). */
-private fun exists(state: com.duochat.app.data.ChatState, route: String): Boolean = when {
+internal fun exists(state: com.duochat.app.data.ChatState, route: String): Boolean = when {
     route.startsWith("chat:") -> route.removePrefix("chat:").let { id ->
-        state.contacts.any { it.uid == id } || state.groups.any { it.groupId == id } || state.channels.any { it.id == id }
+        id.isNotEmpty() && (id == state.uid || state.contacts.any { it.uid == id } ||
+            state.groups.any { it.groupId == id } || state.channels.any { it.id == id })
     }
     route.startsWith("group:") -> state.groups.any { it.groupId == route.removePrefix("group:") }
     else -> true

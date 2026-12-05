@@ -1,4 +1,12 @@
 {
+  "open-android-saved-messages": [
+    {
+      "title": "Saved Messages opens on Android",
+      "areas": ["android"],
+      "changed": "Tapping Saved Messages opens your personal chat, even before you have added any friends or saved a note.",
+      "why": "You can send yourself a note from the Chats screen."
+    }
+  ],
   "compact-theme-picker": [
     {
       "title": "A smaller color theme picker in Settings",
