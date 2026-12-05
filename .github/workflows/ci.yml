@@ -55,21 +55,10 @@ jobs:
             ~/.cargo/git
             target
           key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
-      # The relay client is tested against the real Rust server (privcord-server, started in the test process).
-      # The Nostr client is tested against an independent real relay (Python `nostr-relay`). Python 3.12 has prebuilt
-      # wheels for its dependencies; the runner's default (3.14) tries to build coincurve from source and fails.
-      - uses: actions/setup-python@v7
-        if: matrix.os == 'ubuntu-latest'
-        with:
-          python-version: '3.12'
-      - run: pip install nostr-relay==1.14
-        if: matrix.os == 'ubuntu-latest'
+      # The relay and Nostr clients are tested against the built-in Rust server.
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
-        env:
-          # No Python relay on the Windows runner: the independent real-Nostr-relay test runs on Linux.
-          PRIVCORD_SKIP_REAL_NOSTR: ${{ matrix.os == 'windows-latest' && '1' || '' }}
       # The Rust-made vectors must be reproducible, and the TypeScript tests must still open them.
       - name: Rust vectors are up to date
         if: matrix.os == 'ubuntu-latest'

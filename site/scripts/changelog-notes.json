@@ -1,4 +1,34 @@
 {
+  "relay-and-desktop-updates": [
+    {
+      "title": "PrivCord recovers more reliably when relays disconnect",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "server"
+      ],
+      "changed": "PrivCord keeps trying after a relay disconnects or is temporarily busy. The self-hosted server also handles restarts and busy public chats more reliably.",
+      "why": "Waiting messages and connection requests have a better chance of arriving after an interruption."
+    },
+    {
+      "title": "Clearer setup and navigation on desktop",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "Desktop guides you through first-time setup and gives Settings its own page. You can use Ctrl+K to find actions and open chat details alongside your conversation.",
+      "why": "You can find common actions and understand how far a connection has progressed."
+    },
+    {
+      "title": "One server to self-host",
+      "areas": [
+        "server"
+      ],
+      "changed": "The Rust PrivCord server is now the maintained self-hosted option for message delivery, public chats, and call relaying.",
+      "why": "Self-hosters have one server to install and update."
+    }
+  ],
   "open-android-saved-messages": [
     {
       "title": "Saved Messages opens on Android",

@@ -319,6 +319,17 @@ export function SettingsDialog({
     <Modal open={open} onClose={onClose} title="Settings" page className="settings-modal">
       <div className="settings-layout">
       <nav className="settings-side" aria-label="Settings">
+        <button
+          type="button"
+          className="button danger"
+          onClick={() => {
+            onClose();
+            onOpenNuke();
+          }}
+        >
+          <AlertIcon size={15} />
+          Erase everything…
+        </button>
         <div className="tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
           {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
             <button
@@ -353,17 +364,6 @@ export function SettingsDialog({
             <p className="muted small" id="adv-hint">Connection options and diagnostics.</p>
           </div>
         </div>
-        <button
-          type="button"
-          className="button danger"
-          onClick={() => {
-            onClose();
-            onOpenNuke();
-          }}
-        >
-          <AlertIcon size={15} />
-          Erase everything…
-        </button>
       </nav>
 
       <div className="settings-content">
