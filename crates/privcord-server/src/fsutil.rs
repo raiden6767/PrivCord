@@ -92,17 +92,61 @@ pub(crate) fn lock_data_dir_for_restore(dir: &Path) -> Result<std::fs::File, Str
     lock_file(&normal.with_file_name(name)).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
+/// How long a lock that is held is waited for before it is called "in use". A server that was just stopped (a restart from
+/// the panel, a test) has let go of its lock, but a child process started at that very moment (the health page runs `df`)
+/// holds a copy of the file until it executes, and a lock lives as long as any copy does. Waiting a moment tells that apart
+/// from a second server, which holds it for good.
+const LOCK_PATIENCE: std::time::Duration = std::time::Duration::from_millis(1500);
+
 pub(crate) fn lock_file(path: &Path) -> Result<std::fs::File, String> {
+    lock_file_waiting(path, LOCK_PATIENCE)
+}
+
+pub(crate) fn lock_file_waiting(
+    path: &Path,
+    patience: std::time::Duration,
+) -> Result<std::fs::File, String> {
     let file = open_private_writable(path)
         .map_err(|e| format!("could not open {}: {e}", path.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            Err("already in use by another privcord-server or maintenance command".into())
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < patience => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(
+                    "already in use by another privcord-server or maintenance command".into(),
+                );
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(format!("could not lock {}: {e}", path.display()));
+            }
         }
-        Err(std::fs::TryLockError::Error(e)) => {
-            Err(format!("could not lock {}: {e}", path.display()))
-        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod lock_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_lock_let_go_a_moment_later_is_taken_and_one_held_for_good_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.lock");
+        let held = lock_file_waiting(&path, Duration::ZERO).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        assert!(lock_file_waiting(&path, Duration::from_secs(3)).is_ok());
+        release.join().unwrap();
+        let _second_server = lock_file_waiting(&path, Duration::ZERO);
+        let err = lock_file_waiting(&path, Duration::from_millis(100)).unwrap_err();
+        assert!(err.contains("already in use"), "{err}");
     }
 }
 
