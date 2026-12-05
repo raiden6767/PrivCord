@@ -357,3 +357,18 @@ it('Ctrl+K opens a palette that finds a chat and a setting', async () => {
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); });
   expect(byLabel('Go to a chat or setting')).toBeNull();
 });
+
+it('shows a details column on a wide window and a dialog on a narrow one', async () => {
+  const ann = contact('u-ann', 'Ann');
+  const mq = (matches: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({
+    matches, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false,
+  }));
+  mq(true);
+  await show(baseState({ contacts: [ann] }));
+  await click(chatRow('Ann'));
+  await click(byLabel('Details'));
+  expect(q('aside.details-panel')).not.toBeNull();
+  expect(q('[role="dialog"]')).toBeNull();
+  await click(byLabel('Close details'));
+  expect(q('aside.details-panel')).toBeNull();
+});

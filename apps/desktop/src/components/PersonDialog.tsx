@@ -5,22 +5,25 @@ import { Modal } from './Modal';
 import { Avatar } from './Avatar';
 import { CheckIcon, ShieldIcon } from './Icons';
 
-/** One friend: name, "check it's really them", and the rarely used extras. */
-export function PersonDialog({
-  open,
-  onClose,
-  engine,
-  person,
-  onManual,
-  onRemoved,
-}: {
-  open: boolean;
+export interface PersonDetailsProps {
   onClose: () => void;
   engine: ChatEngineApi | null;
   person: ContactView | null;
   onManual: (uid: string) => void;
   onRemoved: () => void;
-}) {
+}
+
+/** One friend: name, "check it's really them", and the rarely used extras. Shown in a dialog or in the side panel. */
+export function PersonDialog({ open, ...rest }: PersonDetailsProps & { open: boolean }) {
+  if (!rest.person || !rest.engine) return null;
+  return (
+    <Modal open={open} onClose={rest.onClose} title={rest.person.name}>
+      <PersonDetails {...rest} />
+    </Modal>
+  );
+}
+
+export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: PersonDetailsProps) {
   const [safety, setSafety] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +33,7 @@ export function PersonDialog({
   const uid = person?.uid;
 
   useEffect(() => {
-    if (!open || !engine || !uid) return;
+    if (!engine || !uid) return;
     setError(null);
     setConfirmRemove(false);
     setResetting(false);
@@ -41,7 +44,7 @@ export function PersonDialog({
     return () => {
       live = false;
     };
-  }, [open, engine, uid]);
+  }, [engine, uid]);
 
   useEffect(() => {
     if (!resetting) return;
@@ -49,12 +52,12 @@ export function PersonDialog({
     return () => window.clearTimeout(timer);
   }, [resetting]);
 
-  useEffect(() => setName(person?.name ?? ''), [person?.name, open]);
+  useEffect(() => setName(person?.name ?? ''), [person?.name]);
 
   if (!person || !engine) return null;
 
   return (
-    <Modal open={open} onClose={onClose} title={person.name}>
+    <>
       <div className="profile-row">
         <Avatar name={person.name} size={52} online={person.conn === 'connected'} />
         <div>
@@ -178,6 +181,6 @@ export function PersonDialog({
           </button>
         )}
       </div>
-    </Modal>
+    </>
   );
 }

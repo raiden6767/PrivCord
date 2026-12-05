@@ -27,6 +27,7 @@ import { CommandPalette, type PaletteItem } from './CommandPalette';
 import { FIRST_FRIEND_KEY } from './FirstRun';
 import { GroupDetailsDialog, NewGroupDialog } from './GroupDialogs';
 import { PersonDialog } from './PersonDialog';
+import { DetailsPanel } from './DetailsPanel';
 import { RequestDialog } from './RequestDialog';
 import { ChannelsDialog } from './ChannelsDialog';
 import { useSecureScreen, useUnreadTitle } from '../hooks/useWindowEffects';
@@ -35,7 +36,7 @@ import { SealedBadge, WhatsNewBanner } from './Insights';
 import { DropSendDialog } from './DropSendDialog';
 import { nearbyText, receiptLine } from '../lib/receipts';
 import type { DeviceReceipt } from '../lib/engineApi';
-import { AlertIcon, ArrowLeftIcon, BellOffIcon, LoaderIcon, PinIcon, RefreshIcon, SettingsIcon, ShieldIcon, UserIcon, XIcon } from './Icons';
+import { AlertIcon, ArrowLeftIcon, BellOffIcon, InfoIcon, LoaderIcon, PinIcon, RefreshIcon, SettingsIcon, ShieldIcon, UserIcon, XIcon } from './Icons';
 
 const SettingsDialog = lazy(() => import('./SettingsDialog').then(({ SettingsDialog }) => ({ default: SettingsDialog })));
 
@@ -115,6 +116,22 @@ export function ChatLayout({
   const [verifyUid, setVerifyUid] = useState<string | null>(null);
   const [replying, setReplying] = useState<UiMessage | null>(null);
   const [mentionsOnly, setMentionsOnly] = useState(false);
+  // The details column of a chat (wide windows only; on narrow ones the info button opens the dialog). Remembered per device.
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try { return localStorage.getItem('privcord:details') === '1'; } catch { return false; }
+  });
+  const [wide, setWide] = useState(() => window.matchMedia?.('(min-width: 1100px)').matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 1100px)');
+    if (!mq) return;
+    const on = () => setWide(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const togglePanel = () => setPanelOpen((v) => {
+    try { localStorage.setItem('privcord:details', v ? '0' : '1'); } catch { /* not remembered */ }
+    return !v;
+  });
   const [transfersOpen, setTransfersOpen] = useState(false);
   useEffect(() => {
     if (dialog !== 'notifications' || !selected || !engine?.chatTool) return;
@@ -353,7 +370,7 @@ export function ChatLayout({
   }
 
   return (
-    <div className={`app-shell ${current ? 'has-chat' : ''}`}>
+    <div className={`app-shell ${current ? 'has-chat' : ''} ${current && (person || group) && panelOpen ? 'with-details' : ''}`}>
       {transfersOpen && engine?.chatTool ? <TransfersInbox engine={engine} state={state} close={() => setTransfersOpen(false)} openChat={(id) => { setTransfersOpen(false); open(id); }} /> : null}
       <aside className="sidebar">
         <header className="sidebar-head">
@@ -516,6 +533,17 @@ export function ChatLayout({
                   </p>
                 </div>
               </div>
+              {!isSelf && (person || group) ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Details"
+                  aria-pressed={wide ? panelOpen : undefined}
+                  onClick={() => (wide ? togglePanel() : person ? setVerifyUid(person.uid) : setDialog('details'))}
+                >
+                  <InfoIcon size={18} />
+                </button>
+              ) : null}
               <div className="menu-wrap" ref={menuRef}>
                 <button
                   type="button"
@@ -825,6 +853,17 @@ export function ChatLayout({
           </div>
         )}
       </main>
+      {current && (person || group) && !isSelf && panelOpen ? (
+        <DetailsPanel
+          engine={engine}
+          person={person ?? null}
+          group={group ?? null}
+          onClose={togglePanel}
+          onManual={(uid) => { setManualUid(uid); setDialog('manual'); }}
+          onRemoved={() => setSelected(null)}
+          onGroupDetails={() => setDialog('details')}
+        />
+      ) : null}
 
       {dropped.length > 0 ? (
         <DropSendDialog files={dropped} state={state} engine={engine} onClose={() => setDropped([])} onSent={(id) => { setDropped([]); open(id); }} />
