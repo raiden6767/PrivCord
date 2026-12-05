@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrivCord desktop: first run (mock)</title>
+<!--
+  A clickable mock of the desktop first run, not the shipped screen. Sample words only. It uses the same colours, type and
+  shapes as the Android app ("plum & paper", apps/android/.../ui/Theme.kt). Open it in a browser; Enter continues, Esc goes
+  back. Add ?theme=dark or ?theme=light to force a theme, and #welcome, #name, #words, #friend to open a step.
+-->
+<style>
+@font-face { font-family: Figtree; src: url("../../apps/desktop/src/assets/fonts/figtree.ttf") format("truetype"); font-weight: 300 900; font-display: swap; }
+
+:root {
+  --ground: #F7F3EE;
+  --card: #FFFDFB;
+  --tone: #EDE7DF;        /* a step up from the ground */
+  --ink: #1C1819;
+  --muted: #6B605A;
+  --line: rgba(28, 24, 25, .14);
+  --plum: #7A3E73;        /* yours, and the main action */
+  --on-plum: #FFFFFF;
+  --plum-text: #7A3E73;
+  --plum-tint: rgba(122, 62, 115, .10);
+  --apricot: #F2A65A;     /* "new" only */
+  --focus: #7A3E73;
+  --r-control: 16px;
+  --r-card: 24px;
+}
+:root[data-theme="dark"] {
+  --ground: #131112;
+  --card: #1B1819;
+  --tone: #241F21;
+  --ink: #F2ECE6;
+  --muted: #B3A9A2;
+  --line: rgba(242, 236, 230, .16);
+  --plum-text: #DDA9D5;
+  --plum-tint: rgba(221, 169, 213, .12);
+  --focus: #DDA9D5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #131112; --card: #1B1819; --tone: #241F21; --ink: #F2ECE6; --muted: #B3A9A2;
+    --line: rgba(242, 236, 230, .16); --plum-text: #DDA9D5; --plum-tint: rgba(221, 169, 213, .12); --focus: #DDA9D5;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink);
+  font: 400 16px/1.5 Figtree, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--plum); color: var(--on-plum); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 8px; }
+
+.window { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100%; }
+
+/* The rail: who we are, and where you are. */
+.rail { background: var(--tone); padding: 32px 28px; display: flex; flex-direction: column; gap: 36px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 20px; letter-spacing: -.005em; }
+.mark { width: 40px; height: 40px; border-radius: 12px; background: var(--plum); display: grid; place-items: center; }
+.mark svg { width: 24px; height: 24px; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.steps li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; color: var(--muted); font-weight: 500; }
+.steps li[aria-current="step"] { background: var(--card); color: var(--ink); font-weight: 600; }
+.dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; flex: none; }
+.steps li[aria-current="step"] .dot { border-color: var(--plum); background: var(--plum); }
+.steps li[aria-current="step"] .dot::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--on-plum); }
+.steps li.done .dot { border-color: var(--plum); background: var(--plum-tint); }
+.steps li.done .dot svg { width: 12px; height: 12px; stroke: var(--plum-text); }
+.rail-note { margin-top: auto; color: var(--muted); font-size: 14px; max-width: 24ch; }
+
+/* The content: narrow and calm. */
+main { padding: 72px 48px 48px; display: flex; justify-content: center; }
+.panel { width: 100%; max-width: 520px; display: none; }
+.panel.on { display: block; animation: settle .38s cubic-bezier(.16, 1, .3, 1); }
+@keyframes settle { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .panel.on { animation: none; } }
+
+h1 { font-size: 42px; line-height: 1.08; font-weight: 800; letter-spacing: -.025em; margin: 0 0 16px; text-wrap: balance; }
+.lead { color: var(--muted); font-size: 18px; margin: 0 0 32px; max-width: 46ch; text-wrap: pretty; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px;
+  border-radius: var(--r-control); border: 0; font: 600 16px Figtree, sans-serif; cursor: pointer; text-decoration: none;
+  transition: background-color .15s, transform .15s;
+}
+.btn.main { background: var(--plum); color: var(--on-plum); }
+.btn.main:hover { background: color-mix(in srgb, var(--plum) 88%, #000); }
+.btn.main[disabled] { background: var(--tone); color: var(--muted); cursor: not-allowed; }
+.btn.quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.btn.quiet:hover { background: var(--tone); }
+.btn:active:not([disabled]) { transform: translateY(1px); }
+.btn svg { width: 18px; height: 18px; }
+
+.starts { display: grid; gap: 12px; margin-top: 20px; }
+.row {
+  display: flex; align-items: center; gap: 16px; width: 100%; text-align: left; padding: 16px 20px; min-height: 68px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-control); color: var(--ink); cursor: pointer;
+  font: inherit; transition: background-color .15s, border-color .15s;
+}
+.row:hover { background: var(--tone); }
+.row strong { display: block; font-weight: 600; }
+.row div span { display: block; color: var(--muted); font-size: 14px; }
+.row .chev { margin-left: auto; width: 18px; height: 18px; color: var(--muted); flex: none; }
+.ico { width: 40px; height: 40px; border-radius: 12px; background: var(--tone); display: grid; place-items: center; flex: none; }
+.ico svg { width: 20px; height: 20px; stroke: var(--ink); }
+
+label.field { display: block; font-weight: 600; margin-bottom: 8px; }
+input[type=text] {
+  width: 100%; min-height: 56px; padding: 0 18px; font: 500 18px Figtree, sans-serif; color: var(--ink);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-control); caret-color: var(--plum);
+}
+input[type=text]::placeholder { color: var(--muted); }
+.help { color: var(--muted); font-size: 14px; margin: 10px 0 28px; }
+.actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.back { color: var(--muted); background: none; border: 0; font: 500 15px Figtree, sans-serif; cursor: pointer; padding: 12px 8px; border-radius: 10px; }
+.back:hover { color: var(--ink); }
+
+.words { list-style: none; counter-reset: w; margin: 0 0 20px; padding: 20px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 16px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); }
+.words li { counter-increment: w; display: flex; align-items: baseline; gap: 10px; font-size: 18px; font-weight: 700; }
+.words li::before { content: counter(w); min-width: 1.5ch; text-align: right; color: var(--muted); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sample { color: var(--muted); font-size: 13px; margin: -8px 0 20px; }
+.care { display: flex; gap: 12px; color: var(--muted); margin: 0 0 24px; font-size: 15px; }
+.care svg { width: 20px; height: 20px; flex: none; margin-top: 2px; stroke: var(--plum-text); }
+.check { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; font-weight: 600; cursor: pointer; }
+.check input { width: 22px; height: 22px; accent-color: var(--plum); }
+
+.invite { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); padding: 24px; margin: 0 0 16px; }
+.invite h2 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
+.invite .six { font-size: 28px; text-wrap: balance; color: var(--ink); font-weight: 800; letter-spacing: -.015em; line-height: 1.2; margin: 0 0 6px; word-spacing: .15em; }
+.invite p { margin: 0; color: var(--muted); font-size: 14px; }
+.later { margin-top: 24px; }
+.who { display: inline-flex; align-items: center; gap: 8px; }
+.new { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 11px; background: var(--apricot); color: #1C1819; font-size: 12px; font-weight: 700; padding: 0 6px; }
+
+@media (max-width: 860px) {
+  .window { grid-template-columns: 1fr; }
+  .rail { flex-direction: row; align-items: center; padding: 16px 24px; gap: 16px; }
+  .steps, .rail-note { display: none; }
+  main { padding: 40px 24px; }
+  h1 { font-size: 34px; }
+}
+</style>
+</head>
+<body>
+<div class="window">
+  <aside class="rail">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/></svg></span>
+      PrivCord
+    </div>
+    <ol class="steps" aria-label="Setup">
+      <li data-step="welcome"><span class="dot"></span>Welcome</li>
+      <li data-step="name"><span class="dot"></span>Your name</li>
+      <li data-step="words"><span class="dot"></span>Your twelve words</li>
+      <li data-step="friend"><span class="dot"></span>A first friend</li>
+    </ol>
+    <p class="rail-note">No account, no phone number. Your chats live on your devices.</p>
+  </aside>
+
+  <main>
+    <section class="panel" id="welcome" aria-labelledby="h-welcome">
+      <h1 id="h-welcome">Talk to your people. Nobody in between.</h1>
+      <p class="lead">Messages go from your device to theirs, sealed so that no server can read them. There is nothing to sign up for.</p>
+      <button class="btn main" data-go="name" autofocus>Create my identity
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+      <div class="starts">
+        <button class="row" data-go="name">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></svg></span>
+          <div><strong>I already have my twelve words</strong><span>Come back to an identity you made before.</span></div>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button class="row" data-go="name">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
+          <div><strong>Link this computer to my phone</strong><span>Use the identity already on your phone. Nothing to retype.</span></div>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <section class="panel" id="name" aria-labelledby="h-name">
+      <h1 id="h-name">What should friends call you?</h1>
+      <p class="lead">Only people you invite will see it.</p>
+      <label class="field" for="nm">Your name</label>
+      <input id="nm" type="text" value="" placeholder="For example, Sree" autocomplete="off">
+      <p class="help">It goes on your invite. There are no accounts: your identity lives on this computer.</p>
+      <div class="actions">
+        <button class="btn main" data-go="words">Continue</button>
+        <button class="back" data-go="welcome">Back</button>
+      </div>
+    </section>
+
+    <section class="panel" id="words" aria-labelledby="h-words">
+      <h1 id="h-words">These twelve words are you.</h1>
+      <p class="lead">They are how you get back in if you lose this computer. We show them once, so write them on paper, in order.</p>
+      <ol class="words" aria-label="Your twelve words (sample)">
+        <li>flight</li><li>mask</li><li>alcohol</li><li>apple</li><li>space</li><li>net</li>
+        <li>moral</li><li>snake</li><li>kidney</li><li>bring</li><li>clever</li><li>gadget</li>
+      </ol>
+      <p class="sample">Sample words for this mock. Real ones are made on your device.</p>
+      <p class="care"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 018 0v2.5"/></svg>Anyone who has these words can be you. Keep them off screenshots and cloud notes.</p>
+      <label class="check"><input type="checkbox" id="saved"> I have written them down</label>
+      <div class="actions">
+        <button class="btn main" id="to-friend" data-go="friend" disabled>Continue</button>
+        <button class="btn quiet" type="button">Copy the words</button>
+        <button class="back" data-go="name">Back</button>
+      </div>
+    </section>
+
+    <section class="panel" id="friend" aria-labelledby="h-friend">
+      <h1 id="h-friend">Add your first friend.</h1>
+      <p class="lead">Swap six words, in person or by message. Nobody can find you by name or number, so only people you invite can reach you.</p>
+      <div class="invite">
+        <h2>Your invite</h2>
+        <p class="six">river amber glove paper lantern orbit</p>
+        <p>Good for 15 minutes while this window is open.</p>
+      </div>
+      <div class="actions">
+        <button class="btn main">Copy my invite</button>
+        <button class="btn quiet">I have my friend's six words</button>
+      </div>
+      <p class="later"><button class="back" data-go="welcome" style="padding-left:0">Skip for now, take me in</button></p>
+    </section>
+  </main>
+</div>
+
+<script>
+const q = new URLSearchParams(location.search).get('theme');
+if (q === 'dark' || q === 'light') document.documentElement.dataset.theme = q;
+const order = ['welcome', 'name', 'words', 'friend'];
+const check = '<svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
+function show(id) {
+  if (!order.includes(id)) id = 'welcome';
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === id));
+  const at = order.indexOf(id);
+  document.querySelectorAll('.steps li').forEach((li, i) => {
+    li.classList.toggle('done', i < at);
+    li.querySelector('.dot').innerHTML = i < at ? check : '';
+    if (i === at) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+  });
+  history.replaceState(null, '', '#' + id);
+  const first = document.querySelector('#' + id + ' input[type=text], #' + id + ' .btn.main:not([disabled])');
+  if (first) first.focus({ preventScroll: true });
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b && !b.disabled) show(b.dataset.go); });
+document.getElementById('saved').addEventListener('change', e => { document.getElementById('to-friend').disabled = !e.target.checked; });
+document.addEventListener('keydown', e => {
+  const id = document.querySelector('.panel.on').id, at = order.indexOf(id);
+  if (e.key === 'Escape' && at > 0) show(order[at - 1]);
+  if (e.key === 'Enter' && e.target.matches('input[type=text]')) { const b = document.querySelector('#' + id + ' .btn.main'); if (b && !b.disabled) b.click(); }
+});
+show(location.hash.slice(1));
+</script>
+</body>
+</html>
