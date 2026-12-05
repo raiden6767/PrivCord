@@ -5,12 +5,12 @@
  * stops under prefers-reduced-motion.
  */
 
-/* Filter pills: All / Unread / Groups */
+/* Filter pills: All / Unread / People / Groups */
 .filter-pills {
   --pad: 3px;
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   margin: 0 14px 6px;
   padding: var(--pad);
   border-radius: 999px;
@@ -21,7 +21,7 @@
   top: var(--pad);
   bottom: var(--pad);
   left: var(--pad);
-  width: calc((100% - 2 * var(--pad)) / 3);
+  width: calc((100% - 2 * var(--pad)) / 4);
   border-radius: 999px;
   background: var(--surface-strong);
   box-shadow: 0 1px 0 var(--border-strong) inset, 0 4px 14px rgba(0, 0, 0, 0.18);
@@ -69,27 +69,10 @@
   text-align: center;
 }
 
-/* A quiet aurora behind the conversation: two slow plum and apricot lights. */
-.chat-panel {
-  position: relative;
-  isolation: isolate;
-}
-.chat-panel::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.55;
-  background:
-    radial-gradient(520px 340px at 12% 8%, var(--accent-soft), transparent 70%),
-    radial-gradient(460px 300px at 92% 92%, color-mix(in srgb, var(--apricot) 14%, transparent), transparent 70%);
-}
-
-/* My messages: the plum has depth, theirs stay flat. */
+/* My messages: flat plum, like the phone app. */
 .bubble.own {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent-fill) 88%, white), var(--accent-fill) 55%, color-mix(in srgb, var(--accent-fill) 82%, black));
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent-fill) 28%, transparent);
+  background: var(--accent-fill);
+  box-shadow: none;
 }
 
 /* Unread badges pop in. */

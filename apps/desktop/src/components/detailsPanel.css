@@ -9,8 +9,9 @@
 .details-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 20px; text-align: center; font-size: 18px; }
 .details-body .profile-row { display: none; }
 .details-members { list-style: none; margin: 12px 0 16px; padding: 0; display: grid; gap: 8px; }
-.details-members li { display: flex; align-items: center; gap: 10px; }
-.details-members li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.details-members li { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; }
+.details-member { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.details-member strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .details-body { display: flex; flex-direction: column; gap: 14px; }
 .details-body .details-hero { margin-bottom: 6px; }
 .details-body .safety-number { font-size: 13px; letter-spacing: 0; word-spacing: 0.3em; overflow-wrap: normal; word-break: keep-all; }

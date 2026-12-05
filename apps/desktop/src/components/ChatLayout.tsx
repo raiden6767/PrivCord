@@ -36,7 +36,7 @@ import { SealedBadge, WhatsNewBanner } from './Insights';
 import { DropSendDialog } from './DropSendDialog';
 import { nearbyText, receiptLine } from '../lib/receipts';
 import type { DeviceReceipt } from '../lib/engineApi';
-import { AlertIcon, ArrowLeftIcon, BellOffIcon, InfoIcon, LoaderIcon, PinIcon, RefreshIcon, SettingsIcon, ShieldIcon, UserIcon, XIcon } from './Icons';
+import { AlertIcon, ArrowLeftIcon, BellOffIcon, DownloadIcon, HashIcon, InfoIcon, LoaderIcon, PinIcon, PlusIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, UserIcon, UsersIcon, XIcon } from './Icons';
 
 const SettingsDialog = lazy(() => import('./SettingsDialog').then(({ SettingsDialog }) => ({ default: SettingsDialog })));
 
@@ -197,6 +197,8 @@ export function ChatLayout({
   const [focusId, setFocusId] = useState<string | null>(null);
   const [legacyError, setError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const newRef = useRef<HTMLDivElement>(null);
+  const [newOpen, setNewOpen] = useState(false);
   const loadFile = useCallback((id: string) => engine?.getFile(id) ?? Promise.resolve(null), [engine]);
 
   // Ctrl+K (Cmd+K on a Mac): jump to a chat or a setting.
@@ -282,6 +284,22 @@ export function ChatLayout({
   }, [engine, selected]);
 
   useEffect(() => {
+    if (!newOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!newRef.current?.contains(event.target as Node)) setNewOpen(false);
+    };
+    const esc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNewOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [newOpen]);
+
+  useEffect(() => {
     if (!menuOpen) return;
     const close = (event: MouseEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
@@ -357,7 +375,7 @@ export function ChatLayout({
   const headerStatus = isSelf ? 'Only you · available on your linked devices' : channel
     ? 'Public channel · anyone who knows the name can read this'
     : person
-    ? person.status
+    ? (person.conn !== 'connected' && person.stage ? person.stage.label : person.status)
     : group
       ? group.status === 'member'
         ? `${group.members.length} members · ${group.connected} connected`
@@ -380,23 +398,44 @@ export function ChatLayout({
             <SettingsIcon size={18} />
           </button>
         </header>
-        <div className="sidebar-actions">
-          <button type="button" className="button ink" aria-label="Add a friend" onClick={() => setDialog('add')}>
-            <UserIcon size={16} />
-            Add a friend
-          </button>
+        <div className="sidebar-actions menu-wrap" ref={newRef}>
           <button
             type="button"
-            className="button secondary"
-            aria-label="New group"
-            onClick={() => setDialog('group')}
+            className="button primary"
+            aria-haspopup="menu"
+            aria-expanded={newOpen}
+            onClick={() => setNewOpen((v) => !v)}
           >
-            New group
+            <PlusIcon size={16} />
+            New chat
           </button>
-          <button type="button" className="button secondary" aria-label="Public channels" onClick={() => setDialog('channels')}>
-            Channels
-          </button>
-          {engine?.chatTool ? <button type="button" className="button secondary" onClick={() => setTransfersOpen(true)}>Transfers</button> : null}
+          {newOpen ? (
+            <div className="menu new-chat-menu" role="menu" aria-label="Start something">
+              <button type="button" role="menuitem" onClick={() => { setNewOpen(false); setDialog('add'); }}>
+                <UserIcon size={18} />
+                <span><strong>Add a friend</strong><small>Swap six-word invites or scan a QR code</small></span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={state.contacts.length === 0}
+                onClick={() => { setNewOpen(false); setDialog('group'); }}
+              >
+                <UsersIcon size={18} />
+                <span><strong>New group</strong><small>{state.contacts.length === 0 ? 'Add a friend first' : 'Up to 10 people, all connected directly'}</small></span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setNewOpen(false); setDialog('channels'); }}>
+                <HashIcon size={18} />
+                <span><strong>Public channels</strong><small>Open rooms anyone with the name can read</small></span>
+              </button>
+              {engine?.chatTool ? (
+                <button type="button" role="menuitem" onClick={() => { setNewOpen(false); setTransfersOpen(true); }}>
+                  <DownloadIcon size={18} />
+                  <span><strong>Transfers</strong><small>Files in progress and finished</small></span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {(state.legacyGroups ?? []).map((g) => (
@@ -432,6 +471,7 @@ export function ChatLayout({
         ))}
         {hasChats ? (
           <div className="search-box">
+            <SearchIcon size={16} className="search-icon" />
             <input
               type="search"
               aria-label="Search messages"
@@ -443,7 +483,7 @@ export function ChatLayout({
         ) : null}
         {query.trim().length >= 2 ? (
           <div className="search-results" aria-label="Search results">
-            {hits.length === 0 ? <p className="muted small" style={{ padding: 12 }}>Nothing found.</p> : null}
+            {hits.length === 0 ? <p className="muted small" style={{ padding: 12 }}>Nothing matches “{query.trim()}”.</p> : null}
             {hits.map((h) => (
               <button
                 key={h.messageId}
@@ -467,11 +507,12 @@ export function ChatLayout({
           {updated ? <WhatsNewBanner engine={engine} /> : null}
           <FilterPills value={filter} onChange={setFilter} unread={rows.reduce((n, r) => n + (r.unread > 0 ? 1 : 0), 0)} />
           <nav className="chat-list" aria-label="Chats">
-            {rows.filter((r) => prefs.archived.includes(r.id) === showArchived).filter((r) => (filter === 'unread' ? r.unread > 0 : filter === 'groups' ? r.isGroup : true)).map((row) => (
+            {rows.filter((r) => prefs.archived.includes(r.id) === showArchived).filter((r) => (filter === 'unread' ? r.unread > 0 : filter === 'groups' ? r.isGroup : filter === 'people' ? !r.isGroup : true)).map((row) => (
               <button
                 key={row.id}
                 type="button"
-                className={`chat-row ${row.id === selected ? 'active' : ''}`}
+                className={`chat-row ${row.id === selected ? 'active' : ''} ${row.unread > 0 ? 'unread' : ''}`}
+                aria-current={row.id === selected ? 'true' : undefined}
                 onClick={() => open(row.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -484,7 +525,7 @@ export function ChatLayout({
                     <strong>{row.name}</strong>
                     {prefs.pins.includes(row.id) ? <PinIcon size={13} className="chat-row-pin" aria-label="Pinned" /> : null}
                     {prefs.silentChats.includes(row.id) ? <BellOffIcon size={13} className="chat-row-pin" aria-label="Silent notifications" /> : null}
-                    {row.at ? <span className="muted small">{formatTime(row.at)}</span> : null}
+                    {row.at ? <span className="muted small chat-row-time">{formatTime(row.at)}</span> : null}
                   </span>
                   <span className="chat-row-bottom">
                     <span className="muted small chat-row-preview">{row.preview}</span>
@@ -498,8 +539,8 @@ export function ChatLayout({
                 {showArchived ? 'Back to chats' : `Archived (${prefs.archived.length})`}
               </button>
             ) : null}
-            {rows.length > 0 && !rows.some((r) => (filter === 'unread' ? r.unread > 0 : filter === 'groups' ? r.isGroup : true)) ? (
-              <p className="muted small chat-list-none">{filter === 'unread' ? 'You are all caught up.' : 'No groups yet.'}</p>
+            {rows.length > 0 && !rows.some((r) => (filter === 'unread' ? r.unread > 0 : filter === 'groups' ? r.isGroup : filter === 'people' ? !r.isGroup : true)) ? (
+              <p className="muted small chat-list-none">{filter === 'unread' ? 'You are all caught up.' : filter === 'people' ? 'No people yet.' : 'No groups yet.'}</p>
             ) : null}
           </nav>
           </>
@@ -700,9 +741,9 @@ export function ChatLayout({
               onMute={channel ? (uid) => engine?.muteSender(uid) : undefined}
               empty={
                 isSelf ? 'Save a note or file to find it on your linked devices.' : group
-                  ? 'No messages yet. Say hello to the group.'
+                  ? 'Say hello. Messages here are end-to-end encrypted and kept only on your computers.'
                   : person?.conn === 'connected'
-                    ? 'Connected. Say hello.'
+                    ? 'Say hello. Messages here are end-to-end encrypted and kept only on your computers.'
                     : 'Messages you write now are sent as soon as they are online.'
               }
               onRetry={(id) => void engine?.retry(id)}

@@ -133,7 +133,7 @@ fun ManualConnectDialog(
                             Icon(
                                 Icons.Filled.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = accentInk(),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(

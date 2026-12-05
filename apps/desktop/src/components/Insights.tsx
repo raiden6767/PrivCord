@@ -44,7 +44,7 @@ export function SealedBadge({ engine, kind }: { engine: ChatEngineApi | null; ki
     <>
       <button type="button" className="sealed-chip" onClick={() => setOpen(true)} aria-label={`${label} chat: how it is protected`}>
         <LockIcon size={12} />
-        {label}
+        Sealed
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="How this chat is protected">
         {info ? (
@@ -156,7 +156,7 @@ export function DevicesStrip({ engine, state }: { engine: ChatEngineApi | null; 
 
 export function WhatsNew({ engine, onDismiss }: { engine: ChatEngineApi | null; onDismiss?: () => void }) {
   const w = useInsight<{ version: string; lines: string[] }>(engine, 'whats_new', config.appVersion);
-  if (!w || w.lines.length === 0) return null;
+  if (!w?.lines?.length) return null;
   return (
     <div className={onDismiss ? 'whats-new banner' : 'card-box'}>
       <div className="card-title">

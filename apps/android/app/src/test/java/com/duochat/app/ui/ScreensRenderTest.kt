@@ -186,6 +186,20 @@ open class ScreensRenderTest {
     }
 
     @Test
+    fun theUnreadFilterShowsOnlyChatsWithNewMessages() {
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                HomeScreen(state = state, onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {}, onOpenSettings = {}, onClearNotice = {})
+            }
+        }
+        compose.onNodeWithText("Ben Carter").assertExists()
+        compose.onNodeWithText("Unread").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("Ben Carter").assertDoesNotExist()
+    }
+
+    @Test
     fun holdingAChatOffersActionsWithoutOpeningItAndConfirmsDeletion() {
         val actions = mutableListOf<String>()
         snapshot {
@@ -303,7 +317,7 @@ open class ScreensRenderTest {
 
         picker.performScrollTo().performClick()
         compose.onNode(hasText("Midnight") and isSelected()).assertExists()
-        compose.onNodeWithText("Plum & paper").performClick()
+        compose.onNodeWithText("PrivCord").performClick()
         compose.onNodeWithText("Accent color").assertExists()
     }
 

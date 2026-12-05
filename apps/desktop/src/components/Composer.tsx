@@ -208,6 +208,9 @@ export function Composer({
     void sendFiles(Array.from(event.dataTransfer.files));
   }
 
+  // Like the phone: the round button is the microphone while there is nothing to send, then Send.
+  const showMic = !isChannel && (!text.trim() || !!recording);
+
   return (
     <div
       className={`composer-shell composer-wrapper ${dragging ? 'dragging' : ''}`}
@@ -303,6 +306,7 @@ export function Composer({
             void sendFiles(files);
           }}
         />
+        <div className="composer-field">
         {isChannel ? null : (
         <button
           type="button"
@@ -314,18 +318,6 @@ export function Composer({
         >
           <PaperclipIcon size={18} />
         </button>
-        )}
-        {isChannel ? null : (
-          <button
-            type="button"
-            className={`icon-button attach-button mic-button ${recording ? 'recording' : ''}`}
-            onClick={() => void toggleRecording()}
-            disabled={disabled || uploading}
-            aria-label={recording ? 'Stop and send the voice note' : 'Record a voice note'}
-            title={recording ? `Recording ${recording}s. Click to send` : 'Record a voice note'}
-          >
-            <MicIcon size={18} />
-          </button>
         )}
         {recording ? (
           <button type="button" className="icon-button attach-button" onClick={() => void toggleRecording(true)} aria-label="Cancel the voice note" title="Cancel">
@@ -358,18 +350,32 @@ export function Composer({
             </span>
           ) : null}
 
-          {onSchedule && !isChannel ? (
+          {onSchedule && !isChannel && text.trim() ? (
             <button
               type="button"
               className="icon-button attach-button"
               onClick={() => setPicking((p) => !p)}
-              disabled={disabled || !text.trim()}
+              disabled={disabled}
               aria-label="Send later"
               title="Send later"
             >
               <ClockIcon size={18} />
             </button>
           ) : null}
+        </div>
+        </div>
+        {showMic ? (
+          <button
+            type="button"
+            className={`send-button mic-button ${recording ? 'recording' : ''}`}
+            onClick={() => void toggleRecording()}
+            disabled={disabled || uploading}
+            aria-label={recording ? 'Stop and send the voice note' : 'Record a voice note'}
+            title={recording ? `Recording ${recording}s. Click to send` : 'Record a voice note'}
+          >
+            <MicIcon size={20} />
+          </button>
+        ) : (
           <button
             type="button"
             className="send-button"
@@ -377,9 +383,9 @@ export function Composer({
             disabled={disabled || sending || !text.trim() || overLimit}
             aria-label="Send message"
           >
-            <SendIcon size={18} />
+            <SendIcon size={20} />
           </button>
-        </div>
+        )}
       </div>
     </div>
   );

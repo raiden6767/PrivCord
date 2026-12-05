@@ -29,6 +29,22 @@ class ThemesTest {
         }
     }
 
+    private fun hex(v: String): Int = 0xFF000000.toInt() or v.removePrefix("#").toInt(16)
+
+    @Test
+    fun `the signal yellow is filled as it is with near-black text`() {
+        val yellow = hex("#FFE500")
+        assertTrue(isSignal(yellow))
+        assertEquals(yellow, accentFill(yellow, true))
+        assertTrue(contrastRatio(0xFF0A0A0A.toInt(), yellow) >= 4.5)
+        // the other accents are not signal colours: they still darken until white text reads
+        for ((name, code) in ACCENTS.filter { it.first != "Signal" }) {
+            val c = hex(code)
+            assertTrue("$name is not signal", !isSignal(c))
+            assertTrue("$name white text", contrastRatio(0xFFFFFFFF.toInt(), accentFill(c)) >= 4.5)
+        }
+    }
+
     @Test
     fun `the Android and desktop theme tables agree`() {
         // The ids and names are the contract between the two apps (settings are per device, but the names are the same).

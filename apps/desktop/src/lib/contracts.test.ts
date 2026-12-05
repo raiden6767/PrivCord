@@ -47,6 +47,40 @@ describe('engine and screens agree', () => {
     }
   });
 
+  it('the chat list filters and the "start something" choices have the same names on the desktop and on Android', () => {
+    const tsx = text([join(root, 'apps/desktop/src/components/FilterPills.tsx')]);
+    const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/HomeScreen.kt')]);
+    const desktop = [...tsx.matchAll(/label: '([^']+)'/g)].map((x) => x[1]);
+    const android = [...kt.matchAll(/^private enum class Filter\(val label: String\) \{ (.*) \}/gm)]
+      .flatMap((x) => [...(x[1] ?? '').matchAll(/\("([^"]+)"\)/g)].map((y) => y[1]));
+    expect(desktop).toEqual(['All', 'Unread', 'People', 'Groups']);
+    expect(android).toEqual(desktop);
+    const menu = text([join(root, 'apps/desktop/src/components/ChatLayout.tsx')]);
+    for (const label of ['Add a friend', 'New group', 'Public channels']) {
+      expect(menu, `desktop is missing "${label}"`).toContain(`<strong>${label}</strong>`);
+      expect(kt, `Android is missing "${label}"`).toContain(`"${label}"`);
+    }
+  });
+
+  it('Add a friend uses the same headings and invite sentence on the desktop and on Android', () => {
+    const tsx = text([join(root, 'apps/desktop/src/components/AddFriendDialog.tsx')]);
+    const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/AddFriendScreen.kt')]);
+    for (const phrase of ['My invite', 'Their invite', 'Your invite holds only your public identity. It is safe to send in any app.', 'Valid for 15 minutes']) {
+      expect(tsx, `desktop is missing "${phrase}"`).toContain(phrase);
+      expect(kt, `Android is missing "${phrase}"`).toContain(phrase);
+    }
+  });
+
+  it('the chat screens say the same things for a failed message, an empty chat and an empty search', () => {
+    const ui = join(root, 'apps/android/app/src/main/java/com/duochat/app/ui');
+    const kt = text([join(ui, 'ChatScreen.kt'), join(ui, 'HomeScreen.kt')]);
+    const tsx = text(['MessageList.tsx', 'ChatLayout.tsx'].map((f) => join(root, 'apps/desktop/src/components', f)));
+    for (const phrase of ['Not delivered · Retry', 'Say hello', 'Nothing matches', 'end-to-end encrypted and kept only on']) {
+      expect(tsx, `desktop is missing "${phrase}"`).toContain(phrase);
+      expect(kt, `Android is missing "${phrase}"`).toContain(phrase);
+    }
+  });
+
   it('the connection stage says the same words on the desktop and on Android', () => {
     const phrases = (src: string, quote: RegExp) =>
       new Set([...src.matchAll(quote)].map((m) => ((m[1] ?? m[2] ?? m[3]) as string).replace(/\$\{name\}|\$name/g, 'NAME')).filter((t) => t.length > 12));
@@ -56,6 +90,22 @@ describe('engine and screens agree', () => {
     for (const phrase of desktop) {
       if (phrase.startsWith('./') || phrase.includes('Mirrors')) continue;
       expect(android.has(phrase), `Android connection stage is missing: ${phrase}`).toBe(true);
+    }
+  });
+
+  it('the first-run screens of both apps say the same things', () => {
+    const desktop = text([join(root, 'apps/desktop/src/components/FirstRun.tsx')]);
+    const android = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/Onboarding.kt')]);
+    for (const phrase of [
+      'Talk to your people.',
+      'Nobody in between.',
+      'I already have my twelve words',
+      'I have written them down',
+      'Check you wrote them right.',
+      'Type two of your words from the paper. This is the only check; we cannot show them again.',
+    ]) {
+      expect(desktop, `desktop first run lost: ${phrase}`).toContain(phrase);
+      expect(android, `Android first run does not say: ${phrase}`).toContain(phrase);
     }
   });
 

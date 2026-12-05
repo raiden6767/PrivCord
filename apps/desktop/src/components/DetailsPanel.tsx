@@ -52,13 +52,23 @@ export function DetailsPanel({
           <>
             <p className="muted small">{group.members.length} members · {group.connected} connected</p>
             <ul className="details-members">
-              {group.members.map((m) => (
-                <li key={m.uid}>
-                  <Avatar name={m.name} size={32} online={m.conn === 'connected'} />
-                  <span>{m.isMe ? `${m.name} (you)` : m.name}</span>
-                  {m.role === 'admin' ? <small className="muted">Admin</small> : null}
-                </li>
-              ))}
+              {group.members.map((m) => {
+                const sub = [
+                  m.role === 'admin' ? 'Admin' : null,
+                  m.addedByName ? `Added by ${m.addedByName}` : null,
+                  m.isMe ? null : m.conn === 'connected' ? 'Connected' : m.conn === 'connecting' ? 'Connecting…' : 'Not connected',
+                ].filter(Boolean).join(' · ');
+                return (
+                  <li key={m.uid}>
+                    <Avatar name={m.name} size={42} online={m.conn === 'connected'} />
+                    <div className="details-member">
+                      <strong>{m.isMe ? 'You' : m.name}</strong>
+                      {sub ? <span className="muted small">{sub}</span> : null}
+                      {!m.isMe && !m.canMessage ? <span className="muted small">Group only: no direct chat unless you swap invites</span> : null}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
             <button type="button" className="button secondary small" onClick={onGroupDetails}>
               Manage group

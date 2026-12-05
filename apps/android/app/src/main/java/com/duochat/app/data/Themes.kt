@@ -50,6 +50,9 @@ private fun luminance(c: Int): Double {
     return 0.2126 * lin(channel(c, 16)) + 0.7152 * lin(channel(c, 8)) + 0.0722 * lin(channel(c, 0))
 }
 
+/** The default look's bright yellow (and any accent as bright): filled as it is, with near-black text on it. */
+fun isSignal(accent: Int): Boolean = contrastRatio(0xFF0A0A0A.toInt(), accent) >= 14.0
+
 /** WCAG contrast ratio, 1 to 21. */
 fun contrastRatio(a: Int, b: Int): Double {
     val (hi, lo) = listOf(luminance(a), luminance(b)).sortedDescending()
@@ -57,7 +60,9 @@ fun contrastRatio(a: Int, b: Int): Double {
 }
 
 /** Darken the accent until white text on it reaches 4.5:1, so filled buttons and own message bubbles stay readable. */
-fun accentFill(accent: Int): Int {
+fun accentFill(accent: Int, signal: Boolean = false): Int {
+    // The signal yellow is already a fill that near-black text reads on: keep it as it is.
+    if (signal) return accent
     var fill = accent
     var i = 0
     while (i < 20 && contrastRatio(0xFFFFFFFF.toInt(), fill) < 4.5) {

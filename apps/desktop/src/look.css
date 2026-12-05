@@ -257,7 +257,7 @@ h3 {
 }
 .bubble.own {
   background: var(--bubble-own);
-  color: #fff;
+  color: var(--on-accent-fill, #fff);
   border: 0;
 }
 .message-row.own .bubble {
@@ -285,7 +285,7 @@ h3 {
 
 /* The composer: one rounded field on the ground (attach and record inside), the round send button beside it. */
 .composer-shell {
-  background: var(--bg);
+  background: transparent;
   padding: 8px 22px 16px;
 }
 .composer {
@@ -468,7 +468,7 @@ input[type='radio'] {
 }
 .jump-latest {
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--on-accent-fill, #fff);
 }
 img.brand-mark {
   display: block;

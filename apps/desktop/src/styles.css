@@ -184,7 +184,7 @@ code,
 
 .button.primary {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent-fill, white);
   box-shadow: 0 8px 24px var(--accent-soft);
 }
 
@@ -1075,7 +1075,7 @@ textarea:focus {
 .bubble.own {
   background: var(--bubble-own);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: #fff;
+  color: var(--on-accent-fill, #fff);
   border-bottom-right-radius: 6px;
 }
 
@@ -1143,13 +1143,13 @@ textarea:focus {
 }
 
 .bubble.own .bubble-time {
-  color: rgba(255, 255, 255, 0.85);
+  color: color-mix(in srgb, var(--on-accent-fill, #fff) 85%, transparent);
 }
 
 .delivery-indicator {
   display: inline-flex;
   align-items: center;
-  color: rgba(255, 255, 255, 0.8);
+  color: color-mix(in srgb, var(--on-accent-fill, #fff) 80%, transparent);
   background: none;
   border: none;
   padding: 0;
@@ -2354,7 +2354,7 @@ ol.manual-steps > li > .button,
   width: 26px;
   height: 26px;
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--on-accent-fill, #fff);
 }
 
 .code-area {
@@ -2570,7 +2570,7 @@ div:has(+ div > .message-row.grouped.own) > .message-row .bubble {
 
 .send-button:not(:disabled) {
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--on-accent-fill, #fff);
 }
 
 /* ---------- Drawer scrim and small screens ---------- */
@@ -3096,7 +3096,7 @@ input[type='checkbox'] {
 }
 
 .advanced > summary:focus-visible {
-  outline: 2px solid var(--accent, #5eead4);
+  outline: 2px solid var(--accent, #ffe500);
   outline-offset: 2px;
   border-radius: 8px;
 }
@@ -3492,7 +3492,7 @@ input[type='checkbox'] {
   border: none;
   border-radius: 999px;
   background: var(--accent-fill, var(--accent));
-  color: #fff;
+  color: var(--on-accent-fill, #fff);
   font: inherit;
   font-size: 0.8rem;
   box-shadow: var(--shadow);

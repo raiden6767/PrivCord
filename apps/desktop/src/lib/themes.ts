@@ -13,6 +13,8 @@ export interface ThemeDef {
   surface: string;
   text: string;
   accent: string;
+  /** The accent is a bright signal colour (the default yellow): it fills as it is, with near-black text on it. */
+  signal?: boolean;
 }
 
 export const THEMES: ThemeDef[] = [
@@ -38,11 +40,12 @@ export const THEMES: ThemeDef[] = [
 
 export const DEFAULT_PALETTE = 'classic';
 
-/** The default look ("plum & apricot"): warm paper by day, warm near-black by night; the accent comes from the picker. */
+/** The default look, the website's: ink and bone with one signal yellow (nothing else is saturated); the accent comes from the picker. */
 export function classicTheme(dark: boolean, accent: string): ThemeDef {
+  const signal = contrast('#0a0a0a', accent) >= 14;
   return dark
-    ? { name: 'Plum & paper', id: 'classic', dark: true, bg: '#131112', surface: '#1c191b', text: '#f1ecea', accent }
-    : { name: 'Plum & paper', id: 'classic', dark: false, bg: '#f7f3ee', surface: '#ffffff', text: '#221c1f', accent };
+    ? { name: 'PrivCord', id: 'classic', dark: true, bg: '#0a0a0a', surface: '#141414', text: '#f3f0e8', accent, signal }
+    : { name: 'PrivCord', id: 'classic', dark: false, bg: '#f3f0e8', surface: '#fbf9f4', text: '#0a0a0a', accent, signal };
 }
 
 /** "New": unread counts and your reactions. Dark text on it. */
@@ -90,7 +93,9 @@ const rgba = (hex: string, alpha: number): string => {
 };
 
 /** Darken the accent until white text on it reaches 4.5:1, so filled buttons and own message bubbles stay readable. */
-export function accentFill(accent: string): string {
+export function accentFill(accent: string, signal = false): string {
+  // The signal yellow is already a fill that near-black text reads on: keep it as it is.
+  if (signal) return accent;
   let fill = accent;
   for (let i = 0; i < 20 && contrast('#ffffff', fill) < 4.5; i += 1) fill = mix(fill, '#000000', 0.08);
   return fill;
@@ -106,7 +111,7 @@ export function accentText(accent: string, bg: string | string[], dark: boolean)
 
 /** Every CSS variable a theme sets. Removing these puts the classic look back. */
 export function themeVars(t: ThemeDef): Record<string, string> {
-  const fill = accentFill(t.accent);
+  const fill = accentFill(t.accent, t.signal);
   const elevated = mix(t.bg, t.surface, 0.5);
   // Surfaces step by tone, not shadow: "tonal" is the incoming bubble, fields and chips; "ink" is neutral controls.
   const tonal = mix(t.bg, t.text, t.dark ? 0.1 : 0.055);
@@ -121,6 +126,7 @@ export function themeVars(t: ThemeDef): Record<string, string> {
     mutedAmount = Math.max(0, mutedAmount - 0.02);
     muted = mix(t.text, t.bg, mutedAmount);
   }
+  const bright = !!t.signal;
   const danger = accentText(t.dark ? '#ff8a80' : '#b42318', grounds, t.dark);
   return {
     '--bg': t.bg,
@@ -136,10 +142,12 @@ export function themeVars(t: ThemeDef): Record<string, string> {
     '--border': rgba(t.text, 0.1),
     '--border-strong': rgba(t.text, 0.2),
     // Text, links, dots and outlines use a readable accent; filled things (buttons, your bubbles) use --accent-fill.
-    '--accent': accentText(t.accent, grounds, t.dark),
+    '--accent': bright && !t.dark ? t.text : accentText(t.accent, grounds, t.dark),
     '--accent-soft': rgba(t.accent, 0.18),
     '--accent-strong': mix(t.accent, '#000000', 0.14),
     '--accent-fill': fill,
+    // Text on a filled accent: white, or near-black when the fill is bright.
+    '--on-accent-fill': contrast('#ffffff', fill) >= 4.5 ? '#ffffff' : '#0a0a0a',
     '--accent-fill-strong': mix(fill, '#000000', 0.2),
     '--bubble-own': fill,
     '--bubble-theirs': tonal,
@@ -147,8 +155,9 @@ export function themeVars(t: ThemeDef): Record<string, string> {
     '--tonal-strong': tonalStrong,
     '--ink': t.text,
     '--on-ink': t.bg,
-    '--apricot': APRICOT,
-    '--on-apricot': '#2b1608',
+    // "New" is the one signal colour too when the accent is the bright yellow; other accents keep apricot.
+    '--apricot': bright ? t.accent : APRICOT,
+    '--on-apricot': bright ? '#0a0a0a' : '#2b1608',
     '--apricot-container': t.dark ? '#3a2516' : '#fce6d6',
     '--on-apricot-container': t.dark ? '#ffd2b3' : '#5a2a0c',
     '--accent-container': mix(t.bg, t.accent, t.dark ? 0.22 : 0.14),

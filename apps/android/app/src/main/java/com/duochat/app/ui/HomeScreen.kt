@@ -91,9 +91,9 @@ import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 
-private enum class Filter(val label: String) { ALL("All"), PEOPLE("People"), GROUPS("Groups") }
+private enum class Filter(val label: String) { ALL("All"), UNREAD("Unread"), PEOPLE("People"), GROUPS("Groups") }
 
-/** The chat list: a big title, search, an optional People/Groups filter, the chats, and one "New chat" button. */
+/** The chat list: a big title, search, an optional All/Unread/People/Groups filter, the chats, and one "New chat" button. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -133,12 +133,15 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val showFilters = state.chats.any { it.isGroup } && state.chats.any { !it.isGroup }
+    // Shown when there is something to filter: people and groups both, or unread chats (or the Unread filter is the one in use,
+    // so there is always a way back out of an empty list).
+    val showFilters = (state.chats.any { it.isGroup } && state.chats.any { !it.isGroup }) || state.chats.any { it.unread > 0 } || filter == Filter.UNREAD
     // With the chips hidden (only people, or only groups), a filter picked earlier must not hide chats with no way back.
     val active = if (showFilters) filter else Filter.ALL
     val chats = com.duochat.app.data.withPinsFirst(
         when (active) {
             Filter.ALL -> state.chats
+            Filter.UNREAD -> state.chats.filter { it.unread > 0 }
             Filter.PEOPLE -> state.chats.filter { !it.isGroup }
             Filter.GROUPS -> state.chats.filter { it.isGroup }
         }.filter { (it.id in archived) == showArchived },
@@ -155,8 +158,8 @@ fun HomeScreen(
                     expanded = atTop,
                     icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     text = { Text("New chat") },
-                    containerColor = MaterialTheme.colorScheme.onBackground,
-                    contentColor = MaterialTheme.colorScheme.background,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.navigationBarsPadding(),
                 )
@@ -228,6 +231,17 @@ fun HomeScreen(
                 // Room under the last chat so the floating button (and the navigation bar under it) never covers it.
                 contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 96.dp),
             ) {
+                if (chats.isEmpty() && active != Filter.ALL && !showArchived) item {
+                    Text(
+                        when (active) {
+                            Filter.UNREAD -> "You are all caught up."
+                            Filter.PEOPLE -> "No people yet."
+                            else -> "No groups yet."
+                        },
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 itemsIndexed(chats, key = { _, chat -> chat.id }) { index, chat ->
                     // A chat with a new message glides to the top instead of jumping there; on the first view after the
                     // app opens, the rows rise in one after another.

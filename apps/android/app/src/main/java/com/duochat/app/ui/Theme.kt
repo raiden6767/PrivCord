@@ -28,14 +28,14 @@ import androidx.compose.ui.unit.sp
 import com.duochat.app.R
 import com.duochat.app.data.AppSettings
 import com.duochat.app.data.accentFill
+import com.duochat.app.data.isSignal
 import com.duochat.app.data.mixColors
 import com.duochat.app.data.themeById
 
 /*
- * The look ("plum & apricot"): a warm paper ground by day and a warm near-black by night, ink text, and colour with
- * jobs. Plum is yours: your messages and the main action on a screen. Apricot is "new": unread counts and the reactions
- * you gave. Everything else (chips, the New chat button, secondary buttons) is ink on paper, so
- * the two colours keep their meaning. Figtree for every word; surfaces step by tone, not by shadow.
+ * The look is the website's: ink and bone with one signal yellow, so the colour keeps its meaning. Yellow is yours: your
+ * messages, the main action on a screen, unread counts and the reactions you gave (near-black text on it). Everything
+ * else is grey on ink or bone. Another accent from the picker (plum, pine...) keeps apricot for "new". Figtree for every word; surfaces step by tone, not by shadow.
  */
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -100,8 +100,8 @@ private fun onColor(bg: Color): Color =
  * Every surface role from three colours (ground, card, text), so built-in palettes and the default share one recipe.
  * Every text colour is checked against every surface it can sit on (ThemesTest.every role pair reads at 4.5 to 1).
  */
-internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: Color): ColorScheme {
-    val fill = Color(accentFill(accent.toArgb()))
+internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: Color, signal: Boolean = false): ColorScheme {
+    val fill = Color(accentFill(accent.toArgb(), signal))
     val base = if (dark) darkColorScheme() else lightColorScheme()
     val step = { t: Float -> mix(bg, text, t) }
     val high = step(if (dark) 0.10f else 0.055f)
@@ -115,8 +115,8 @@ internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: 
         muted = mix(text, bg, t)
     }
     // The accent as text and as a button fill: moved until it reads on every surface, with black or white on top.
-    val primary = if (dark) ensureReadable(accent, surfaces, Color.White) else ensureReadable(fill, surfaces, Color.Black)
-    val secondary = if (dark) mix(accent, Color.White, 0.35f) else fill
+    val primary = if (signal) accent else if (dark) ensureReadable(accent, surfaces, Color.White) else ensureReadable(fill, surfaces, Color.Black)
+    val secondary = if (signal) accent else if (dark) mix(accent, Color.White, 0.35f) else fill
     val errorContainer = if (dark) Color(0xFF3B1715) else Color(0xFFFDE7E5)
     val error = ensureReadable(if (dark) Color(0xFFFF8A80) else Color(0xFFC62828), surfaces + errorContainer, if (dark) Color.White else Color.Black)
     return base.copy(
@@ -128,10 +128,10 @@ internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: 
         onSecondary = onColor(secondary),
         secondaryContainer = mix(bg, accent, if (dark) 0.16f else 0.10f),
         onSecondaryContainer = text,
-        tertiary = Apricot,
-        onTertiary = Color(0xFF2B1608),
-        tertiaryContainer = if (dark) Color(0xFF3A2516) else Color(0xFFFCE6D6),
-        onTertiaryContainer = if (dark) Color(0xFFFFD2B3) else Color(0xFF5A2A0C),
+        tertiary = if (signal) accent else Apricot,
+        onTertiary = if (signal) Color(0xFF0A0A0A) else Color(0xFF2B1608),
+        tertiaryContainer = if (signal) mix(bg, accent, if (dark) 0.22f else 0.35f) else if (dark) Color(0xFF3A2516) else Color(0xFFFCE6D6),
+        onTertiaryContainer = if (signal) text else if (dark) Color(0xFFFFD2B3) else Color(0xFF5A2A0C),
         background = bg,
         onBackground = text,
         surface = bg,
@@ -167,18 +167,30 @@ fun DuoChatTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val colors = if (themed != null) {
         scheme(themed.dark, Color(themed.bg), Color(themed.surface), Color(themed.text), Color(themed.accent))
     } else if (dark) {
-        scheme(true, Color(0xFF131112), Color(0xFF1C191B), Color(0xFFF1ECEA), parseColor(settings.accent))
+        scheme(true, Color(0xFF0A0A0A), Color(0xFF141414), Color(0xFFF3F0E8), parseColor(settings.accent), isSignal(parseColor(settings.accent).toArgb()))
     } else {
-        scheme(false, Color(0xFFF7F3EE), Color(0xFFFFFFFF), Color(0xFF221C1F), parseColor(settings.accent))
+        scheme(false, Color(0xFFF3F0E8), Color(0xFFFBF9F4), Color(0xFF0A0A0A), parseColor(settings.accent), isSignal(parseColor(settings.accent).toArgb()))
     }
     val accent = themed?.let { Color(it.accent) } ?: parseColor(settings.accent)
-    androidx.compose.runtime.CompositionLocalProvider(LocalOwnFill provides Color(accentFill(accent.toArgb()))) {
+    val signal = themed == null && isSignal(accent.toArgb())
+    val ownFill = Color(accentFill(accent.toArgb(), signal))
+    androidx.compose.runtime.CompositionLocalProvider(LocalOwnFill provides ownFill, LocalOnOwnFill provides onColor(ownFill)) {
         MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes, content = content)
     }
 }
 
 /** The deep accent behind white text: your own message bubbles and the brand mark (same colour in light and dark). */
-val LocalOwnFill = androidx.compose.runtime.staticCompositionLocalOf { Color(0xFF7A3E73) }
+val LocalOwnFill = androidx.compose.runtime.staticCompositionLocalOf { Color(0xFFFFE500) }
+
+/** Text on [LocalOwnFill]: white on the deep accents, near-black on the signal yellow. */
+val LocalOnOwnFill = androidx.compose.runtime.staticCompositionLocalOf { Color(0xFF0A0A0A) }
+
+/** The accent as text or an icon: the primary colour where it reads on the surface, the ink colour where it would not (yellow on paper). */
+@Composable
+fun accentInk(): Color {
+    val s = MaterialTheme.colorScheme
+    return if (com.duochat.app.data.contrastRatio(s.primary.toArgb(), s.surface.toArgb()) >= 4.5) s.primary else s.onSurface
+}
 
 /** Positive state (connected, online): one green that reads on both grounds. */
 val Online = Color(0xFF2E9E6B)
@@ -189,7 +201,7 @@ val Apricot = Color(0xFFF2A65A)
 private fun parseColor(value: String): Color = try {
     Color(AndroidColor.parseColor(value))
 } catch (_: Exception) {
-    Color(0xFF7A3E73)
+    Color(0xFFFFE500)
 }
 
 /** The app's icon, wherever the app shows its mark (onboarding, lock and loading screens). */

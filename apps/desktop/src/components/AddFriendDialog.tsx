@@ -171,8 +171,8 @@ export function AddFriendDialog({
       ) : (
         <div className="add-friend">
           <section className="add-card">
-            <h3>1. Show your invite</h3>
-            <p className="muted small">Your friend scans the QR code or types the six words. Safe to share.</p>
+            <h3>My invite</h3>
+            <p className="muted small">Your friend scans the QR code or types the six words. Your invite holds only your public identity. It is safe to send in any app.</p>
             <QrCode value={invite} label="Your invite as a QR code" />
             {words ? (
               <>
@@ -183,7 +183,7 @@ export function AddFriendDialog({
                     </span>
                   ))}
                 </p>
-                <p className="muted small">The words work for 15 minutes while this app is open.</p>
+                <p className="muted small">Valid for 15 minutes while this app is open.</p>
                 <button
                   type="button"
                   className="button secondary small"
@@ -222,7 +222,7 @@ export function AddFriendDialog({
             </details>
           </section>
           <section className="add-card">
-            <h3>2. Enter your friend&apos;s invite</h3>
+            <h3>Their invite</h3>
             <p className="muted small">Type the six words they see in Add a friend (or paste their full invite text).</p>
             <textarea
               className="code-area"
