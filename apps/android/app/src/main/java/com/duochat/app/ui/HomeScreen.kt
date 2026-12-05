@@ -158,8 +158,8 @@ fun HomeScreen(
                     expanded = atTop,
                     icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     text = { Text("New chat") },
-                    containerColor = MaterialTheme.colorScheme.onBackground,
-                    contentColor = MaterialTheme.colorScheme.background,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.navigationBarsPadding(),
                 )
