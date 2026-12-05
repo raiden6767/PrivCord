@@ -293,6 +293,9 @@ impl SignalingMux {
             return out;
         };
         self.sub_to_mailbox.remove(&sub.sub_id);
+        for l in &mut self.links {
+            l.sub_retry.remove(mailbox);
+        }
         for l in &self.links {
             if l.state != State::Open {
                 continue;
@@ -477,6 +480,11 @@ impl SignalingMux {
         let Some(mailbox) = self.sub_to_mailbox.get(sub_id).cloned() else {
             return;
         };
+        if frame.first().and_then(Value::as_str) == Some("CLOSED") {
+            // The relay ended this subscription (rate limit, auth needed, too many): ask again later.
+            self.sub_refused(url, &mailbox, None, now_secs * 1000);
+            return;
+        }
         if let Some((blob, id)) =
             accept_relay_message(text, sub_id, &mailbox, &mut self.events_seen, now_secs)
         {
@@ -516,20 +524,7 @@ impl SignalingMux {
             }) => {
                 // The relay would not take this subscription now (busy, or too many on the connection). Without this it
                 // would stay "requested" and never be asked again.
-                if self.subs.contains_key(&mailbox) {
-                    if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
-                        link.requested.remove(&mailbox);
-                        let attempts = link.sub_retry.get(&mailbox).map_or(0, |(_, n)| *n);
-                        let own = (SUB_RETRY_BASE_MS << attempts.min(4)).min(SUB_RETRY_MAX_MS);
-                        let asked = i64::try_from(retry_ms.unwrap_or(0))
-                            .unwrap_or(i64::MAX)
-                            .min(SUB_RETRY_MAX_MS * 2);
-                        link.sub_retry.insert(
-                            mailbox,
-                            (Some(now_ms + own.max(asked)), attempts.saturating_add(1)),
-                        );
-                    }
-                }
+                self.sub_refused(url, &mailbox, retry_ms, now_ms);
             }
             Some(Incoming::Ok { id }) => out.extend(self.put_answer(&id, url, None)),
             Some(Incoming::Err { id, reason }) => {
@@ -772,6 +767,26 @@ impl SignalingMux {
         }
         out.extend(self.connect_down_links(now_ms));
         out
+    }
+
+    /// A relay would not take this subscription now (busy, or too many on the connection). Without this it would stay
+    /// "requested" and never be asked again.
+    fn sub_refused(&mut self, url: &str, mailbox: &str, retry_ms: Option<u64>, now_ms: i64) {
+        if !self.subs.contains_key(mailbox) {
+            return;
+        }
+        if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
+            link.requested.remove(mailbox);
+            let attempts = link.sub_retry.get(mailbox).map_or(0, |(_, n)| *n);
+            let own = (SUB_RETRY_BASE_MS << attempts.min(4)).min(SUB_RETRY_MAX_MS);
+            let asked = i64::try_from(retry_ms.unwrap_or(0))
+                .unwrap_or(i64::MAX)
+                .min(SUB_RETRY_MAX_MS * 2);
+            link.sub_retry.insert(
+                mailbox.to_owned(),
+                (Some(now_ms + own.max(asked)), attempts.saturating_add(1)),
+            );
+        }
     }
 
     /// Ask again for the subscriptions a relay refused, once their wait is over.

@@ -694,3 +694,18 @@ fn a_refused_login_waits_minutes_not_seconds_and_a_busy_server_waits_a_minute() 
     m.socket_refused(RELAY, 502, 1_000);
     assert!(!connects(&m.tick(2_100).actions).is_empty());
 }
+
+#[test]
+fn a_nostr_relay_that_closes_our_subscription_is_asked_again_later() {
+    let mut m = mux();
+    let a = mailbox_for("closed");
+    m.subscribe(&a, 0);
+    m.socket_opened(NOSTR, 1_000);
+    let sub_id = privcord_crypto::kdf::sha256_hex(a.as_bytes());
+    let closed = json!(["CLOSED", sub_id, "rate-limited: slow down"]);
+    m.socket_message(NOSTR, &closed.to_string(), 2_000);
+    assert!(sends(&m.tick(3_000).actions, NOSTR).is_empty());
+    let again = sends(&m.tick(5_000).actions, NOSTR);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert!(again[0].starts_with("[\"REQ\""), "{}", again[0]);
+}
