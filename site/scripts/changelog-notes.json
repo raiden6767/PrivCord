@@ -1499,5 +1499,19 @@
       "changed": "The first version of the project was created.",
       "why": "It laid the groundwork for the messaging app that followed."
     }
+  ],
+  "d6a5218": [
+    {
+      "title": "A new look: black, grey and one yellow",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord now looks like this website: ink and bone with a single signal yellow for your messages, the main buttons and unread counts. The app icon is the yellow P, and friends' avatars are quiet grey circles. Other accent colours are still in Settings > Appearance.",
+      "why": "The apps, the icon and the website now look like one product."
+    },
+    {
+      "title": "A simpler chat list and message box",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The chat list has Unread, People and Groups filters and one New chat menu. The message box is a single rounded field with attach, a mic that turns into send, and a clear notice when a message was not delivered. Settings pages have titles, and members in a group's details look like your friends list.",
+      "why": "Desktop and Android now work the same way, laid out for each screen."
+    }
   ]
 }
