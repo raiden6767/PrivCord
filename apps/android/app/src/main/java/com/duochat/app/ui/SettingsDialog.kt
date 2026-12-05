@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,12 +19,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,11 +54,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.coerceIn
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.LocalConfiguration
@@ -64,6 +67,8 @@ import androidx.compose.ui.window.Dialog
 import com.duochat.app.AppConfig
 import com.duochat.app.ble.BlePermissions
 import com.duochat.app.data.ACCENTS
+import com.duochat.app.data.CLASSIC_PALETTE
+import com.duochat.app.data.THEMES
 import com.duochat.app.data.BluetoothStatus
 import com.duochat.app.data.AppSettings
 import com.duochat.app.data.ChatState
@@ -451,89 +456,61 @@ SectionTitle("Updates")
 
                 Spacer(Modifier.height(20.dp))
 
-SectionTitle("Appearance")
-                Text(
-                    "Color theme",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // About three to six tiles a row, filling the width exactly, whatever the screen.
-                val columns = (maxWidth / 104.dp).toInt().coerceAtLeast(3)
-                val tileWidth = (maxWidth - 8.dp * (columns - 1)) / columns
-                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ThemeTile(tileWidth, "Plum & paper", listOf(Color(0xFFF7F3EE), Color(0xFF7A3E73), Color(0xFFF2A65A), Color(0xFF131112)), settings.palette == com.duochat.app.data.CLASSIC_PALETTE) {
-                        onUpdateSettings { copy(palette = com.duochat.app.data.CLASSIC_PALETTE) }
-                    }
-                    for (t in com.duochat.app.data.THEMES) {
-                        ThemeTile(tileWidth, t.name, listOf(Color(t.bg), Color(t.surface), Color(com.duochat.app.data.accentFill(t.accent))), settings.palette == t.id) {
-                            onUpdateSettings { copy(palette = t.id) }
+                SectionTitle("Appearance")
+                ThemePicker(settings.palette) { palette ->
+                    onUpdateSettings { copy(palette = palette) }
+                }
+                if (settings.palette == CLASSIC_PALETTE) {
+                    Spacer(Modifier.height(12.dp))
+                    WrapRow(8.dp) {
+                        ChoiceChip("System", settings.theme == "system") {
+                            onUpdateSettings { copy(theme = "system") }
+                        }
+                        ChoiceChip("Dark", settings.theme == "dark") {
+                            onUpdateSettings { copy(theme = "dark") }
+                        }
+                        ChoiceChip("Light", settings.theme == "light") {
+                            onUpdateSettings { copy(theme = "light") }
                         }
                     }
-                }
-                }
-                Spacer(Modifier.height(12.dp))
-                if (settings.palette != com.duochat.app.data.CLASSIC_PALETTE) {
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        "The color theme sets the light or dark look and the accent color.",
-                        style = MaterialTheme.typography.bodySmall,
+                        "Accent color",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                WrapRow(8.dp) {
-                    ChoiceChip("System", settings.theme == "system") {
-                        onUpdateSettings { copy(theme = "system") }
-                    }
-                    ChoiceChip("Dark", settings.theme == "dark") {
-                        onUpdateSettings { copy(theme = "dark") }
-                    }
-                    ChoiceChip("Light", settings.theme == "light") {
-                        onUpdateSettings { copy(theme = "light") }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Accent color",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                WrapRow(4.dp) {
-                    for ((label, value) in ACCENTS) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(parseColor(value))
-                                .border(
-                                    width = if (settings.accent == value) 3.dp else 1.dp,
-                                    color = if (settings.accent == value) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.outline
-                                    },
-                                    shape = CircleShape,
-                                )
-                                .clickable { onUpdateSettings { copy(accent = value) } },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (settings.accent == value) {
-                                Icon(
-                                    Icons.Filled.Check,
-                                    contentDescription = label,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                    Spacer(Modifier.height(8.dp))
+                    WrapRow(4.dp) {
+                        for ((label, value) in ACCENTS) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(parseColor(value))
+                                    .border(
+                                        width = if (settings.accent == value) 3.dp else 1.dp,
+                                        color = if (settings.accent == value) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.outline
+                                        },
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { onUpdateSettings { copy(accent = value) } },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (settings.accent == value) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = label,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
                 }
 
                 Spacer(Modifier.height(20.dp))
@@ -1061,38 +1038,79 @@ private fun BluetoothBlock(status: BluetoothStatus) {
     }
 }
 
-/** One colour theme in the picker: a small preview of its colours and its name. */
+private data class ThemeOption(val id: String, val name: String, val colors: List<Color>)
+
+private val themeOptions = listOf(
+    ThemeOption(CLASSIC_PALETTE, "Plum & paper", listOf(Color(0xFFF7F3EE), Color(0xFF7A3E73), Color(0xFF131112))),
+) + THEMES.map { theme ->
+    ThemeOption(theme.id, theme.name, listOf(Color(theme.bg), Color(theme.surface), Color(theme.accent)))
+}
+
 @Composable
-private fun ThemeTile(width: androidx.compose.ui.unit.Dp, name: String, colors: List<Color>, selected: Boolean, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .width(width)
-            .clip(RoundedCornerShape(16.dp))
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(16.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+private fun ThemePicker(palette: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = themeOptions.firstOrNull { it.id == palette } ?: themeOptions.first()
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                .clickable(role = Role.Button) { expanded = true }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(c)) }
+            Text("Color theme", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            ThemeSwatch(current.colors)
+            Text(
+                current.name,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            name,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 200.dp).heightIn(max = 320.dp),
+        ) {
+            for (option in themeOptions) {
+                DropdownMenuItem(
+                    text = { Text(option.name) },
+                    leadingIcon = { ThemeSwatch(option.colors) },
+                    trailingIcon = {
+                        if (option.id == current.id) {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                    modifier = Modifier.semantics { selected = option.id == current.id },
+                    onClick = {
+                        expanded = false
+                        onSelect(option.id)
+                    },
+                )
+            }
+        }
     }
 }
 
+@Composable
+private fun ThemeSwatch(colors: List<Color>) {
+    val shape = RoundedCornerShape(5.dp)
+    Row(
+        Modifier.size(width = 30.dp, height = 16.dp)
+            .clip(shape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+    ) {
+        for (color in colors) {
+            Box(Modifier.weight(1f).height(16.dp).background(color))
+        }
+    }
+}
 
 /** "Use my server": one address (and a token if asked); the relay and call servers come from the server itself. */
 @Composable

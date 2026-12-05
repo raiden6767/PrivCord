@@ -1,4 +1,12 @@
 {
+  "compact-theme-picker": [
+    {
+      "title": "A smaller color theme picker in Settings",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The Color theme row shows your current palette and a small preview. Open it to choose any palette. Plum & Paper still includes light, dark, system, and accent controls.",
+      "why": "Appearance takes up less space, so nearby settings are easier to reach."
+    }
+  ],
   "load-chat-history-on-demand": [
     {
       "title": "Android loads chat history as you need it",

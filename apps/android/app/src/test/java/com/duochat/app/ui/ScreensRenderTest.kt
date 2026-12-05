@@ -2,11 +2,16 @@ package com.duochat.app.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.duochat.app.data.AppSettings
@@ -279,9 +284,32 @@ open class ScreensRenderTest {
         DuoChatTheme(AppSettings(theme = "light", advanced = true)) { settingsDialog(AppSettings(theme = "light", advanced = true)) }
     }
 
+    @Test
+    fun colorThemePickerShowsActivePaletteAndPreservesClassicControls() {
+        val current = mutableStateOf(AppSettings(theme = "dark"))
+        compose.setContent {
+            DuoChatTheme(current.value) {
+                settingsDialog(current.value) { update -> current.value = current.value.update() }
+            }
+        }
+
+        val picker = compose.onNodeWithText("Color theme")
+        compose.onNodeWithText("Midnight").assertDoesNotExist()
+        compose.onNodeWithText("Accent color").assertExists()
+        picker.performScrollTo().performClick()
+        compose.onNodeWithText("Midnight").performClick()
+        compose.onNodeWithText("Midnight").assertExists()
+        compose.onNodeWithText("Accent color").assertDoesNotExist()
+
+        picker.performScrollTo().performClick()
+        compose.onNode(hasText("Midnight") and isSelected()).assertExists()
+        compose.onNodeWithText("Plum & paper").performClick()
+        compose.onNodeWithText("Accent color").assertExists()
+    }
+
     @Composable
-    private fun settingsDialog(settings: AppSettings) = SettingsDialog(
-        state = state, settings = settings, onDismiss = {}, onRequestNotifications = {}, onUpdateSettings = {},
+    private fun settingsDialog(settings: AppSettings, onUpdate: (AppSettings.() -> AppSettings) -> Unit = {}) = SettingsDialog(
+        state = state, settings = settings, onDismiss = {}, onRequestNotifications = {}, onUpdateSettings = onUpdate,
         onClearLocalData = {}, onOpenManual = {}, onOpenNuke = {},
     )
 
