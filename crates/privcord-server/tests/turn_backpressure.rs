@@ -1,5 +1,10 @@
 #![cfg(feature = "turn")]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 //! TURN over a stream is reliable: a frame is queued or the caller is told it was not, a client that stops reading is hung
 //! up on, and everything waiting for slow clients together stays under one budget.
 
