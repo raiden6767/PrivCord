@@ -290,3 +290,35 @@ export const PauseIcon = makeIcon(
     <path d="M16 5v14" />
   </>,
 );
+
+export const SearchIcon = makeIcon(
+  <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </>,
+);
+
+export const PlusIcon = makeIcon(
+  <>
+    <path d="M12 5v14" />
+    <path d="M5 12h14" />
+  </>,
+);
+
+export const UsersIcon = makeIcon(
+  <>
+    <circle cx="9" cy="8" r="3.2" />
+    <path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5" />
+    <path d="M16 5.2a3.2 3.2 0 0 1 0 5.6" />
+    <path d="M18 14.8c1.8.7 3 2.4 3 5.2" />
+  </>,
+);
+
+export const HashIcon = makeIcon(
+  <>
+    <path d="M5 9h15" />
+    <path d="M4 15h15" />
+    <path d="m10 3-2 18" />
+    <path d="m16 3-2 18" />
+  </>,
+);

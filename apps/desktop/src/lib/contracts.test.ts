@@ -47,6 +47,21 @@ describe('engine and screens agree', () => {
     }
   });
 
+  it('the chat list filters and the "start something" choices have the same names on the desktop and on Android', () => {
+    const tsx = text([join(root, 'apps/desktop/src/components/FilterPills.tsx')]);
+    const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/HomeScreen.kt')]);
+    const desktop = [...tsx.matchAll(/label: '([^']+)'/g)].map((x) => x[1]);
+    const android = [...kt.matchAll(/^private enum class Filter\(val label: String\) \{ (.*) \}/gm)]
+      .flatMap((x) => [...(x[1] ?? '').matchAll(/\("([^"]+)"\)/g)].map((y) => y[1]));
+    expect(desktop).toEqual(['All', 'Unread', 'People', 'Groups']);
+    expect(android).toEqual(desktop);
+    const menu = text([join(root, 'apps/desktop/src/components/ChatLayout.tsx')]);
+    for (const label of ['Add a friend', 'New group', 'Public channels']) {
+      expect(menu, `desktop is missing "${label}"`).toContain(`<strong>${label}</strong>`);
+      expect(kt, `Android is missing "${label}"`).toContain(`"${label}"`);
+    }
+  });
+
   it('the connection stage says the same words on the desktop and on Android', () => {
     const phrases = (src: string, quote: RegExp) =>
       new Set([...src.matchAll(quote)].map((m) => ((m[1] ?? m[2] ?? m[3]) as string).replace(/\$\{name\}|\$name/g, 'NAME')).filter((t) => t.length > 12));

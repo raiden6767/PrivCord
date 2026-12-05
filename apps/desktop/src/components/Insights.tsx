@@ -44,7 +44,7 @@ export function SealedBadge({ engine, kind }: { engine: ChatEngineApi | null; ki
     <>
       <button type="button" className="sealed-chip" onClick={() => setOpen(true)} aria-label={`${label} chat: how it is protected`}>
         <LockIcon size={12} />
-        {label}
+        Sealed
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="How this chat is protected">
         {info ? (

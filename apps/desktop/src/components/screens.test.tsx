@@ -47,6 +47,39 @@ const click = (el: Element | null | undefined) => act(async () => { (el as HTMLE
 const byLabel = (label: string) => q(`[aria-label="${label}"]`);
 const chatRow = (name: string) => qa('.chat-row').find((r) => r.textContent?.includes(name));
 
+it('starts a chat from one "New chat" menu with the three starts the phone app offers', async () => {
+  await show(baseState({ contacts: [contact('ann', 'Ann')] }));
+  expect(byLabel('Start something')).toBeNull();
+  await click(qa('.sidebar-actions button').find((b) => b.textContent?.includes('New chat')));
+  const items = qa('[aria-label="Start something"] [role="menuitem"]').map((i) => i.querySelector('strong')?.textContent);
+  expect(items).toEqual(['Add a friend', 'New group', 'Public channels']);
+  await click(qa('[aria-label="Start something"] [role="menuitem"]')[0]);
+  expect(byLabel('Start something')).toBeNull();
+  expect(document.body.textContent).toContain('Add a friend');
+});
+
+it('offers New group only once there is a friend to put in it', async () => {
+  await show(baseState());
+  await click(qa('.sidebar-actions button').find((b) => b.textContent?.includes('New chat')));
+  const group = qa('[aria-label="Start something"] [role="menuitem"]')[1] as HTMLButtonElement;
+  expect(group.disabled).toBe(true);
+  expect(group.textContent).toContain('Add a friend first');
+});
+
+it('filters the list to People, Groups or Unread', async () => {
+  await show(baseState({ contacts: [contact('ann', 'Ann', { unread: 2 }), contact('ben', 'Ben')], groups: [group('g1', 'Trip', 3, 2)] }));
+  const pick = (name: string) => click(qa('[aria-label="Filter chats"] [role="tab"]').find((t) => t.textContent?.startsWith(name)));
+  await pick('People');
+  expect(qa('.chat-row').map((r) => r.querySelector('strong')?.textContent)).toEqual(expect.arrayContaining(['Ann', 'Ben']));
+  expect(chatRow('Trip')).toBeUndefined();
+  await pick('Groups');
+  expect(chatRow('Trip')).toBeDefined();
+  expect(chatRow('Ann')).toBeUndefined();
+  await pick('Unread');
+  expect(chatRow('Ann')).toBeDefined();
+  expect(chatRow('Ben')).toBeUndefined();
+});
+
 it('opens the deferred Settings dialog and restores focus on close', async () => {
   await show(baseState());
   const trigger = byLabel('Settings');

@@ -1,12 +1,13 @@
-export type ChatFilter = 'all' | 'unread' | 'groups';
+export type ChatFilter = 'all' | 'unread' | 'people' | 'groups';
 
 const ITEMS: Array<{ id: ChatFilter; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'unread', label: 'Unread' },
+  { id: 'people', label: 'People' },
   { id: 'groups', label: 'Groups' },
 ];
 
-/** All / Unread / Groups above the chat list: a segmented control whose highlight slides to the chosen one. */
+/** All / Unread / People / Groups above the chat list: a segmented control whose highlight slides to the chosen one. */
 export function FilterPills({ value, onChange, unread }: { value: ChatFilter; onChange: (v: ChatFilter) => void; unread: number }) {
   const index = ITEMS.findIndex((i) => i.id === value);
   return (

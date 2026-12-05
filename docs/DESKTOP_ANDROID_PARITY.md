@@ -1,7 +1,7 @@
 # Desktop and Android: what each has
 
-Both apps run the same Rust engine, so what differs is the screens. This list was made by reading the code and searching it, not by
-running both apps side by side. "Checked" means a screen or string was found in the code; nothing here has been tried on a device.
+Both apps run the same Rust engine, so what differs is the screens. This list was made by reading the code and searching it, then checked against real screenshots of both apps (Android rendered with
+Robolectric's native graphics, desktop in a browser, same sample data). "Checked" means a screen or string was found in the code; nothing here has been tried on a device.
 Where the search was weak the row says so. Update it when a row changes.
 
 ## Desktop has it, Android does not (found)
@@ -36,6 +36,15 @@ Nothing found. (An earlier version of this list said Android can forward a messa
 | Pin and archive | Both can pin from the chat list row. Archive is in the chat's "More" menu on desktop; whether Android offers it on the row was not checked. |
 | Mentions-only and quiet hours | Both have them. Same words not checked. |
 | Scheduled messages, voice notes, drop-send, file transfer | Both have them. Not compared in detail. |
+| Chat list | Same filters (All, Unread, People, Groups; Android shows them once there is something to filter), same search with a magnifier, and one "New chat" entry with Add a friend, New group (needs a friend first) and Public channels. `contracts.test.ts` checks the names. |
+| Chat screen | Same "Sealed" chip, a plain day label, flat own bubbles; message actions show on hover on desktop and on long-press on Android. |
+
+## The shared baseline
+
+The two apps are meant to be one product in two layouts, not copies of each other. The baseline both follow: the same names and
+wording, the same starts (a single "New chat" menu), the same filters and the same flat look. Layout may differ where the device
+differs (a side-by-side window on desktop, one page at a time on a phone). When one app lacks something basic, add it to that
+app rather than removing it from the other (the Unread filter was added to Android this way).
 
 ## Weak spots in this list
 
