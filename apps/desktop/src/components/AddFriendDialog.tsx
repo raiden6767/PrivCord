@@ -179,7 +179,6 @@ export function AddFriendDialog({
                 <p className="invite-words selectable" aria-label="Your six invite words">
                   {words.split(' ').map((w, i) => (
                     <span key={i} className="invite-word">
-                      <span className="invite-word-n" aria-hidden="true">{i + 1}</span>
                       {w}
                     </span>
                   ))}

@@ -264,8 +264,15 @@
   }
 }
 
-/* The six invite words are numbered, as on the phone. */
-.invite-word-n {
+/* The six invite words are numbered, as on the phone (a CSS counter, so copying or selecting them gives only the words). */
+.invite-words {
+  counter-reset: invite-word;
+}
+.invite-word {
+  counter-increment: invite-word;
+}
+.invite-word::before {
+  content: counter(invite-word);
   margin-right: 6px;
   color: var(--muted);
   font-size: 0.78em;
