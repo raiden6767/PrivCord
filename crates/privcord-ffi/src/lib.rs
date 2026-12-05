@@ -1963,7 +1963,7 @@ impl PrivcordEngine {
         if let Some(name) = key.strip_prefix("chan:") {
             return Ok(ConversationId::Channel(name.to_owned()));
         }
-        let snap = pollster::block_on(self.handle.snapshot())?;
+        let snap = pollster::block_on(self.handle.snapshot_recent(0))?;
         if snap.groups.iter().any(|g| g.group_id == key) {
             return Ok(ConversationId::Group(
                 privcord_domain::GroupId::new(key).map_err(|_| FfiError::InvalidArgument)?,
