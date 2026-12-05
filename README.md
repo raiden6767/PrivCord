@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/privcord-icon.png" alt="PrivCord logo: a teal letter P shaped like a chat bubble, on a dark navy background" width="128">
+  <img src="docs/brand/privcord-icon.png" alt="PrivCord logo: a yellow letter P shaped like a chat bubble, on a near-black background" width="128">
 </p>
 
 # PrivCord — encrypted peer-to-peer messenger
