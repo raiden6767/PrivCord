@@ -19,7 +19,7 @@ import type { ChatEngineApi, DeviceReceipt, SendResult } from '../engineApi';
 import { HostedEngine, type EngineBridge } from '../engineBridge';
 import { uidMatchesKeys, type DeviceIdentity } from '../identity';
 import type { FileMeta, StoredMessage, WipeStore } from '../chatTypes';
-import { HostedRuntime, type RuntimeOptions } from './runtime';
+import { HostedRuntime, isTransferUpdate, type RuntimeOptions } from './runtime';
 import { applyChatRefresh, shapeState, type ChatRefresh, type DesktopSnapshot } from './shape';
 
 export interface HostedDeps {
@@ -122,6 +122,7 @@ export class HostedChatEngine implements ChatEngineApi {
   private prefs: PrefsView = NO_PREFS;
   private error: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private needsSnapshot = false;
   private refreshing = false;
   private again = false;
   /** Number of additional older messages to keep in view for each chat. */
@@ -181,11 +182,16 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   /** Build the state again soon (many events arrive together; one rebuild answers them all). */
-  private scheduleRefresh(): void {
-    if (this.stopped || this.timer) return;
+  private scheduleRefresh(pull = true): void {
+    if (this.stopped || this.clearing) return;
+    this.needsSnapshot ||= pull;
+    if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.refresh();
+      const needsSnapshot = this.needsSnapshot;
+      this.needsSnapshot = false;
+      if (needsSnapshot) void this.refresh();
+      else if (!this.stopped && !this.clearing) this.emit();
     }, REFRESH_DELAY_MS);
   }
 
@@ -280,6 +286,7 @@ export class HostedChatEngine implements ChatEngineApi {
         network: this.deps.network,
         rtcConfig: this.deps.rtcConfig,
         changed: () => this.scheduleRefresh(),
+        transferChanged: () => this.scheduleRefresh(false),
         ...this.deps.runtimeOverrides,
       });
       await this.runtime.attach();
@@ -365,6 +372,7 @@ export class HostedChatEngine implements ChatEngineApi {
   /* ------------------------------------------------------------------ engine events the screens care about */
 
   private onEvent(event: unknown): void {
+    if (isTransferUpdate(event)) return; // The runtime already updates progress and placeholders.
     if (event === 'DraftsChanged' || (typeof event === 'object' && event !== null && 'Lagged' in event)) {
       this.draftRevision++;
       this.emit();

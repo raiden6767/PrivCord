@@ -233,6 +233,9 @@ fun parsePrefs(json: String): Prefs = runCatching {
 }.getOrDefault(Prefs())
 
 data class ChatState(
+    val pagedHistory: Boolean = false,
+    val displayedHistory: String? = null,
+    val historyRevision: Long = 0L,
     val draftRevision: Long = 0L,
     /** Pins, archive, mutes and quiet hours (from the engine). */
     val prefs: Prefs = Prefs(),

@@ -1164,6 +1164,8 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1235,6 +1237,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_cancel_scheduled(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_chat_tool(`ptr`: Pointer,`action`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_chat_window(`ptr`: Pointer,`active`: RustBuffer.ByValue,`limit`: Int,`known`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_clear_answer(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1654,6 +1658,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_chat_tool(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_chat_window(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_clear_answer(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_confirm_device_link(
@@ -1966,6 +1972,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_chat_tool() != 34803.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_chat_window() != 61463.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_clear_answer() != 55739.toShort()) {
@@ -3673,6 +3682,8 @@ public interface PrivcordEngineInterface {
      */
     fun `chatTool`(`action`: kotlin.String, `id`: kotlin.String, `value`: kotlin.String): kotlin.String
     
+    fun `chatWindow`(`active`: kotlin.String?, `limit`: kotlin.UInt, `known`: Map<kotlin.String, kotlin.ULong>): ChatWindowDto
+    
     fun `clearAnswer`()
     
     /**
@@ -4310,6 +4321,19 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_chat_tool(
         it, FfiConverterString.lower(`action`),FfiConverterString.lower(`id`),FfiConverterString.lower(`value`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `chatWindow`(`active`: kotlin.String?, `limit`: kotlin.UInt, `known`: Map<kotlin.String, kotlin.ULong>): ChatWindowDto {
+            return FfiConverterTypeChatWindowDto.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_chat_window(
+        it, FfiConverterOptionalString.lower(`active`),FfiConverterUInt.lower(`limit`),FfiConverterMapStringULong.lower(`known`),_status)
 }
     }
     )
@@ -7183,6 +7207,41 @@ public object FfiConverterTypeChannelPersonDto: FfiConverterRustBuffer<ChannelPe
     override fun write(value: ChannelPersonDto, buf: ByteBuffer) {
             FfiConverterString.write(value.`uid`, buf)
             FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+/**
+ * Updated chat previews and the selected chat's message window, with revisions for unchanged conversations.
+ */
+data class ChatWindowDto (
+    var `snapshot`: SnapshotDto, 
+    var `versions`: Map<kotlin.String, kotlin.ULong>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatWindowDto: FfiConverterRustBuffer<ChatWindowDto> {
+    override fun read(buf: ByteBuffer): ChatWindowDto {
+        return ChatWindowDto(
+            FfiConverterTypeSnapshotDto.read(buf),
+            FfiConverterMapStringULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatWindowDto) = (
+            FfiConverterTypeSnapshotDto.allocationSize(value.`snapshot`) +
+            FfiConverterMapStringULong.allocationSize(value.`versions`)
+    )
+
+    override fun write(value: ChatWindowDto, buf: ByteBuffer) {
+            FfiConverterTypeSnapshotDto.write(value.`snapshot`, buf)
+            FfiConverterMapStringULong.write(value.`versions`, buf)
     }
 }
 
@@ -11386,6 +11445,45 @@ public object FfiConverterSequenceTypeSocketAction: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSocketAction.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringULong: FfiConverterRustBuffer<Map<kotlin.String, kotlin.ULong>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.ULong> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.ULong>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterULong.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, kotlin.ULong>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterULong.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, kotlin.ULong>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterULong.write(v, buf)
         }
     }
 }

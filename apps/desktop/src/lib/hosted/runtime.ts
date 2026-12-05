@@ -62,6 +62,7 @@ export interface RuntimeOptions {
   rtcConfig: () => RTCConfiguration;
   /** Something changed that the screens show: build the state again. */
   changed: () => void;
+  transferChanged?: () => void;
   createTransport?: (rtc: RTCConfiguration, handlers: PeerTransportHandlers) => LinkTransport;
   createHub?: (network: NetworkConfig) => RelayHub;
   /** A Bluetooth link, or null when this computer has no Bluetooth the app can use. */
@@ -92,6 +93,12 @@ interface Link {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const STALLED_INCOMING_MS = 90_000;
+
+export function isTransferUpdate(event: unknown): boolean {
+  if (!event || typeof event !== 'object') return false;
+  const e = event as Record<string, Record<string, unknown> | undefined>;
+  return !!(e.FileIncoming || e.FileQueued || (e.FileProgress && Number(e.FileProgress.percent) < 100));
+}
 
 const PATH_NAMES: Record<string, PathName> = {
   'direct-lan': 'direct_lan',
@@ -409,7 +416,8 @@ export class HostedRuntime {
         this.progress.delete(String(e.MessageAdded.message_id));
       }
     }
-    this.o.changed();
+    if (isTransferUpdate(event)) (this.o.transferChanged ?? this.o.changed)();
+    else this.o.changed();
   }
 
   /* ------------------------------------------------------------------ WebRTC links */
@@ -623,7 +631,7 @@ export class HostedRuntime {
       this.sending.delete(id);
       this.progress.delete(id);
     } else this.progress.set(id, Math.min(0.99, (s.frames - left) / s.frames));
-    this.o.changed();
+    (this.o.transferChanged ?? this.o.changed)();
   }
 
   /* ------------------------------------------------------------------ relay sockets (one hub per mailbox) */

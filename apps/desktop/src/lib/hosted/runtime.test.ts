@@ -271,15 +271,19 @@ describe('HostedRuntime frames', () => {
   });
 
   it('shows a file that is arriving, and removes the bubble when it is whole', async () => {
-    const t = setup();
+    let localUpdates = 0;
+    const t = setup({}, { transferChanged: () => { localUpdates += 1; } });
     await t.runtime.attach();
     t.emit('event', { FileIncoming: { conversation: 'bbb', message_id: 'in-1', name: 'a.jpg', size: 10 } });
     t.emit('event', { FileProgress: { message_id: 'in-1', percent: 40 } });
     expect(t.runtime.incoming.has('in-1')).toBe(true);
     expect(t.runtime.progress.get('in-1')).toBeCloseTo(0.4);
+    expect(localUpdates).toBe(2);
+    expect(t.changed()).toBe(0);
     t.emit('event', { FileProgress: { message_id: 'in-1', percent: 100 } });
     expect(t.runtime.incoming.has('in-1')).toBe(false);
     expect(t.runtime.progress.has('in-1')).toBe(false);
+    expect(t.changed()).toBe(1);
     t.runtime.stop();
   });
 });

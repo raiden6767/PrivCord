@@ -633,6 +633,13 @@ pub struct OlderDto {
     pub count: u64,
 }
 
+/// Updated chat previews and the selected chat's message window, with revisions for unchanged conversations.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ChatWindowDto {
+    pub snapshot: SnapshotDto,
+    pub versions: std::collections::HashMap<String, u64>,
+}
+
 /// A page of one chat's history, oldest first.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1800,6 +1807,24 @@ impl PrivcordEngine {
         Ok(snapshot_dto(pollster::block_on(
             self.handle.snapshot_recent(n),
         )?))
+    }
+
+    pub fn chat_window(
+        &self,
+        active: Option<String>,
+        limit: u32,
+        known: std::collections::HashMap<String, u64>,
+    ) -> Result<ChatWindowDto, FfiError> {
+        let expanded = active.into_iter().map(|id| (id, limit as usize)).collect();
+        let window = pollster::block_on(self.handle.desktop_snapshot(
+            0,
+            expanded,
+            known.into_iter().collect(),
+        ))?;
+        Ok(ChatWindowDto {
+            snapshot: snapshot_dto(window.snapshot),
+            versions: window.versions.into_iter().collect(),
+        })
     }
 
     /// Up to `limit` messages of a chat before the message `before` (the newest when it is empty), oldest first.
