@@ -346,7 +346,9 @@ async fn a_typo_in_the_trusted_proxies_stops_the_server_instead_of_being_ignored
         "10.0.0.1/8".into(),
         "proxy.local".into(),
     ];
-    let err = start(c).await.err().expect("must refuse to start");
+    let Err(err) = start(c).await else {
+        panic!("must refuse to start");
+    };
     assert!(err.contains("10.0.0.1/8"), "{err}");
     assert!(err.contains("proxy.local"), "{err}");
 }
