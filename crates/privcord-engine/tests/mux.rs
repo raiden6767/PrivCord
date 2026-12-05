@@ -519,3 +519,297 @@ fn waiting_subscriptions_fill_slots_and_can_be_cancelled() {
     assert_eq!(requests.len(), 1);
     assert!(requests[0].contains("later"));
 }
+
+// ---- what a client must do when a server pushes back ----
+
+/// The times the mux asks for a new connection to `url` over a run of connect / open / drop cycles that never get anywhere.
+fn retry_delays_when_the_server_drops_us_at_once(cycles: usize) -> Vec<i64> {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("flap");
+    let mut now = 0;
+    let mut first = m.subscribe(&mailbox, now).actions;
+    let mut delays = Vec::new();
+    for _ in 0..cycles {
+        assert_eq!(connects(&first), [RELAY], "the mux asks to connect");
+        // The socket opens, and the server closes it straight away (a full server, a revoked token).
+        m.socket_opened(RELAY, now);
+        now += 50;
+        m.socket_closed(RELAY, now);
+        // How long until it tries again?
+        let dropped_at = now;
+        first = Vec::new();
+        while first.is_empty() {
+            now += 100;
+            first = m.tick(now).actions;
+            assert!(now - dropped_at < 120_000, "it never tries again");
+        }
+        delays.push(now - dropped_at);
+    }
+    delays
+}
+
+#[test]
+fn a_server_that_drops_us_the_moment_we_connect_is_not_hammered_once_a_second() {
+    let delays = retry_delays_when_the_server_drops_us_at_once(7);
+    // A link that has not stayed up has not earned a fresh start: the wait grows to its ceiling (30 s).
+    assert!(delays[0] <= 1_200, "{delays:?}");
+    assert!(
+        delays[3] >= 7_000,
+        "after four quick drops the wait is long: {delays:?}"
+    );
+    assert!(delays[6] >= 25_000, "and reaches the ceiling: {delays:?}");
+}
+
+#[test]
+fn a_link_that_stayed_up_starts_over_with_a_short_wait() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("steady");
+    m.subscribe(&mailbox, 0);
+    // Several quick failures first.
+    let mut now = 0;
+    for _ in 0..4 {
+        m.socket_opened(RELAY, now);
+        now += 10;
+        m.socket_closed(RELAY, now);
+        now += 40_000;
+        m.tick(now);
+    }
+    // Then a connection that lasts a good while (the link answers pings, so it is kept).
+    m.socket_opened(RELAY, now);
+    for _ in 0..10 {
+        now += 10_000;
+        m.socket_alive(RELAY, now);
+        m.tick(now);
+    }
+    m.socket_closed(RELAY, now);
+    let dropped_at = now;
+    let mut retried_after = None;
+    for _ in 0..400 {
+        now += 100;
+        if !m.tick(now).actions.is_empty() {
+            retried_after = Some(now - dropped_at);
+            break;
+        }
+    }
+    assert!(retried_after.unwrap() <= 1_200, "{retried_after:?}");
+}
+
+#[test]
+fn a_subscription_the_relay_refuses_is_asked_again_later() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let (a, b) = (mailbox_for("a"), mailbox_for("b"));
+    m.subscribe(&a, 0);
+    m.subscribe(&b, 0);
+    m.socket_opened(RELAY, 1);
+    // The relay is busy and says so for `b` (the refusal names the mailbox, and says when to come back).
+    let refusal = json!({ "op": "err", "reason": "rate limited", "mailbox": b, "retry_ms": 4_000 });
+    assert!(m
+        .socket_message(RELAY, &refusal.to_string(), 100)
+        .events
+        .is_empty());
+    // Not at once.
+    assert!(sends(&m.tick(2_000).actions, RELAY).is_empty());
+    // After the time the relay gave, `b` (and only `b`) is asked for again.
+    let again = sends(&m.tick(4_200).actions, RELAY);
+    assert_eq!(again.len(), 1, "{again:?}");
+    let frame: Value = serde_json::from_str(&again[0]).unwrap();
+    assert_eq!(frame["op"], "sub");
+    assert_eq!(frame["mailbox"], b);
+    // A refusal that says nothing about when waits a little, and a second refusal waits longer than the first.
+    let first = json!({ "op": "err", "reason": "busy", "mailbox": a });
+    m.socket_message(RELAY, &first.to_string(), 5_000);
+    assert!(sends(&m.tick(5_500).actions, RELAY).is_empty());
+    assert_eq!(sends(&m.tick(7_100).actions, RELAY).len(), 1);
+    m.socket_message(RELAY, &first.to_string(), 7_200);
+    assert!(
+        sends(&m.tick(10_000).actions, RELAY).is_empty(),
+        "longer the second time"
+    );
+    assert_eq!(sends(&m.tick(11_400).actions, RELAY).len(), 1);
+    // Once the relay confirms it, nothing more is asked.
+    let ok = json!({ "op": "ok", "mailbox": a });
+    m.socket_message(RELAY, &ok.to_string(), 11_500);
+    assert!(sends(&m.tick(60_000).actions, RELAY).is_empty());
+}
+
+#[test]
+fn a_refusal_for_a_mailbox_we_stopped_listening_to_is_ignored() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let a = mailbox_for("gone");
+    m.subscribe(&a, 0);
+    m.socket_opened(RELAY, 1);
+    m.unsubscribe(&a);
+    let refusal = json!({ "op": "err", "reason": "rate limited", "mailbox": a });
+    m.socket_message(RELAY, &refusal.to_string(), 10);
+    assert!(sends(&m.tick(60_000).actions, RELAY).is_empty());
+}
+
+#[test]
+fn a_refused_login_waits_minutes_not_seconds_and_a_busy_server_waits_a_minute() {
+    for (status, shortest, longest) in [
+        (401u16, 300_000, 310_000),
+        (403, 300_000, 310_000),
+        (429, 60_000, 70_000),
+        (503, 60_000, 70_000),
+    ] {
+        let mut m = SignalingMux::new(&MuxConfig {
+            relays: vec![RELAY.into()],
+            ..Default::default()
+        });
+        m.subscribe(&mailbox_for("x"), 0);
+        m.socket_refused(RELAY, status, 1_000);
+        let mut when = None;
+        let mut now = 1_000;
+        while now < 400_000 {
+            now += 1_000;
+            if !connects(&m.tick(now).actions).is_empty() {
+                when = Some(now - 1_000);
+                break;
+            }
+        }
+        let waited = when.unwrap_or(i64::MAX);
+        assert!(
+            (shortest..=longest).contains(&waited),
+            "HTTP {status}: waited {waited} ms"
+        );
+    }
+    // Any other failure keeps the ordinary short backoff.
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    m.subscribe(&mailbox_for("x"), 0);
+    m.socket_refused(RELAY, 502, 1_000);
+    assert!(!connects(&m.tick(2_100).actions).is_empty());
+}
+
+#[test]
+fn a_nostr_relay_that_closes_our_subscription_is_asked_again_later() {
+    let mut m = mux();
+    let a = mailbox_for("closed");
+    m.subscribe(&a, 0);
+    m.socket_opened(NOSTR, 1_000);
+    let sub_id = privcord_crypto::kdf::sha256_hex(a.as_bytes());
+    let closed = json!(["CLOSED", sub_id, "rate-limited: slow down"]);
+    m.socket_message(NOSTR, &closed.to_string(), 2_000);
+    assert!(sends(&m.tick(3_000).actions, NOSTR).is_empty());
+    let again = sends(&m.tick(5_000).actions, NOSTR);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert!(again[0].starts_with("[\"REQ\""), "{}", again[0]);
+}
+
+#[test]
+fn a_relay_that_says_it_holds_no_more_subscriptions_is_not_asked_every_half_minute() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let a = mailbox_for("over");
+    m.subscribe(&a, 0);
+    m.socket_opened(RELAY, 1);
+    let refusal = json!({ "op": "err", "reason": "too many subscriptions", "mailbox": a });
+    m.socket_message(RELAY, &refusal.to_string(), 100);
+    let mut now = 100;
+    while now < 280_000 {
+        now += 20_000;
+        m.socket_alive(RELAY, now);
+        assert!(
+            sends(&m.tick(now).actions, RELAY).is_empty(),
+            "asked again at {now}"
+        );
+    }
+    now = 301_000;
+    m.socket_alive(RELAY, now);
+    assert_eq!(sends(&m.tick(now).actions, RELAY).len(), 1);
+}
+
+fn event_frame_at(mailbox: &str, b: &SealedBlob, ts: i64) -> String {
+    json!({ "op": "event", "mailbox": mailbox, "id": b.iv, "blob": b.encode(), "ts": ts })
+        .to_string()
+}
+
+#[test]
+fn a_reconnect_asks_only_for_what_is_newer_than_what_was_safely_received() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("cursor");
+    m.subscribe(&mailbox, 0);
+    m.socket_opened(RELAY, 1);
+    let (old, live, later) = (envelope(), envelope(), envelope());
+    // A live item overtakes the stored one while the replay is still arriving: neither gives a position yet.
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &live, 90_000), 2);
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &old, 50_000), 3);
+    // The relay is done replaying: now 90 000 is safe, because the stored items are all in hand.
+    m.socket_message(
+        RELAY,
+        &json!({ "op": "ok", "mailbox": mailbox }).to_string(),
+        4,
+    );
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &later, 120_000), 5);
+    m.socket_closed(RELAY, 6);
+    m.tick(40_000);
+    let frame = sends(&m.socket_opened(RELAY, 40_001).actions, RELAY);
+    let frame: Value = serde_json::from_str(&frame[0]).unwrap();
+    assert_eq!(frame["since"], 120_000 - 5_000);
+}
+
+#[test]
+fn a_drop_in_the_middle_of_a_replay_does_not_skip_what_had_not_arrived() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    });
+    let mailbox = mailbox_for("midreplay");
+    m.subscribe(&mailbox, 0);
+    m.socket_opened(RELAY, 1);
+    // A live item (newest) arrives before the older stored ones, then the socket drops before the "ok".
+    m.socket_message(RELAY, &event_frame_at(&mailbox, &envelope(), 900_000), 2);
+    m.socket_closed(RELAY, 3);
+    m.tick(40_000);
+    let frame = sends(&m.socket_opened(RELAY, 40_001).actions, RELAY);
+    let frame: Value = serde_json::from_str(&frame[0]).unwrap();
+    assert_eq!(
+        frame["since"], 0,
+        "the stored items may not all have arrived"
+    );
+}
+
+#[test]
+fn native_socket_adapters_only_need_a_timer_for_actual_relay_work() {
+    let url = "wss://relay.example.test";
+    let mut mux = SignalingMux::new(&MuxConfig {
+        relays: vec![url.into()],
+        nostr: vec![],
+    })
+    .with_transport_liveness();
+    assert_eq!(mux.next_tick_at(), None);
+    assert!(!mux.subscribe("mailbox", 1000).actions.is_empty());
+    mux.socket_opened(url, 1000);
+    assert_eq!(mux.next_tick_at(), None);
+
+    mux.socket_closed(url, 2000);
+    let retry = mux.next_tick_at().unwrap();
+    assert!(retry > 2000);
+    assert!(mux.tick(retry - 1).actions.is_empty());
+    assert!(!mux.tick(retry).actions.is_empty());
+    mux.socket_opened(url, retry);
+    assert_eq!(mux.next_tick_at(), None);
+    mux.suspect_all(retry + 1000);
+    assert_eq!(mux.next_tick_at(), Some(retry + 1000));
+    mux.unsubscribe("mailbox");
+    assert_eq!(mux.next_tick_at(), None);
+}

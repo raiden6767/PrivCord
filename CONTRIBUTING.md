@@ -9,7 +9,7 @@ app (Tauri + React) and an Android app (Kotlin + Compose).
 - **Bugs:** open an issue with what you expected, what happened, your platform and app version, and steps to reproduce. Do
   not paste real conversations, keys or recovery phrases.
 - **Ideas and bigger changes:** open an issue first and say what you would like to change, so the work is not wasted. Good
-  first areas: documentation, tests, translations of wording, small UI fixes, the self-hosted relay (`relay/`).
+  first areas: documentation, tests, translations of wording, small UI fixes, the self-hosted server (`crates/privcord-server`).
 - **What not to change without a conversation:** the wire formats and cryptography (`crates/privcord-crypto`,
   `crates/privcord-domain`). Those need test vectors, a fuzz target for any new parser, and a read of
   [docs/BUG_CLASSES.md](docs/BUG_CLASSES.md) and [docs/CRYPTO_BASELINE.md](docs/CRYPTO_BASELINE.md).
@@ -50,7 +50,7 @@ domain and crypto Rust tests and (without `--quick`) `cargo clippy --workspace -
 For the larger test suites on their own:
 
 ```bash
-cargo test -p privcord-engine                      # add PRIVCORD_SKIP_REAL_NOSTR=1 if you have no network
+cargo test -p privcord-engine
 cargo test -p privcord-server                      # the self-hosted server (relay, Nostr, TURN)
 ```
 

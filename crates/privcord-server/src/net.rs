@@ -1037,7 +1037,12 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                 alive = true;
                 let text = match msg {
                     Message::Text(t) => t.to_string(),
-                    Message::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
+                    Message::Binary(_) => {
+                        // Every frame of this protocol is text. Converting bytes to text would parse garbage as if the
+                        // client had sent it.
+                        conn.send(r#"{"op":"err","reason":"text frames only"}"#);
+                        continue;
+                    }
                     Message::Close(_) => break,
                     _ => continue,
                 };

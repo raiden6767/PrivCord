@@ -23,8 +23,11 @@ import { ManualConnectDialog } from './ManualConnectDialog';
 import { ClearChatDialog, NukeDialog } from './KillSwitchDialogs';
 import { RecoveryDialog } from './RecoveryDialogs';
 import { AddFriendDialog } from './AddFriendDialog';
+import { CommandPalette, type PaletteItem } from './CommandPalette';
+import { FIRST_FRIEND_KEY } from './FirstRun';
 import { GroupDetailsDialog, NewGroupDialog } from './GroupDialogs';
 import { PersonDialog } from './PersonDialog';
+import { DetailsPanel } from './DetailsPanel';
 import { RequestDialog } from './RequestDialog';
 import { ChannelsDialog } from './ChannelsDialog';
 import { useSecureScreen, useUnreadTitle } from '../hooks/useWindowEffects';
@@ -33,7 +36,7 @@ import { SealedBadge, WhatsNewBanner } from './Insights';
 import { DropSendDialog } from './DropSendDialog';
 import { nearbyText, receiptLine } from '../lib/receipts';
 import type { DeviceReceipt } from '../lib/engineApi';
-import { AlertIcon, ArrowLeftIcon, BellOffIcon, LoaderIcon, PinIcon, RefreshIcon, SettingsIcon, ShieldIcon, UserIcon, XIcon } from './Icons';
+import { AlertIcon, ArrowLeftIcon, BellOffIcon, InfoIcon, LoaderIcon, PinIcon, RefreshIcon, SettingsIcon, ShieldIcon, UserIcon, XIcon } from './Icons';
 
 const SettingsDialog = lazy(() => import('./SettingsDialog').then(({ SettingsDialog }) => ({ default: SettingsDialog })));
 
@@ -96,14 +99,39 @@ export function ChatLayout({
     return () => { current = false; };
   }, [engine, menuOpen]);
   const [dialog, setDialog] = useState<
-    null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery' | 'notifications'
+    null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery' | 'notifications' | 'palette'
   >(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
+  // Right after first-run setup: open "Add a friend" once, because an empty app is not useful.
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(FIRST_FRIEND_KEY)) {
+        sessionStorage.removeItem(FIRST_FRIEND_KEY);
+        setDialog('add');
+      }
+    } catch { /* storage unavailable: skip the prompt */ }
+  }, []);
   const [panic, setPanic] = useState(false);
   const [manualUid, setManualUid] = useState('');
   const [verifyUid, setVerifyUid] = useState<string | null>(null);
   const [replying, setReplying] = useState<UiMessage | null>(null);
   const [mentionsOnly, setMentionsOnly] = useState(false);
+  // The details column of a chat (wide windows only; on narrow ones the info button opens the dialog). Remembered per device.
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try { return localStorage.getItem('privcord:details') === '1'; } catch { return false; }
+  });
+  const [wide, setWide] = useState(() => window.matchMedia?.('(min-width: 1100px)').matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 1100px)');
+    if (!mq) return;
+    const on = () => setWide(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const togglePanel = () => setPanelOpen((v) => {
+    try { localStorage.setItem('privcord:details', v ? '0' : '1'); } catch { /* not remembered */ }
+    return !v;
+  });
   const [transfersOpen, setTransfersOpen] = useState(false);
   useEffect(() => {
     if (dialog !== 'notifications' || !selected || !engine?.chatTool) return;
@@ -170,6 +198,34 @@ export function ChatLayout({
   const [legacyError, setError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const loadFile = useCallback((id: string) => engine?.getFile(id) ?? Promise.resolve(null), [engine]);
+
+  // Ctrl+K (Cmd+K on a Mac): jump to a chat or a setting.
+  useEffect(() => {
+    if (locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setDialog((d) => (d === null ? 'palette' : d === 'palette' ? null : d));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [locked]);
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const go = (section: SettingsSection) => () => { setSettingsSection(section); setDialog('settings'); };
+    return [
+      ...(state?.contacts ?? []).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => setSelected(c.uid) })),
+      ...(state?.groups ?? []).map((g) => ({ id: `g-${g.groupId}`, label: g.name, kind: 'Group', run: () => setSelected(g.groupId) })),
+      { id: 'add', label: 'Add a friend', kind: 'Action', run: () => setDialog('add') },
+      { id: 'group', label: 'New group', kind: 'Action', run: () => setDialog('group') },
+      { id: 's-profile', label: 'Your name and profile', kind: 'Settings', run: go('profile') },
+      { id: 's-security', label: 'Privacy', kind: 'Settings', run: go('security') },
+      { id: 's-appearance', label: 'Appearance', kind: 'Settings', run: go('appearance') },
+      { id: 's-notifications', label: 'Notifications', kind: 'Settings', run: go('notifications') },
+      { id: 's-backup', label: 'Backup', kind: 'Settings', run: go('backup') },
+      { id: 's-devices', label: 'Devices', kind: 'Settings', run: go('devices') },
+    ];
+  }, [state?.contacts, state?.groups]);
 
   // Panic wipe: three quick Ctrl+Shift+Backspace presses, when the user turned it on.
   useEffect(() => {
@@ -314,7 +370,7 @@ export function ChatLayout({
   }
 
   return (
-    <div className={`app-shell ${current ? 'has-chat' : ''}`}>
+    <div className={`app-shell ${current ? 'has-chat' : ''} ${current && (person || group) && panelOpen ? 'with-details' : ''}`}>
       {transfersOpen && engine?.chatTool ? <TransfersInbox engine={engine} state={state} close={() => setTransfersOpen(false)} openChat={(id) => { setTransfersOpen(false); open(id); }} /> : null}
       <aside className="sidebar">
         <header className="sidebar-head">
@@ -477,6 +533,17 @@ export function ChatLayout({
                   </p>
                 </div>
               </div>
+              {!isSelf && (person || group) ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Details"
+                  aria-pressed={wide ? panelOpen : undefined}
+                  onClick={() => (wide ? togglePanel() : person ? setVerifyUid(person.uid) : setDialog('details'))}
+                >
+                  <InfoIcon size={18} />
+                </button>
+              ) : null}
               <div className="menu-wrap" ref={menuRef}>
                 <button
                   type="button"
@@ -786,6 +853,17 @@ export function ChatLayout({
           </div>
         )}
       </main>
+      {current && (person || group) && !isSelf && panelOpen ? (
+        <DetailsPanel
+          engine={engine}
+          person={person ?? null}
+          group={group ?? null}
+          onClose={togglePanel}
+          onManual={(uid) => { setManualUid(uid); setDialog('manual'); }}
+          onRemoved={() => setSelected(null)}
+          onGroupDetails={() => setDialog('details')}
+        />
+      ) : null}
 
       {dropped.length > 0 ? (
         <DropSendDialog files={dropped} state={state} engine={engine} onClose={() => setDropped([])} onSent={(id) => { setDropped([]); open(id); }} />
@@ -826,6 +904,7 @@ export function ChatLayout({
         }}
         onRemoved={() => setSelected(null)}
       />
+      <CommandPalette open={dialog === 'palette'} onClose={() => setDialog(null)} items={paletteItems} />
       <ManualConnectDialog open={dialog === 'manual'} onClose={() => setDialog(null)} engine={engine} state={state} uid={manualUid} />
       {dialog === 'settings' ? (
         <Suspense fallback={

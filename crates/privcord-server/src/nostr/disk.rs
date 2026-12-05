@@ -20,6 +20,15 @@ use std::sync::Arc;
 type Def = TableDefinition<'static, &'static [u8], &'static [u8]>;
 type R<T> = Result<T, redb::Error>;
 
+fn lock_plain<X>(m: &std::sync::Mutex<X>) -> std::sync::MutexGuard<'_, X> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn answer(w: &Waiting, put: Put) {
+    *lock_plain(&w.answer) = Some(put);
+    w.ready.notify_all();
+}
+
 const EVENTS: Def = TableDefinition::new("events");
 const BY_TIME: Def = TableDefinition::new("by_time");
 const BY_AUTHOR: Def = TableDefinition::new("by_author");
@@ -93,7 +102,20 @@ pub struct DiskStore {
     codec: Arc<Codec>,
     count: AtomicUsize,
     bytes: AtomicUsize,
+    /// Inserts waiting for a writer: whoever takes `leader` writes everything queued so far in one transaction.
+    pending: std::sync::Mutex<Vec<Arc<Waiting>>>,
+    leader: std::sync::Mutex<()>,
 }
+
+/// An insert waiting to be written, and where its answer goes.
+struct Waiting {
+    event: Arc<Event>,
+    answer: std::sync::Mutex<Option<Put>>,
+    ready: std::sync::Condvar,
+}
+
+/// The most inserts written in one transaction (a long one holds every other writer, and the readers' snapshots, back).
+const MAX_BATCH: usize = 256;
 
 impl std::fmt::Debug for DiskStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -475,6 +497,8 @@ impl DiskStore {
             codec,
             count: AtomicUsize::new(setup.0),
             bytes: AtomicUsize::new(setup.1),
+            pending: std::sync::Mutex::new(Vec::new()),
+            leader: std::sync::Mutex::new(()),
         })
     }
 
@@ -493,6 +517,29 @@ impl DiskStore {
         self.with_db(|db| self.write_in_unless_abort(db, f))
     }
 
+    /// Every table opened for writing in `txn`, with the totals as they stand.
+    fn open_w<'t>(&'t self, txn: &'t redb::WriteTransaction) -> R<W<'t>> {
+        Ok(W {
+            events: txn.open_table(EVENTS)?,
+            by_time: txn.open_table(BY_TIME)?,
+            by_author: txn.open_table(BY_AUTHOR)?,
+            by_kind: txn.open_table(BY_KIND)?,
+            by_tag: txn.open_table(BY_TAG)?,
+            slots: txn.open_table(SLOTS)?,
+            expiring: txn.open_table(EXPIRING)?,
+            deleted: txn.open_table(DELETED)?,
+            deleted_addrs: txn.open_table(DELETED_ADDRS)?,
+            banned: txn.open_table(BANNED)?,
+            vanished: txn.open_table(VANISHED)?,
+            meta: txn.open_table(META)?,
+            codec: &self.codec,
+            totals: Totals {
+                count: self.count.load(Ordering::Relaxed),
+                bytes: self.bytes.load(Ordering::Relaxed),
+            },
+        })
+    }
+
     fn write_in_unless_abort<X>(
         &self,
         db: &Database,
@@ -501,25 +548,7 @@ impl DiskStore {
         let mut txn = db.begin_write()?;
         txn.set_durability(Durability::None)?;
         let out = {
-            let mut w = W {
-                events: txn.open_table(EVENTS)?,
-                by_time: txn.open_table(BY_TIME)?,
-                by_author: txn.open_table(BY_AUTHOR)?,
-                by_kind: txn.open_table(BY_KIND)?,
-                by_tag: txn.open_table(BY_TAG)?,
-                slots: txn.open_table(SLOTS)?,
-                expiring: txn.open_table(EXPIRING)?,
-                deleted: txn.open_table(DELETED)?,
-                deleted_addrs: txn.open_table(DELETED_ADDRS)?,
-                banned: txn.open_table(BANNED)?,
-                vanished: txn.open_table(VANISHED)?,
-                meta: txn.open_table(META)?,
-                codec: &self.codec,
-                totals: Totals {
-                    count: self.count.load(Ordering::Relaxed),
-                    bytes: self.bytes.load(Ordering::Relaxed),
-                },
-            };
+            let mut w = self.open_w(&txn)?;
             let (out, keep) = f(&mut w)?;
             if !keep {
                 drop(w);
@@ -543,100 +572,181 @@ impl DiskStore {
         if max > 0 && e.size() > max {
             return Put::Full;
         }
-        let r = self.write_or_abort(|w| {
-            if w.has(&e.id)? {
-                return Ok((Put::Duplicate, false));
+        let me = Arc::new(Waiting {
+            event: e,
+            answer: std::sync::Mutex::new(None),
+            ready: std::sync::Condvar::new(),
+        });
+        lock_plain(&self.pending).push(me.clone());
+        loop {
+            if let Some(put) = lock_plain(&me.answer).take() {
+                return put;
             }
-            let mut dk = e.id.to_vec();
-            dk.extend_from_slice(&e.pubkey);
-            if w.banned.get(e.id.as_slice())?.is_some() || w.deleted.get(dk.as_slice())?.is_some() {
+            if let Ok(_leading) = self.leader.try_lock() {
+                // Everything that queued while the last writer was busy goes into one transaction.
+                let batch: Vec<Arc<Waiting>> = {
+                    let mut q = lock_plain(&self.pending);
+                    let n = q.len().min(MAX_BATCH);
+                    q.drain(..n).collect()
+                };
+                self.write_batch(&batch);
+                continue;
+            }
+            // Someone else is writing: wait for them to answer this insert (or to be done, so this one can lead).
+            let answer = lock_plain(&me.answer);
+            if answer.is_none() {
+                let _ = me
+                    .ready
+                    .wait_timeout(answer, std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    /// Writes the queued inserts, together when they can be and one by one when they cannot, and answers each.
+    fn write_batch(&self, batch: &[Arc<Waiting>]) {
+        let together = if batch.len() > 1 {
+            self.with_db(|db| self.insert_together(db, batch))
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        match together {
+            Some(answers) => {
+                for (w, put) in batch.iter().zip(answers) {
+                    answer(w, put);
+                }
+            }
+            None => {
+                for w in batch {
+                    let r = self.write_or_abort(|tx| self.insert_in(tx, &w.event));
+                    answer(w, r.unwrap_or(Put::Failed));
+                }
+            }
+        }
+    }
+
+    /// All of `batch` in one transaction. None when any of them needs the transaction undone (the store is full and cannot
+    /// make room) or the disk refused something: nothing is kept then, and the caller writes them one at a time instead,
+    /// so each gets its own answer.
+    fn insert_together(&self, db: &Database, batch: &[Arc<Waiting>]) -> R<Option<Vec<Put>>> {
+        let mut txn = db.begin_write()?;
+        txn.set_durability(Durability::None)?;
+        let (answers, count, bytes) = {
+            let mut w = self.open_w(&txn)?;
+            let mut answers = Vec::with_capacity(batch.len());
+            for item in batch {
+                let (put, keep) = self.insert_in(&mut w, &item.event)?;
+                if !keep && put == Put::Full {
+                    drop(w);
+                    txn.abort()?;
+                    return Ok(None);
+                }
+                answers.push(put);
+            }
+            w.save_totals()?;
+            (answers, w.totals.count, w.totals.bytes)
+        };
+        txn.commit()?;
+        self.count.store(count, Ordering::Relaxed);
+        self.bytes.store(bytes, Ordering::Relaxed);
+        Ok(Some(answers))
+    }
+
+    /// One insert, inside a transaction; the second value says whether to keep what it did (see `write_or_abort`).
+    fn insert_in(&self, w: &mut W<'_>, e: &Arc<Event>) -> R<(Put, bool)> {
+        let max = self.max_bytes;
+        if w.has(&e.id)? {
+            return Ok((Put::Duplicate, false));
+        }
+        let mut dk = e.id.to_vec();
+        dk.extend_from_slice(&e.pubkey);
+        if w.banned.get(e.id.as_slice())?.is_some() || w.deleted.get(dk.as_slice())?.is_some() {
+            return Ok((Put::Deleted, false));
+        }
+        if e.kind != 62 {
+            let gone_until = w
+                .vanished
+                .get(e.pubkey.as_slice())?
+                .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
+                .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
+            if gone_until.is_some_and(|t| e.created_at <= t) {
                 return Ok((Put::Deleted, false));
             }
-            if e.kind != 62 {
-                let gone_until = w
-                    .vanished
-                    .get(e.pubkey.as_slice())?
-                    .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
-                    .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
-                if gone_until.is_some_and(|t| e.created_at <= t) {
-                    return Ok((Put::Deleted, false));
+        }
+        if let Some(slot) = e.replace_key() {
+            let sk = slot_key(&slot);
+            let until = w
+                .deleted_addrs
+                .get(sk.as_slice())?
+                .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
+                .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
+            if until.is_some_and(|t| e.created_at <= t) {
+                return Ok((Put::Deleted, false));
+            }
+            let held = w
+                .slots
+                .get(sk.as_slice())?
+                .and_then(|g| <[u8; 32]>::try_from(g.value()).ok());
+            if let Some(old_id) = held {
+                if let Some(old) = w.get(&old_id)? {
+                    // The newer one wins; at the same second, the lower id.
+                    if (old.created_at, std::cmp::Reverse(old.id))
+                        >= (e.created_at, std::cmp::Reverse(e.id))
+                    {
+                        return Ok((Put::Stale, false));
+                    }
                 }
+                w.remove(&old_id)?;
             }
-            if let Some(slot) = e.replace_key() {
-                let sk = slot_key(&slot);
-                let until = w
-                    .deleted_addrs
-                    .get(sk.as_slice())?
-                    .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
-                    .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
-                if until.is_some_and(|t| e.created_at <= t) {
-                    return Ok((Put::Deleted, false));
-                }
-                let held = w
-                    .slots
-                    .get(sk.as_slice())?
-                    .and_then(|g| <[u8; 32]>::try_from(g.value()).ok());
-                if let Some(old_id) = held {
-                    if let Some(old) = w.get(&old_id)? {
-                        // The newer one wins; at the same second, the lower id.
-                        if (old.created_at, std::cmp::Reverse(old.id))
-                            >= (e.created_at, std::cmp::Reverse(e.id))
-                        {
-                            return Ok((Put::Stale, false));
+        }
+        if e.kind == 5 {
+            w.apply_deletion(e)?;
+        }
+        if e.kind == 62 {
+            w.vanish(e)?;
+        }
+        w.add(e)?;
+        if max > 0 && w.totals.bytes > max {
+            // Over the size limit: the oldest events go first (never the one just added). Taken in batches until
+            // enough is free; if even all of them are not enough the whole insert is rolled back (nothing is kept:
+            // not the removals, not a deletion or replacement this event would have caused).
+            let mut over = w.totals.bytes - max;
+            while over > 0 {
+                let mut oldest: Vec<Id> = Vec::new();
+                for item in w.by_time.iter()? {
+                    if let Some(id) = id_of(item?.0.value()) {
+                        if id != e.id {
+                            oldest.push(id);
                         }
                     }
-                    w.remove(&old_id)?;
-                }
-            }
-            if e.kind == 5 {
-                w.apply_deletion(&e)?;
-            }
-            if e.kind == 62 {
-                w.vanish(&e)?;
-            }
-            w.add(&e)?;
-            if max > 0 && w.totals.bytes > max {
-                // Over the size limit: the oldest events go first (never the one just added). Taken in batches until
-                // enough is free; if even all of them are not enough the whole insert is rolled back (nothing is kept:
-                // not the removals, not a deletion or replacement this event would have caused).
-                let mut over = w.totals.bytes - max;
-                while over > 0 {
-                    let mut oldest: Vec<Id> = Vec::new();
-                    for item in w.by_time.iter()? {
-                        if let Some(id) = id_of(item?.0.value()) {
-                            if id != e.id {
-                                oldest.push(id);
-                            }
-                        }
-                        if oldest.len() >= 4096 {
-                            break;
-                        }
-                    }
-                    if oldest.is_empty() {
-                        break;
-                    }
-                    let mut removed_any = false;
-                    for id in oldest {
-                        if over == 0 {
-                            break;
-                        }
-                        if let Some(gone) = w.remove(&id)? {
-                            over = over.saturating_sub(gone.size());
-                            removed_any = true;
-                        }
-                    }
-                    if !removed_any {
-                        // An index entry with no event behind it: stop rather than look at it forever.
+                    if oldest.len() >= 4096 {
                         break;
                     }
                 }
-                if over > 0 {
-                    return Ok((Put::Full, false));
+                if oldest.is_empty() {
+                    break;
+                }
+                let mut removed_any = false;
+                for id in oldest {
+                    if over == 0 {
+                        break;
+                    }
+                    if let Some(gone) = w.remove(&id)? {
+                        over = over.saturating_sub(gone.size());
+                        removed_any = true;
+                    }
+                }
+                if !removed_any {
+                    // An index entry with no event behind it: stop rather than look at it forever.
+                    break;
                 }
             }
-            Ok((Put::Stored, true))
-        });
-        r.unwrap_or(Put::Failed)
+            if over > 0 {
+                return Ok((Put::Full, false));
+            }
+        }
+        Ok((Put::Stored, true))
     }
 
     /// Makes what was written so far durable (a power cut loses at most what came after the last call).

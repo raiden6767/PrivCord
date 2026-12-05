@@ -48,20 +48,16 @@ impl Store {
         crate::fsutil::create_private_dir(dir)?;
         // One server per folder: two of them appending to and rewriting the same log would corrupt it.
         let lock_path = dir.join("queue.lock");
-        let lock = crate::fsutil::open_private_writable(&lock_path)
-            .map_err(|e| format!("could not open {}: {e}", lock_path.display()))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(format!(
+        let lock = crate::fsutil::lock_file(&lock_path).map_err(|e| {
+            if e.contains("already in use") {
+                format!(
                     "{} is already in use by another privcord-server (the data folder can have only one)",
                     dir.display()
-                ));
+                )
+            } else {
+                e
             }
-            Err(std::fs::TryLockError::Error(e)) => {
-                return Err(format!("could not lock {}: {e}", lock_path.display()));
-            }
-        }
+        })?;
         let path = dir.join("queue.jsonl");
         // Half a line left by a crash is cut off, or the next message would be glued to it and lost.
         crate::fsutil::trim_torn_tail(&path)

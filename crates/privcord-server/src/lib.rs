@@ -156,6 +156,11 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
         ));
     }
     limits::apply_disk_budget(&mut cfg);
+    if let Some(cap) =
+        health::memory_available_kb().and_then(|kb| limits::apply_memory_budget(&mut cfg, kb))
+    {
+        eprintln!("the machine has little free memory: the Nostr store is capped at {} MB (set nostr.backend = \"disk\" to keep more)", cap / (1024 * 1024));
+    }
     let usage = limits::Usage::load(&cfg.server.data_dir, &cfg.limits);
     let tls = if cfg.wants_tls() {
         Some(tls::Tls::load(

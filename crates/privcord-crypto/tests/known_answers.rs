@@ -1,6 +1,5 @@
 //! Official published test vectors for the primitives our wrappers sit on, so "it works" does not rest only on the code
-//! agreeing with itself and with the TypeScript and Kotlin apps. (ML-KEM-768 has no vector here yet: see
-//! docs/CRYPTO_BASELINE.md.)
+//! agreeing with itself and with the TypeScript and Kotlin apps. (Not covered: see docs/CRYPTO_BASELINE.md.)
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -107,5 +106,48 @@ fn ml_kem_768_matches_the_nist_acvp_vectors() {
             field(t, "k"),
             "shared secret differs from NIST"
         );
+    }
+}
+
+/// RFC 6979, appendix A.2.5: ECDSA P-256 with SHA-256 is deterministic, so the signature of a known key over a known message
+/// is fixed. This is the signing primitive `Identity::sign_message` uses (`p256::ecdsa`, 64-byte `r || s`).
+#[test]
+fn ecdsa_p256_sha256_matches_the_rfc_6979_vectors() {
+    use p256::ecdsa::{
+        signature::Signer, signature::Verifier, Signature, SigningKey, VerifyingKey,
+    };
+    let key = SigningKey::from_slice(&hex(
+        "C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721",
+    ))
+    .unwrap();
+    // The public key the RFC lists for it.
+    let point = key.verifying_key().to_sec1_point(false);
+    assert_eq!(
+        point.x().unwrap().as_slice(),
+        hex("60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6").as_slice()
+    );
+    assert_eq!(
+        point.y().unwrap().as_slice(),
+        hex("7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299").as_slice()
+    );
+    for (message, r, s) in [
+        (
+            "sample",
+            "EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716",
+            "F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8",
+        ),
+        (
+            "test",
+            "F1ABB023518351CD71D881567B1EA663ED3EFCF6C5132B354F28D3B0B7D38367",
+            "019F4113742A2B14BD25926B49C649155F267E60D3814B4C0CC84250E46F0083",
+        ),
+    ] {
+        let sig: Signature = key.sign(message.as_bytes());
+        let want = [hex(r), hex(s)].concat();
+        assert_eq!(sig.to_bytes().as_slice(), want.as_slice(), "{message}");
+        let public = VerifyingKey::from(&key);
+        assert!(public.verify(message.as_bytes(), &sig).is_ok());
+        // a changed message is refused
+        assert!(public.verify(b"samplf", &sig).is_err());
     }
 }

@@ -202,10 +202,50 @@ pub fn apply_disk_budget(cfg: &mut Config) {
     cfg.relay.max_queued_bytes = cfg.relay.max_queued_bytes.min(budget / 4);
 }
 
+/// The memory-backed Nostr store lives in RAM, so its byte cap must fit in what the machine has free (a third of it: the
+/// indexes cost about as much again as the events). Without this a Pi with 1 GB would reach the default 512 MB cap by being
+/// killed for running out of memory first. Returns the new cap when it had to be lowered.
+pub fn apply_memory_budget(cfg: &mut Config, available_kb: u64) -> Option<usize> {
+    if !cfg.nostr.enabled || cfg.nostr.backend != "memory" {
+        return None;
+    }
+    let fits = usize::try_from(available_kb.saturating_mul(1024) / 3).unwrap_or(usize::MAX);
+    let fits = fits.max(16 * 1024 * 1024);
+    (cfg.nostr.max_store_bytes > fits).then(|| {
+        cfg.nostr.max_store_bytes = fits;
+        fits
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_memory_store_is_capped_to_what_the_machine_has_free() {
+        let mut c = Config::default();
+        c.nostr.enabled = true;
+        c.nostr.backend = "memory".into();
+        assert_eq!(
+            apply_memory_budget(&mut c, 300 * 1024),
+            Some(100 * 1024 * 1024)
+        );
+        assert_eq!(c.nostr.max_store_bytes, 100 * 1024 * 1024);
+        // plenty of memory, or the disk backend, or Nostr off: nothing changes
+        assert_eq!(apply_memory_budget(&mut c, 64 * 1024 * 1024), None);
+        let mut d = Config::default();
+        d.nostr.enabled = true;
+        d.nostr.backend = "disk".into();
+        assert_eq!(apply_memory_budget(&mut d, 1), None);
+        d.nostr.enabled = false;
+        d.nostr.backend = "memory".into();
+        assert_eq!(apply_memory_budget(&mut d, 1), None);
+        // never below a floor that still lets a relay work
+        let mut e = Config::default();
+        e.nostr.enabled = true;
+        assert_eq!(apply_memory_budget(&mut e, 10), Some(16 * 1024 * 1024));
+    }
 
     #[test]
     fn counts_survive_a_restart_and_the_cap_closes_the_door() {

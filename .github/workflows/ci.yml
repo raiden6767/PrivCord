@@ -28,16 +28,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # The desktop signaling test runs against the real relay, so its dependencies come first.
-      - name: Relay dependencies
-        working-directory: relay
-        run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build:desktop
-      - name: Relay tests
-        working-directory: relay
-        run: npm test
       - run: npm audit --omit=dev --audit-level=high
 
   rust:
@@ -62,24 +55,10 @@ jobs:
             ~/.cargo/git
             target
           key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
-      # The relay client is tested against the real relay (Node + its `ws` package), so install the JS dependencies first.
-      - run: npm ci
-        if: matrix.os == 'ubuntu-latest'
-      # The Nostr client is tested against an independent real relay (Python `nostr-relay`). Python 3.12 has prebuilt
-      # wheels for its dependencies; the runner's default (3.14) tries to build coincurve from source and fails.
-      - uses: actions/setup-python@v7
-        if: matrix.os == 'ubuntu-latest'
-        with:
-          python-version: '3.12'
-      - run: pip install nostr-relay==1.14
-        if: matrix.os == 'ubuntu-latest'
+      # The relay and Nostr clients are tested against the built-in Rust server.
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
-        env:
-          # No Node dependencies or Python relay on the Windows runner: the real-relay tests run on Linux.
-          PRIVCORD_SKIP_REAL_RELAY: ${{ matrix.os == 'windows-latest' && '1' || '' }}
-          PRIVCORD_SKIP_REAL_NOSTR: ${{ matrix.os == 'windows-latest' && '1' || '' }}
       # The Rust-made vectors must be reproducible, and the TypeScript tests must still open them.
       - name: Rust vectors are up to date
         if: matrix.os == 'ubuntu-latest'
@@ -149,13 +128,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # The Android interop tests start the real relay and a Nostr relay with node.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Relay dependencies
-        working-directory: relay
-        run: npm ci
       # The runner image already ships the Android SDK; just accept its licenses so Gradle can fetch platform 35.
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --licenses > /dev/null || true

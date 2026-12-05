@@ -174,12 +174,12 @@ describe('identity derivation', () => {
   });
 
   it('never leaks the mnemonic into the derived material', async () => {
-    const phrase = generateRecoveryPhrase();
-    const words = phrase.split(' ');
-    const derived = await deriveIdentityFromPhrase(phrase);
-    const serialized = JSON.stringify(derived);
-    for (const word of words) {
-      expect(serialized.includes(word)).toBe(false);
+    const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    const serialized = JSON.stringify(await deriveIdentityFromPhrase(phrase));
+    expect(serialized).not.toContain(phrase);
+    // An encoded key or signature can coincidentally contain a mnemonic word as a substring.
+    for (const word of new Set(phrase.split(' '))) {
+      expect(serialized).not.toContain(JSON.stringify(word));
     }
   });
 

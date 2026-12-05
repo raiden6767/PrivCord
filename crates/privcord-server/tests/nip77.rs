@@ -289,3 +289,111 @@ async fn the_relay_refuses_what_it_should_in_words() {
     assert_eq!(c.next().await[0], "NEG-MSG");
     r.stop().await;
 }
+
+/// A second opinion: the same sync run by the reference C++ implementation (written by someone else, on its own code),
+/// driven through `tests/support/neg_client.cpp`. Build that file (the command is in its header) and set `NEG_CLIENT` to the
+/// program; without it the test says so and passes, so a machine without a C++ compiler is not held up.
+#[tokio::test]
+async fn the_reference_cpp_client_finds_the_same_differences() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    let Some(exe) = std::env::var_os("NEG_CLIENT") else {
+        eprintln!("NEG_CLIENT is not set: skipping the C++ reference client check");
+        return;
+    };
+    let (r, url, _d) = server(|c| c.nostr.max_limit = 100_000).await;
+    let (k, mut c) = (key(), C::open(&url).await);
+    let mut all = Vec::new();
+    for i in 0..1500i64 {
+        let e = make(&k, 1, now() - i, vec![], &format!("c{i}"));
+        assert!(c.publish(&e).await.0);
+        all.push((
+            e["created_at"].as_u64().unwrap(),
+            e["id"].as_str().unwrap().to_owned(),
+        ));
+    }
+    // The client lacks three events and holds two the relay has never seen.
+    let missing = [5usize, 800, 1499];
+    let extra = [
+        make(&k, 1, now() - 9000, vec![], "only the client"),
+        make(&k, 1, now() - 9001, vec![], "and this"),
+    ];
+    let mut mine: Vec<(u64, String)> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !missing.contains(i))
+        .map(|(_, x)| x.clone())
+        .collect();
+    for e in &extra {
+        mine.push((
+            e["created_at"].as_u64().unwrap(),
+            e["id"].as_str().unwrap().to_owned(),
+        ));
+    }
+    let mut child = Command::new(exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = child.stdin.take().unwrap();
+    let mut from = BufReader::new(child.stdout.take().unwrap());
+    for (t, id) in &mine {
+        writeln!(to, "ITEM {t} {id}").unwrap();
+    }
+    writeln!(to, "START").unwrap();
+    let mut line = String::new();
+    let mut read = |from: &mut BufReader<_>| {
+        line.clear();
+        from.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    };
+    let first = read(&mut from);
+    c.send(json!([
+        "NEG-OPEN",
+        "ref",
+        { "kinds": [1] },
+        first.strip_prefix("OUT ").unwrap()
+    ]))
+    .await;
+    let mut rounds = 0;
+    loop {
+        let m = c.next().await;
+        assert_eq!(m[0], "NEG-MSG", "{m}");
+        rounds += 1;
+        writeln!(to, "IN {}", m[2].as_str().unwrap()).unwrap();
+        to.flush().unwrap();
+        let out = read(&mut from);
+        match out.strip_prefix("OUT ") {
+            Some(next) => c.send(json!(["NEG-MSG", "ref", next])).await,
+            None => {
+                // no more messages: the client has printed its answer
+                let (mut have, mut need) = (Vec::new(), Vec::new());
+                let mut l = out;
+                while l != "DONE" {
+                    if let Some(i) = l.strip_prefix("HAVE ") {
+                        have.push(i.to_owned());
+                    } else if let Some(i) = l.strip_prefix("NEED ") {
+                        need.push(i.to_owned());
+                    }
+                    l = read(&mut from);
+                }
+                have.sort();
+                need.sort();
+                let mut want_need: Vec<String> =
+                    missing.iter().map(|i| all[*i].1.clone()).collect();
+                want_need.sort();
+                let mut want_have: Vec<String> = extra
+                    .iter()
+                    .map(|e| e["id"].as_str().unwrap().to_owned())
+                    .collect();
+                want_have.sort();
+                assert_eq!(need, want_need, "what the client lacks");
+                assert_eq!(have, want_have, "what the relay lacks");
+                break;
+            }
+        }
+        assert!(rounds < 50, "the sync does not finish");
+    }
+    let _ = child.wait();
+    r.stop().await;
+}

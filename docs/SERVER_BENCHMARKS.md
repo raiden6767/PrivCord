@@ -86,22 +86,61 @@ defaults. Redone with its configuration, same load (`examples/turn_bench.rs`, 1,
 | idle memory | 7.6 MB | 16-17 MB |
 | round trip, median | 0.17-0.7 ms | 0.25-0.8 ms |
 
-So our TURN uses about ten times the CPU per relayed packet and loses packets under heavy load. For calls this is plenty (a call
-is a few hundred packets a second) but it is **not** faster than coturn and must not be sold as such. Its advantages are the
-footprint (one small file), the safety defaults and the panel, not raw relay speed.
+That table is from before the work below and is kept for history. Redone on a 4-core machine with the server pinned to two cores
+and the load generator on the other two (60 phones x 3,000 packets of 1,000 B, window 64, `turn_bench`; coturn 4.6 with a
+configuration file):
+
+| | PrivCord TURN before | PrivCord TURN now | coturn 4.6 |
+|---|---|---|---|
+| packets/s through the relay | about 47,000 | about 55,000 (2 workers), 49,000-54,000 (1 worker) | about 55,000 |
+| packets lost | about 2.1% | about 0.6% | about 0.08% |
+| server CPU for the run | 3.05 s (2 workers), 1.8-2.0 s (1 worker) | 2.3-2.5 s (2 workers), 1.6-2.1 s (1 worker) | 2.3-2.4 s |
+| round trip, median (queueing when saturated) | 0.4-0.5 ms | 18-30 ms | 11-17 ms |
+
+What was found and changed:
+
+* The "ten times coturn's CPU" figure no longer holds: it was measured on an older build. On this load the server uses about the
+  CPU coturn does. The profile of the server is almost all kernel (waking threads and switching between them, 40%), with its own
+  code a few percent.
+* The loss was the kernel dropping packets: the UDP receive buffer is about 200 KB (200 packets), and `UdpRcvbufErrors` rose by the
+  number of packets lost. The server now asks for 4 MB on the TURN port and 1 MB on each relay socket (the kernel caps it at
+  `net.core.rmem_max`), which cut the loss to a third and raised the rate to coturn's. The rest of the loss is on the load
+  generator's own sockets. A bigger buffer also means packets wait instead of being dropped, so the median round trip under
+  saturation rises to coturn's level; at an ordinary call's rate there is no queue.
+* One runtime thread does the same work with about 30-40% less CPU than two or four, because packets stop waking other threads.
+  `TOKIO_WORKER_THREADS=1` (in the environment, for example `Environment=` in the systemd unit) selects it. It is not the default:
+  the same threads verify Nostr signatures, and a server that does a lot of that wants them. One thread relayed 47,000 packets/s
+  (190 Mbit/s each way) using a quarter of one core, so TURN-only machines can use it without a visible limit.
+* Not measured: a load generator on a separate machine, and IPv6.
 
 The `channel bind: error 400` from coturn's `turnutils_uclient` is understood: the TURN library in this server accepts channel
 numbers 0x4000-0x4FFF (RFC 8656, the current standard); coturn's tool uses numbers up to 0x7FFE (the older RFC 5766 range) and is
 refused. Browsers and this repository's client start at 0x4000, so this does not affect real use.
 
-## Burst delivery on the PrivCord relay protocol (the open question)
+## Burst delivery on the PrivCord relay protocol (resolved: it was the benchmark)
 
-Tested the global backpressure threshold (32 MiB to 1 GiB): no change, so that is not the cause. What was found: up to about
-15,000 messages the relay finishes in 0.03-0.14 s (130,000-160,000 messages/s); with 400 connections and 20,000 or more messages it
-takes about 1.0 s every time, with a median delivery time of 40-130 ms, while the Node relay under the same client does it in
-0.65-0.75 s. The cause is still unknown; it looks like a stall or batching somewhere once a run is large, not slow work (CPU stays
-low). It is not a limit set in the settings (`rate_limit`, `max_conns_per_ip`, `backpressure_bytes` and the HTTP cap are all
-lifted in the benchmark).
+The old numbers above (a run of 20,000 messages always taking about 1 s, a median delivery time of 40-130 ms, "a stall somewhere")
+came from `tests/load.rs` starting its clock before the senders had connected: opening 200-1,000 sockets took about a second whatever
+the number of messages, which is why 5,000 and 20,000 messages both "took 1.0 s". With the senders connected first (the test now
+does this), on the same shared 4-core machine as the generator:
+
+| clients (listeners + senders) | messages | time | rate | delivery median / p99 |
+|---|---|---|---|---|
+| 200 + 200 | 5,000 | 0.16 s | 30,600/s | 78 / 151 ms |
+| 200 + 200 | 20,000 | 0.49 s | 40,500/s | 241 / 469 ms |
+| 400 + 400 | 20,000 | 0.61 s | 32,600/s | 303 / 567 ms |
+| 1,000 + 1,000 | 20,000 | 0.73 s | 27,200/s | 302 / 670 ms |
+
+The median is about half the run because every sender dumps everything at once, so a message waits for its share of the queue: a
+burst, not a stall. There is nothing to fix in the relay here; the figures in the first table that used the old method (wall time,
+delivery time under the burst) are superseded by these. Not measured: a generator on another machine.
+
+## A short soak (memory over time)
+
+Twelve rounds of the relay load (200 + 200 clients, 10,000 messages of 2 KiB each, 120,000 in all, about 50 seconds) against one
+running release server with the Nostr side on: memory (RSS) was 18.8 MB after the first round, 25.4 MB after five, and 27.3 MB after
+twelve, flattening out rather than climbing. That shows no leak at this size over a minute; it says nothing about days, a Raspberry
+Pi, or the Nostr stores growing to their caps.
 
 ## Not measured (do not claim)
 

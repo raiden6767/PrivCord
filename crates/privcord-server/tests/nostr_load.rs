@@ -1,5 +1,5 @@
 //! Nostr load check (run on purpose): `cargo test -p privcord-server --release --test nostr_load -- --ignored --nocapture`.
-//! `NOSTR_URL=ws://host:port` aims the same load at another relay; otherwise this server is started here.
+//! `NL_BACKEND=disk` measures the on-disk store. `NOSTR_URL=ws://host:port` aims the same load at another relay; otherwise this server is started here.
 //!   fan-out: many listeners each on their own `#t` room, as many publishers posting live (ephemeral) events to them
 //!   store:   publishers post regular events that must be kept, then one client reads them back
 //!   latency: one event at a time, publisher to listener, on an otherwise idle relay
@@ -93,6 +93,15 @@ async fn nostr_load() {
         c.relay.enabled = false;
         c.nostr.enabled = true;
         c.nostr.events_per_minute_per_ip = 0;
+        // The abuse limits would throttle one loopback client sending thousands of messages: measure the relay, not them.
+        c.nostr.events_per_second_global = 0;
+        c.nostr.reqs_per_minute_per_conn = 0;
+        c.nostr.frames_per_minute_per_conn = 0;
+        c.server.max_http_connections_per_ip = 0;
+        // NL_BACKEND=disk measures the database backend (default: memory).
+        if let Ok(b) = std::env::var("NL_BACKEND") {
+            c.nostr.backend = b;
+        }
         c.relay.max_conns_per_ip = 100_000;
         Some(start(c).await.unwrap())
     } else {

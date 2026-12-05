@@ -12,13 +12,6 @@ updates:
       npm-minor-and-patch:
         update-types: ["minor", "patch"]
 
-  # The relay is a separate package with its own lockfile.
-  - package-ecosystem: "npm"
-    directory: "/relay"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-
   # The Rust engine workspace (cryptography crates included).
   - package-ecosystem: "cargo"
     directory: "/"

@@ -1,6 +1,5 @@
 //! A Nostr event (NIP-01): parsing, the id, and the Schnorr signature.
 
-use k256::schnorr::{Signature, VerifyingKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -104,11 +103,10 @@ impl Event {
         if compute_id(pk_hex, created_at, kind, &tags, &content) != id {
             return Err("invalid: id does not match the content");
         }
-        let key = VerifyingKey::from_bytes(&k256::FieldBytes::from(pubkey))
+        let key = secp256k1::XOnlyPublicKey::from_byte_array(&pubkey)
             .map_err(|_| "invalid: bad pubkey")?;
-        let signature =
-            Signature::try_from(sig.as_slice()).map_err(|_| "invalid: bad signature")?;
-        key.verify_raw(&id, &signature)
+        secp256k1::schnorr::Signature::from_byte_array(sig)
+            .verify(&id, &key)
             .map_err(|_| "invalid: bad signature")?;
         let mut e = Self {
             id,

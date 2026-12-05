@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { XIcon } from './Icons';
+import { ArrowLeftIcon, XIcon } from './Icons';
 import { diag, plainTitle } from '../lib/diag';
 
 export function Modal({
@@ -13,6 +13,7 @@ export function Modal({
   footer,
   dismissible = true,
   className,
+  page,
 }: {
   open: boolean;
   onClose: () => void;
@@ -25,6 +26,8 @@ export function Modal({
   dismissible?: boolean;
   /** Extra classes on the dialog box (for example "tall": a fixed height, so a dialog with tabs does not change size). */
   className?: string;
+  /** A full-window page (Settings) instead of a dialog over the app: no click-outside close, Esc and the Back button close it. */
+  page?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<Element | null>(null);
@@ -44,7 +47,7 @@ export function Modal({
           'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
         ) ?? [],
       );
-    focusables()[0]?.focus();
+    (dialog?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -76,13 +79,13 @@ export function Modal({
 
   return createPortal(
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop ${page ? 'page' : ''}`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (!page && event.target === event.currentTarget) onClose();
       }}
     >
       <div
-        className={`modal ${wide ? 'wide' : ''} ${className ?? ''}`}
+        className={`modal ${wide ? 'wide' : ''} ${page ? 'page' : ''} ${className ?? ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -98,9 +101,9 @@ export function Modal({
               type="button"
               className="icon-button subtle"
               onClick={onClose}
-              aria-label="Close dialog"
+              aria-label={page ? 'Back to chats' : 'Close dialog'}
             >
-              <XIcon size={18} />
+              {page ? <ArrowLeftIcon size={18} /> : <XIcon size={18} />}
             </button>
           ) : null}
         </header>

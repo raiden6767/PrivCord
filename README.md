@@ -286,7 +286,7 @@ npm test                       # protocol + desktop unit and screen tests
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-features --locked   # one test needs `pip install nostr-relay` (an independent Nostr relay); set PRIVCORD_SKIP_REAL_NOSTR=1 to skip it
+cargo test --workspace --all-features --locked
 ```
 
 Android (`apps/android`): `./gradlew :app:testDebugUnitTest :app:assembleRelease -Pduochat.ciSign=true` (one APK per phone CPU type; add `-Pduochat.emulator=true` for the x86_64 emulator).
@@ -324,7 +324,7 @@ The browser build uses a development store that is **not encrypted at rest** and
 
 | Area | Tested | Not tested |
 |---|---|---|
-| Rust engine | Unit and integration tests across all crates (cargo test in CI on Linux and Windows); shared vectors checked in both directions with TypeScript; signaling clients against the real relay and against an independent Nostr relay (`nostr-relay`) | Public Nostr relays |
+| Rust engine | Unit and integration tests across all crates (cargo test in CI on Linux and Windows); shared vectors checked in both directions with TypeScript; the signaling client against the real Rust relay (`privcord-server`); the Nostr frames are unit-tested only, not against an independent relay | Public Nostr relays |
 | Rust engine against the real desktop app | A built desktop app in headless Chromium and a separate Rust engine process talk over a simulated Bluetooth radio: pairing through the app's own dialog, messages both ways, receipts, nothing readable on the air (CI) | WebRTC, groups, files and channels against a live app; a real radio |
 | Android "rust" build | Compiles and packages in CI for four CPU types; on a real phone the native library self-test and an engine probe (identity, card, snapshot, Keystore round-trip) pass | **The chat screens on the Rust engine have not been run on a phone.** Messaging, Bluetooth, mesh, manual codes and channels are the likeliest to show bugs |
 | Android app | Compiles, unit tests, debug APK builds | The engine and screens on a device or emulator |

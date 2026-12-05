@@ -994,6 +994,19 @@ class RustChatEngine(
         Delivery.FAILED -> DeliveryState.FAILED
     }
 
+    private fun stageOf(c: uniffi.privcord_ffi.ContactDto): com.duochat.app.data.ConnectionStage =
+        com.duochat.app.data.connectionStage(
+            com.duochat.app.data.StageFacts(
+                connected = c.link is LinkState.Connected,
+                connecting = c.link is LinkState.Connecting || c.link is LinkState.Reconnecting,
+                awaitingAcceptance = c.awaitingAcceptance,
+                signaling = hubStatus(),
+                attempts = attempts[c.uid] ?: 0,
+                sawPeerReply = heardFrom[c.uid] == true,
+            ),
+            c.displayName,
+        )
+
     private fun diagnosisOf(c: uniffi.privcord_ffi.ContactDto): com.duochat.app.data.Diagnosis? {
         if (c.link is LinkState.Connected) {
             attempts.remove(c.uid)
@@ -1065,6 +1078,7 @@ class RustChatEngine(
                 c.introducedBy?.let { nameOf(s, it) }, c.checked, linkOf(c.link), pathOf(c.link), c.safetyNumber,
                 direct = c.canMessage,
                 diagnosis = diagnosisOf(c),
+                stage = stageOf(c),
             )
         }
         val groups = s.groups.map { g ->
@@ -1236,6 +1250,10 @@ class RustChatEngine(
         } catch (t: uniffi.privcord_ffi.FfiException) {
             throw IllegalStateException(friendly(t))
         }
+    }.onFailure {
+        // Many callers discard the result (a reaction, a deletion, a rename). A failure is then at least in the diagnostics
+        // log (the person's own, on their device) instead of nowhere.
+        com.duochat.app.engine.Diag.log("engine", "call failed", it.message.orEmpty().take(120))
     }.also { requestRefresh() }
 
     private fun friendly(t: uniffi.privcord_ffi.FfiException): String = when (t) {
@@ -1592,7 +1610,13 @@ class RustChatEngine(
     }
 
     override suspend fun clearLocalData() {
-        call { wipeEverything() }
+        // The engine says what it erased. A failure or an incomplete report used to be dropped here, so the identity and its
+        // key were deleted and the person was told everything was gone. The engine goes on from the last finished step when
+        // this is run again, so stopping here and saying so is safe.
+        val report = call { wipeEverything() }.getOrThrow()
+        check(report.complete && report.failedStepIds.isEmpty()) {
+            "Some data could not be erased (${report.failedStepIds.joinToString().ifEmpty { "unfinished" }}). Nothing else was removed; try again."
+        }
         // Nothing is left to check for: the periodic check stays off until the app is opened again.
         com.duochat.app.notifications.BackgroundCheck.cancel(app)
         secure.deleteIdentity()

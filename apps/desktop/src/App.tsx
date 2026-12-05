@@ -4,8 +4,7 @@ import { LockScreen } from './components/LockScreen';
 import { RELOCK_AFTER_MS, isLockEnabled } from './lib/appLock';
 import { useSettings } from './hooks/useSettings';
 import { ChatLayout } from './components/ChatLayout';
-import { RecoveryDialog } from './components/RecoveryDialogs';
-import { BrandMark } from './components/Avatar';
+import { FirstRun } from './components/FirstRun';
 import { DeviceLinkDialog } from './components/DeviceLinkDialog';
 import { UpdateBanner } from './components/UpdateControl';
 
@@ -41,32 +40,18 @@ export default function App() {
   if (needsIdentity) {
     return (
       <>
-      <main className="loading-page">
-        <div className="splash">
-          <BrandMark size={72} />
-          <h1>PrivCord</h1>
-          <p className="muted">Create your private identity to begin.</p>
-        </div>
-        <RecoveryDialog
-          open={!linking}
-          required
-          mode="backup"
-          onClose={() => undefined}
-          onIdentityReady={reload}
-          onLinkDevice={engine?.joinDeviceLink ? () => setLinking(true) : undefined}
-        />
-        <DeviceLinkDialog
-          open={linking}
-          mode="join"
-          engine={engine}
-          state={state}
-          onClose={() => setLinking(false)}
-          onLinked={() => {
-            setLinking(false);
-            reload();
-          }}
-        />
-      </main>
+      <FirstRun settings={settings} updateSettings={update} onIdentityReady={reload} onLinkDevice={engine?.joinDeviceLink ? () => setLinking(true) : undefined} />
+      <DeviceLinkDialog
+        open={linking}
+        mode="join"
+        engine={engine}
+        state={state}
+        onClose={() => setLinking(false)}
+        onLinked={() => {
+          setLinking(false);
+          reload();
+        }}
+      />
       {updateNotice}
       </>
     );

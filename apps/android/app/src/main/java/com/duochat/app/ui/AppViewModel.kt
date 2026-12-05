@@ -559,7 +559,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             updateSettings { copy(keepRunning = false, periodicDelivery = false, pushDelivery = false, pushEndpoint = "", pushSecret = "") }
             BackgroundCheck.cancel(application)
             // The Rust build keeps its data in the engine's own database and Keystore slot: erase those first.
-            runCatching { engine?.clearLocalData() }
+            val engineWipe = runCatching { engine?.clearLocalData() }
             // Stop all networking before anything is erased.
             engine?.stop()
             try {
@@ -574,6 +574,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         uid = LOCAL_ID,
                     ),
                 )
+                // A failed engine wipe must not read as "complete": keep the report partial.
+                engineWipe.exceptionOrNull()?.let {
+                    report.steps.add(
+                        com.duochat.app.security.KillSwitchStepResult(
+                            "engine.wipe",
+                            com.duochat.app.security.StepStatus.FAILED,
+                            it.message,
+                        ),
+                    )
+                }
                 _killSwitchReport.value = report
             } finally {
                 // Regardless of partial failures, restart so the app lands on a

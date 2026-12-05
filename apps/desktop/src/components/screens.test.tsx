@@ -57,7 +57,7 @@ it('opens the deferred Settings dialog and restores focus on close', async () =>
     expect(byLabel('Settings sections')).not.toBeNull();
   });
   expect(q('[aria-label="Settings sections"] [role="tab"][aria-selected="true"]')?.textContent).toBe('Profile');
-  await click(byLabel('Close dialog'));
+  await click(byLabel('Back to chats'));
   expect(q('[role="dialog"][aria-label="Settings"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
@@ -346,4 +346,39 @@ describe('panic wipe', () => {
     await settle();
     expect(document.body.textContent).toContain('Erase everything on this device');
   });
+});
+
+it('Ctrl+K opens a palette that finds a chat and a setting', async () => {
+  await show(baseState());
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); });
+  const input = byLabel('Go to a chat or setting') as HTMLInputElement | null;
+  expect(input).not.toBeNull();
+  expect(qa('[role="option"]').some((o) => o.textContent?.includes('Appearance'))).toBe(true);
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); });
+  expect(byLabel('Go to a chat or setting')).toBeNull();
+});
+
+it('shows a details column on a wide window and a dialog on a narrow one', async () => {
+  const ann = contact('u-ann', 'Ann');
+  const mq = (matches: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({
+    matches, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false,
+  }));
+  mq(true);
+  await show(baseState({ contacts: [ann] }));
+  await click(chatRow('Ann'));
+  await click(byLabel('Details'));
+  expect(q('aside.details-panel')).not.toBeNull();
+  expect(q('[role="dialog"]')).toBeNull();
+  await click(byLabel('Close details'));
+  expect(q('aside.details-panel')).toBeNull();
+});
+
+it('shows how far a friend connection has got in the details column', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }));
+  const ann = contact('u-ann', 'Ann', { conn: 'connecting', stage: { step: 2, label: 'Setting up a secure line', hint: 'Ann answered.' } });
+  await show(baseState({ contacts: [ann] }));
+  await click(chatRow('Ann'));
+  if (!q('aside.details-panel')) await click(byLabel('Details'));
+  expect(q('[data-testid="stage"]')?.textContent).toContain('Setting up a secure line');
+  expect(qa('.stage-bar li.on')).toHaveLength(2);
 });

@@ -38,6 +38,27 @@ describe('engine and screens agree', () => {
     }
   });
 
+  it('the Settings sections both apps share keep the same names', () => {
+    const desktop = text([join(root, 'apps/desktop/src/components/SettingsDialog.tsx')]);
+    const android = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/SettingsDialog.kt')]);
+    for (const name of ['Profile', 'Appearance', 'Notifications', 'Backup', 'Devices', 'Connection']) {
+      expect(desktop, `desktop has no "${name}" section`).toContain(`label: '${name}'`);
+      expect(android, `Android has no "${name}" section`).toContain(`"${name}"`);
+    }
+  });
+
+  it('the connection stage says the same words on the desktop and on Android', () => {
+    const phrases = (src: string, quote: RegExp) =>
+      new Set([...src.matchAll(quote)].map((m) => ((m[1] ?? m[2] ?? m[3]) as string).replace(/\$\{name\}|\$name/g, 'NAME')).filter((t) => t.length > 12));
+    const desktop = phrases(text([join(root, 'apps/desktop/src/lib/connectionStage.ts')]), /`([^`\n]+)`|'([^'\n]+)'|"([^"\n]+)"/g);
+    const android = phrases(text([join(root, 'apps/android/app/src/main/java/com/duochat/app/data/ConnectionStage.kt')]), /"([^"\n]+)"/g);
+    expect(desktop.size).toBeGreaterThan(6);
+    for (const phrase of desktop) {
+      if (phrase.startsWith('./') || phrase.includes('Mirrors')) continue;
+      expect(android.has(phrase), `Android connection stage is missing: ${phrase}`).toBe(true);
+    }
+  });
+
   it('every engine or Tauri command the desktop app calls exists in Rust', () => {
     const src = text(files(join(root, 'apps/desktop/src/lib'), '.ts').filter((p) => !p.endsWith('.test.ts')));
     const names = new Set<string>();

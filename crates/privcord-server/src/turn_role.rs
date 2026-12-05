@@ -489,6 +489,18 @@ pub mod server {
     /// The relay ports of the allocations that exist now (shared by every transport).
     type LivePorts = Arc<Mutex<std::collections::HashSet<u16>>>;
 
+    /// The kernel's default UDP receive buffer (about 200 KB) holds some 200 packets: a burst of video or a file that arrives
+    /// while this thread is busy overflows it and the packets are simply gone (2% of them in the 60-phone benchmark, against
+    /// 0.08% for coturn, which asks for more). A larger buffer costs memory only while packets wait in it. The kernel caps
+    /// the request at `net.core.rmem_max`, and a refusal is not an error: the default stays.
+    const LISTEN_BUFFER: usize = 4 * 1024 * 1024;
+    const RELAY_BUFFER: usize = 1024 * 1024;
+    fn roomy_buffers(sock: &tokio::net::UdpSocket, bytes: usize) {
+        let s = socket2::SockRef::from(sock);
+        let _ = s.set_recv_buffer_size(bytes);
+        let _ = s.set_send_buffer_size(bytes);
+    }
+
     struct Gen {
         inner: RelayAddressGeneratorRanges,
         allow_private: bool,
@@ -512,6 +524,9 @@ pub mod server {
             requested_port: u16,
         ) -> Result<(Arc<dyn Conn + Send + Sync>, SocketAddr), turn::Error> {
             let (conn, addr) = self.inner.allocate_conn(use_ipv4, requested_port).await?;
+            if let Some(sock) = conn.as_any().downcast_ref::<tokio::net::UdpSocket>() {
+                roomy_buffers(sock, RELAY_BUFFER);
+            }
             let bucket = (self.kbps > 0).then(|| {
                 Mutex::new(Bucket {
                     tokens: self.kbps as f64 * 125.0,
@@ -664,6 +679,7 @@ pub mod server {
         let socket = tokio::net::UdpSocket::bind(&cfg.listen)
             .await
             .map_err(|e| format!("could not listen for TURN on {} (UDP): {e}", cfg.listen))?;
+        roomy_buffers(&socket, LISTEN_BUFFER);
         let addr = socket.local_addr().map_err(|e| e.to_string())?;
         let users: HashMap<String, String> = cfg
             .users
