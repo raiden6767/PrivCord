@@ -222,9 +222,9 @@ fun GroupDetailsScreen(
                         Modifier.fillMaxWidth().clickable { picking = true }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.PersonAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.PersonAdd, contentDescription = null, tint = accentInk())
                         Spacer(Modifier.width(16.dp))
-                        Text("Add member", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("Add member", style = MaterialTheme.typography.bodyLarge, color = accentInk())
                     }
                     HorizontalDivider()
                 }
@@ -252,7 +252,7 @@ fun GroupDetailsScreen(
                             Text(
                                 "Introduced by ${contact.introducedByName ?: "a group member"} · Verify",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = accentInk(),
                                 modifier = Modifier.clickable { onVerify(member.uid) },
                             )
                         }

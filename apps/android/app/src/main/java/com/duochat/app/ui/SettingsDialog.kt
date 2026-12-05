@@ -1041,7 +1041,7 @@ private fun BluetoothBlock(status: BluetoothStatus) {
 private data class ThemeOption(val id: String, val name: String, val colors: List<Color>)
 
 private val themeOptions = listOf(
-    ThemeOption(CLASSIC_PALETTE, "Plum & paper", listOf(Color(0xFFF7F3EE), Color(0xFF7A3E73), Color(0xFF131112))),
+    ThemeOption(CLASSIC_PALETTE, "PrivCord", listOf(Color(0xFFF3F0E8), Color(0xFFFFE500), Color(0xFF0A0A0A))),
 ) + THEMES.map { theme ->
     ThemeOption(theme.id, theme.name, listOf(Color(theme.bg), Color(theme.surface), Color(theme.accent)))
 }
@@ -1084,7 +1084,7 @@ private fun ThemePicker(palette: String, onSelect: (String) -> Unit) {
                     leadingIcon = { ThemeSwatch(option.colors) },
                     trailingIcon = {
                         if (option.id == current.id) {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = accentInk())
                         }
                     },
                     modifier = Modifier.semantics { selected = option.id == current.id },

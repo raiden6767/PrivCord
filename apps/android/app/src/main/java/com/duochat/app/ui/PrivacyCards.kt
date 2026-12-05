@@ -55,7 +55,7 @@ fun PrivacyCheckupCard(items: List<CheckupItem>, onTurnOn: (String) -> Unit, can
             LinearProgressIndicator(
                 progress = { checkupFraction(score, items.size) },
                 modifier = Modifier.fillMaxWidth().height(6.dp),
-                color = MaterialTheme.colorScheme.primary,
+                color = accentInk(),
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                 drawStopIndicator = {},
@@ -133,7 +133,7 @@ fun StorageByChatCard(rows: List<com.duochat.app.data.ChatStorage>, onDeleteFile
                     LinearProgressIndicator(
                         progress = { (r.bytes / biggest.toFloat()).coerceIn(0.03f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(6.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = accentInk(),
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                         drawStopIndicator = {},

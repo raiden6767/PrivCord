@@ -59,6 +59,7 @@ data class AppSettings(
 )
 
 val ACCENTS: List<Pair<String, String>> = listOf(
+    "Signal" to "#FFE500",
     "Plum" to "#7A3E73",
     "Pine" to "#2F6B4F",
     "Clay" to "#B4532A",

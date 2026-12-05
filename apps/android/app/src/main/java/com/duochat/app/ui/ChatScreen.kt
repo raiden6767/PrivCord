@@ -882,7 +882,7 @@ private fun MessageBubble(
                     }
                     val bodyColor = when {
                         own && failed -> MaterialTheme.colorScheme.onErrorContainer
-                        own -> Color.White
+                        own -> LocalOnOwnFill.current
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                     message.replyTo?.let { reply ->
@@ -1653,8 +1653,9 @@ private fun RoundAction(onClick: () -> Unit, enabled: Boolean, description: Stri
 fun InitialsAvatar(name: String, size: Int, online: Boolean = false, group: Boolean = false) {
     val hue = avatarHue(name.ifBlank { "duochat" }).toFloat()
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val fill = if (dark) Color.hsl(hue, 0.32f, 0.26f) else Color.hsl(hue, 0.62f, 0.89f)
-    val ink = if (dark) Color.hsl(hue, 0.70f, 0.82f) else Color.hsl(hue, 0.60f, 0.26f)
+    // Quiet tonal circles: the only saturated colour in the app is the accent.
+    val fill = MaterialTheme.colorScheme.surfaceContainerHighest
+    val ink = MaterialTheme.colorScheme.onSurface
     val shape = if (group) RoundedCornerShape((size * 0.32f).dp) else CircleShape
     Box(contentAlignment = Alignment.BottomEnd) {
         Box(

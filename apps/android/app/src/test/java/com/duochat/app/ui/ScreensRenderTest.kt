@@ -317,7 +317,7 @@ open class ScreensRenderTest {
 
         picker.performScrollTo().performClick()
         compose.onNode(hasText("Midnight") and isSelected()).assertExists()
-        compose.onNodeWithText("Plum & paper").performClick()
+        compose.onNodeWithText("PrivCord").performClick()
         compose.onNodeWithText("Accent color").assertExists()
     }
 

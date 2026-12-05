@@ -217,7 +217,7 @@ fun NukeDialog(
                                 "Erase finished. Everything PrivCord could remove on this " +
                                     "device was removed.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = accentInk(),
                             )
                         } else {
                             Text(

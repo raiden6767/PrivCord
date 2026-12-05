@@ -330,7 +330,7 @@ fun AddFriendScreen(
                 Surface(
                     onClick = scan,
                     shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = accentInk(),
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
