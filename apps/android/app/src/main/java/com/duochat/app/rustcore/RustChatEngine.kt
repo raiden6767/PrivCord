@@ -994,6 +994,19 @@ class RustChatEngine(
         Delivery.FAILED -> DeliveryState.FAILED
     }
 
+    private fun stageOf(c: uniffi.privcord_ffi.ContactDto): com.duochat.app.data.ConnectionStage =
+        com.duochat.app.data.connectionStage(
+            com.duochat.app.data.StageFacts(
+                connected = c.link is LinkState.Connected,
+                connecting = c.link is LinkState.Connecting || c.link is LinkState.Reconnecting,
+                awaitingAcceptance = c.awaitingAcceptance,
+                signaling = hubStatus(),
+                attempts = attempts[c.uid] ?: 0,
+                sawPeerReply = heardFrom[c.uid] == true,
+            ),
+            c.displayName,
+        )
+
     private fun diagnosisOf(c: uniffi.privcord_ffi.ContactDto): com.duochat.app.data.Diagnosis? {
         if (c.link is LinkState.Connected) {
             attempts.remove(c.uid)
@@ -1065,6 +1078,7 @@ class RustChatEngine(
                 c.introducedBy?.let { nameOf(s, it) }, c.checked, linkOf(c.link), pathOf(c.link), c.safetyNumber,
                 direct = c.canMessage,
                 diagnosis = diagnosisOf(c),
+                stage = stageOf(c),
             )
         }
         val groups = s.groups.map { g ->

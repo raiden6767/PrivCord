@@ -156,6 +156,8 @@ data class ContactView(
     val direct: Boolean = true,
     /** Plain-language reason a direct link is not forming; null when fine or too early to say. */
     val diagnosis: Diagnosis? = null,
+    /** How far the connection has got (shown on the friend's details). */
+    val stage: ConnectionStage? = null,
 )
 
 data class MemberView(

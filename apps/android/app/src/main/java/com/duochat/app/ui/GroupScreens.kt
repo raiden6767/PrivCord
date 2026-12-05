@@ -6,7 +6,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -420,7 +424,22 @@ fun FriendDetailsDialog(
                 HorizontalDivider()
                 Spacer(Modifier.height(16.dp))
                 Text("Connection", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(8.dp))
+                friend.stage?.let { stage ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (n in 1..3) {
+                            Box(
+                                Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(
+                                    if (stage.step >= n) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(stage.label, style = MaterialTheme.typography.titleSmall)
+                    Text(stage.hint, style = MaterialTheme.typography.bodySmall, color = quiet)
+                    Spacer(Modifier.height(12.dp))
+                }
                 Text(
                     "If messages stay on \"delivered\" or ${friend.name} shows as offline while the app is open, start the connection over. " +
                         "Your chat and the friendship stay. Both phones need PrivCord open.",

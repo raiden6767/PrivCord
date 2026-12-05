@@ -113,6 +113,7 @@ rule(r"android/.*/ble/(AndroidMeshRadio|BleEnvironment|BleLog|BlePermissions|Ble
 rule(r"android/.*/ble/BleFraming\.kt", "BLE chunk framing", "domain::ble", "Domain", PORTED, "M8", "docs/ble-vectors.json")
 rule(r"android/.*/ble/MeshNode\.kt", "Mesh flood logic", "domain::mesh", "Domain", PORTED, "M8")
 rule(r"android/.*/data/(Diagnosis|Files|Privacy|NetworkConfig)\.kt", "Domain rules duplicated from TypeScript", "domain", "Domain", PORTED, "M8")
+rule(r"android/.*/data/ConnectionStage(Test)?\.kt", "Words and steps for how far one friend's connection has got, from facts the engine reports", "UI wording (stays); the facts come from the engine", "UI", UI, "Stays")
 rule(r"android/.*/data/Social\.kt", "Delete/react frames, backup", "domain::social, crypto::backup", "Domain/Crypto", PORTED, "M8")
 rule(r"android/.*/data/(Models|MessageStore)\.kt", "Chat state models and the in-memory message store over Room", "engine state (snapshot, events) and storage::SqliteStorage", "Engine", PORTED, "M8: the engine owns this state", "engine and storage tests")
 rule(r"android/.*/data/Preferences\.kt", "App settings storage", "UI state (stays)", "UI", UI, "Stays")
