@@ -66,7 +66,7 @@ fn status_kb(key: &str) -> Option<u64> {
 }
 
 /// Memory the machine could still give out, in kilobytes (Linux).
-fn memory_available_kb() -> Option<u64> {
+pub fn memory_available_kb() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     text.lines()
         .find_map(|l| l.strip_prefix("MemAvailable:"))

@@ -76,7 +76,8 @@ message, the relay answers in rounds, and the client ends up knowing exactly whi
 a plain `REQ`), without either side listing everything. It follows the same access rules as `REQ` (authentication, who may see
 direct messages). Limits: `max_negentropy_items` (100,000: a filter that matches more is refused with `blocked: too many results`,
 narrow it) and `max_negentropy_sessions` (2 open at once per connection). The tests use the reference Rust library as the
-client; a second, independent implementation was not tried.
+client, and `tests/nip77.rs` also runs Doug Hoyte's reference C++ implementation (`tests/support/neg_client.cpp`; build it as its header says
+and set `NEG_CLIENT`) against the server: it finds the same differences.
 
 ### Management API (NIP-86)
 
@@ -543,6 +544,9 @@ Everything is sharded and lock-light, with no per-message disk wait. On a laptop
 machine), 1,000 listeners and 1,000 senders moved 20,000 messages of 2 KiB in 1.3 s (about 15,000 messages/s), every one
 delivered, slowest 0.23 s. Run it on your own hardware:
 `cargo test -p privcord-server --release --test load -- --ignored --nocapture` (`LOAD_PAIRS`, `LOAD_MSGS` set the size).
+A machine that only relays TURN, or a small one, uses less CPU with a single runtime thread (`TOKIO_WORKER_THREADS=1`, about a third less
+in the benchmark in `docs/SERVER_BENCHMARKS.md`); leave it alone on a server that also verifies many Nostr events.
+
 Raise the open-files limit (`ulimit -n 65536`, or `LimitNOFILE=` in systemd) for many thousands of connections. TURN
 capacity is bounded by your network bandwidth; use `max_kbps` to cap each relayed connection.
 

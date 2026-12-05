@@ -13,7 +13,7 @@ workspace = true
 [features]
 default = ["turn"]
 # The TURN role (UDP relaying for phones that cannot connect directly).
-turn = ["dep:turn", "dep:webrtc-util", "dep:async-trait"]
+turn = ["dep:turn", "dep:webrtc-util", "dep:async-trait", "dep:socket2"]
 # A ready-made server for other crates' tests (privcord_server::testing).
 test-support = []
 
@@ -48,6 +48,8 @@ base64.workspace = true
 getrandom.workspace = true
 turn = { version = "0.17", optional = true }
 webrtc-util = { version = "0.17", optional = true }
+# Already in the build through tokio and hyper: here only for the size of the UDP buffers (safe calls, no unsafe code).
+socket2 = { version = "0.6", optional = true }
 async-trait = { version = "0.1", optional = true }
 redb = "5"
 rustls-native-certs = "0.8"
