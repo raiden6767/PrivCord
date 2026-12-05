@@ -4,6 +4,7 @@
  */
 import type { ChatMessage, ConnectionPath, ContactCard, DeliveryState, Diagnosis, ReplyRef } from '@duochat/protocol';
 import type { SignalingStatus } from './signalingStatus';
+import type { ConnectionStage } from './connectionStage';
 
 export interface FileMeta {
   name: string;
@@ -66,6 +67,8 @@ export interface ContactView {
   status: string;
   /** Why it is not connecting, in plain words, once it has been tried a few times. */
   diagnosis?: Diagnosis;
+  /** How far the connection has got (the details panel shows it as steps). */
+  stage?: ConnectionStage;
   /** Appears in the chat list and can be messaged. Group-only people do not until verified. */
   direct: boolean;
 }

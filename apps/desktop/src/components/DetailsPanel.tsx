@@ -37,6 +37,15 @@ export function DetailsPanel({
           <Avatar name={name} size={72} group={!person} online={person?.conn === 'connected'} />
           <strong>{name}</strong>
         </div>
+        {person?.stage ? (
+          <section className="stage" aria-label="Connection" data-testid="stage">
+            <ol className="stage-bar" aria-hidden="true">
+              {[1, 2, 3].map((n) => <li key={n} className={person.stage!.step >= n ? 'on' : ''} />)}
+            </ol>
+            <strong role="status">{person.stage.label}</strong>
+            <p className="muted small">{person.stage.hint}</p>
+          </section>
+        ) : null}
         {person ? (
           <PersonDetails engine={engine} person={person} onClose={onClose} onManual={onManual} onRemoved={onRemoved} />
         ) : group ? (

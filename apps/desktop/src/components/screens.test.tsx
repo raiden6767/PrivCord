@@ -372,3 +372,13 @@ it('shows a details column on a wide window and a dialog on a narrow one', async
   await click(byLabel('Close details'));
   expect(q('aside.details-panel')).toBeNull();
 });
+
+it('shows how far a friend connection has got in the details column', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }));
+  const ann = contact('u-ann', 'Ann', { conn: 'connecting', stage: { step: 2, label: 'Setting up a secure line', hint: 'Ann answered.' } });
+  await show(baseState({ contacts: [ann] }));
+  await click(chatRow('Ann'));
+  if (!q('aside.details-panel')) await click(byLabel('Details'));
+  expect(q('[data-testid="stage"]')?.textContent).toContain('Setting up a secure line');
+  expect(qa('.stage-bar li.on')).toHaveLength(2);
+});

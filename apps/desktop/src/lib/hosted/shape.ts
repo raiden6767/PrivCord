@@ -1,3 +1,4 @@
+import { connectionStage } from '../connectionStage';
 import { displayMentions } from '../mentions';
 /**
  * Turns the Rust engine's snapshot (as JSON) into the `ChatState` the screens already read. This is the desktop's version
@@ -327,6 +328,17 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
       last: lastOf(c.uid),
       status: statusFor(c),
       ...(diagnosis ? { diagnosis } : {}),
+      stage: connectionStage(
+        {
+          connected: conn === 'connected',
+          connecting: conn === 'connecting',
+          awaitingAcceptance: c.awaiting_acceptance === true,
+          signaling: ctx.signaling,
+          attempts: facts?.attempts ?? 0,
+          sawPeerReply: facts?.sawPeerReply ?? false,
+        },
+        c.display_name,
+      ),
       direct: c.can_message,
     };
   });
