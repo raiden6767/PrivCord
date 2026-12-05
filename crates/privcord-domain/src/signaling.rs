@@ -262,6 +262,17 @@ pub mod relay {
             id: String,
             reason: String,
         },
+        /// `ok` for a `sub`: the relay says which mailbox it now holds (it has no put id to echo).
+        Subscribed {
+            mailbox: String,
+        },
+        /// `err` with no put id: a refused `sub` (it names the mailbox), or a frame refused before it was read (rate
+        /// limit), which names nothing. `retry_ms` is how long the relay asks us to wait.
+        Refused {
+            mailbox: Option<String>,
+            reason: String,
+            retry_ms: Option<u64>,
+        },
     }
 
     /// `None` for anything that is not one of the three frames the client acts on.
@@ -274,7 +285,27 @@ pub mod relay {
                 mailbox: o.get("mailbox")?.as_str()?.to_owned(),
             });
         }
-        let id = o.get("id")?.as_str()?.to_owned();
+        let reason = || {
+            o.get("reason").map_or_else(
+                || "Relay refused the message.".to_owned(),
+                |r| r.as_str().map_or_else(|| r.to_string(), str::to_owned),
+            )
+        };
+        let id = match o.get("id").and_then(Value::as_str) {
+            Some(id) => id.to_owned(),
+            None => {
+                let mailbox = o.get("mailbox").and_then(Value::as_str).map(str::to_owned);
+                return match op {
+                    "ok" => Some(Incoming::Subscribed { mailbox: mailbox? }),
+                    "err" => Some(Incoming::Refused {
+                        mailbox,
+                        reason: reason(),
+                        retry_ms: o.get("retry_ms").and_then(Value::as_u64),
+                    }),
+                    _ => None,
+                };
+            }
+        };
         match op {
             "event" => Some(Incoming::Event {
                 id,
@@ -285,10 +316,7 @@ pub mod relay {
             "ok" => Some(Incoming::Ok { id }),
             "err" => Some(Incoming::Err {
                 id,
-                reason: o.get("reason").map_or_else(
-                    || "Relay refused the message.".to_owned(),
-                    |r| r.as_str().map_or_else(|| r.to_string(), str::to_owned),
-                ),
+                reason: reason(),
             }),
             _ => None,
         }

@@ -370,3 +370,61 @@ fn an_ipv6_block_covers_the_whole_64_the_visitor_controls() {
         privcord_server::net::ip_group(elsewhere)
     );
 }
+
+/// A refused frame says which mailbox and when to come back, and a subscription says which mailbox it holds, so a client
+/// can tell a refused `sub` from one the relay never saw (it used to get an anonymous `err` and wait forever).
+#[tokio::test]
+async fn a_refused_subscription_names_its_mailbox_and_says_when_to_come_back() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let (r, _dir, _) = boot("off", |c| c.relay.rate_limit = 3).await;
+    let (mut ws, _) = connect_async(format!("ws://{}/", r.addr)).await.unwrap();
+    let mut replies = Vec::new();
+    for i in 0..5 {
+        let frame = json!({ "op": "sub", "mailbox": format!("mb-{i}"), "since": 0 });
+        ws.send(Message::text(frame.to_string())).await.unwrap();
+        let Some(Ok(Message::Text(t))) = ws.next().await else {
+            panic!("no reply to frame {i}")
+        };
+        replies.push(serde_json::from_str::<Value>(&t).unwrap());
+    }
+    assert_eq!(replies[0], json!({ "op": "ok", "mailbox": "mb-0" }));
+    assert_eq!(replies[2]["mailbox"], "mb-2");
+    assert_eq!(replies[3]["op"], "err");
+    assert_eq!(replies[3]["reason"], "rate limited");
+    assert_eq!(replies[3]["mailbox"], "mb-3");
+    let retry = replies[3]["retry_ms"].as_u64().unwrap();
+    assert!((1..=60_000).contains(&retry), "{retry}");
+    assert_eq!(replies[4]["mailbox"], "mb-4");
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn binary_frames_are_refused_and_a_live_put_says_how_many_heard_it() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let (r, _dir, _) = boot("off", |_| {}).await;
+    let (mut ws, _) = connect_async(format!("ws://{}/", r.addr)).await.unwrap();
+    ws.send(Message::binary(br#"{"op":"sub","mailbox":"m1"}"#.to_vec()))
+        .await
+        .unwrap();
+    let Some(Ok(Message::Text(t))) = ws.next().await else {
+        panic!("no reply")
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&t).unwrap()["reason"],
+        "text frames only"
+    );
+    // Nobody listens on m2: the put is taken, and says that nobody was told.
+    let put = json!({ "op": "put", "mailbox": "m2", "id": "p1", "blob": "AAAA", "ttl": 30, "kind": "sig" });
+    ws.send(Message::text(put.to_string())).await.unwrap();
+    let Some(Ok(Message::Text(t))) = ws.next().await else {
+        panic!("no reply")
+    };
+    let ok: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(
+        (ok["op"].as_str(), ok["delivered"].as_u64()),
+        (Some("ok"), Some(0))
+    );
+    r.stop().await;
+}

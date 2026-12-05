@@ -812,3 +812,37 @@ fn a_seventeen_megabyte_file_crosses_quickly() {
     // No time limit asserted: debug builds are many times slower than release (about 2 s), and a clock check is flaky on a
     // busy CI machine. The figure is printed for anyone watching for a regression.
 }
+
+/// How long the engine alone (no network, no phone) takes to move a big file: both ends, sealing, framing, checkpoints and
+/// the final hash. Run it with `cargo test -p privcord-engine --release --test files -- --ignored --nocapture big_file`.
+/// What a phone adds on top (radio, data channel, storage) is not in this number.
+#[test]
+#[ignore = "timing run, see the doc comment"]
+fn big_file_engine_cpu_time() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let data = sample(17 * 1024 * 1024);
+    let started = std::time::Instant::now();
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            data.clone(),
+            None,
+        )
+        .unwrap();
+    let queued_in = started.elapsed();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [_, b] = all;
+    let total = started.elapsed();
+    let got = file_of(b, &id).expect("receiver stored the file");
+    assert_eq!(got.bytes.len(), data.len());
+    println!(
+        "17 MiB: queued in {queued_in:?}, delivered by {total:?} ({:.1} MiB/s)",
+        17.0 / total.as_secs_f64()
+    );
+}

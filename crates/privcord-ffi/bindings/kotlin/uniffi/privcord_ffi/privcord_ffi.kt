@@ -1164,6 +1164,8 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1457,6 +1459,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_signalingclient_socket_message(`ptr`: Pointer,`url`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_signalingclient_socket_opened(`ptr`: Pointer,`url`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_signalingclient_socket_refused(`ptr`: Pointer,`url`: RustBuffer.ByValue,`status`: Short,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_signalingclient_status(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1863,6 +1867,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_signalingclient_socket_message(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_signalingclient_socket_opened(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_signalingclient_socket_refused(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_signalingclient_status(
     ): Short
@@ -2281,6 +2287,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_socket_opened() != 30238.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_socket_refused() != 20834.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_signalingclient_status() != 2947.toShort()) {
@@ -6273,6 +6282,11 @@ public interface SignalingClientInterface {
     
     fun `socketOpened`(`url`: kotlin.String, `nowMs`: kotlin.Long): SignalingStep
     
+    /**
+     * The handshake was answered with an HTTP status (401/403: login refused; 429/503: busy): wait minutes, not seconds.
+     */
+    fun `socketRefused`(`url`: kotlin.String, `status`: kotlin.UShort, `nowMs`: kotlin.Long): SignalingStep
+    
     fun `status`(): RelayStatus
     
     fun `stop`(): SignalingStep
@@ -6493,6 +6507,21 @@ open class SignalingClient: Disposable, AutoCloseable, SignalingClientInterface 
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_signalingclient_socket_opened(
         it, FfiConverterString.lower(`url`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The handshake was answered with an HTTP status (401/403: login refused; 429/503: busy): wait minutes, not seconds.
+     */override fun `socketRefused`(`url`: kotlin.String, `status`: kotlin.UShort, `nowMs`: kotlin.Long): SignalingStep {
+            return FfiConverterTypeSignalingStep.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_signalingclient_socket_refused(
+        it, FfiConverterString.lower(`url`),FfiConverterUShort.lower(`status`),FfiConverterLong.lower(`nowMs`),_status)
 }
     }
     )

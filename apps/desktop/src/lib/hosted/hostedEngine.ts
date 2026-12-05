@@ -1062,7 +1062,14 @@ export class HostedChatEngine implements ChatEngineApi {
     // shell deletes the database and the identity itself, and a failure fails the step instead of reading "erased".
     const wipe = async () => {
       if (this.deps.bridge.erase) await this.deps.bridge.erase();
-      else await this.engine.call('wipe_everything');
+      else {
+        // The engine reports what it erased and what failed; a partial report must not read as "erased" (it goes on from the
+        // last finished step when run again).
+        const report = (await this.engine.call('wipe_everything')) as { complete?: boolean; failed_step_ids?: string[] } | null;
+        if (report && report.complete === false) {
+          throw new Error(`Some data could not be erased (${(report.failed_step_ids ?? []).join(', ') || 'unfinished'}). Try again.`);
+        }
+      }
       await this.deps.deleteSecret(ENGINE_IDENTITY_KEY).catch(() => undefined);
     };
     return { clearAll: wipe, clearMessages: async () => undefined, destroySchema: async () => undefined };

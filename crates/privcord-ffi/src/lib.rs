@@ -2666,6 +2666,11 @@ impl SignalingClient {
         step_of(lock(&self.mux).socket_closed(&url, now_ms))
     }
 
+    /// The handshake was answered with an HTTP status (401/403: login refused; 429/503: busy): wait minutes, not seconds.
+    pub fn socket_refused(&self, url: String, status: u16, now_ms: i64) -> SignalingStep {
+        step_of(lock(&self.mux).socket_refused(&url, status, now_ms))
+    }
+
     /// Anything came from the socket (a pong, a ping): it is alive.
     pub fn socket_alive(&self, url: String, now_ms: i64) {
         lock(&self.mux).socket_alive(&url, now_ms);

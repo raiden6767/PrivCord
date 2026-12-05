@@ -1237,6 +1237,10 @@ class RustChatEngine(
         } catch (t: uniffi.privcord_ffi.FfiException) {
             throw IllegalStateException(friendly(t))
         }
+    }.onFailure {
+        // Many callers discard the result (a reaction, a deletion, a rename). A failure is then at least in the diagnostics
+        // log (the person's own, on their device) instead of nowhere.
+        com.duochat.app.engine.Diag.log("engine", "call failed", it.message.orEmpty().take(120))
     }.also { requestRefresh() }
 
     private fun friendly(t: uniffi.privcord_ffi.FfiException): String = when (t) {
@@ -1584,7 +1588,13 @@ class RustChatEngine(
     override suspend fun clearChat(conversationId: String) { call { wipeConversation(conversationId, false) } }
 
     override suspend fun clearLocalData() {
-        call { wipeEverything() }
+        // The engine says what it erased. A failure or an incomplete report used to be dropped here, so the identity and its
+        // key were deleted and the person was told everything was gone. The engine goes on from the last finished step when
+        // this is run again, so stopping here and saying so is safe.
+        val report = call { wipeEverything() }.getOrThrow()
+        check(report.complete && report.failedStepIds.isEmpty()) {
+            "Some data could not be erased (${report.failedStepIds.joinToString().ifEmpty { "unfinished" }}). Nothing else was removed; try again."
+        }
         // Nothing is left to check for: the periodic check stays off until the app is opened again.
         com.duochat.app.notifications.BackgroundCheck.cancel(app)
         secure.deleteIdentity()

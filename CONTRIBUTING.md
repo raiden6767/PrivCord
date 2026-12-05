@@ -50,7 +50,7 @@ domain and crypto Rust tests and (without `--quick`) `cargo clippy --workspace -
 For the larger test suites on their own:
 
 ```bash
-cargo test -p privcord-engine                      # add PRIVCORD_SKIP_REAL_NOSTR=1 if you have no network
+cargo test -p privcord-engine
 cargo test -p privcord-server                      # the self-hosted server (relay, Nostr, TURN)
 ```
 
