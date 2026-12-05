@@ -471,7 +471,8 @@ export function ChatLayout({
               <button
                 key={row.id}
                 type="button"
-                className={`chat-row ${row.id === selected ? 'active' : ''}`}
+                className={`chat-row ${row.id === selected ? 'active' : ''} ${row.unread > 0 ? 'unread' : ''}`}
+                aria-current={row.id === selected ? 'true' : undefined}
                 onClick={() => open(row.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -484,7 +485,7 @@ export function ChatLayout({
                     <strong>{row.name}</strong>
                     {prefs.pins.includes(row.id) ? <PinIcon size={13} className="chat-row-pin" aria-label="Pinned" /> : null}
                     {prefs.silentChats.includes(row.id) ? <BellOffIcon size={13} className="chat-row-pin" aria-label="Silent notifications" /> : null}
-                    {row.at ? <span className="muted small">{formatTime(row.at)}</span> : null}
+                    {row.at ? <span className="muted small chat-row-time">{formatTime(row.at)}</span> : null}
                   </span>
                   <span className="chat-row-bottom">
                     <span className="muted small chat-row-preview">{row.preview}</span>

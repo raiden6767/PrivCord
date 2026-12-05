@@ -5,6 +5,7 @@ import './styles.css';
 import './look.css';
 import './polish.css';
 import './wow.css';
+import './chatlist.css';
 import { installSpotlight } from './lib/spotlight';
 
 const container = document.getElementById('root');
