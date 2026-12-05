@@ -23,6 +23,7 @@ import { AlertIcon, CheckIcon, KeyIcon, TrashIcon } from './Icons';
 import { MAX_LIVE_LINKS, MIN_BACKUP_PASSPHRASE, PANIC_PRESSES, PANIC_WINDOW_MS } from '../lib/limits';
 import { RECHECK_MS, supportsInAppUpdates } from '../lib/updates';
 import { useAppVersion } from '../lib/appVersion';
+import './settingsPage.css';
 
 export type SettingsSection = 'profile' | 'devices' | 'appearance' | 'notifications' | 'connection' | 'security' | 'backup' | 'about';
 
@@ -315,8 +316,43 @@ export function SettingsDialog({
   const appVersion = useAppVersion();
 
   return (
-    <Modal open={open} onClose={onClose} title="Settings" wide className="tall settings-modal">
-      <div className="button-row">
+    <Modal open={open} onClose={onClose} title="Settings" page className="settings-modal">
+      <div className="settings-layout">
+      <nav className="settings-side" aria-label="Settings">
+        <div className="tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+          {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={section === item.id}
+              className={`tab ${section === item.id ? 'active' : ''}`}
+              onClick={() => setSection(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="adv-row">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={adv}
+            aria-label="Show advanced settings"
+            aria-describedby="adv-hint"
+            className={`switch ${adv ? 'on' : ''}`}
+            onClick={() => {
+              if (adv && isAdvancedSection(section)) setSection('profile');
+              updateSettings({ advanced: !adv });
+            }}
+          >
+            <span />
+          </button>
+          <div>
+            <strong>Show advanced settings</strong>
+            <p className="muted small" id="adv-hint">Connection options and diagnostics.</p>
+          </div>
+        </div>
         <button
           type="button"
           className="button danger"
@@ -328,42 +364,7 @@ export function SettingsDialog({
           <AlertIcon size={15} />
           Erase everything…
         </button>
-      </div>
-      <div className="tabs" role="tablist" aria-label="Settings sections">
-        {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={section === item.id}
-            className={`tab ${section === item.id ? 'active' : ''}`}
-            onClick={() => setSection(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="adv-row">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={adv}
-          aria-label="Show advanced settings"
-          aria-describedby="adv-hint"
-          className={`switch ${adv ? 'on' : ''}`}
-          onClick={() => {
-            if (adv && isAdvancedSection(section)) setSection('profile');
-            updateSettings({ advanced: !adv });
-          }}
-        >
-          <span />
-        </button>
-        <div>
-          <strong>Show advanced settings</strong>
-          <p className="muted small" id="adv-hint">Connection options and diagnostics.</p>
-        </div>
-      </div>
+      </nav>
 
       <div className="settings-content">
         {section === 'profile' ? (
@@ -741,6 +742,7 @@ export function SettingsDialog({
             ) : null}
           </section>
         ) : null}
+      </div>
       </div>
     </Modal>
   );

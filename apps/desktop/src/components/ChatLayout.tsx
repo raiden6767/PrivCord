@@ -23,6 +23,7 @@ import { ManualConnectDialog } from './ManualConnectDialog';
 import { ClearChatDialog, NukeDialog } from './KillSwitchDialogs';
 import { RecoveryDialog } from './RecoveryDialogs';
 import { AddFriendDialog } from './AddFriendDialog';
+import { CommandPalette, type PaletteItem } from './CommandPalette';
 import { FIRST_FRIEND_KEY } from './FirstRun';
 import { GroupDetailsDialog, NewGroupDialog } from './GroupDialogs';
 import { PersonDialog } from './PersonDialog';
@@ -97,7 +98,7 @@ export function ChatLayout({
     return () => { current = false; };
   }, [engine, menuOpen]);
   const [dialog, setDialog] = useState<
-    null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery' | 'notifications'
+    null | 'settings' | 'add' | 'group' | 'channels' | 'details' | 'manual' | 'nuke' | 'clear' | 'recovery' | 'notifications' | 'palette'
   >(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile');
   // Right after first-run setup: open "Add a friend" once, because an empty app is not useful.
@@ -180,6 +181,34 @@ export function ChatLayout({
   const [legacyError, setError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const loadFile = useCallback((id: string) => engine?.getFile(id) ?? Promise.resolve(null), [engine]);
+
+  // Ctrl+K (Cmd+K on a Mac): jump to a chat or a setting.
+  useEffect(() => {
+    if (locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setDialog((d) => (d === null ? 'palette' : d === 'palette' ? null : d));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [locked]);
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const go = (section: SettingsSection) => () => { setSettingsSection(section); setDialog('settings'); };
+    return [
+      ...(state?.contacts ?? []).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => setSelected(c.uid) })),
+      ...(state?.groups ?? []).map((g) => ({ id: `g-${g.groupId}`, label: g.name, kind: 'Group', run: () => setSelected(g.groupId) })),
+      { id: 'add', label: 'Add a friend', kind: 'Action', run: () => setDialog('add') },
+      { id: 'group', label: 'New group', kind: 'Action', run: () => setDialog('group') },
+      { id: 's-profile', label: 'Your name and profile', kind: 'Settings', run: go('profile') },
+      { id: 's-security', label: 'Privacy', kind: 'Settings', run: go('security') },
+      { id: 's-appearance', label: 'Appearance', kind: 'Settings', run: go('appearance') },
+      { id: 's-notifications', label: 'Notifications', kind: 'Settings', run: go('notifications') },
+      { id: 's-backup', label: 'Backup', kind: 'Settings', run: go('backup') },
+      { id: 's-devices', label: 'Devices', kind: 'Settings', run: go('devices') },
+    ];
+  }, [state?.contacts, state?.groups]);
 
   // Panic wipe: three quick Ctrl+Shift+Backspace presses, when the user turned it on.
   useEffect(() => {
@@ -836,6 +865,7 @@ export function ChatLayout({
         }}
         onRemoved={() => setSelected(null)}
       />
+      <CommandPalette open={dialog === 'palette'} onClose={() => setDialog(null)} items={paletteItems} />
       <ManualConnectDialog open={dialog === 'manual'} onClose={() => setDialog(null)} engine={engine} state={state} uid={manualUid} />
       {dialog === 'settings' ? (
         <Suspense fallback={
