@@ -8,21 +8,20 @@ Where the search was weak the row says so. Update it when a row changes.
 
 | What | Notes |
 |---|---|
-| Connection stage per friend (looking, securing, connected) | Desktop: `lib/connectionStage.ts`, shown in the details panel. Android shows only the one-line status and the diagnosis banner. |
 | Network transparency page (what the app contacts and why) | `NetworkTransparency.tsx`. No Android equivalent found. |
+| Transfers inbox (files in progress and received) | `TransfersInbox.tsx`. Android's inbox was removed from the app on `main` (see its `TransfersInbox` history); check what Android shows instead. |
 | Command palette (Ctrl+K) | Desktop only on purpose: a phone has no keyboard flow for it. |
 | Side details column for a friend or group | Desktop only on purpose: on a phone the friend screen is already a full page. |
 
 ## Android has it, desktop does not (found)
 
-| What | Notes |
-|---|---|
-| Forwarding a message to another chat | Android: `ShareToChat.kt` and the chat menu. No forward action in the desktop message menu. |
+Nothing found. (An earlier version of this list said Android can forward a message; it cannot. `ShareToChat.kt` is for sharing *into* PrivCord from other apps.)
 
 ## Neither has it
 
 | What | Notes |
 |---|---|
+| Forwarding a message to another chat | Not in either message menu. |
 | Editing a sent message | Not in the engine API or either screen. |
 | Disappearing messages | Not found in either app. |
 
@@ -30,7 +29,8 @@ Where the search was weak the row says so. Update it when a row changes.
 
 | What | Notes |
 |---|---|
-| First run | Both: twelve words, "write them down", confirm. Desktop (new) checks two words; Android confirms with a checkbox and a check screen. Align the exact words and the order of steps. |
+| First run | Same steps (twelve words, "I have written them down", type two words) and the same wording for the shared lines; `contracts.test.ts` checks the wording. |
+| Connection stage per friend | Same steps and sentences in the friend's details and in the chat header; `contracts.test.ts` checks the wording. |
 | Settings sections | Profile, Appearance, Notifications, Backup, Devices and Connection are named the same. Desktop also has Privacy and About as sections; on Android these live in cards (Privacy checkup, About tools). A contract test now covers the names that match. |
 | Friend details | Both: rename, safety numbers, reset connection, remove friend. Reached by different gestures. |
 | Pin and archive | Both can pin from the chat list row. Archive is in the chat's "More" menu on desktop; whether Android offers it on the row was not checked. |

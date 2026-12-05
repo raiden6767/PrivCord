@@ -125,7 +125,7 @@ fun OnboardingScreen(
                     TextButton(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         onClick = { step = Step.RESTORE },
-                    ) { Text("I already have a phrase", color = MaterialTheme.colorScheme.onSurface) }
+                    ) { Text("I already have my twelve words", color = MaterialTheme.colorScheme.onSurface) }
                     TextButton(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         onClick = { step = Step.LINK },
@@ -213,7 +213,7 @@ private fun ShowPhrase(phrase: String, onBack: () -> Unit, onNext: () -> Unit) {
     Spacer(Modifier.height(4.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = saved, onCheckedChange = { saved = it })
-        Text("I wrote the 12 words down", style = MaterialTheme.typography.bodyMedium)
+        Text("I have written them down", style = MaterialTheme.typography.bodyMedium)
     }
     Spacer(Modifier.height(4.dp))
     StepButtons(onBack = onBack, enabled = saved, label = "Continue", onNext = onNext)
@@ -226,9 +226,9 @@ private fun ConfirmPhrase(phrase: String, busy: Boolean, error: String?, onBack:
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf(false) }
-    Text("Confirm your phrase", style = MaterialTheme.typography.headlineMedium)
+    Text("Check you wrote them right.", style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(8.dp))
-    Text("Type two of the words you wrote down.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Type two of your words from the paper. This is the only check; we cannot show them again.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(12.dp))
     DuoTextField(first, { first = it; wrong = false }, label = { Text("Word #${picks[0] + 1}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(8.dp))

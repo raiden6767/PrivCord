@@ -39,7 +39,7 @@ Read this before trusting the Android app.
 * **No cloud backend and no accounts.**
 * **Mandatory 12-word recovery identity** (`security/Bip39.kt`, `RecoveryIdentity.kt`). First run shows the
   phrase, makes you re-enter two words, and only then creates the identity (`ui/Onboarding.kt`, no skip).
-  "I already have a phrase" restores one. The same phrase gives the **same keys and uid as the TypeScript
+  "I already have my twelve words" restores one. The same phrase gives the **same keys and uid as the TypeScript
   protocol** (checked against vectors, including a non-ASCII passphrase case). The phrase is never stored;
   only the derived private keys are, encrypted under a non-exportable Keystore AES key.
 * **Contact cards** `DUOID1:` (`ContactCard.kt`) and an Add-friend dialog (`ui/ContactDialog.kt`): copy your card,

@@ -357,7 +357,7 @@ export function ChatLayout({
   const headerStatus = isSelf ? 'Only you · available on your linked devices' : channel
     ? 'Public channel · anyone who knows the name can read this'
     : person
-    ? person.status
+    ? (person.conn !== 'connected' && person.stage ? person.stage.label : person.status)
     : group
       ? group.status === 'member'
         ? `${group.members.length} members · ${group.connected} connected`

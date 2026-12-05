@@ -219,8 +219,9 @@ fun ChatScreen(
         isSelf -> "Only you · available on your linked devices"
         friend != null -> when (friend.link) {
             LinkStatus.CONNECTED -> friend.path?.let { "Connected · ${it.label}" } ?: "Connected"
-            LinkStatus.CONNECTING -> "Connecting…"
-            LinkStatus.OFFLINE -> "Waiting for ${friend.name}"
+            // How far it has got (the same words as the friend's details), not just "connecting".
+            LinkStatus.CONNECTING -> friend.stage?.label ?: "Connecting…"
+            LinkStatus.OFFLINE -> friend.stage?.label ?: "Waiting for ${friend.name}"
         }
         channel != null -> "Public channel · anyone who knows the name can read this"
         group != null -> group.exitNote ?: "${group.members.size} members · ${group.connectedCount} connected"
