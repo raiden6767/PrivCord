@@ -90,7 +90,9 @@ impl Store {
     pub fn close(&mut self) {
         let _ = self.sync();
         self.file = None;
-        self.lock = None;
+        if let Some(lock) = self.lock.take() {
+            let _ = lock.unlock();
+        }
     }
 
     /// Acknowledge a stored message only after it has reached the disk.
