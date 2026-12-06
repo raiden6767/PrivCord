@@ -209,6 +209,7 @@ export interface PrefsView {
   silentChats: string[];
   /** Copy files, photos and voice messages to linked devices. */
   syncMedia: boolean;
+  syncCheckedAt?: Record<string, number>;
 }
 
 export const NO_PREFS: PrefsView = { pins: [], archived: [], muteUntil: {}, quiet: { enabled: false, from: 22 * 60, to: 7 * 60 }, secureScreen: false, silentChats: [], syncMedia: true };

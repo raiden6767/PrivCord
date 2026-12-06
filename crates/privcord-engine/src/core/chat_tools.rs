@@ -116,6 +116,11 @@ impl Core {
             )
         };
         let result = match action {
+            "sync_now" => {
+                self.request_account_sync();
+                Value::Null
+            }
+
             "wake_mailboxes" => {
                 let mut mailboxes = Vec::new();
                 if self.identity.is_some() {
@@ -160,6 +165,8 @@ impl Core {
                 self.should_notify(id) && (!group || value == "true" || !self.mentions_only(id))
             ),
             "transfers" => {
+                let active: std::collections::HashSet<_> =
+                    self.file_streams.keys().map(|(_, id)| id).collect();
                 let mut files: Vec<_> = self
                     .messages
                     .iter()
@@ -177,7 +184,7 @@ impl Core {
                         else if matches!(meta.delivery_state, DeliveryState::Delivered | DeliveryState::Read) { "complete" }
                         else if self.paused_files.contains(id) { "paused" }
                         else if self.transfer_waits_for_wifi() { "wifi" }
-                        else if meta.delivery_state == DeliveryState::Sent { "sending" }
+                        else if active.contains(id) { "sending" }
                         else { "waiting" }
                     } else if stored { "complete" } else { "waiting" };
                     Some(json!({ "id": id, "conversation": meta.conversation.storage_key(), "name": message.message.text, "outgoing": outgoing, "state": state }))

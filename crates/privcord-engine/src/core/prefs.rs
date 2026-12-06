@@ -75,6 +75,9 @@ pub struct Prefs {
     pub silent_chats: Vec<String>,
     /// Whether photos, files and voice messages are copied to this account's other devices.
     pub sync_media: bool,
+    /// Authenticated chat-history reports observed by this device. Never saved as a preference.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sync_checked_at: BTreeMap<String, i64>,
 }
 
 impl Default for Prefs {
@@ -87,6 +90,7 @@ impl Default for Prefs {
             secure_screen: false,
             silent_chats: Vec::new(),
             sync_media: true,
+            sync_checked_at: BTreeMap::new(),
         }
     }
 }
@@ -130,6 +134,7 @@ impl Core {
     pub fn prefs(&self) -> Prefs {
         let mut p = self.prefs.clone();
         p.tidy(self.now());
+        p.sync_checked_at = self.sync_report_times();
         p
     }
 

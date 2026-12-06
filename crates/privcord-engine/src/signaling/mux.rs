@@ -19,7 +19,7 @@ use privcord_crypto::{
 };
 use privcord_domain::{
     blob::SealedBlob,
-    signaling::{relay, socket_backoff_ms, SeenSet, SignalingStatus},
+    signaling::{relay, socket_backoff_ms, PutKind, SeenSet, SignalingStatus},
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -105,6 +105,7 @@ struct Link {
     state: State,
     attempt: u32,
     retry_at: Option<i64>,
+    refused_until: Option<i64>,
     last_rx: i64,
     last_ping: i64,
     opened_at: i64,
@@ -131,6 +132,7 @@ struct Sub {
 struct Put {
     awaiting: BTreeSet<String>,
     nostr_id: Option<String>,
+    kind: PutKind,
     done: bool,
     first_failure: Option<String>,
     deadline: i64,
@@ -164,6 +166,7 @@ impl SignalingMux {
                         state: State::Down,
                         attempt: 0,
                         retry_at: None,
+                        refused_until: None,
                         last_rx: 0,
                         last_ping: 0,
                         opened_at: 0,
@@ -397,6 +400,7 @@ impl SignalingMux {
         l.replaying.clear();
         // `attempt` is not reset here: it is reset once the link has stayed up (see `tick`).
         l.retry_at = None;
+        l.refused_until = None;
         l.opened_at = now_ms;
         l.last_rx = now_ms;
         l.last_ping = now_ms;
@@ -446,7 +450,8 @@ impl SignalingMux {
         };
         if let Some(l) = self.links.iter_mut().find(|l| l.url == url) {
             if l.state == State::Down && !self.stopped {
-                l.retry_at = Some(l.retry_at.unwrap_or(0).max(now_ms + wait));
+                l.refused_until = Some(now_ms.saturating_add(wait));
+                l.retry_at = l.retry_at.max(l.refused_until);
             }
         }
         out
@@ -533,7 +538,10 @@ impl SignalingMux {
                 blob,
                 ts,
                 mailbox: Some(mailbox),
-            }) => {
+            }) if self.subs.contains_key(&mailbox) => {
+                let Some(blob) = SealedBlob::decode(&blob) else {
+                    return;
+                };
                 if let (Some(ts), Some(link)) =
                     (ts, self.links.iter_mut().find(|link| link.url == url))
                 {
@@ -544,11 +552,7 @@ impl SignalingMux {
                         *c = (*c).max(ts);
                     }
                 }
-                if self.subs.contains_key(&mailbox) {
-                    if let Some(blob) = SealedBlob::decode(&blob) {
-                        self.deliver(&mailbox, blob, id, out);
-                    }
-                }
+                self.deliver(&mailbox, blob, id, out);
             }
             Some(Incoming::Unsubscribed { mailbox }) if !self.subs.contains_key(&mailbox) => {
                 if let Some(link) = self.links.iter_mut().find(|link| link.url == url) {
@@ -579,7 +583,18 @@ impl SignalingMux {
                 // would stay "requested" and never be asked again.
                 self.sub_refused(url, &mailbox, retry_ms, now_ms);
             }
-            Some(Incoming::Ok { id }) => out.extend(self.put_answer(&id, url, None)),
+            Some(Incoming::Ok { id, delivered }) => {
+                // Live frames are never stored. Only an explicit zero proves this relay did
+                // not hand the frame to a listener. Older relays and Nostr still report acceptance.
+                let unheard = delivered == Some(0)
+                    && self
+                        .puts
+                        .get(&id)
+                        .is_some_and(|put| put.kind == PutKind::Sig);
+                let refusal =
+                    unheard.then(|| "No device was listening for this connection.".into());
+                out.extend(self.put_answer(&id, url, refusal));
+            }
             Some(Incoming::Err { id, reason }) => {
                 out.extend(self.put_answer(&id, url, Some(reason)));
             }
@@ -622,6 +637,7 @@ impl SignalingMux {
         let mut awaiting = BTreeSet::new();
         let mut nostr_id = None;
         let mut nostr_frame: Option<String> = None;
+        let mut relay_blob = None;
         for (url, kind_of_link) in open {
             match kind_of_link {
                 Kind::Nostr => {
@@ -648,7 +664,7 @@ impl SignalingMux {
                         text: relay::put_frame(
                             mailbox,
                             put_id,
-                            &blob.encode(),
+                            relay_blob.get_or_insert_with(|| blob.encode()),
                             ttl_sec,
                             kind.as_str(),
                         ),
@@ -665,6 +681,7 @@ impl SignalingMux {
             Put {
                 awaiting,
                 nostr_id,
+                kind,
                 done: false,
                 first_failure: None,
                 deadline: now_ms + PUT_TIMEOUT_MS,
@@ -744,10 +761,21 @@ impl SignalingMux {
         }
     }
 
-    /// The machine woke from sleep, or the network changed: every open link is suspect, so replace them all now instead
-    /// of waiting out the silence.
+    /// Reconnect after a wake or a network change, respecting explicit relay refusal delays.
     pub fn suspect_all(&mut self, now_ms: i64) -> MuxOut {
         let mut out = MuxOut::default();
+        if self.stopped {
+            return out;
+        }
+        for link in &mut self.links {
+            if link.state == State::Down
+                && link.retry_at.is_some()
+                && link.refused_until.is_none_or(|until| now_ms >= until)
+            {
+                link.attempt = 0;
+                link.retry_at = Some(now_ms);
+            }
+        }
         let urls: Vec<String> = self
             .links
             .iter()

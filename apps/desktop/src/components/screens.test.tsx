@@ -120,7 +120,7 @@ it('requests a catch-up from Settings > Devices', async () => {
   const button = qa('[role="dialog"] button').find((el) => el.textContent?.trim() === 'Sync now');
   await click(button);
   expect(engine.calls.syncNow).toHaveBeenCalledOnce();
-  expect(document.body.textContent).toContain('Sync requested');
+  expect(document.body.textContent).toContain('Checking linked devices');
 });
 
 it('opens Saved messages and sends to the current account', async () => {

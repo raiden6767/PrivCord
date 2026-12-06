@@ -321,10 +321,11 @@ impl Core {
     /// Tell a contact how to reach us (`ready`), or hand over a connection offer or answer. The platform makes the
     /// session description; the engine seals it and finds a way to deliver it.
     pub fn send_signal(&mut self, peer: &UserId, message: &SignalMessage) -> Result<(), ErrorCode> {
-        let kind: String = format!("{message:?}")
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect();
+        let kind = match message {
+            SignalMessage::Ready => "Ready",
+            SignalMessage::Offer(_) => "Offer",
+            SignalMessage::Answer(_) => "Answer",
+        };
         self.diag(
             "link",
             "connection setup sent",

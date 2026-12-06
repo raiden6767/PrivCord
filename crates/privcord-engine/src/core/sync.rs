@@ -77,6 +77,7 @@ const KV_CONTACTS_BACKFILLED: &str = "sync.backfilled.contacts.v1";
 const MAX_PENDING_OPS: usize = 100_000;
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
+const MANUAL_CHECK_MS: i64 = 30_000;
 /// The transport can accept a put before a relay stores it. Advertise the new head separately.
 const HELLO_AFTER_PUT_MS: i64 = 3 * 1000;
 /// Retry known gaps without waiting for the periodic hello.
@@ -483,6 +484,8 @@ pub(super) struct SyncState {
     pending_answers: BTreeMap<String, Summary>,
     /// Authenticated cursors that the other devices have actually reported applying.
     remote_summaries: BTreeMap<String, Summary>,
+    report_times: BTreeMap<String, i64>,
+    manual_check_at: Option<i64>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
     background_batch_at: Option<i64>,
@@ -724,6 +727,8 @@ impl Core {
             last_answer: BTreeMap::new(),
             pending_answers: BTreeMap::new(),
             remote_summaries: BTreeMap::new(),
+            report_times: BTreeMap::new(),
+            manual_check_at: None,
             pushed,
             background_batch_at: None,
             group_counts,
@@ -1241,7 +1246,13 @@ impl Core {
             .collect()
     }
 
-    fn remember_sync_summary(&mut self, device: &str, reported: &Summary) {
+    pub(super) fn sync_report_times(&self) -> BTreeMap<String, i64> {
+        self.sync
+            .as_ref()
+            .map_or_else(BTreeMap::new, |sync| sync.report_times.clone())
+    }
+
+    fn remember_sync_summary(&mut self, device: &str, reported: &Summary, sent_at: Option<i64>) {
         let Some(sync) = self.sync.as_mut() else {
             return;
         };
@@ -1255,9 +1266,6 @@ impl Core {
         }
         let summaries = &mut sync.remote_summaries;
         let previous = summaries.get(device);
-        if previous == Some(reported) {
-            return;
-        }
         // A relay can replay older hellos after a reconnect. Do not turn back a cursor because of one.
         if previous.is_some_and(|heads| {
             heads
@@ -1266,9 +1274,28 @@ impl Core {
         }) {
             return;
         }
-        summaries.insert(device.to_owned(), reported.clone());
-        sync.quick_hellos = 0;
-        self.hub.publish(EngineEvent::SettingsChanged);
+        let changed = previous != Some(reported);
+        if changed {
+            summaries.insert(device.to_owned(), reported.clone());
+            sync.quick_hellos = 0;
+            if sent_at.is_none() {
+                sync.report_times.remove(device);
+            }
+        }
+        let newer = sent_at.is_some_and(|at| {
+            if sync
+                .report_times
+                .get(device)
+                .is_some_and(|last| at <= *last)
+            {
+                return false;
+            }
+            sync.report_times.insert(device.to_owned(), at);
+            true
+        });
+        if changed || newer {
+            self.hub.publish(EngineEvent::SettingsChanged);
+        }
     }
 
     fn post_hello(&mut self) {
@@ -1278,13 +1305,22 @@ impl Core {
         let (Some(sync), Some(list)) = (self.sync.as_ref(), self.device_list.as_ref()) else {
             return;
         };
-        let payload =
-            json!({ "t": "hello", "list": list.to_json(), "summary": sync.replica.summary() });
+        let now = self.now();
+        let check = sync
+            .manual_check_at
+            .is_some_and(|at| now.saturating_sub(at) <= MANUAL_CHECK_MS);
+        let payload = json!({
+            "t": "hello", "list": list.to_json(), "summary": sync.replica.summary(),
+            "sent_at": now, "check": check,
+        });
         let posted = self.post_self(&payload);
         if let Some(s) = self.sync.as_mut() {
             let now = self.ports.clock.now_ms();
             s.last_hello = now;
             s.hello_due_at = (!posted).then_some(now + HELLO_WITH_GAPS_MS);
+            if posted || !check {
+                s.manual_check_at = None;
+            }
         }
     }
 
@@ -1308,6 +1344,22 @@ impl Core {
                     .iter()
                     .any(|(stream, seq)| ours.get(stream).copied().unwrap_or_default() < *seq)
         })
+    }
+
+    /// Request fresh sync reports without resetting unrelated friends' connection backoff.
+    pub(super) fn request_account_sync(&mut self) {
+        self.refresh_account_sync();
+        let now = self.now();
+        if let Some(sync) = self.sync.as_mut() {
+            sync.manual_check_at = Some(now);
+        }
+        for peer in self.own_other_devices() {
+            if self.peers.get(&peer).is_some_and(super::Peer::ready) {
+                self.send_link_sync_hello(&peer, true);
+            } else {
+                self.reset_dial_backoff(Some(&peer));
+            }
+        }
     }
 
     pub(super) fn refresh_account_sync(&mut self) {
@@ -1507,13 +1559,17 @@ impl Core {
     /// A direct link to another device of ours is up (step 7): say where our log stands; it answers with what we lack,
     /// and with its own summary if we hold what it lacks. No relay, no relay size limits.
     pub(super) fn link_sync_hello(&mut self, peer: &UserId) {
+        self.send_link_sync_hello(peer, false);
+    }
+
+    fn send_link_sync_hello(&mut self, peer: &UserId, check: bool) {
         if !self.direct_sync_allowed(peer) || self.sync_projection_pending() {
             return;
         }
         let Some(s) = self.sync.as_mut() else { return };
         let summary = s.replica.summary();
         let text = serde_json::to_string(&summary).unwrap_or_default();
-        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary });
+        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "check": check });
         if self.send_secure(peer, &frame) {
             if let Some(s) = self.sync.as_mut() {
                 s.link_told.insert(peer.to_string(), text);
@@ -1554,7 +1610,7 @@ impl Core {
                     return;
                 };
                 if let Some(device) = Self::device_of(peer) {
-                    self.remember_sync_summary(device, &theirs);
+                    self.remember_sync_summary(device, &theirs, Some(now));
                 }
                 let Some(s) = self.sync.as_ref() else { return };
                 let base_note = s
@@ -1600,7 +1656,7 @@ impl Core {
                         &json!({ "v": 1, "kind": "sync", "t": "entries", "entries": batch }),
                     );
                 }
-                if behind {
+                if behind || frame.get("check").and_then(Value::as_bool) == Some(true) {
                     self.link_sync_hello(peer);
                 }
             }
@@ -1796,7 +1852,19 @@ impl Core {
                 else {
                     return;
                 };
-                self.remember_sync_summary(device, &theirs);
+                let sent_at = payload
+                    .get("sent_at")
+                    .and_then(Value::as_i64)
+                    .filter(|at| *at >= 0 && *at <= now.saturating_add(MANUAL_CHECK_MS));
+                self.remember_sync_summary(device, &theirs, sent_at);
+                if payload.get("check").and_then(Value::as_bool) == Some(true)
+                    && sent_at.is_some_and(|at| now.saturating_sub(at) <= MANUAL_CHECK_MS)
+                {
+                    if let Some(sync) = self.sync.as_mut() {
+                        let due = now.max(sync.last_hello.saturating_add(HELLO_AFTER_PUT_MS));
+                        sync.hello_due_at = Some(sync.hello_due_at.map_or(due, |at| at.min(due)));
+                    }
+                }
                 // A relay drain can include both an old summary and that device's current one.
                 // Answer once on the next tick, after all summaries in the drain have arrived.
                 if let Some(sync) = self.sync.as_mut() {

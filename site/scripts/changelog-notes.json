@@ -1,4 +1,24 @@
 {
+  "sync-reconnect-and-transfer-recovery": [
+    {
+      "title": "Check when your linked devices caught up",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync now checks each linked device. You can see when its chat history matched and whether it is still catching up.",
+      "why": "You can tell whether your other device has the same chats without waiting for a friend to send another message."
+    },
+    {
+      "title": "Reconnect sooner after a network change",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord tries connections again when your network changes or your computer wakes up.",
+      "why": "Messages and requests can resume sooner after an interruption."
+    },
+    {
+      "title": "Clearer invites and file transfers",
+      "areas": ["android", "windows", "linux"],
+      "changed": "You can resend a friend request while waiting for acceptance. File transfers show when they are waiting for a connection.",
+      "why": "You can see when PrivCord is waiting and what you can retry."
+    }
+  ],
   "relay-and-desktop-updates": [
     {
       "title": "PrivCord recovers more reliably when relays disconnect",

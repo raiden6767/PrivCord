@@ -27,7 +27,7 @@ sender; the relay never reads it. A blob is at most 64 KiB encoded. Sender, rela
 |---|---|---|
 | `{op:"event", mailbox, id, blob, ts}` | A live or stored blob. | Hand it on once (dedupe by content). |
 | `{op:"ok", mailbox}` | Answer to `sub`, **after** every stored item was sent. | The mailbox is held; its stored items have all arrived, so the newest `ts` seen is a safe position. |
-| `{op:"ok", id, delivered}` | Answer to `put`. `delivered` is how many connections were handed it just now (a `sig` nobody heard is still `ok`, with `delivered:0`). | The put is taken. |
+| `{op:"ok", id, delivered}` | Answer to `put`. `delivered` counts the connections that were handed the frame. | An explicit zero leaves a live-only `sig` eligible for the existing short retry if no other relay accepts it. Stored messages and acknowledgements from older relays without a count still count as accepted. |
 | `{op:"err", reason, id?, mailbox?, retry_ms?}` | A refused frame. `id` for a put, `mailbox` for a sub, `retry_ms` when rate limited. | Settle the put with the reason, or ask for the mailbox again after at least `retry_ms` (own backoff 2 s doubling to 30 s; 5 min after "too many subscriptions"). |
 | `{op:"unsubscribed", mailbox}` | Answer to `unsub`. | Forget the mailbox on this link. |
 
@@ -60,6 +60,7 @@ total stored bytes, bytes queued per connection (a reader that never reads is cu
 | Nostr `CLOSED` retried | `mux.rs::a_nostr_relay_that_closes_our_subscription_is_asked_again_later` |
 | reconnect backoff only resets after a stable link | `mux.rs::a_server_that_drops_us_the_moment_we_connect_is_not_hammered_once_a_second`, `a_link_that_stayed_up_starts_over_with_a_short_wait` |
 | HTTP 401/403/429/503 waits | `mux.rs::a_refused_login_waits_minutes_not_seconds_and_a_busy_server_waits_a_minute`, `desktop-host native_signaling::handshake_tests` |
+| a live put can retry when nobody heard it | `mux.rs::live_put_can_retry_when_no_one_is_listening`, `real_mux.rs::a_live_signal_retried_after_the_recipient_subscribes_gets_through` |
 | position after reconnect | `mux.rs::a_reconnect_asks_only_for_what_is_newer_than_what_was_safely_received`, `a_drop_in_the_middle_of_a_replay_does_not_skip_what_had_not_arrived` |
 | a put is stored once and delivered live | `crates/privcord-server/tests/mailbox_integrity.rs` |
 | the client the apps use, against the real server: stored delivery, `ok` per mailbox, a reconnect asks only for what is newer | `engine/tests/real_mux.rs`, `desktop-host/tests/native_signaling.rs` |

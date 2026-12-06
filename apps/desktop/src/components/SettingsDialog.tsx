@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { disableLock, enableLock, isLockEnabled, lockSupported, unlock } from '../lib/appLock';
-import type { ChatState } from '../lib/chatTypes';
+import type { ChatState, DeviceInfo } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import type { AppSettings, ThemeMode } from '../lib/settings';
 import { ACCENTS } from '../lib/settings';
@@ -408,11 +408,11 @@ export function SettingsDialog({
         {section === 'devices' ? (
           <section className="settings-section">
             <DevicesStrip engine={engine} state={state} />
-            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} /> : null}
+            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.syncCheckedAt} /> : null}
             {state.devices && state.devices.length > 0 ? (
               <ul className="device-list" aria-label="Your devices">
                 {state.devices.map((d) => (
-                  <DeviceRow key={d.id} device={d} engine={engine} />
+                  <DeviceRow key={d.id} device={d} engine={engine} checkedAt={state.prefs?.syncCheckedAt?.[d.id]} />
                 ))}
               </ul>
             ) : (
@@ -762,18 +762,46 @@ function timeToMinutes(t: string): number {
 }
 
 
-function SyncNow({ request }: { request: () => Promise<void> }) {
-  const [status, setStatus] = useState<'idle' | 'requesting' | 'requested' | 'error'>('idle');
+function SyncNow({ request, devices, reports = {} }: {
+  request: () => Promise<void>;
+  devices: DeviceInfo[];
+  reports?: Record<string, number>;
+}) {
+  const [baseline, setBaseline] = useState<Record<string, number> | null>(null);
+  const [status, setStatus] = useState('');
+  const [failed, setFailed] = useState(false);
+  const targets = devices.filter((d) => !d.thisDevice && !d.stale && !d.removalAt);
+  const matched = baseline !== null && targets.length > 0 && targets.every(
+    (d) => d.syncConfirmed === true && (reports[d.id] ?? 0) > (baseline[d.id] ?? 0),
+  );
+  useEffect(() => {
+    if (!baseline) return;
+    if (matched) {
+      setStatus('Chat history matched on all linked devices.');
+      setBaseline(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setStatus('Still waiting for confirmation. Open PrivCord on your other devices and try again.');
+      setBaseline(null);
+    }, 20_000);
+    return () => window.clearTimeout(timer);
+  }, [baseline, matched]);
   return (
     <div className="button-row">
-      <button type="button" className="button secondary" disabled={status === 'requesting'} onClick={() => {
-        setStatus('requesting');
-        void request().then(() => setStatus('requested'), () => setStatus('error'));
+      <button type="button" className="button secondary" disabled={baseline !== null || targets.length === 0} onClick={() => {
+        setBaseline({ ...reports });
+        setFailed(false);
+        setStatus('Checking linked devices…');
+        void request().catch(() => {
+          setBaseline(null);
+          setFailed(true);
+          setStatus('Could not request sync. Try again.');
+        });
       }}>
         Sync now
       </button>
-      {status === 'requested' ? <span className="muted small" role="status">Sync requested. Open PrivCord on your other devices.</span> : null}
-      {status === 'error' ? <span className="error-text small" role="alert">Could not request sync. Try again.</span> : null}
+      {status ? <span className={failed ? 'error-text small' : 'muted small'} role={failed ? 'alert' : 'status'}>{status}</span> : null}
     </div>
   );
 }

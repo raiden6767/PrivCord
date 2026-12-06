@@ -595,7 +595,7 @@ export class HostedChatEngine implements ChatEngineApi {
   };
 
   async syncNow(): Promise<void> {
-    await this.engine.call('reset_dial_backoff', {});
+    await this.chatTool('sync_now', '');
     this.scheduleRefresh();
   }
 
@@ -1126,6 +1126,7 @@ export function shapePrefs(raw: unknown): PrefsView | null {
     secureScreen: r.secure_screen === true,
     silentChats: strings(r.silent_chats),
     syncMedia: r.sync_media !== false,
+    ...(r.sync_checked_at ? { syncCheckedAt: shapeHops(r.sync_checked_at) } : {}),
   };
 }
 

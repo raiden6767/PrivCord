@@ -172,7 +172,7 @@ class RustChatEngine(
      */
     private sealed class Inbound {
         class Up(val peer: String, val path: PathKind, val kind: LinkKind) : Inbound()
-        class Down(val peer: String) : Inbound()
+        class Down(val peer: String, val onNetworkChange: Boolean = false) : Inbound()
         class Frame(val peer: String, val text: String) : Inbound()
         class RelayBlob(val mailbox: String, val blob: String) : Inbound()
         data object RefreshBackgroundPolicy : Inbound()
@@ -205,7 +205,9 @@ class RustChatEngine(
             is Inbound.Up -> if (op.path == PathKind.DIRECT_LAN || lan?.isOpen(op.peer) != true) {
                 deliver { e.linkUp(op.peer, op.path, op.kind) }
             }
-            is Inbound.Down -> if (lan?.isOpen(op.peer) != true) {
+            is Inbound.Down -> if (lan?.isOpen(op.peer) != true &&
+                (!op.onNetworkChange || links[op.peer]?.isOpen != true && bleLinks[op.peer]?.isOpen != true)
+            ) {
                 // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
                 for ((id, f) in incoming.entries.toList()) if (f.conversation == op.peer) { incoming.remove(id); progress.remove(id) }
                 deliver { e.linkDown(op.peer) }
@@ -1526,7 +1528,7 @@ class RustChatEngine(
 
     override suspend fun syncNow(): Result<Unit> {
         lan?.refreshPolicy()
-        return call { resetDialBackoff(null) }
+        return call { chatTool("sync_now", "", ""); Unit }
     }
     override suspend fun setSilent(conversationId: String, silent: Boolean): Result<Unit> = call { setSilent(conversationId, silent) }.also { requestRefresh() }
     override suspend fun messageReceiptsJson(messageId: String): String = call { messageReceiptsJson(messageId) }.getOrDefault("[]")
@@ -1667,7 +1669,16 @@ class RustChatEngine(
         sockets.networkChanged(EngineHost.online)
         lan?.refreshPolicy()
         for ((peer, link) in links.entries.toList()) {
-            if (!link.isOpen && links.remove(peer, link)) {
+            val stale = when (link.iceState) {
+                "disconnected", "failed", "closed" -> true
+                else -> false
+            }
+            val wasOpen = link.isOpen
+            if ((!wasOpen || stale) && links.remove(peer, link)) {
+                if (wasOpen && lan?.isOpen(peer) != true && bleLinks[peer]?.isOpen != true && links[peer]?.isOpen != true) {
+                    stopSender(peer)
+                    inbound.trySend(Inbound.Down(peer, onNetworkChange = true))
+                }
                 link.close()
                 dialStartedAt.remove(peer)
             }

@@ -69,19 +69,39 @@ fun DevicesSection(
         Text("Only this device so far.", style = MaterialTheme.typography.bodyMedium)
     }
     if (state.devices.size > 1) {
-        var syncing by remember { mutableStateOf(false) }
+        val targets = state.devices.filter { !it.thisDevice && !it.stale && it.removalAt == null }
+        var checking by remember { mutableStateOf<Map<String, Long>?>(null) }
         var syncStatus by remember { mutableStateOf<String?>(null) }
-        TextButton(enabled = !syncing, onClick = {
-            syncing = true
+        val baseline = checking
+        val matched = baseline != null && targets.isNotEmpty() && targets.all { device ->
+            device.syncConfirmed == true &&
+                (state.prefs.syncCheckedAt[device.id] ?: 0) > (baseline[device.id] ?: 0)
+        }
+        LaunchedEffect(baseline, matched) {
+            if (baseline == null) return@LaunchedEffect
+            if (matched) {
+                syncStatus = "Chat history matched on all linked devices."
+            } else {
+                kotlinx.coroutines.delay(20_000)
+                syncStatus = "Still waiting for confirmation. Open PrivCord on your other devices and try again."
+            }
+            checking = null
+        }
+        TextButton(enabled = checking == null && targets.isNotEmpty(), onClick = {
+            val requested = state.prefs.syncCheckedAt
+            checking = requested
+            syncStatus = "Checking linked devices…"
             onSyncNow { result ->
-                syncing = false
-                syncStatus = if (result.isSuccess) "Sync requested. Open PrivCord on your other devices."
-                else "Could not request sync. Try again."
+                if (result.isFailure && checking === requested) {
+                    checking = null
+                    syncStatus = "Could not request sync. Try again."
+                }
             }
         }) { Text("Sync now") }
         syncStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
     val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (d in state.devices) {
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -109,7 +129,9 @@ fun DevicesSection(
                         } else if (!d.thisDevice) {
                             Text(
                                 when (d.syncConfirmed) {
-                                    true -> "Chat history matched at last check"
+                                    true -> state.prefs.syncCheckedAt[d.id]?.let {
+                                        "Chat history matched · " + dateTime.format(Date(it))
+                                    } ?: "Chat history matched at last check"
                                     false -> "Chat history still catching up"
                                     null -> "Waiting for sync confirmation. Open PrivCord on this device to check."
                                 },

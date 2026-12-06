@@ -169,6 +169,50 @@ fn frames_of(d: &Driver, op: &str) -> usize {
 }
 
 #[test]
+fn a_live_signal_retried_after_the_recipient_subscribes_gets_through() {
+    let server = TestRelay::start();
+    let url = format!("ws://127.0.0.1:{}", server.port);
+    let mut rng = SeededEntropy::new("real-mux-live-retry");
+    let sender = Identity::generate(&mut rng).unwrap();
+    let recipient = Identity::generate(&mut rng).unwrap();
+    let mailbox = mailbox_for(recipient.uid().unwrap().as_str());
+    let blobs = blobs_for(1, &sender, &recipient);
+    let put = PutRequest {
+        mailbox: &mailbox,
+        blob: &blobs[0],
+        kind: PutKind::Sig,
+        ttl_sec: 60,
+        put_id: "connection-offer",
+    };
+    let mut alice = Driver::new(&url);
+    let out = alice.mux.subscribe("alice-own-mailbox", 0);
+    alice.apply(out);
+    alice.pump(200);
+    let now = alice.now();
+    let out = alice.mux.put(put, now, &mut rng).unwrap();
+    alice.apply(out);
+    alice.pump(300);
+    assert!(matches!(
+        alice.events.as_slice(),
+        [MuxEvent::PutFailed { .. }]
+    ));
+
+    let mut bob = Driver::new(&url);
+    let out = bob.mux.subscribe(&mailbox, 0);
+    bob.apply(out);
+    bob.pump(300);
+    assert_eq!(bob.blobs(), 0);
+
+    let now = alice.now();
+    let out = alice.mux.put(put, now, &mut rng).unwrap();
+    alice.apply(out);
+    alice.pump(300);
+    bob.pump(300);
+    assert!(matches!(alice.events.last(), Some(MuxEvent::PutOk { .. })));
+    assert_eq!(bob.blobs(), 1);
+}
+
+#[test]
 fn stored_items_arrive_once_and_a_reconnect_does_not_send_them_again() {
     let server = TestRelay::start();
     let url = format!("ws://127.0.0.1:{}", server.port);

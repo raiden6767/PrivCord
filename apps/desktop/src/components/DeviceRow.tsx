@@ -10,7 +10,7 @@ function when(ms: number): string {
  * One device of the account in Settings › Devices, with removal (docs/design/syncengine.md §2): asked for from any
  * device, it happens in 24 hours unless taken back; with the recovery phrase, at once.
  */
-export function DeviceRow({ device, engine }: { device: DeviceInfo; engine: ChatEngineApi | null }) {
+export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; engine: ChatEngineApi | null; checkedAt?: number }) {
   const [open, setOpen] = useState(false);
   const [phrase, setPhrase] = useState('');
   const [passphrase, setPassphrase] = useState('');
@@ -44,7 +44,7 @@ export function DeviceRow({ device, engine }: { device: DeviceInfo; engine: Chat
       {!device.thisDevice && !device.stale && !device.removalAt ? (
         <p className="muted small device-row-note">
           {device.syncConfirmed === true
-            ? 'Chat history matched at last check'
+            ? (checkedAt ? `Chat history matched · ${when(checkedAt)}` : 'Chat history matched at last check')
             : device.syncConfirmed === false
               ? 'Chat history still catching up'
               : 'Waiting for sync confirmation. Open PrivCord on this device to check.'}

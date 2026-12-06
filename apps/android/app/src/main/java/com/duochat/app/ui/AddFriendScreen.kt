@@ -161,11 +161,12 @@ fun AddFriendScreen(
                                     Text("Sending your invite to ${answer.name}…", style = MaterialTheme.typography.bodyMedium)
                                 }
                                 com.duochat.app.data.AnswerState.SENT -> {
-                                    Text("Your invite was sent to ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("Invite queued for ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${answer.name} will see a request to add you. As soon as they accept, you are connected.",
+                                        "Waiting for ${answer.name} to accept in PrivCord.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    TextButton(onClick = onRetryAnswer) { Text("Send it again") }
                                 }
                                 com.duochat.app.data.AnswerState.FAILED -> {
                                     Text("Your invite did not reach ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)

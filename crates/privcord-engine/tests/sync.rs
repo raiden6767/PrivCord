@@ -615,6 +615,39 @@ fn an_idle_linked_device_catches_up_after_the_first_copy_of_a_friends_message_is
 }
 
 #[test]
+fn sync_now_refreshes_linked_device_confirmation_without_new_messages() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut phone, _, _, mut relay) = chatting_pair(&clock);
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let id = laptop.core.this_device_id().unwrap().to_owned();
+    for _ in 0..5 {
+        clock.advance(30_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let previous = phone.core.prefs().sync_checked_at[&id];
+    clock.advance(2_000);
+    phone.core.chat_tool("sync_now", "", "").unwrap();
+    for _ in 0..4 {
+        clock.advance(1_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(phone.core.prefs().sync_checked_at[&id] > previous);
+    assert_eq!(
+        phone
+            .core
+            .snapshot()
+            .devices
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap()
+            .sync_confirmed,
+        Some(true),
+    );
+}
+
+#[test]
 fn a_lost_catch_up_response_is_retried_and_confirmed_without_another_message() {
     let clock = FakeClock::at(1_700_000_000_000);
     let (mut phone, mut friend, _, mut relay) = chatting_pair(&clock);

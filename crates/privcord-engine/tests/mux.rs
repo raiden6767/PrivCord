@@ -313,6 +313,71 @@ fn every_anonymous_envelope_gets_through_and_only_a_real_copy_is_dropped() {
 }
 
 #[test]
+fn live_put_can_retry_when_no_one_is_listening() {
+    let mut m = mux();
+    let mut rng = SeededEntropy::new("live put retry");
+    let mailbox = mailbox_for("friend");
+    let blob = blob("offer");
+    m.subscribe("own", 0);
+    m.socket_opened(RELAY, 1);
+
+    let mut put = |m: &mut SignalingMux, kind, id, time| {
+        m.put(
+            PutRequest {
+                mailbox: &mailbox,
+                blob: &blob,
+                kind,
+                ttl_sec: 60,
+                put_id: id,
+            },
+            time,
+            &mut rng,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        sends(&put(&mut m, PutKind::Sig, "live", 2).actions, RELAY).len(),
+        1
+    );
+    let zero = r#"{"op":"ok","id":"live","delivered":0}"#;
+    assert!(matches!(
+        m.socket_message(RELAY, zero, 3).events.as_slice(),
+        [MuxEvent::PutFailed { put_id, .. }] if put_id == "live"
+    ));
+
+    // The adapters retry with the same put ID after the backoff.
+    assert_eq!(
+        sends(&put(&mut m, PutKind::Sig, "live", 3_003).actions, RELAY).len(),
+        1
+    );
+    let heard = r#"{"op":"ok","id":"live","delivered":1}"#;
+    assert_eq!(
+        m.socket_message(RELAY, heard, 3_004).events,
+        [MuxEvent::PutOk {
+            put_id: "live".into()
+        }]
+    );
+
+    put(&mut m, PutKind::Msg, "stored", 3_005);
+    let stored = r#"{"op":"ok","id":"stored","delivered":0}"#;
+    assert_eq!(
+        m.socket_message(RELAY, stored, 3_006).events,
+        [MuxEvent::PutOk {
+            put_id: "stored".into()
+        }]
+    );
+
+    put(&mut m, PutKind::Sig, "legacy", 3_007);
+    let legacy = r#"{"op":"ok","id":"legacy"}"#;
+    assert_eq!(
+        m.socket_message(RELAY, legacy, 3_008).events,
+        [MuxEvent::PutOk {
+            put_id: "legacy".into()
+        }]
+    );
+}
+
+#[test]
 fn a_put_is_taken_when_any_relay_takes_it_and_failed_only_when_all_refuse() {
     let mut rng = SeededEntropy::new("put");
     let mut m = SignalingMux::new(&MuxConfig {
@@ -328,7 +393,7 @@ fn a_put_is_taken_when_any_relay_takes_it_and_failed_only_when_all_refuse() {
             PutRequest {
                 mailbox: &a,
                 blob: &blob("p"),
-                kind: PutKind::Msg,
+                kind: PutKind::Sig,
                 ttl_sec: 60,
                 put_id: "p1",
             },
@@ -338,16 +403,16 @@ fn a_put_is_taken_when_any_relay_takes_it_and_failed_only_when_all_refuse() {
         .unwrap();
     assert_eq!(sends(&out.actions, RELAY).len(), 1);
     assert!(out.events.is_empty(), "nothing is known yet");
-    // The first refusal is not the answer; the second relay takes it.
+    // One relay without listeners does not fail a live put that reached another relay.
     let refused = m.socket_message(
         RELAY,
-        &json!({ "op": "err", "id": "p1", "reason": "mailbox full" }).to_string(),
+        &json!({ "op": "ok", "id": "p1", "delivered": 0 }).to_string(),
         3,
     );
     assert!(refused.events.is_empty());
     let taken = m.socket_message(
         "ws://other.example",
-        &json!({ "op": "ok", "id": "p1" }).to_string(),
+        &json!({ "op": "ok", "id": "p1", "delivered": 1 }).to_string(),
         4,
     );
     assert_eq!(
@@ -760,6 +825,13 @@ fn a_reconnect_asks_only_for_what_is_newer_than_what_was_safely_received() {
         4,
     );
     m.socket_message(RELAY, &event_frame_at(&mailbox, &later, 120_000), 5);
+    // A frame the client cannot decode must not move the replay position.
+    let malformed =
+        json!({ "op": "event", "mailbox": mailbox, "id": "bad", "blob": "invalid", "ts": 900_000 });
+    assert!(m
+        .socket_message(RELAY, &malformed.to_string(), 5)
+        .events
+        .is_empty());
     m.socket_closed(RELAY, 6);
     m.tick(40_000);
     let frame = sends(&m.socket_opened(RELAY, 40_001).actions, RELAY);
@@ -812,4 +884,16 @@ fn native_socket_adapters_only_need_a_timer_for_actual_relay_work() {
     assert_eq!(mux.next_tick_at(), Some(retry + 1000));
     mux.unsubscribe("mailbox");
     assert_eq!(mux.next_tick_at(), None);
+}
+
+#[test]
+fn network_change_wakes_disconnected_relays_and_respects_refusals() {
+    let mut m = mux();
+    let now = 50_000;
+    m.subscribe("mailbox", now);
+    m.socket_closed(RELAY, now);
+    m.socket_refused(NOSTR, 429, now);
+    assert!(connects(&m.tick(now).actions).is_empty());
+    m.suspect_all(now);
+    assert_eq!(connects(&m.tick(now).actions), vec![RELAY]);
 }

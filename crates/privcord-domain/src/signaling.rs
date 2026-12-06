@@ -257,6 +257,7 @@ pub mod relay {
         },
         Ok {
             id: String,
+            delivered: Option<u64>,
         },
         Err {
             id: String,
@@ -313,7 +314,10 @@ pub mod relay {
                 ts: o.get("ts").and_then(Value::as_f64).map(|t| t as i64),
                 mailbox: o.get("mailbox").and_then(Value::as_str).map(str::to_owned),
             }),
-            "ok" => Some(Incoming::Ok { id }),
+            "ok" => Some(Incoming::Ok {
+                id,
+                delivered: o.get("delivered").and_then(Value::as_u64),
+            }),
             "err" => Some(Incoming::Err {
                 id,
                 reason: reason(),

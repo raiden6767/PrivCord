@@ -369,8 +369,18 @@ fn a_transfer_cut_short_resumes_from_the_checkpoint_after_a_restart() {
     let delivered = pump_limited(&mut a, &mut b, 120);
     assert!(delivered >= 100);
     assert!(file_of(&b, &id).is_none());
+    assert!(a
+        .core
+        .chat_tool("transfers", "", "")
+        .unwrap()
+        .contains(r#""sending""#));
     // Bob crashes (no goodbye, so only the periodic checkpoint exists); Alice sees the link go.
     a.core.link_down(&bu);
+    assert!(a
+        .core
+        .chat_tool("transfers", "", "")
+        .unwrap()
+        .contains(r#""waiting""#));
     a.transport.drain();
     b.transport.drain();
 
@@ -400,6 +410,55 @@ fn a_transfer_cut_short_resumes_from_the_checkpoint_after_a_restart() {
     assert_eq!(state_of(&a, &id), DeliveryState::Delivered);
     // Only what followed the checkpoint at chunk 64 went again (66 of 130), not the whole file.
     assert!((60..=70).contains(&resent), "resent {resent} chunks");
+}
+
+#[test]
+fn a_stalled_file_is_reoffered_while_the_link_stays_open() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    link(&mut [&mut a, &mut b], 0, 1);
+    let data = sample(12_288 * 32);
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "stalled.bin",
+            "application/octet-stream",
+            data.clone(),
+            None,
+        )
+        .unwrap();
+    for (_, offer) in a.transport.drain() {
+        b.core.frame_received(&a.uid, &offer);
+    }
+    for (_, have) in b.transport.drain() {
+        a.core.frame_received(&b.uid, &have);
+    }
+    assert!(!a.transport.drain().is_empty(), "drop the first window");
+    assert!(a
+        .core
+        .chat_tool("transfers", "", "")
+        .unwrap()
+        .contains(r#""sending""#));
+
+    for _ in 0..10 {
+        clock.advance(10_000);
+        a.core.tick();
+        b.core.tick();
+        pump(&mut [&mut a, &mut b]);
+    }
+    assert!(file_of(&b, &id).is_none());
+    assert!(a
+        .core
+        .chat_tool("transfers", "", "")
+        .unwrap()
+        .contains(r#""waiting""#));
+    clock.advance(1_000);
+    a.core.tick();
+    pump(&mut [&mut a, &mut b]);
+    assert_eq!(file_of(&b, &id).unwrap().bytes, data);
+    assert_eq!(state_of(&a, &id), DeliveryState::Delivered);
 }
 
 #[test]

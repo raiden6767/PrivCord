@@ -108,10 +108,12 @@ export function AddFriendDialog({
               Sending your invite to {done.name}…
             </p>
           ) : answer.status === 'sent' ? (
-            <p className="muted" role="status">
-              Your invite was sent to {done.name}. They will see a request to add you. As soon as they accept, you are
-              connected.
-            </p>
+            <>
+              <p className="muted" role="status">Invite queued. Waiting for {done.name} to accept in PrivCord.</p>
+              <button type="button" className="button secondary" onClick={() => engine?.retryAnswer()}>
+                Send it again
+              </button>
+            </>
           ) : (
             <>
               <p className="status-text error" role="alert">

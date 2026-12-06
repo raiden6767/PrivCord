@@ -267,8 +267,12 @@ impl Core {
         let Some(st) = self.file_streams.get_mut(&key) else {
             return;
         };
+        let next = next.min(st.sent_to);
+        if next <= st.acked {
+            return;
+        }
         let gap = now - st.at;
-        st.acked = st.acked.max(next.min(st.total));
+        st.acked = next;
         st.at = now;
         let (acked, total) = (st.acked, st.total);
         // A slow transfer is told apart in the diagnostics log: how long each quarter took, and how long the receiver took to
@@ -313,15 +317,32 @@ impl Core {
     /// whole small file to a receiver that did not answer in time.
     pub(super) fn tick_file_waits(&mut self) {
         let now = self.now();
+        let mut stalled = std::collections::HashSet::new();
         let outbox = &self.outbox;
         self.file_streams.retain(|(peer, id), st| {
-            now - st.at <= STALL_MS
-                && outbox
-                    .iter()
-                    .any(|o| &o.message_id == id && o.recipient == Self::person_of(peer))
+            let recipient = Self::person_of(peer);
+            if !outbox
+                .iter()
+                .any(|o| &o.message_id == id && o.recipient == recipient)
+            {
+                return false;
+            }
+            if now - st.at > STALL_MS {
+                stalled.insert((recipient, id.clone()));
+                return false;
+            }
+            true
         });
         self.file_sends
             .retain(|id, _| outbox.iter().any(|o| &o.message_id == id));
+        if !stalled.is_empty() {
+            for entry in &mut self.outbox {
+                if stalled.contains(&(entry.recipient.clone(), entry.message_id.clone())) {
+                    entry.next_try_ms = entry.next_try_ms.min(now);
+                }
+            }
+            self.hub.publish(crate::api::EngineEvent::SettingsChanged);
+        }
         if self.file_waits.is_empty() {
             return;
         }

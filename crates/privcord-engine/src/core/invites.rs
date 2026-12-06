@@ -312,7 +312,7 @@ impl Core {
         mailbox: &str,
         blob: &SealedBlob,
         keep: Option<u32>,
-    ) -> Result<(), ErrorCode> {
+    ) -> Result<bool, ErrorCode> {
         let text = blob.encode();
         let live = self
             .ports
@@ -323,8 +323,9 @@ impl Core {
                 .transport
                 .signal_put(mailbox, &text, PutKind::Msg, ttl)
         });
-        if live.is_ok() || stored.is_some_and(|s| s.is_ok()) {
-            Ok(())
+        let stored = stored.is_some_and(|s| s.is_ok());
+        if live.is_ok() || stored {
+            Ok(stored)
         } else {
             Err(ErrorCode::NoSignaling)
         }
@@ -372,12 +373,12 @@ impl Core {
             &blob,
             (first || self.store_forward()).then_some(ttl),
         );
-        if first && sent.is_ok() {
+        if first && sent == Ok(true) {
             if let Some(a) = self.invites.active.as_mut() {
                 a.stored = true;
             }
         }
-        sent
+        sent.map(|_| ())
     }
 
     pub fn stop_invite(&mut self) {
@@ -608,7 +609,6 @@ impl Core {
                         HELLO_SLOWER_EVERY_MS
                     };
                 if h.stored_at == 0 || now - h.stored_at >= HELLO_KEPT_EVERY_MS {
-                    h.stored_at = now;
                     keep = Some(HELLO_KEPT_TTL_SEC);
                 }
             }
@@ -619,11 +619,16 @@ impl Core {
             self.diag("invite", "asking to be added back", uid.as_str());
             if let Ok(blob) = self.seal_to(&uid, &payload) {
                 // A failed send is tried again on the next round.
-                let _ = self.put_everywhere(
+                let stored = self.put_everywhere(
                     &privcord_crypto::seal::mailbox_for(uid.as_str()),
                     &blob,
                     keep,
                 );
+                if stored == Ok(true) {
+                    if let Some(hello) = self.invites.hellos.get_mut(&uid) {
+                        hello.stored_at = now;
+                    }
+                }
             }
         }
     }
@@ -728,6 +733,7 @@ impl Core {
             &blob,
             Some(u32::try_from(INVITE_TTL_SEC).unwrap_or(900)),
         )
+        .map(|_| ())
     }
 
     /// Send our answer again after it failed.
@@ -736,7 +742,12 @@ impl Core {
         let Some(a) = self.invites.answer.take() else {
             return Ok(());
         };
+        let now = self.now();
+        if let Some(hello) = self.invites.hellos.get_mut(&a.uid) {
+            hello.next_at = now;
+        }
         self.run_answer(a.uid, a.rv);
+        self.send_hellos();
         Ok(())
     }
 

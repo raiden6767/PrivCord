@@ -381,8 +381,14 @@ fn an_open_invite_is_republished_expires_and_a_failed_answer_can_be_retried() {
         b.core.snapshot().answer.map(|x| x.status),
         Some(privcord_engine::AnswerStatus::Failed)
     );
+    b.core.tick(); // The durable add-back request also fails on this round.
     b.transport.set_signal_fails(false);
     b.core.retry_answer().unwrap();
+    let own_mailbox =
+        privcord_crypto::seal::mailbox_for(a.core.snapshot().own_uid.unwrap().as_str());
+    assert!(puts(&b).iter().any(|(kind, _, _, mailbox)| *kind
+        == privcord_domain::signaling::PutKind::Msg
+        && mailbox == &own_mailbox));
     assert_eq!(
         b.core.snapshot().answer.map(|x| x.status),
         Some(privcord_engine::AnswerStatus::Sent)

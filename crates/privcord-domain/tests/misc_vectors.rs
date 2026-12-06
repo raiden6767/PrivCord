@@ -495,7 +495,10 @@ fn signaling_rules_match_the_apps() {
     );
     assert_eq!(
         relay::parse_incoming(r#"{"op":"ok","id":"i"}"#),
-        Some(Incoming::Ok { id: "i".into() })
+        Some(Incoming::Ok {
+            id: "i".into(),
+            delivered: None
+        })
     );
     assert_eq!(
         relay::parse_incoming(r#"{"op":"err","id":"i","reason":"too big"}"#),
