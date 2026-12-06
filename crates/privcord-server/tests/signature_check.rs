@@ -21,7 +21,7 @@ fn with_k256(pk: &[u8; 32], msg: &[u8; 32], sig: &[u8; 64]) -> bool {
 }
 
 fn with_secp(pk: &[u8; 32], msg: &[u8; 32], sig: &[u8; 64]) -> bool {
-    let Ok(key) = secp256k1::XOnlyPublicKey::from_byte_array(pk) else {
+    let Ok(key) = secp256k1::XOnlyPublicKey::from_byte_array(*pk) else {
         return false;
     };
     secp256k1::schnorr::Signature::from_byte_array(*sig)

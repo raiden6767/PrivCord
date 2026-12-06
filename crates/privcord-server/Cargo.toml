@@ -34,7 +34,7 @@ sha2.workspace = true
 k256.workspace = true
 # libsecp256k1 (C) only checks the signatures of incoming events: about twice as fast as k256 there, and that check is most of
 # the CPU a stored event costs. k256 stays for everything else (keys, signing, update signatures).
-secp256k1 = { version = "0.30", default-features = false, features = ["std", "global-context"] }
+secp256k1 = { version = "0.33", default-features = false, features = ["std", "global-context"] }
 log = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

@@ -103,7 +103,7 @@ impl Event {
         if compute_id(pk_hex, created_at, kind, &tags, &content) != id {
             return Err("invalid: id does not match the content");
         }
-        let key = secp256k1::XOnlyPublicKey::from_byte_array(&pubkey)
+        let key = secp256k1::XOnlyPublicKey::from_byte_array(pubkey)
             .map_err(|_| "invalid: bad pubkey")?;
         secp256k1::schnorr::Signature::from_byte_array(sig)
             .verify(&id, &key)
