@@ -20,11 +20,9 @@ pub(crate) fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
         for c in rustls_native_certs::load_native_certs().certs {
             let _ = roots.add(c);
         }
-        let b = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .ok()?;
+        let b = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .ok()?;
         Some(Arc::new(
             b.with_root_certificates(roots).with_no_client_auth(),
         ))

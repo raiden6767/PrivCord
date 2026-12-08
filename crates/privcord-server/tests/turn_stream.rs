@@ -1,3 +1,4 @@
+#![allow(deprecated)] // ring is deprecated in rustls 0.23.48 (see `tls::ring_provider`)
 #![cfg(feature = "turn")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 //! TURN over TCP and over TLS, driven by a real TURN client.

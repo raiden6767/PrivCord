@@ -1,3 +1,4 @@
+#![allow(deprecated)] // ring is deprecated in rustls 0.23.48 (see `tls::ring_provider`)
 //! A phone, for the NAT lab (`scripts/nat-lab.sh`): connects to a TURN server over UDP, TCP or TLS, gets a relayed address,
 //! and exchanges a packet with the other phone's relayed address.
 //!
