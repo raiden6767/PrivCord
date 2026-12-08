@@ -43,6 +43,10 @@ const KV_AWARE: &str = "devices.aware";
 const AWARE_FIELD: &str = "dv";
 /// How long a list notice waits on the relays for a friend who is offline.
 const NOTICE_TTL_SEC: u32 = 7 * 24 * 3600;
+/// When each address was last sent our list. A friend who was offline longer than the notice lives, or whose relay dropped it,
+/// would otherwise never hear of a device and keep writing to the account alone; while we are online the notice is left again.
+const KV_TOLD_AT: &str = "devices.told_at";
+const NOTICE_REFRESH_MS: i64 = 3 * 24 * 3600 * 1000;
 
 impl Core {
     fn device_keys_key(&self) -> Option<String> {
@@ -603,11 +607,18 @@ impl Core {
             return;
         }
         let mut told = self.told();
+        let mut told_at = self.told_at();
+        let now = self.now();
         let due: Vec<UserId> = self
             .contacts
             .keys()
             .flat_map(|u| self.addresses_of(u))
-            .filter(|a| told.get(a.as_str()).is_none_or(|v| *v < list.version))
+            .filter(|a| {
+                told.get(a.as_str()).is_none_or(|v| *v < list.version)
+                    || told_at
+                        .get(a.as_str())
+                        .is_none_or(|t| now - *t >= NOTICE_REFRESH_MS)
+            })
             .collect();
         if due.is_empty() {
             return;
@@ -622,9 +633,26 @@ impl Core {
                 .is_ok()
             {
                 told.insert(uid.to_string(), list.version);
+                told_at.insert(uid.to_string(), now);
             }
         }
-        let _ = self.ports.storage.apply(&[Self::told_op(&told)]);
+        let _ = self.ports.storage.apply(&[
+            Self::told_op(&told),
+            StorageOp::SetKv {
+                key: KV_TOLD_AT.into(),
+                value: serde_json::to_vec(&told_at).unwrap_or_default(),
+            },
+        ]);
+    }
+
+    fn told_at(&self) -> BTreeMap<String, i64> {
+        self.ports
+            .storage
+            .kv(KV_TOLD_AT)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
     /// A friend's device list, the newest we have seen (`None` until one of their devices was linked).
