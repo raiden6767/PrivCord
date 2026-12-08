@@ -4966,3 +4966,58 @@ fn a_friend_reaches_an_account_with_two_devices_again_after_a_link_dropped() {
         "Fran hears the phone's ready"
     );
 }
+
+/// Seen as: Pat linked her laptop, then only the laptop was online when Fran wrote, and the laptop never got it and
+/// Pat showed offline. Fran had never heard of the laptop: the one notice the devices left her had expired (7 days) or
+/// been dropped, so she kept writing to the account, which only the phone answers.
+#[test]
+fn a_friend_who_missed_the_device_notice_hears_of_it_again_and_reaches_a_lone_laptop() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut fran = Device::new("fran", &clock);
+    fran.core.create_identity().unwrap();
+    let pat = phone.core.own_uid().unwrap().clone();
+    phone
+        .core
+        .add_contact(
+            &fran.core.own_card(Some("Fran")).unwrap(),
+            ContactTrust::Verified,
+        )
+        .unwrap();
+    fran.core
+        .add_contact(
+            &phone.core.own_card(Some("Pat")).unwrap(),
+            ContactTrust::Verified,
+        )
+        .unwrap();
+    for d in [&mut phone, &mut fran] {
+        d.core.set_store_forward(true).unwrap();
+    }
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    laptop.core.set_store_forward(true).unwrap();
+    // The notices left for Fran are gone before she was ever online; the phone is off from now on.
+    relay.boxes.clear();
+    for d in [&mut phone, &mut laptop, &mut fran] {
+        d.read.clear();
+    }
+    fran.online(&mut relay);
+    assert!(fran.core.contact_device_list(&pat).is_none());
+    // The laptop stays online for days; it tells Fran again.
+    for _ in 0..4 {
+        clock.advance(24 * 3600 * 1000);
+        laptop.online(&mut relay);
+        fran.online(&mut relay);
+    }
+    assert!(
+        fran.core.contact_device_list(&pat).is_some(),
+        "Fran never heard of the laptop"
+    );
+    fran.core.send_message(&pat, "are you there", None).unwrap();
+    for _ in 0..4 {
+        fran.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(laptop.texts().contains(&"are you there".to_owned()));
+}

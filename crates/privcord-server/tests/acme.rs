@@ -1,3 +1,4 @@
+#![allow(deprecated)] // ring is deprecated in rustls 0.23.48 (see `tls::ring_provider`)
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

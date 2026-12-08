@@ -1,3 +1,4 @@
+#![allow(deprecated)] // ring is deprecated in rustls 0.23.48 (see `tls::ring_provider`)
 //! The relay over TLS (https and wss), with a self-signed certificate the test client trusts.
 #![allow(
     clippy::unwrap_used,

@@ -178,13 +178,12 @@ impl Tls {
             key_file,
         });
         let build = |alpn: Vec<Vec<u8>>| -> Result<TlsAcceptor, String> {
-            let mut c = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| format!("TLS setup: {e}"))?
-            .with_no_client_auth()
-            .with_cert_resolver(resolver.clone());
+            let mut c =
+                rustls::ServerConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
+                    .with_safe_default_protocol_versions()
+                    .map_err(|e| format!("TLS setup: {e}"))?
+                    .with_no_client_auth()
+                    .with_cert_resolver(resolver.clone());
             c.alpn_protocols = alpn;
             Ok(TlsAcceptor::from(Arc::new(c)))
         };
@@ -341,6 +340,13 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
+/// The ring crypto provider. rustls 0.23.48 deprecates it in favour of aws-lc-rs (post-quantum key exchange), which needs a
+/// C toolchain; this server is built for small machines, so ring stays until that is worth the cost.
+#[allow(deprecated)]
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
@@ -350,13 +356,11 @@ mod tests {
     fn client_for(der: Vec<u8>) -> tokio_rustls::TlsConnector {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(CertificateDer::from(der)).unwrap();
-        let c = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        let c = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         tokio_rustls::TlsConnector::from(Arc::new(c))
     }
 
