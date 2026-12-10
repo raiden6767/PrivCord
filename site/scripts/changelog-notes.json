@@ -1533,5 +1533,69 @@
       "changed": "The chat list has Unread, People and Groups filters and one New chat menu. The message box is a single rounded field with attach, a mic that turns into send, and a clear notice when a message was not delivered. Settings pages have titles, and members in a group's details look like your friends list.",
       "why": "Desktop and Android now work the same way, laid out for each screen."
     }
+  ],
+  "e230483": [
+    {
+      "title": "Phones send and save big files",
+      "areas": [
+        "android"
+      ],
+      "changed": "A phone can send a file of up to 500 MB to a friend straight from where it is stored, and save a received big file without loading it into memory.",
+      "why": "Big videos and archives no longer run a phone out of memory."
+    }
+  ],
+  "6f02e3f": [
+    {
+      "title": "Big files no longer fill memory",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "A file is read and written a piece at a time while it is sent and received, and a cut-off transfer picks up where it stopped.",
+      "why": "Sending a large file is steadier and uses far less memory."
+    }
+  ],
+  "2541c9b": [
+    {
+      "title": "Read receipts reach every linked device",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "A read receipt now reaches a linked device that has no account key, and the app is steadier on Linux.",
+      "why": "Your chats show as read on all your devices."
+    }
+  ],
+  "93a0e9f": [
+    {
+      "title": "Your devices tell friends about each other",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "Each device re-sends its device list to your friends, so messages reach all your devices.",
+      "why": "A new or reinstalled device starts receiving messages sooner."
+    }
+  ],
+  "e5368ec": [
+    {
+      "title": "Cleaner server shutdown",
+      "areas": [
+        "server"
+      ],
+      "changed": "The self-hosted server releases its message queue immediately when it shuts down.",
+      "why": "Restarts are quicker and leave nothing half-written."
+    }
+  ],
+  "3e51437": [
+    {
+      "title": "The desktop app sends and saves files up to 2 GB",
+      "areas": ["windows", "linux"],
+      "changed": "A file of up to 2 GB goes to a friend in a direct chat, read from disk a piece at a time. Saving a big file opens the system save window and writes it straight to disk. Groups still take 50 MB and phones 500 MB.",
+      "why": "Big videos and archives can be shared directly without running out of memory."
+    }
   ]
 }
