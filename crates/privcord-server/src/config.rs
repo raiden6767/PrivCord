@@ -439,6 +439,14 @@ impl Config {
                     "turn.min_port and turn.max_port must be a range of ports, lowest first".into(),
                 );
             }
+            // The apps fetch a new login when under 15 minutes are left on it: a shorter life than that makes every app ask
+            // again and again (and be turned away), and a week is already long for a password that is not revoked.
+            if !(1800..=7 * 86_400).contains(&self.turn.ttl_secs) {
+                out.push(format!(
+                    "turn.ttl_secs {} must be between 1800 (30 minutes) and 604800 (a week)",
+                    self.turn.ttl_secs
+                ));
+            }
             for u in &self.turn.users {
                 if !u.contains(':') {
                     out.push(format!(
