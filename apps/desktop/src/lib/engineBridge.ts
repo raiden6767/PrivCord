@@ -22,6 +22,10 @@ export interface EngineBridge {
    * 67 MB string). `details` names the person or group, the file's name and type. Only the desktop shell has this.
    */
   sendFileBytes?(details: FileSendDetails, bytes: Uint8Array): Promise<string>;
+  /** One piece of a big file being staged by the engine (`details`: `{id, size, offset}`). Only the desktop shell has this. */
+  uploadChunk?(details: { id: string; size: number; offset: number }, bytes: Uint8Array): Promise<void>;
+  /** Asks where to save a stored file (a native "save as" window) and writes it there; false if the person cancelled. */
+  saveFileAs?(messageId: string, name: string): Promise<boolean>;
   /** A stored file's bytes as they are, or `null` if it is no longer stored. */
   loadFileBytes?(messageId: string): Promise<Uint8Array | null>;
   /** Subscribe to an engine-to-page event (`event`, `frame`, `close`, `signal-subscribe`, `signal-put`, `notify`, ...). */
@@ -67,6 +71,19 @@ export class HostedEngine {
   /** Whether files can go to and from the engine as raw bytes (the desktop shell can; the plain-browser build cannot). */
   get rawFiles(): boolean {
     return typeof this.bridge.sendFileBytes === 'function' && typeof this.bridge.loadFileBytes === 'function';
+  }
+
+  /** Whether big files can be handed over in pieces and saved straight to disk (the desktop shell can). */
+  get bigFiles(): boolean {
+    return typeof this.bridge.uploadChunk === 'function' && typeof this.bridge.saveFileAs === 'function';
+  }
+
+  uploadChunk(details: { id: string; size: number; offset: number }, bytes: Uint8Array): Promise<void> {
+    return this.bridge.uploadChunk?.(details, bytes) ?? Promise.reject(new Error('big files are not available'));
+  }
+
+  saveFileAs(messageId: string, name: string): Promise<boolean> {
+    return this.bridge.saveFileAs?.(messageId, name) ?? Promise.resolve(false);
   }
 
   sendFileBytes(details: FileSendDetails, bytes: Uint8Array): Promise<string> {
@@ -159,6 +176,10 @@ export async function tauriEngineBridge(): Promise<EngineBridge> {
     invoke: (command, args = {}) => invoke('engine_invoke', { command, args }),
     sendFileBytes: (details, bytes) =>
       invoke<string>('engine_send_file', bytes, { headers: { 'x-privcord-file': toHex(new TextEncoder().encode(JSON.stringify(details))) } }),
+    uploadChunk: async (details, bytes) => {
+      await invoke('engine_upload_write', bytes, { headers: { 'x-privcord-upload': toHex(new TextEncoder().encode(JSON.stringify(details))) } });
+    },
+    saveFileAs: async (messageId, name) => (await invoke<{ saved: boolean }>('engine_save_file', { messageId, name })).saved,
     loadFileBytes: async (messageId) => {
       try {
         return new Uint8Array(await invoke<ArrayBuffer>('engine_load_file', { messageId }));

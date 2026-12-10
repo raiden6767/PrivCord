@@ -277,6 +277,56 @@ pub async fn engine_send_file(
         .map_err(|e| e.to_string())?
 }
 
+/// One piece of a big file the page is handing over: the raw bytes, and in a header (hex-encoded JSON) which upload,
+/// where it goes and how big the whole file is. The pieces are staged in the database; `finish_file_upload` sends them.
+#[tauri::command]
+pub async fn engine_upload_write(
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, EngineState>,
+) -> Result<Value, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the file's bytes".into());
+    };
+    let details: Value = request
+        .headers()
+        .get("x-privcord-upload")
+        .and_then(|v| v.to_str().ok())
+        .and_then(unhex)
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or("missing upload details")?;
+    let data = bytes.clone();
+    let host = running(&state)?;
+    tauri::async_runtime::spawn_blocking(move || host.upload_write_bytes(&details, data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Asks where to save a stored file (the system's "save as" window, with `name` filled in) and writes it there a piece at
+/// a time, so a file of any size never passes through the page. `{saved: false}` when the person cancels.
+#[tauri::command]
+pub async fn engine_save_file(
+    app: AppHandle,
+    state: State<'_, EngineState>,
+    message_id: String,
+    name: String,
+) -> Result<Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let host = running(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(chosen) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+            return Ok(json!({ "saved": false }));
+        };
+        let path = chosen.into_path().map_err(|e| e.to_string())?;
+        let path = path.to_str().ok_or("that location has no usable name")?;
+        match host.save_file_to(&message_id, path)? {
+            Value::Null => Err("that file is no longer stored".to_owned()),
+            _ => Ok(json!({ "saved": true })),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// A stored file's bytes, handed back as they are (an ArrayBuffer in the page).
 #[tauri::command]
 pub async fn engine_load_file(

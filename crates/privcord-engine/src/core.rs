@@ -92,8 +92,8 @@ pub use invites::InvitePreview;
 /// A frame larger than this is dropped before it is parsed (SEC-04, SEC-09).
 pub const MAX_FRAME_BYTES: usize = 128 * 1024;
 /// Time for the post-quantum handshake once a link is authenticated.
-/// The most that files received and sent keep on one device (2 GiB); more are declined until some are deleted.
-const MAX_STORED_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// The most that files received and sent keep on one device (8 GiB); more are declined until some are deleted.
+const MAX_STORED_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const PQ_SETUP_MS: i64 = 10_000;
 /// A link that is open but whose own handshake never finishes (the other side froze, does not know us, or dropped our hello)
 /// is dropped after this long, so it cannot hold one of the few dial slots for ever.
@@ -320,7 +320,7 @@ pub struct Core {
     /// When staged files nobody is receiving any more were last swept out of the database.
     parts_swept_at: i64,
     /// Files being staged by a caller that has not sent them yet (kept out of the sweep).
-    staging: HashSet<MessageId>,
+    staging: std::collections::HashMap<MessageId, i64>,
     /// Channel mailboxes we are listening on (the adapter opens the sockets).
     channel_subscribed: HashSet<String>,
     /// The name each person gave in a channel message (they are not contacts).
@@ -415,7 +415,7 @@ impl Core {
             file_sends: std::collections::HashMap::new(),
             file_streams: std::collections::HashMap::new(),
             parts_swept_at: 0,
-            staging: HashSet::new(),
+            staging: std::collections::HashMap::new(),
             outbox: Vec::new(),
             peers: HashMap::new(),
             group_only: false,
@@ -2923,7 +2923,8 @@ impl Core {
     pub fn reserve_file_id(&mut self) -> Result<MessageId, ErrorCode> {
         self.require_live()?;
         let id = self.new_message_id()?;
-        self.staging.insert(id.clone());
+        let now = self.now();
+        self.staging.insert(id.clone(), now);
         Ok(id)
     }
 

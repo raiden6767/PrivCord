@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { MAX_FILE_BYTES, formatBytes } from '@duochat/protocol';
+import { MAX_DIRECT_FILE_BYTES, MAX_FILE_BYTES, formatBytes } from '@duochat/protocol';
 import type { ChatState } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { filterTargets, sendTargets } from '../lib/quickSend';
@@ -30,13 +30,16 @@ export function DropSendDialog({
     setBusy(true);
     setError(null);
     for (const file of files) {
-      if (file.size > MAX_FILE_BYTES) {
-        setError(`${file.name}: files can be at most ${formatBytes(MAX_FILE_BYTES)}.`);
+      const big = file.size > MAX_FILE_BYTES && !!engine.sendBigFile;
+      const limit = big ? MAX_DIRECT_FILE_BYTES : MAX_FILE_BYTES;
+      if (file.size > limit) {
+        setError(`${file.name}: files can be at most ${formatBytes(limit)}.`);
         setBusy(false);
         return;
       }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const r = await engine.sendFile(convId, { name: file.name, mime: file.type, bytes });
+      const r = big
+        ? await engine.sendBigFile!(convId, file)
+        : await engine.sendFile(convId, { name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
       if (!r.ok) {
         setError(`${file.name}: ${r.error}`);
         setBusy(false);

@@ -12,7 +12,7 @@ import { config } from '../config';
 import { Modal } from './Modal';
 import { LOCAL_ID } from '../lib/identity';
 import { formatTime } from '../lib/format';
-import { MAX_FILE_BYTES, formatBytes } from '@duochat/protocol';
+import { MAX_DIRECT_FILE_BYTES, MAX_FILE_BYTES, formatBytes } from '@duochat/protocol';
 import { Avatar, BrandMark } from './Avatar';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
@@ -199,6 +199,7 @@ export function ChatLayout({
   const menuRef = useRef<HTMLDivElement>(null);
   const newRef = useRef<HTMLDivElement>(null);
   const [newOpen, setNewOpen] = useState(false);
+  const saveFile = useCallback((id: string, name: string) => engine?.saveFile?.(id, name) ?? Promise.resolve(false), [engine]);
   const loadFile = useCallback((id: string) => engine?.getFile(id) ?? Promise.resolve(null), [engine]);
 
   // Ctrl+K (Cmd+K on a Mac): jump to a chat or a setting.
@@ -755,6 +756,7 @@ export function ChatLayout({
               onFocused={() => setFocusId(null)}
               onReply={setReplying}
               loadFile={loadFile}
+              saveFile={engine?.saveFile ? saveFile : undefined}
             />
 
             <Modal open={dialog === 'notifications'} onClose={() => setDialog(null)} title="Chat notifications">
@@ -855,6 +857,12 @@ export function ChatLayout({
                   return r;
                 }}
                 onSendFile={async (file) => {
+                  if (file.size > MAX_DIRECT_FILE_BYTES) return { ok: false as const, error: `Files can be at most ${formatBytes(MAX_DIRECT_FILE_BYTES)}.` };
+                  if (file.size > MAX_FILE_BYTES && engine?.sendBigFile) {
+                    const r = await engine.sendBigFile(selected!, file, replying?.messageId);
+                    if (r.ok) setReplying(null);
+                    return r;
+                  }
                   if (file.size > MAX_FILE_BYTES) return { ok: false as const, error: `Files can be at most ${formatBytes(MAX_FILE_BYTES)}.` };
                   const bytes = new Uint8Array(await file.arrayBuffer());
                   const r = (await engine?.sendFile(selected!, { name: file.name, mime: file.type, bytes }, replying?.messageId)) ?? { ok: false as const, error: 'Not ready.' };

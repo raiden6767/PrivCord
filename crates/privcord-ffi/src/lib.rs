@@ -1238,6 +1238,69 @@ impl PrivcordEngine {
         self.send_file_path_to(FileTarget::Group(group), &name, &mime, &path, reply_to)
     }
 
+    /// Starts a file the app has but cannot name a place on disk for (a page that picked it): returns the id it is staged
+    /// under. Hand it over with `write_file_upload`, then send it with `finish_file_upload` (or `cancel_file_upload`).
+    pub fn begin_file_upload(&self, size: u64) -> Result<String, FfiError> {
+        let size = usize::try_from(size).map_err(|_| FfiError::BadFile)?;
+        Ok(pollster::block_on(self.handle.begin_upload(size))?.to_string())
+    }
+
+    /// One piece of an upload: `data` at `offset` in a file of `size` bytes.
+    pub fn write_file_upload(
+        &self,
+        id: String,
+        size: u64,
+        offset: u64,
+        data: Vec<u8>,
+    ) -> Result<(), FfiError> {
+        let id = MessageId::new(id).map_err(|_| FfiError::InvalidArgument)?;
+        let (size, offset) = (
+            usize::try_from(size).map_err(|_| FfiError::BadFile)?,
+            usize::try_from(offset).map_err(|_| FfiError::BadFile)?,
+        );
+        Ok(self.handle.upload_write(&id, size, offset, &data)?)
+    }
+
+    /// Sends a staged upload to a person.
+    pub fn finish_file_upload(
+        &self,
+        peer: String,
+        id: String,
+        name: String,
+        mime: String,
+        size: u64,
+        reply_to: Option<String>,
+    ) -> Result<String, FfiError> {
+        self.finish_upload_to(
+            FileTarget::Person(user(&peer)?),
+            id,
+            &name,
+            &mime,
+            size,
+            reply_to,
+        )
+    }
+
+    /// Sends a staged upload to every other member of a group (at most 50 MB).
+    pub fn finish_group_file_upload(
+        &self,
+        group: String,
+        id: String,
+        name: String,
+        mime: String,
+        size: u64,
+        reply_to: Option<String>,
+    ) -> Result<String, FfiError> {
+        self.finish_upload_to(FileTarget::Group(group), id, &name, &mime, size, reply_to)
+    }
+
+    /// Gives up an upload: what was staged is removed.
+    pub fn cancel_file_upload(&self, id: String) -> Result<(), FfiError> {
+        let id = MessageId::new(id).map_err(|_| FfiError::InvalidArgument)?;
+        pollster::block_on(self.handle.cancel_upload(&id));
+        Ok(())
+    }
+
     /// Write a file message's bytes to `path` a piece at a time. Returns its name and type, or nothing if we do not have it.
     pub fn save_file_path(
         &self,
@@ -1971,6 +2034,27 @@ impl PrivcordEngine {
 }
 
 impl PrivcordEngine {
+    fn finish_upload_to(
+        &self,
+        to: FileTarget,
+        id: String,
+        name: &str,
+        mime: &str,
+        size: u64,
+        reply_to: Option<String>,
+    ) -> Result<String, FfiError> {
+        let id = MessageId::new(id).map_err(|_| FfiError::InvalidArgument)?;
+        let size = usize::try_from(size).map_err(|_| FfiError::BadFile)?;
+        let reply = reply_to
+            .map(|r| MessageId::new(r).map_err(|_| FfiError::InvalidArgument))
+            .transpose()?;
+        Ok(pollster::block_on(
+            self.handle
+                .finish_upload(to, id, name, mime, size, reply.as_ref()),
+        )?
+        .to_string())
+    }
+
     fn send_file_path_to(
         &self,
         to: FileTarget,

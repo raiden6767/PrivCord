@@ -19,6 +19,7 @@ import {
   ReplyIcon,
 } from './Icons';
 
+type SaveFile = (messageId: string, name: string) => Promise<boolean>;
 type LoadFile = (messageId: string) => Promise<{ blob: Blob; meta: FileMeta } | null>;
 
 const SPEEDS = [1, 1.5, 2];
@@ -188,13 +189,16 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
 }
 
 /** Previews of files up to this size load by themselves; a bigger one waits until it is asked for (it is the whole file). */
+/** Files above this are saved straight to disk by the shell instead of being loaded into the page. */
+const DIRECT_SAVE_BYTES = 64 * 1024 * 1024;
+
 const AUTO_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 /** How many times a file that is not stored yet is looked for again by itself. */
 const MISSING_RETRIES = 8;
 
 /** A received or sent file: a preview for safe image types, a card with Save for everything else. */
-function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadFile }) {
+function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadFile: LoadFile; saveFile?: SaveFile }) {
   const meta = message.file;
   const [url, setUrl] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
@@ -209,7 +213,7 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
   const previewRef = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [requested, setRequested] = useState(false);
-  const wanted = requested || (!!meta && meta.size <= AUTO_PREVIEW_BYTES);
+  const wanted = (requested || (!!meta && meta.size <= AUTO_PREVIEW_BYTES)) && (!meta || meta.size <= DIRECT_SAVE_BYTES);
 
   useEffect(() => {
     const element = previewRef.current;
@@ -259,6 +263,15 @@ function FileBubble({ message, loadFile }: { message: UiMessage; loadFile: LoadF
   }, [message.messageId, preview, wanted, near, loadFile, tries]);
 
   async function save() {
+    // Big files never pass through the page: the shell asks where to save and writes them straight to disk.
+    if (saveFile && meta && meta.size > DIRECT_SAVE_BYTES) {
+      try {
+        await saveFile(message.messageId, meta.name);
+      } catch {
+        setMissing(true);
+      }
+      return;
+    }
     const f = await loadFile(message.messageId);
     if (!f) {
       setMissing(true);
@@ -385,6 +398,7 @@ export function MessageList({
   onRetry,
   onReply,
   loadFile,
+  saveFile,
   canReply = true,
   showDelivery = true,
   onMute,
@@ -413,6 +427,7 @@ export function MessageList({
   onRetry: (messageId: string) => void;
   onReply: (message: UiMessage) => void;
   loadFile: LoadFile;
+  saveFile?: SaveFile;
   /** Channels have no replies (the quote has nowhere to travel). */
   canReply?: boolean;
   showDelivery?: boolean;
@@ -628,7 +643,7 @@ export function MessageList({
                     </button>
                   ) : null}
                   {message.deleted ? null : message.type === 'file' ? (
-                    <FileBubble message={message} loadFile={loadFile} />
+                    <FileBubble message={message} loadFile={loadFile} saveFile={saveFile} />
                   ) : (
                     <div>
                       {message.mentionsMe ? <strong className="small">Mentioned you</strong> : null}
