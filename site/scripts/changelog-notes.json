@@ -1602,7 +1602,7 @@
     {
       "title": "Sturdier connections on your network",
       "areas": ["android", "windows", "linux", "server"],
-      "changed": "Someone on the same Wi-Fi who opens connections and says nothing can no longer hold up your devices finding each other. A relay can no longer make the desktop app buffer huge messages, a slow server can no longer keep \"Use my server\" waiting for ever on Android, and the self-hosted server checks its router's address exactly before opening ports. When a relay restarts, devices now come back a little apart instead of all at the same instant.",
+      "changed": "Someone on the same Wi-Fi who opens connections and says nothing can no longer hold up your devices finding each other. A relay can no longer make the desktop app buffer huge messages, a slow server can no longer keep \"Use my server\" waiting for ever on Android, and the self-hosted server checks its router's address exactly before opening ports. When a relay restarts, devices now come back a little apart instead of all at the same instant. The server's call relay (TURN) no longer lets one network address take all of its relay ports.",
       "why": "Connections stay quick and predictable on shared networks and with misbehaving servers."
     }
   ]

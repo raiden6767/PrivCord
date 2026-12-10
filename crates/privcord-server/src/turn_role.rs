@@ -91,6 +91,51 @@ pub fn password_if_valid(secret: &[u8], username: &str, now_secs: u64) -> Option
     (expires > now_secs).then(|| password_for(secret, username))
 }
 
+/// How many different source ports (about: devices or sessions) one address may use to log in to TURN at the same time.
+/// The relay ports are a small pool (a few hundred); one login can otherwise open allocations from many ports and take
+/// them all. A home or office network behind one address is still far below this.
+pub const MAX_SESSIONS_PER_ADDRESS: usize = 32;
+
+/// Source ports seen logging in, per address, for the last `SESSION_WINDOW`.
+#[derive(Default, Debug)]
+pub struct Sessions {
+    seen: std::sync::Mutex<
+        std::collections::HashMap<std::net::IpAddr, Vec<(u16, std::time::Instant)>>,
+    >,
+}
+
+const SESSION_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+impl Sessions {
+    /// Whether `ip` may log in from `port` now: a port already in use always may (a refresh), a new one only while the
+    /// address holds fewer than `MAX_SESSIONS_PER_ADDRESS`.
+    pub fn admit(&self, ip: std::net::IpAddr, port: u16, now: std::time::Instant) -> bool {
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Addresses that went quiet are forgotten, so the table cannot grow without end.
+        if seen.len() > 4096 {
+            seen.retain(|_, ports| {
+                ports
+                    .iter()
+                    .any(|(_, at)| now.duration_since(*at) < SESSION_WINDOW)
+            });
+        }
+        let ports = seen.entry(ip).or_default();
+        ports.retain(|(_, at)| now.duration_since(*at) < SESSION_WINDOW);
+        if let Some(entry) = ports.iter_mut().find(|(p, _)| *p == port) {
+            entry.1 = now;
+            return true;
+        }
+        if ports.len() >= MAX_SESSIONS_PER_ADDRESS {
+            return false;
+        }
+        ports.push((port, now));
+        true
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
@@ -316,6 +361,7 @@ pub mod server {
         stun_only: bool,
         secret: Vec<u8>,
         users: HashMap<String, String>,
+        sessions: super::Sessions,
     }
 
     impl AuthHandler for Auth {
@@ -333,6 +379,11 @@ pub mod server {
             }
             if self.usage.over_cap() {
                 return Err(turn::Error::Other("traffic allowance used up".into()));
+            }
+            if !self.sessions.admit(src.ip(), src.port(), Instant::now()) {
+                return Err(turn::Error::Other(
+                    "too many sessions from this address".into(),
+                ));
             }
             if let Some(password) = self.users.get(username) {
                 return Ok(generate_auth_key(username, realm, password));
@@ -762,6 +813,7 @@ pub mod server {
                 stun_only: cfg.stun_only,
                 secret,
                 users,
+                sessions: super::Sessions::default(),
             }),
             channel_bind_timeout: Duration::from_secs(0),
             alloc_close_notify: None,
@@ -783,6 +835,27 @@ pub mod server {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod block_tests {
     use super::is_blocked;
+
+    #[test]
+    fn one_address_cannot_take_every_relay_port_with_one_login() {
+        use super::{Sessions, MAX_SESSIONS_PER_ADDRESS};
+        let (ip, other) = (
+            "203.0.113.9".parse().unwrap(),
+            "203.0.113.10".parse().unwrap(),
+        );
+        let now = std::time::Instant::now();
+        let s = Sessions::default();
+        for port in 0..MAX_SESSIONS_PER_ADDRESS as u16 {
+            assert!(s.admit(ip, 40_000 + port, now));
+        }
+        // A new source port is refused; one already in use (a refresh) and another address are not.
+        assert!(!s.admit(ip, 50_000, now));
+        assert!(s.admit(ip, 40_000, now));
+        assert!(s.admit(other, 50_000, now));
+        // After the window the old ones are forgotten.
+        let later = now + std::time::Duration::from_secs(11 * 60);
+        assert!(s.admit(ip, 50_000, later));
+    }
 
     #[test]
     fn the_machine_itself_and_the_networks_behind_it_are_off_limits() {
