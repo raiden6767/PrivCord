@@ -12,7 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -146,33 +146,24 @@ impl Lan {
             let (engine, stop, conns) = (engine, lan.stop.clone(), lan.conns.clone());
             listener.set_nonblocking(false)?;
             thread::spawn(move || {
+                // Each connection's hello is read on a thread of its own: one that says nothing must not hold up the
+                // others (it would, for the whole read timeout, if they queued behind it). At most `MAX_HELLOS` wait at once.
+                let waiting = Arc::new(AtomicUsize::new(0));
                 for stream in listener.incoming() {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
                     let Ok(stream) = stream else { continue };
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                    let mut first = String::new();
-                    let Ok(mut r) = stream.try_clone().map(BufReader::new) else {
-                        continue;
-                    };
-                    // The first line is a beacon of a few hundred bytes: anything longer is not one, and is not read to the end
-                    // (a machine on the network could otherwise send endless text without a line break).
-                    if r.by_ref()
-                        .take(MAX_HELLO as u64)
-                        .read_line(&mut first)
-                        .is_err()
-                        || !first.ends_with('\n')
-                    {
-                        continue;
+                    if waiting.fetch_add(1, Ordering::AcqRel) >= MAX_HELLOS {
+                        waiting.fetch_sub(1, Ordering::AcqRel);
+                        continue; // dropped: closes the connection
                     }
-                    // Only another device of ours, saying so with a beacon of its own (one we would not connect to:
-                    // it is the side that connects).
-                    let Some((peer, _, false)) = engine.seen(first.trim()) else {
-                        continue;
-                    };
-                    let _ = stream.set_read_timeout(None);
-                    open(peer, stream, Some(r), &conns, &engine, &stop);
+                    let (engine, stop, conns, waiting) =
+                        (engine.clone(), stop.clone(), conns.clone(), waiting.clone());
+                    thread::spawn(move || {
+                        accept(stream, &conns, &engine, &stop);
+                        waiting.fetch_sub(1, Ordering::AcqRel);
+                    });
                 }
             });
         }
@@ -213,6 +204,35 @@ impl Lan {
         // Wake the accept loop so it sees the stop.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
+}
+
+/// The most connections whose hello is being waited for at once.
+const MAX_HELLOS: usize = 16;
+
+/// Reads the hello of one incoming connection and, if it is another device of ours, opens it.
+fn accept(stream: TcpStream, conns: &Conns, engine: &Arc<dyn LanEngine>, stop: &Arc<AtomicBool>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut first = String::new();
+    let Ok(mut r) = stream.try_clone().map(BufReader::new) else {
+        return;
+    };
+    // The first line is a beacon of a few hundred bytes: anything longer is not one, and is not read to the end
+    // (a machine on the network could otherwise send endless text without a line break).
+    if r.by_ref()
+        .take(MAX_HELLO as u64)
+        .read_line(&mut first)
+        .is_err()
+        || !first.ends_with('\n')
+    {
+        return;
+    }
+    // Only another device of ours, saying so with a beacon of its own (one we would not connect to:
+    // it is the side that connects).
+    let Some((peer, _, false)) = engine.seen(first.trim()) else {
+        return;
+    };
+    let _ = stream.set_read_timeout(None);
+    open(peer, stream, Some(r), conns, engine, stop);
 }
 
 /// A connection to another device of ours is open: register it, tell the engine, and read frames until it ends.
@@ -365,6 +385,35 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             "b: a says initial frame"
         );
+        b.stop();
+    }
+
+    #[test]
+    fn a_silent_connection_does_not_hold_up_a_real_device() {
+        let (tx, rx) = channel();
+        let b = Lan::start(
+            LanConfig {
+                beacon_port: free_udp_port(),
+                targets: vec![],
+                every: Duration::from_millis(100),
+            },
+            Arc::new(Fake {
+                me: "b",
+                other: "a",
+                connect: false,
+                events: Mutex::new(tx),
+            }),
+        )
+        .unwrap();
+        // Someone on the network opens connections and says nothing: each would hold the listener for the whole read timeout.
+        let silent: Vec<_> = (0..4)
+            .map(|_| TcpStream::connect(("127.0.0.1", b.port)).unwrap())
+            .collect();
+        let mut stream = TcpStream::connect(("127.0.0.1", b.port)).unwrap();
+        stream.write_all(b"dcl1.a.12345\n").unwrap();
+        // Well inside the 5 s read timeout of the silent ones.
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "b: up a");
+        drop(silent);
         b.stop();
     }
 

@@ -641,6 +641,14 @@ fn connect_error_class(error: &str) -> &'static str {
     }
 }
 
+/// What a relay may send in one message: a relay event or a signal is a few KiB, so a megabyte is generous, and a relay
+/// that sends the library's default (64 MiB) cannot make the app buffer that much.
+fn socket_limits() -> tungstenite::protocol::WebSocketConfig {
+    tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(1 << 20))
+        .max_frame_size(Some(1 << 20))
+}
+
 /// Opens a WebSocket (TLS for `wss://`), through a SOCKS5 proxy when one is given.
 fn connect(url: &str, socks: Option<&str>) -> Result<Ws, String> {
     let request = url.into_client_request().map_err(|e| e.to_string())?;
@@ -680,13 +688,19 @@ fn connect(url: &str, socks: Option<&str>) -> Result<Ws, String> {
     tcp.set_write_timeout(Some(CONNECT_TIMEOUT))
         .map_err(|e| e.to_string())?;
     #[cfg(feature = "tls")]
-    let (ws, _) = tungstenite::client_tls(request, tcp).map_err(|e| e.to_string())?;
+    let (ws, _) = tungstenite::client_tls_with_config(request, tcp, Some(socket_limits()), None)
+        .map_err(|e| e.to_string())?;
     #[cfg(not(feature = "tls"))]
     let (ws, _) = {
         if uri.scheme_str() == Some("wss") {
             return Err("built without TLS".into());
         }
-        tungstenite::client(request, MaybeTlsStream::Plain(tcp)).map_err(|e| e.to_string())?
+        tungstenite::client::client_with_config(
+            request,
+            MaybeTlsStream::Plain(tcp),
+            Some(socket_limits()),
+        )
+        .map_err(|e| e.to_string())?
     };
     // The worker reads sockets round-robin, so a short timeout on each keeps a slow relay from stalling others.
     let stream = match ws.get_ref() {

@@ -1597,5 +1597,13 @@
       "changed": "A file of up to 2 GB goes to a friend in a direct chat, read from disk a piece at a time. Saving a big file opens the system save window and writes it straight to disk. Groups still take 50 MB and phones 500 MB.",
       "why": "Big videos and archives can be shared directly without running out of memory."
     }
+  ],
+  "network-hardening": [
+    {
+      "title": "Sturdier connections on your network",
+      "areas": ["android", "windows", "linux", "server"],
+      "changed": "Someone on the same Wi-Fi who opens connections and says nothing can no longer hold up your devices finding each other. A relay can no longer make the desktop app buffer huge messages, a slow server can no longer keep \"Use my server\" waiting for ever on Android, and the self-hosted server checks its router's address exactly before opening ports.",
+      "why": "Connections stay quick and predictable on shared networks and with misbehaving servers."
+    }
   ]
 }
