@@ -422,6 +422,25 @@ impl Config {
                 out.push(format!("{name} \"{v}\" is not an address like 0.0.0.0:443"));
             }
         }
+        // A limit of 0 here is not "no limit": every connection or subscription is over it, so nobody could connect or listen.
+        if self.relay.enabled && self.relay.max_conns_per_ip == 0 {
+            out.push(
+                "relay.max_conns_per_ip must be at least 1 (0 would turn every connection away)"
+                    .into(),
+            );
+        }
+        if self.relay.enabled && self.relay.max_subs_per_conn == 0 {
+            out.push(
+                "relay.max_subs_per_conn must be at least 1 (0 would refuse every subscription)"
+                    .into(),
+            );
+        }
+        if self.nostr.enabled && self.nostr.max_subs_per_conn == 0 {
+            out.push(
+                "nostr.max_subs_per_conn must be at least 1 (0 would refuse every subscription)"
+                    .into(),
+            );
+        }
         if self.turn.enabled {
             if !self.turn.stun_only && self.turn.public_ip.parse::<std::net::IpAddr>().is_err() {
                 out.push("turn.public_ip must be this machine's public IP address (phones are told to send traffic there)".into());

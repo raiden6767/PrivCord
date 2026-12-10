@@ -178,3 +178,23 @@ fn a_turn_login_must_last_long_enough_for_the_apps_to_renew_it_in_time() {
         assert!(!said(&c).contains("ttl_secs"), "{fine}: {}", said(&c));
     }
 }
+
+#[test]
+fn a_limit_of_zero_that_would_turn_everyone_away_is_refused_at_start() {
+    use privcord_server::config::Config;
+    let mut c = Config::default();
+    c.relay.enabled = true;
+    c.nostr.enabled = true;
+    let said = |c: &Config| c.problems().join(" | ");
+    assert!(!said(&c).contains("at least 1"), "{}", said(&c));
+    c.relay.max_conns_per_ip = 0;
+    c.relay.max_subs_per_conn = 0;
+    c.nostr.max_subs_per_conn = 0;
+    let s = said(&c);
+    assert!(
+        s.contains("relay.max_conns_per_ip")
+            && s.contains("relay.max_subs_per_conn")
+            && s.contains("nostr.max_subs_per_conn"),
+        "{s}"
+    );
+}
