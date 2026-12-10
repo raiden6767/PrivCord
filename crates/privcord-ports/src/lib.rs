@@ -98,6 +98,7 @@ pub struct StoredFile {
 /// What the chat list needs to know about a stored file without reading its bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileInfo {
+    pub name: String,
     pub mime: String,
     pub size: u64,
 }
@@ -158,6 +159,13 @@ pub enum StorageOp {
     },
     /// Keeps a file's bytes with its (already stored, or same-batch) message.
     PutFile(StoredFile),
+    /// Turns a file staged with [`Storage::part_write`] into the stored file of its (already stored, or same-batch)
+    /// message, without the bytes passing through memory.
+    CommitPart {
+        message_id: MessageId,
+        name: String,
+        mime: String,
+    },
     /// Set (`Some`) or remove (`None`) someone's reaction. The message must exist.
     SetReaction {
         message_id: MessageId,
@@ -214,9 +222,45 @@ pub trait Storage: Send + Sync {
     fn file_info(&self, id: &MessageId) -> Result<Option<FileInfo>, StorageError> {
         Ok(self.file(id)?.map(|f| FileInfo {
             size: u64::try_from(f.bytes.len()).unwrap_or(u64::MAX),
+            name: f.name,
             mime: f.mime,
         }))
     }
+    /// `len` bytes of a stored file from `offset` (fewer at the end; `None` if there is no such file). A database should
+    /// read just that part; the default reads the whole file.
+    fn file_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        Ok(self.file(id)?.map(|f| {
+            let a = usize::try_from(offset).map_or(f.bytes.len(), |o| o.min(f.bytes.len()));
+            let b = a.saturating_add(len).min(f.bytes.len());
+            f.bytes.get(a..b).map(<[u8]>::to_vec).unwrap_or_default()
+        }))
+    }
+    /// A file being received is staged here, piece by piece, until it is whole (`StorageOp::CommitPart`). Writes `data`
+    /// at `offset` of the staged file `id`, which is `size` bytes long (it is made, filled with zeros, if it is not there
+    /// or has another size).
+    fn part_write(
+        &self,
+        id: &MessageId,
+        size: u64,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), StorageError>;
+    /// `len` bytes of a staged file from `offset`; `None` if nothing is staged under `id`.
+    fn part_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError>;
+    /// Forgets a staged file.
+    fn part_drop(&self, id: &MessageId) -> Result<(), StorageError>;
+    /// Forgets every staged file except `keep` (what an interrupted transfer left behind).
+    fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError>;
     fn reactions(&self) -> Result<Vec<StoredReaction>, StorageError>;
     /// Messages that were deleted for everyone.
     fn deleted(&self) -> Result<Vec<MessageId>, StorageError>;

@@ -45,6 +45,7 @@ struct Data {
     outbox: Vec<OutboxEntry>,
     kv: HashMap<String, Vec<u8>>,
     files: HashMap<MessageId, StoredFile>,
+    parts: HashMap<MessageId, Vec<u8>>,
     reactions: Vec<StoredReaction>,
     deleted: Vec<MessageId>,
 }
@@ -262,6 +263,7 @@ impl Storage for MemoryStorage {
                         next.deleted.retain(|d| !ids.contains(d));
                     }
                     EraseScope::Messages => {
+                        next.parts.clear();
                         next.messages.clear();
                         next.outbox.clear();
                         next.files.clear();
@@ -269,7 +271,10 @@ impl Storage for MemoryStorage {
                         next.deleted.clear();
                     }
                     EraseScope::Contacts => next.contacts.clear(),
-                    EraseScope::Files => next.files.clear(),
+                    EraseScope::Files => {
+                        next.parts.clear();
+                        next.files.clear();
+                    }
                     EraseScope::Outbox => next.outbox.clear(),
                     EraseScope::All => next = Data::default(),
                 },
@@ -282,6 +287,31 @@ impl Storage for MemoryStorage {
                         return Err(StorageError::Rejected);
                     }
                     next.files.insert(f.message_id.clone(), f.clone());
+                }
+                StorageOp::CommitPart {
+                    message_id,
+                    name,
+                    mime,
+                } => {
+                    let Some(bytes) = next.parts.remove(message_id) else {
+                        return Err(StorageError::Rejected);
+                    };
+                    if !next
+                        .messages
+                        .iter()
+                        .any(|x| &x.message.message_id == message_id)
+                    {
+                        return Err(StorageError::Rejected);
+                    }
+                    next.files.insert(
+                        message_id.clone(),
+                        StoredFile {
+                            message_id: message_id.clone(),
+                            name: name.clone(),
+                            mime: mime.clone(),
+                            bytes,
+                        },
+                    );
                 }
                 StorageOp::SetKv { key, value } => {
                     next.kv.insert(key.clone(), value.clone());
@@ -331,6 +361,54 @@ impl Storage for MemoryStorage {
     }
     fn file(&self, id: &MessageId) -> Result<Option<StoredFile>, StorageError> {
         Ok(lock(&self.data).files.get(id).cloned())
+    }
+    fn part_write(
+        &self,
+        id: &MessageId,
+        size: u64,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), StorageError> {
+        let (size, offset) = (
+            usize::try_from(size).map_err(|_| StorageError::Rejected)?,
+            usize::try_from(offset).map_err(|_| StorageError::Rejected)?,
+        );
+        let end = offset
+            .checked_add(data.len())
+            .ok_or(StorageError::Rejected)?;
+        if end > size {
+            return Err(StorageError::Rejected);
+        }
+        let mut guard = lock(&self.data);
+        let part = guard.parts.entry(id.clone()).or_default();
+        if part.len() != size {
+            *part = vec![0; size];
+        }
+        part.get_mut(offset..end)
+            .ok_or(StorageError::Rejected)?
+            .copy_from_slice(data);
+        Ok(())
+    }
+    fn part_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        Ok(lock(&self.data).parts.get(id).map(|p| {
+            let a = usize::try_from(offset).map_or(p.len(), |o| o.min(p.len()));
+            p.get(a..a.saturating_add(len).min(p.len()))
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default()
+        }))
+    }
+    fn part_drop(&self, id: &MessageId) -> Result<(), StorageError> {
+        lock(&self.data).parts.remove(id);
+        Ok(())
+    }
+    fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError> {
+        lock(&self.data).parts.retain(|id, _| keep.contains(id));
+        Ok(())
     }
     fn reactions(&self) -> Result<Vec<StoredReaction>, StorageError> {
         Ok(lock(&self.data).reactions.clone())

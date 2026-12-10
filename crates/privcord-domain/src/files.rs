@@ -171,11 +171,59 @@ pub struct FileChunk {
     pub data: String,
 }
 
+/// The SHA-256 of a file fed in pieces; the same text as [`sha256_b64`] of the whole.
+#[derive(Default, Clone)]
+pub struct FileHasher(Sha256);
+
+impl std::fmt::Debug for FileHasher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FileHasher")
+    }
+}
+
+impl FileHasher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn update(&mut self, piece: &[u8]) {
+        self.0.update(piece);
+    }
+    pub fn finish_b64(self) -> String {
+        codec::encode(&self.0.finalize())
+    }
+}
+
 pub fn sha256_b64(bytes: &[u8]) -> String {
     codec::encode(&Sha256::digest(bytes))
 }
 
 impl FileOffer {
+    /// Describe a file we are about to send when only its size and hash are at hand (it is read piece by piece, never
+    /// whole). Fails if the file is empty or over the limit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn describe(
+        message_id: MessageId,
+        group_id: Option<String>,
+        name: &str,
+        mime: &str,
+        size: usize,
+        sha256: String,
+        client_created_at: i64,
+        reply_to: Option<ReplyRef>,
+    ) -> Result<Self, DomainError> {
+        validate_file_size(size)?;
+        Ok(Self {
+            message_id,
+            group_id: group_id.filter(|g| !g.is_empty()),
+            name: sanitize_file_name(name),
+            mime: sanitize_mime(mime),
+            size,
+            sha256,
+            client_created_at,
+            reply_to,
+        })
+    }
+
     /// Describe bytes we are about to send. Fails if the file is empty or over the limit.
     pub fn make(
         message_id: MessageId,
@@ -339,6 +387,12 @@ pub trait ChunkStore: Send + std::fmt::Debug {
     fn range(&self, from: usize, to: usize) -> Vec<u8>;
     /// Everything held, in order. The store is empty afterwards.
     fn take(&mut self) -> Vec<u8>;
+    /// For a store that keeps what it holds outside memory (the engine's, which stages it in the database): makes the
+    /// file whole there and returns the SHA-256 (base64url) of the `chunks` chunks it holds. `None` for a store that
+    /// keeps the bytes in memory, which is then read with [`take`](Self::take).
+    fn finish_staged(&mut self, _chunks: usize) -> Option<String> {
+        None
+    }
 }
 
 /// The plain store: the bytes in one buffer.
@@ -499,6 +553,16 @@ impl FileAssembler {
         let Some(mut done) = self.active.remove(&key) else {
             return AssembleResult::Failed(DeclineReason::BadFile);
         };
+        // A file staged outside memory is checked there and stays there: the result carries no bytes (a file is never empty).
+        if let Some(sha) = done.bytes.finish_staged(done.next) {
+            if sha != done.offer.sha256 {
+                return AssembleResult::Failed(DeclineReason::BadFile);
+            }
+            return AssembleResult::Done {
+                offer: Box::new(done.offer),
+                bytes: Vec::new(),
+            };
+        }
         let bytes = done.bytes.take();
         if sha256_b64(&bytes) != done.offer.sha256 {
             return AssembleResult::Failed(DeclineReason::BadFile);
