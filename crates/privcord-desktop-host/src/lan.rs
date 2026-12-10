@@ -300,6 +300,15 @@ mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Sender};
 
+    /// The tests pick free ports and bind them a moment later: run side by side, two can pick the same one. One at a time.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Two "devices" that know each other's beacon text.
     struct Fake {
         me: &'static str,
@@ -363,6 +372,7 @@ mod tests {
 
     #[test]
     fn the_first_frame_can_arrive_with_the_beacon() {
+        let _alone = alone();
         let (tx, rx) = channel();
         let b = Lan::start(
             LanConfig {
@@ -390,6 +400,7 @@ mod tests {
 
     #[test]
     fn a_silent_connection_does_not_hold_up_a_real_device() {
+        let _alone = alone();
         let (tx, rx) = channel();
         let b = Lan::start(
             LanConfig {
@@ -419,6 +430,7 @@ mod tests {
 
     #[test]
     fn two_devices_find_each_other_and_exchange_frames() {
+        let _alone = alone();
         let (tx, rx) = channel();
         let (pa, pb) = free_udp_ports();
         let cfg = |to: u16, me: u16| LanConfig {
