@@ -122,7 +122,8 @@ impl Sessions {
                     .any(|(_, at)| now.duration_since(*at) < SESSION_WINDOW)
             });
         }
-        let ports = seen.entry(ip).or_default();
+        // An IPv6 visitor holds a whole /64: that counts as one address, not billions.
+        let ports = seen.entry(crate::net::ip_group(ip)).or_default();
         ports.retain(|(_, at)| now.duration_since(*at) < SESSION_WINDOW);
         if let Some(entry) = ports.iter_mut().find(|(p, _)| *p == port) {
             entry.1 = now;
@@ -852,6 +853,14 @@ mod block_tests {
         assert!(!s.admit(ip, 50_000, now));
         assert!(s.admit(ip, 40_000, now));
         assert!(s.admit(other, 50_000, now));
+        // A whole IPv6 /64 is one visitor: other addresses of it share the limit.
+        let six: std::net::IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let s = Sessions::default();
+        for port in 0..MAX_SESSIONS_PER_ADDRESS as u16 {
+            let host = format!("2001:db8:1:2::{:x}", port + 1).parse().unwrap();
+            assert!(s.admit(host, 40_000 + port, now));
+        }
+        assert!(!s.admit(six, 50_000, now));
         // After the window the old ones are forgotten.
         let later = now + std::time::Duration::from_secs(11 * 60);
         assert!(s.admit(ip, 50_000, later));
