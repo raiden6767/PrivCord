@@ -16,6 +16,9 @@ import java.security.MessageDigest
 /** Hard limit on group size, including the creator. */
 const val MAX_GROUP_MEMBERS = 10
 const val MAX_FILE_BYTES = 50 * 1024 * 1024
+
+/** The biggest file a direct chat takes: it is read and written a piece at a time, never held whole in memory. */
+const val MAX_BIG_FILE_BYTES = 500L * 1024 * 1024
 const val FILE_CHUNK_BYTES = 12 * 1024
 const val MAX_REPLY_PREVIEW = 120
 const val MAX_FILE_NAME = 120
@@ -118,6 +121,8 @@ fun validateFileSize(size: Int): String? = when {
     size > MAX_FILE_BYTES -> "Files can be at most ${formatBytes(MAX_FILE_BYTES)}."
     else -> null
 }
+
+fun formatBytes(n: Long): String = formatBytes(n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
 
 fun formatBytes(n: Int): String = when {
     n < 1024 -> "$n B"

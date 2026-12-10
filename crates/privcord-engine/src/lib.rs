@@ -17,7 +17,7 @@ pub use api::{
     GroupView, InviteView, LastMessage, LegacyGroupView, MessagePage, RequestView, SignalMessage,
     Snapshot,
 };
-pub use core::{lan::LanPeer, Core, LinkSecurity, Ports};
+pub use core::{lan::LanPeer, Core, FileBody, LinkSecurity, Ports};
 pub use core::{InvitePreview, RestoreSummary, SearchHit};
 pub use error::ErrorCode;
 pub use events::EventStream;

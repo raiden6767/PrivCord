@@ -17,6 +17,16 @@ migration_map() {
   cmp -s /tmp/map.before docs/rust/MIGRATION_MAP.md || echo "the map was out of date: regenerated, remember to commit docs/rust/MIGRATION_MAP.md"
 }
 step "migration map is complete" migration_map
+kotlin_bindings() {
+  cargo build --locked -q -p privcord-ffi --features cli || return 1
+  rm -rf /tmp/bindings
+  target/debug/uniffi-bindgen generate --library target/debug/libprivcord_ffi.so --language kotlin --out-dir /tmp/bindings >/dev/null 2>&1 || return 1
+  diff -rq /tmp/bindings crates/privcord-ffi/bindings/kotlin >/dev/null || {
+    echo "the Kotlin bindings are out of date (a public FFI function changed): copy /tmp/bindings over crates/privcord-ffi/bindings/kotlin and commit"
+    return 1
+  }
+}
+if [ "${1:-}" != "--quick" ]; then step "Kotlin bindings match the FFI" kotlin_bindings; fi
 step "TypeScript types" bash -c 'cd apps/desktop && npx tsc --noEmit'
 step "desktop unit tests" bash -c 'cd apps/desktop && npx vitest run 2>&1 | tail -6'
 step "Rust tests that need no network (domain, crypto)" cargo test -q -p privcord-domain -p privcord-crypto

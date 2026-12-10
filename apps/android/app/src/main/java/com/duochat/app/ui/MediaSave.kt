@@ -14,7 +14,15 @@ import kotlinx.coroutines.withContext
  * Returns where it went ("Photos", "Downloads"), or null on Android 9 and older, where writing there needs a storage
  * permission: the caller then opens the system "save as" screen instead.
  */
-suspend fun saveToDevice(context: Context, name: String, mime: String, bytes: ByteArray): Result<String>? {
+suspend fun saveToDevice(context: Context, name: String, mime: String, bytes: ByteArray): Result<String>? =
+    saveToDevice(context, name, mime) { out -> out.write(bytes) }
+
+/** The same, for a file in a folder (a big one the engine wrote there): copied across a piece at a time. */
+suspend fun saveToDevice(context: Context, name: String, mime: String, file: java.io.File): Result<String>? =
+    saveToDevice(context, name, mime) { out -> file.inputStream().use { it.copyTo(out, 1 shl 20) } }
+
+/** [write] puts the file's bytes into the stream it is given. */
+suspend fun saveToDevice(context: Context, name: String, mime: String, write: (java.io.OutputStream) -> Unit): Result<String>? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
     return withContext(Dispatchers.IO) {
         runCatching {
@@ -40,7 +48,7 @@ suspend fun saveToDevice(context: Context, name: String, mime: String, bytes: By
             }
             val uri = resolver.insert(collection, values) ?: error("no media entry")
             try {
-                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("no stream")
+                resolver.openOutputStream(uri)?.use(write) ?: error("no stream")
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)

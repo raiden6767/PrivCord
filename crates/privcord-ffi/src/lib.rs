@@ -567,6 +567,14 @@ pub struct FileDto {
     pub data: Vec<u8>,
 }
 
+/// A file written out to a path: what it is called and what type it is.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SavedFileDto {
+    pub name: String,
+    pub mime: String,
+}
+
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ConversationDto {
@@ -1198,6 +1206,49 @@ impl PrivcordEngine {
         reply_to: Option<String>,
     ) -> Result<String, FfiError> {
         self.send_file_to(FileTarget::Group(group), &name, &mime, data, reply_to)
+    }
+
+    /// Send a file read from `path` a piece at a time (so a big one is never held in memory) to a person. Up to 500 MB.
+    pub fn send_file_path(
+        &self,
+        peer: String,
+        name: String,
+        mime: String,
+        path: String,
+        reply_to: Option<String>,
+    ) -> Result<String, FfiError> {
+        self.send_file_path_to(
+            FileTarget::Person(user(&peer)?),
+            &name,
+            &mime,
+            &path,
+            reply_to,
+        )
+    }
+
+    /// Like `send_file_path`, to every other member of a group (at most 50 MB).
+    pub fn send_group_file_path(
+        &self,
+        group: String,
+        name: String,
+        mime: String,
+        path: String,
+        reply_to: Option<String>,
+    ) -> Result<String, FfiError> {
+        self.send_file_path_to(FileTarget::Group(group), &name, &mime, &path, reply_to)
+    }
+
+    /// Write a file message's bytes to `path` a piece at a time. Returns its name and type, or nothing if we do not have it.
+    pub fn save_file_path(
+        &self,
+        message_id: String,
+        path: String,
+    ) -> Result<Option<SavedFileDto>, FfiError> {
+        let id = MessageId::new(message_id).map_err(|_| FfiError::InvalidArgument)?;
+        Ok(self
+            .handle
+            .save_file_to(&id, std::path::Path::new(&path))?
+            .map(|(name, mime)| SavedFileDto { name, mime }))
     }
 
     /// The bytes of a file message, if we have them.
@@ -1920,6 +1971,27 @@ impl PrivcordEngine {
 }
 
 impl PrivcordEngine {
+    fn send_file_path_to(
+        &self,
+        to: FileTarget,
+        name: &str,
+        mime: &str,
+        path: &str,
+        reply_to: Option<String>,
+    ) -> Result<String, FfiError> {
+        let reply = reply_to
+            .map(|r| MessageId::new(r).map_err(|_| FfiError::InvalidArgument))
+            .transpose()?;
+        Ok(pollster::block_on(self.handle.send_file_from(
+            to,
+            name,
+            mime,
+            std::path::Path::new(path),
+            reply.as_ref(),
+        ))?
+        .to_string())
+    }
+
     fn send_file_to(
         &self,
         to: FileTarget,

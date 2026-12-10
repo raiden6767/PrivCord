@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.duochat.app.data.FileMeta
 import androidx.compose.ui.graphics.asAndroidBitmap
+import com.duochat.app.data.MAX_BIG_FILE_BYTES
 import com.duochat.app.data.MAX_FILE_BYTES
 import com.duochat.app.data.MessageType
 import com.duochat.app.data.formatBytes
@@ -164,6 +165,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onSend: (String, String?, (Result<Unit>) -> Unit) -> Unit,
     onSendFile: (String, String, ByteArray, String?, (Result<Unit>) -> Unit) -> Unit,
+    onSendBigFile: (String, String, java.io.File, String?, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     onSchedule: (String, Long, (Result<Unit>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     onCancelScheduled: (String) -> Unit = {},
     loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?,
@@ -337,6 +339,7 @@ fun ChatScreen(
                         }
                     },
                     onSendFile = { name, mime, bytes, done -> onSendFile(name, mime, bytes, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
+                    onSendBigFile = { name, mime, file, done -> onSendBigFile(name, mime, file, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
                 )
             } else if (group != null) {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -802,32 +805,49 @@ private fun MessageBubble(
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     // Android 9 and older: the system "save as" screen (writing to shared folders there needs a storage permission).
-    var pendingSave by remember { mutableStateOf<ByteArray?>(null) }
+    // The file is written by the engine to a copy in the cache folder a piece at a time, then copied to where it is saved:
+    // a big file is never held in memory. (Without the engine's help it is loaded whole, as before.)
+    val saveFile = LocalSaveFile.current
+    var pendingSave by remember { mutableStateOf<java.io.File?>(null) }
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        val bytes = pendingSave
+        val copy = pendingSave
         pendingSave = null
-        if (uri != null && bytes != null) scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("no stream") }.isSuccess
+        if (copy != null) scope.launch {
+            val ok = uri != null && withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out -> copy.inputStream().use { it.copyTo(out, 1 shl 20) } } ?: error("no stream")
+                }.isSuccess
             }
-            Toast.makeText(context, if (ok) "Saved" else "Could not save the file", Toast.LENGTH_SHORT).show()
+            withContext(Dispatchers.IO) { copy.delete() }
+            if (uri != null) Toast.makeText(context, if (ok) "Saved" else "Could not save the file", Toast.LENGTH_SHORT).show()
         }
     }
     val save: () -> Unit = {
         scope.launch {
-            val f = loadFile(message.messageId)
-            if (f == null) {
+            val dir = java.io.File(context.cacheDir, "saving").apply { mkdirs() }
+            val copy = java.io.File(dir, java.util.UUID.randomUUID().toString())
+            val meta = withContext(Dispatchers.IO) {
+                if (saveFile != null) {
+                    saveFile(message.messageId, copy)
+                } else {
+                    loadFile(message.messageId)?.let { (m, bytes) -> copy.writeBytes(bytes); m }
+                }
+            }
+            if (meta == null || !copy.exists()) {
+                copy.delete()
                 Toast.makeText(context, "No longer stored on this phone", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            val (meta, bytes) = f
-            when (val result = saveToDevice(context, meta.name, meta.mime, bytes)) {
-                null -> { pendingSave = bytes; saveAs.launch(meta.name) }
-                else -> Toast.makeText(
-                    context,
-                    result.fold({ "Saved to $it" }, { "Could not save the file" }),
-                    Toast.LENGTH_SHORT,
-                ).show()
+            when (val result = saveToDevice(context, meta.name, meta.mime, copy)) {
+                null -> { pendingSave = copy; saveAs.launch(meta.name) }
+                else -> {
+                    withContext(Dispatchers.IO) { copy.delete() }
+                    Toast.makeText(
+                        context,
+                        result.fold({ "Saved to $it" }, { "Could not save the file" }),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
@@ -1021,9 +1041,11 @@ private fun FileContent(
     var viewing by remember { mutableStateOf(false) }
     // An incoming file shows while it is still arriving; load it again once it has all arrived.
     val arrived = progress == null
-    val isImage = isInlineImage(meta.mime)
-    val isVideo = isInlineVideo(meta.mime)
-    val isAudio = com.duochat.app.data.isInlineAudio(meta.mime)
+    // A file past this size is only ever saved, never held in memory to show it.
+    val showable = meta.size <= MAX_INLINE_BYTES
+    val isImage = showable && isInlineImage(meta.mime)
+    val isVideo = showable && isInlineVideo(meta.mime)
+    val isAudio = showable && com.duochat.app.data.isInlineAudio(meta.mime)
     // A big photo, video or recording is the whole file in memory: it loads when asked for, not as it scrolls past.
     val bigMedia = (isImage || isVideo || isAudio) && meta.size > AUTO_PREVIEW_BYTES
     var wanted by remember(message.messageId) { mutableStateOf(!bigMedia) }
@@ -1267,6 +1289,7 @@ private fun Composer(
     onCancelReply: () -> Unit,
     onSend: (String, (Result<Unit>) -> Unit) -> Unit,
     onSendFile: (String, String, ByteArray, (Result<Unit>) -> Unit) -> Unit,
+    onSendBigFile: (String, String, java.io.File, (Result<Unit>) -> Unit) -> Unit = { _, _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     scheduled: List<com.duochat.app.data.ScheduledMessage> = emptyList(),
     onSchedule: (String, Long, (Result<Unit>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     quickTimes: ((List<Pair<String, Long>>) -> Unit) -> Unit = { it(emptyList()) },
@@ -1387,7 +1410,9 @@ private fun Composer(
                 }
                 var failure: String? = null
                 kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
-                    onSendFile(file.name, file.mime, file.bytes) { r -> failure = r.exceptionOrNull()?.message; cont.resume(Unit) { } }
+                    val big = file.file
+                    val done = { r: Result<Unit> -> failure = r.exceptionOrNull()?.message; cont.resume(Unit) { } }
+                    if (big != null) onSendBigFile(file.name, file.mime, big, done) else onSendFile(file.name, file.mime, file.bytes, done)
                 }
                 if (failure != null) { error = failure; return@launch }
             }
@@ -1556,7 +1581,7 @@ private fun Composer(
                 // The clip sits centred on the first line (a one-line field is 56 dp tall) and stays there as text grows.
                 if (!isChannel) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { picker.launch("*/*") }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 50 MB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 500 MB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 androidx.compose.material3.TextField(
@@ -1705,9 +1730,13 @@ fun avatarHue(seed: String): Int {
     return hash
 }
 
-internal class PickedFile(val name: String, val mime: String, val bytes: ByteArray)
+/** A picked file: its bytes, or (for a big one) a copy in the cache folder that the engine reads a piece at a time. */
+internal class PickedFile(val name: String, val mime: String, val bytes: ByteArray, val file: java.io.File? = null)
 
-/** Reads a file the user picked, refusing anything over the 50 MB limit before it is loaded into memory. */
+/**
+ * Reads a file the user picked. Up to 50 MB it is read into memory (photos are shrunk first); a bigger one is copied to the
+ * cache folder (the caller removes it) and handed to the engine by its location, up to [MAX_BIG_FILE_BYTES].
+ */
 internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile {
     var name = "file"
     var size = -1L
@@ -1719,6 +1748,7 @@ internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile 
     }
     val type = context.contentResolver.getType(uri) ?: "application/octet-stream"
     // Photos are shrunk before sending, so a big original may be read; anything else must fit as it is.
+    if (!isShrinkable(type) && size > MAX_FILE_BYTES) return copyToCache(context, uri, name, type, size)
     val limit = if (isShrinkable(type)) PHOTO_READ_LIMIT else MAX_FILE_BYTES.toLong()
     if (size > limit) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
     val bytes = try {
@@ -1754,9 +1784,45 @@ internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile 
     return picked
 }
 
+/** Copies a big picked file into the cache folder in 1 MB steps, so it is never held in memory. */
+private fun copyToCache(context: android.content.Context, uri: Uri, name: String, type: String, size: Long): PickedFile {
+    if (size > MAX_BIG_FILE_BYTES) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_BIG_FILE_BYTES)}.")
+    val dir = java.io.File(context.cacheDir, "outgoing").apply { mkdirs() }
+    // The copy, and the engine's own staging copy after it, both need room.
+    if (dir.usableSpace < size + size / 8 + 64L * 1024 * 1024) {
+        throw IllegalStateException("There is not enough free space on this phone to send a file this big.")
+    }
+    val copy = java.io.File(dir, java.util.UUID.randomUUID().toString())
+    try {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Could not open that file.")
+        input.use { src ->
+            copy.outputStream().use { dst ->
+                val buffer = ByteArray(1 shl 20)
+                var total = 0L
+                while (true) {
+                    val n = src.read(buffer)
+                    if (n < 0) break
+                    dst.write(buffer, 0, n)
+                    total += n
+                    if (total > MAX_BIG_FILE_BYTES) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_BIG_FILE_BYTES)}.")
+                }
+            }
+        }
+    } catch (e: Exception) {
+        copy.delete()
+        throw e
+    }
+    return PickedFile(name, type, ByteArray(0), copy)
+}
+
 private const val PHOTO_READ_LIMIT = 48L * 1024 * 1024
 /** Photos, videos and recordings up to this size show themselves; a bigger one waits to be asked for. */
 private const val AUTO_PREVIEW_BYTES = 8 * 1024 * 1024
+/** The biggest photo, video or recording that is loaded into memory to be shown or played. */
+private const val MAX_INLINE_BYTES = 64 * 1024 * 1024
+
+/** Writes a stored file to a folder, a piece at a time (the engine does it); null if it is not stored. Provided by the app. */
+val LocalSaveFile = androidx.compose.runtime.staticCompositionLocalOf<(suspend (String, java.io.File) -> FileMeta?)?> { null }
 private const val SHRINK_ABOVE = 1_000_000
 private const val PHOTO_SIDE = 2048
 

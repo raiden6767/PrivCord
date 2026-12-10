@@ -1265,7 +1265,7 @@ class RustChatEngine(
         is uniffi.privcord_ffi.FfiException.InvalidCard -> "That is not a valid invite. Check the words, or ask your friend to share it again."
         is uniffi.privcord_ffi.FfiException.OwnCard -> "That is your own invite. Send it to a friend instead."
         is uniffi.privcord_ffi.FfiException.UnknownContact -> "Unknown friend."
-        is uniffi.privcord_ffi.FfiException.BadFile -> "That file cannot be sent. It must not be empty and can be 50 MB at most."
+        is uniffi.privcord_ffi.FfiException.BadFile -> "That file cannot be sent. It must not be empty, and can be 500 MB at most (50 MB in a group)."
         is uniffi.privcord_ffi.FfiException.Busy -> "The app is busy. Try again in a moment."
         is uniffi.privcord_ffi.FfiException.GroupFull -> "That group is full (10 members at most)."
         is uniffi.privcord_ffi.FfiException.NoSuchGroup -> "That group no longer exists."
@@ -1595,6 +1595,17 @@ class RustChatEngine(
         else sendFile(conversationId, rawName, mime, bytes, replyToId)
         Unit
     }
+
+    override suspend fun sendFileFrom(
+        conversationId: String, rawName: String, mime: String, file: java.io.File, replyToId: String?,
+    ): Result<Unit> = call {
+        if (isGroup(conversationId)) sendGroupFilePath(conversationId, rawName, mime, file.absolutePath, replyToId)
+        else sendFilePath(conversationId, rawName, mime, file.absolutePath, replyToId)
+        Unit
+    }
+
+    override suspend fun saveFileTo(messageId: String, dest: java.io.File): FileMeta? =
+        call { saveFilePath(messageId, dest.absolutePath) }.getOrNull()?.let { FileMeta(it.name, it.mime, dest.length().toInt(), "") }
 
     override suspend fun getFile(messageId: String): Pair<FileMeta, ByteArray>? =
         call { loadFile(messageId) }.getOrNull()?.let { FileMeta(it.name, it.mime, it.data.size, "") to it.data }

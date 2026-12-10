@@ -393,6 +393,11 @@ pub trait ChunkStore: Send + std::fmt::Debug {
     fn finish_staged(&mut self, _chunks: usize) -> Option<String> {
         None
     }
+    /// For a staged store: writes what it holds to the database and returns how many whole chunks are there, so a later
+    /// attempt can go on from them. `None` for a store in memory.
+    fn checkpoint(&mut self) -> Option<usize> {
+        None
+    }
 }
 
 /// The plain store: the bytes in one buffer.
@@ -496,6 +501,36 @@ impl FileAssembler {
             }
         }
         outcome
+    }
+
+    /// Like `begin_with`, for a store that already holds the first `chunks` chunks of the file (a staging file an earlier
+    /// attempt left): nothing is copied. `chunks` must leave the file unfinished, or the transfer starts from nothing.
+    pub fn begin_staged(
+        &mut self,
+        offer: FileOffer,
+        chunks: usize,
+        store: Box<dyn ChunkStore>,
+    ) -> BeginOutcome {
+        let usable = chunks > 0 && chunks * FILE_CHUNK_BYTES < offer.size;
+        let key = offer.message_id.to_string();
+        let outcome = self.begin(offer);
+        if outcome == BeginOutcome::Ok {
+            if let Some(t) = self.active.get_mut(&key) {
+                t.bytes = store;
+                if usable {
+                    t.held = chunks * FILE_CHUNK_BYTES;
+                    t.next = chunks;
+                }
+            }
+        }
+        outcome
+    }
+
+    /// Saves a staged transfer's progress: its offer's hash and size, and the whole chunks safely in the database.
+    pub fn checkpoint(&mut self, id: &MessageId) -> Option<(String, usize, usize)> {
+        let t = self.active.get_mut(id.as_str())?;
+        let chunks = t.bytes.checkpoint()?;
+        (chunks > 0).then(|| (t.offer.sha256.clone(), t.offer.size, chunks.min(t.next)))
     }
 
     /// Whether this is the very file already being received (same id, size and hash): a sender that offers it again after

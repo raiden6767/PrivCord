@@ -67,6 +67,13 @@ impl StagedChunks {
         }
     }
 
+    /// A store that already holds the first `chunks` chunks (the staging file an earlier attempt left).
+    pub fn resumed(storage: Arc<dyn Storage>, id: &MessageId, size: usize, chunks: usize) -> Self {
+        let mut s = Self::new(storage, id, size);
+        s.flushed = chunks * FILE_CHUNK_BYTES;
+        s
+    }
+
     fn flush(&mut self) {
         if self.pending.is_empty() {
             return;
@@ -128,6 +135,11 @@ impl ChunkStore for StagedChunks {
         let _ = self.storage.part_drop(&self.id);
         self.flushed = 0;
         out
+    }
+
+    fn checkpoint(&mut self) -> Option<usize> {
+        self.flush();
+        (!self.broken).then_some(self.flushed / FILE_CHUNK_BYTES)
     }
 
     fn finish_staged(&mut self, chunks: usize) -> Option<String> {
@@ -398,10 +410,18 @@ impl Core {
         // Files staged for a transfer that is over (the link dropped, the app was closed) are removed once a minute.
         if now - self.parts_swept_at >= PART_SWEEP_MS {
             self.parts_swept_at = now;
+            self.expire_partials();
+            // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
             let live: Vec<MessageId> = self
                 .peers
                 .values()
                 .flat_map(|p| p.files.active_ids())
+                .chain(self.staging.iter().cloned())
+                .chain(
+                    self.part_ids()
+                        .into_iter()
+                        .filter_map(|i| MessageId::new(i).ok()),
+                )
                 .collect();
             let _ = self.ports.storage.part_sweep(&live);
         }

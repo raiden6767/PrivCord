@@ -8,9 +8,11 @@ pub const MAX_CLIENT_MESSAGE_ID_LENGTH: usize = 64;
 pub const MAX_TEXT_BYTES: usize = 16_000;
 /// Hard limit on group size, including the creator.
 pub const MAX_GROUP_MEMBERS: usize = 10;
-/// Largest file that can be sent (50 MiB). It travels in windows, each answered by the receiver, and a transfer that is
+/// Largest file that can be sent in a direct chat (500 MiB). It travels in windows, each answered by the receiver, and a transfer that is
 /// cut off goes on from the last saved point.
-pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 500 * 1024 * 1024;
+/// Largest file sent to a group: every member gets its own copy, so it stays small (50 MiB).
+pub const MAX_GROUP_FILE_BYTES: usize = 50 * 1024 * 1024;
 /// The largest file versions before windows could take: a receiver that does not answer is sent a file of this size or
 /// less in one go, and anything bigger is not offered to it.
 pub const LEGACY_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;

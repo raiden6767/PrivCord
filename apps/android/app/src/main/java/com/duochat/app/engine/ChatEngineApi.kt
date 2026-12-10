@@ -126,6 +126,10 @@ interface ChatEngineApi {
     suspend fun deviceRemoval(action: com.duochat.app.data.DeviceRemoval): Result<Unit>
     suspend fun send(conversationId: String, rawText: String, replyToId: String? = null): Result<Unit>
     suspend fun sendFile(conversationId: String, rawName: String, mime: String, bytes: ByteArray, replyToId: String? = null): Result<Unit>
+    /** Sends a file read from [file] a piece at a time (up to [com.duochat.app.data.MAX_BIG_FILE_BYTES] in a direct chat, 50 MB in a group). */
+    suspend fun sendFileFrom(conversationId: String, rawName: String, mime: String, file: java.io.File, replyToId: String? = null): Result<Unit>
+    /** Writes a stored file to [dest] a piece at a time; null if it is not stored on this phone. */
+    suspend fun saveFileTo(messageId: String, dest: java.io.File): FileMeta?
     suspend fun getFile(messageId: String): Pair<FileMeta, ByteArray>?
     suspend fun retry(messageId: String)
     suspend fun clearChat(conversationId: String)

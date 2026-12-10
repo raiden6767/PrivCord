@@ -48,6 +48,7 @@ import com.duochat.app.data.TransportMode
 import com.duochat.app.ui.AddFriendScreen
 import com.duochat.app.ui.AppViewModel
 import com.duochat.app.ui.ChatScreen
+import com.duochat.app.ui.LocalSaveFile
 import com.duochat.app.ui.DuoChatTheme
 import com.duochat.app.ui.FatalScreen
 import com.duochat.app.ui.FriendDetailsDialog
@@ -396,6 +397,9 @@ private fun RootScreen(viewModel: AppViewModel) {
 
                 openChatId != null -> {
                     val isGroup = state.groups.any { it.groupId == openChatId }
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalSaveFile provides { id: String, dest: java.io.File -> viewModel.saveFile(id, dest) },
+                    ) {
                     ChatScreen(
                         state = state,
                         conversationId = openChatId,
@@ -411,6 +415,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                         onSchedule = { text, at, done -> viewModel.scheduleMessage(openChatId, text, at, done) },
                         onCancelScheduled = viewModel::cancelScheduled,
                         onSendFile = { name, mime, bytes, replyToId, done -> viewModel.sendFile(openChatId, name, mime, bytes, replyToId, done) },
+                        onSendBigFile = { name, mime, file, replyToId, done -> viewModel.sendBigFile(openChatId, name, mime, file, replyToId, done) },
                         loadFile = { id -> viewModel.getFile(id) },
                         onRetry = viewModel::retry,
                         onClearNotice = viewModel::clearNotice,
@@ -441,6 +446,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                             }
                         },
                     )
+                    }
                 }
 
                 else -> HomeScreen(
