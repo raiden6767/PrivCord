@@ -389,7 +389,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         readPicked(app, uri)
                     }
                     checkSession()
-                    current.sendFile(destination, file.name, file.mime, file.bytes, null).getOrThrow()
+                    val big = file.file
+                    if (big != null) {
+                        try { current.sendFileFrom(destination, file.name, file.mime, big, null).getOrThrow() } finally { big.delete() }
+                    } else {
+                        current.sendFile(destination, file.name, file.mime, file.bytes, null).getOrThrow()
+                    }
                     remaining = remaining.copy(files = remaining.files.drop(1), destination = destination)
                     _sharedDraft.value = remaining
                 }
@@ -481,6 +486,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendFile(conversationId: String, name: String, mime: String, bytes: ByteArray, replyToId: String?, onResult: (Result<Unit>) -> Unit) =
         withEngine(onResult) { it.sendFile(conversationId, name, mime, bytes, replyToId) }
+
+    /** A file read from [file] (a copy made in the cache folder), which is removed once it has been handed to the engine. */
+    fun sendBigFile(conversationId: String, name: String, mime: String, file: java.io.File, replyToId: String?, onResult: (Result<Unit>) -> Unit) =
+        withEngine<Unit>({ r -> file.delete(); onResult(r) }) { it.sendFileFrom(conversationId, name, mime, file, replyToId) }
+
+    suspend fun saveFile(messageId: String, dest: java.io.File) = engine?.saveFileTo(messageId, dest)
 
     suspend fun getFile(messageId: String) = engine?.getFile(messageId)
 

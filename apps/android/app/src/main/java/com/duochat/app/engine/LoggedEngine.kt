@@ -82,6 +82,9 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun cancelScheduled(id: String) = tracked("cancel a scheduled message") { inner.cancelScheduled(id) }
     override suspend fun deviceRemoval(action: com.duochat.app.data.DeviceRemoval) = tracked("device removal") { inner.deviceRemoval(action) }
     override suspend fun send(conversationId: String, rawText: String, replyToId: String?) = tracked("send a message", "chars=${rawText.length} reply=${replyToId != null}") { inner.send(conversationId, rawText, replyToId) }
+    override suspend fun sendFileFrom(conversationId: String, rawName: String, mime: String, file: java.io.File, replyToId: String?) =
+        tracked("send a big file", "kind=$mime bytes=${file.length()}") { inner.sendFileFrom(conversationId, rawName, mime, file, replyToId) }
+
     override suspend fun sendFile(conversationId: String, rawName: String, mime: String, bytes: ByteArray, replyToId: String?) =
         tracked("send a file", "kind=$mime bytes=${bytes.size}") { inner.sendFile(conversationId, rawName, mime, bytes, replyToId) }
     override suspend fun retry(messageId: String) = tracked("retry a message") { inner.retry(messageId) }

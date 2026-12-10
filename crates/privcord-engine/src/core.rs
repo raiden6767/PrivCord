@@ -124,6 +124,25 @@ const KV_CHANNEL_PEOPLE: &str = "channel.people.v1";
 /// Channel authors whose names we remember at most.
 const MAX_CHANNEL_PEOPLE: usize = 2000;
 
+impl From<Vec<u8>> for FileBody {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+/// What a file message is made of when it is queued.
+#[derive(Debug)]
+pub enum FileBody {
+    /// The whole file, in memory (photos, voice messages, small files).
+    Bytes(Vec<u8>),
+    /// A file already staged in the database under `id` (see `Storage::part_write`), with its size and hash.
+    Staged {
+        id: MessageId,
+        size: usize,
+        sha256: String,
+    },
+}
+
 /// Everything the engine reaches the outside world through.
 pub struct Ports {
     pub storage: Arc<dyn Storage>,
@@ -300,6 +319,8 @@ pub struct Core {
     file_streams: std::collections::HashMap<(UserId, MessageId), filestream::FileStream>,
     /// When staged files nobody is receiving any more were last swept out of the database.
     parts_swept_at: i64,
+    /// Files being staged by a caller that has not sent them yet (kept out of the sweep).
+    staging: HashSet<MessageId>,
     /// Channel mailboxes we are listening on (the adapter opens the sockets).
     channel_subscribed: HashSet<String>,
     /// The name each person gave in a channel message (they are not contacts).
@@ -394,6 +415,7 @@ impl Core {
             file_sends: std::collections::HashMap::new(),
             file_streams: std::collections::HashMap::new(),
             parts_swept_at: 0,
+            staging: HashSet::new(),
             outbox: Vec::new(),
             peers: HashMap::new(),
             group_only: false,
@@ -2695,10 +2717,44 @@ impl Core {
         recipients: Vec<UserId>,
         name: &str,
         mime: &str,
-        bytes: Vec<u8>,
+        body: FileBody,
+        reply_to: Option<&MessageId>,
+    ) -> Result<MessageId, ErrorCode> {
+        let staged = match &body {
+            FileBody::Staged { id, .. } => Some(id.clone()),
+            FileBody::Bytes(_) => None,
+        };
+        let result = self.queue_file_body(conversation, recipients, name, mime, body, reply_to);
+        if let Some(id) = staged {
+            // Whatever came of it, the staged file is no longer waiting for this call.
+            self.staging.remove(&id);
+            if result.is_err() {
+                let _ = self.ports.storage.part_drop(&id);
+            }
+        }
+        result
+    }
+
+    fn queue_file_body(
+        &mut self,
+        conversation: ConversationId,
+        recipients: Vec<UserId>,
+        name: &str,
+        mime: &str,
+        body: FileBody,
         reply_to: Option<&MessageId>,
     ) -> Result<MessageId, ErrorCode> {
         let own = self.uid.clone().ok_or(ErrorCode::NoIdentity)?;
+        // A group's members each get the whole file: only a direct chat takes a big one.
+        let size = match &body {
+            FileBody::Bytes(b) => b.len(),
+            FileBody::Staged { size, .. } => *size,
+        };
+        if matches!(conversation, ConversationId::Group(_))
+            && size > privcord_domain::limits::MAX_GROUP_FILE_BYTES
+        {
+            return Err(ErrorCode::BadFile);
+        }
         let reply = match reply_to {
             None => None,
             Some(id) => {
@@ -2710,10 +2766,31 @@ impl Core {
                 ))
             }
         };
-        let id = self.new_message_id()?;
+        let id = match &body {
+            FileBody::Staged { id, .. } => id.clone(),
+            FileBody::Bytes(_) => self.new_message_id()?,
+        };
         let now = self.now();
-        let offer = FileOffer::make(id.clone(), None, name, mime, &bytes, now, reply.clone())
-            .map_err(|_| ErrorCode::BadFile)?;
+        let group_id = match &conversation {
+            ConversationId::Group(g) => Some(g.as_str().to_owned()),
+            _ => None,
+        };
+        let offer = match &body {
+            FileBody::Bytes(bytes) => {
+                FileOffer::make(id.clone(), group_id, name, mime, bytes, now, reply.clone())
+            }
+            FileBody::Staged { size, sha256, .. } => FileOffer::describe(
+                id.clone(),
+                group_id,
+                name,
+                mime,
+                *size,
+                sha256.clone(),
+                now,
+                reply.clone(),
+            ),
+        }
+        .map_err(|_| ErrorCode::BadFile)?;
         let to_self = matches!(&conversation, ConversationId::Direct(peer) if peer == &own);
         let message = ChatMessage {
             message_id: id.clone(),
@@ -2747,12 +2824,19 @@ impl Core {
             .collect();
         let mut ops = vec![
             StorageOp::InsertMessage(row.clone()),
-            StorageOp::PutFile(StoredFile {
-                message_id: id.clone(),
-                name: offer.name,
-                mime: offer.mime,
-                bytes,
-            }),
+            match body {
+                FileBody::Bytes(bytes) => StorageOp::PutFile(StoredFile {
+                    message_id: id.clone(),
+                    name: offer.name,
+                    mime: offer.mime,
+                    bytes,
+                }),
+                FileBody::Staged { .. } => StorageOp::CommitPart {
+                    message_id: id.clone(),
+                    name: offer.name,
+                    mime: offer.mime,
+                },
+            },
         ];
         ops.extend(entries.iter().cloned().map(StorageOp::PutOutbox));
         self.ports.storage.apply(&ops)?;
@@ -2776,9 +2860,10 @@ impl Core {
         peer: &UserId,
         name: &str,
         mime: &str,
-        bytes: Vec<u8>,
+        bytes: impl Into<FileBody>,
         reply_to: Option<&MessageId>,
     ) -> Result<MessageId, ErrorCode> {
+        let bytes = bytes.into();
         self.require_live()?;
         let to_self = self.uid.as_ref() == Some(peer);
         if !to_self && !self.contacts.contains_key(peer) {
@@ -2807,9 +2892,10 @@ impl Core {
         group_id: &str,
         name: &str,
         mime: &str,
-        bytes: Vec<u8>,
+        bytes: impl Into<FileBody>,
         reply_to: Option<&MessageId>,
     ) -> Result<MessageId, ErrorCode> {
+        let bytes = bytes.into();
         self.require_live()?;
         let own = self.uid.clone().ok_or(ErrorCode::NoIdentity)?;
         let groups = self.groups.as_ref().ok_or(ErrorCode::NoIdentity)?;
@@ -2830,6 +2916,21 @@ impl Core {
             bytes,
             reply_to,
         )
+    }
+
+    /// Reserves the id of a file the caller is about to stage in the database piece by piece. Until it is sent (or given
+    /// up with [`release_file_id`](Self::release_file_id)) the staged bytes are not swept away.
+    pub fn reserve_file_id(&mut self) -> Result<MessageId, ErrorCode> {
+        self.require_live()?;
+        let id = self.new_message_id()?;
+        self.staging.insert(id.clone());
+        Ok(id)
+    }
+
+    /// Gives up a reserved id: whatever was staged under it is removed.
+    pub fn release_file_id(&mut self, id: &MessageId) {
+        self.staging.remove(id);
+        let _ = self.ports.storage.part_drop(id);
     }
 
     /// The bytes of a stored file message.
@@ -2901,15 +3002,28 @@ impl Core {
         let outcome = if continuing {
             BeginOutcome::Ok
         } else {
-            let held = self.take_partial(&offer);
-            let store = Box::new(filestream::StagedChunks::new(
-                self.ports.storage.clone(),
-                &id,
-                size,
-            ));
+            let staged = self.staged_chunks(&offer);
+            let held = if staged == 0 {
+                self.take_partial(&offer)
+            } else {
+                Vec::new()
+            };
+            let store = Box::new(if staged > 0 {
+                filestream::StagedChunks::resumed(self.ports.storage.clone(), &id, size, staged)
+            } else {
+                // Not what an earlier attempt left: nothing of it is kept.
+                let _ = self.ports.storage.part_drop(&id);
+                filestream::StagedChunks::new(self.ports.storage.clone(), &id, size)
+            });
             self.peers
                 .get_mut(peer)
-                .map(|p| p.files.begin_with(offer, held, store))
+                .map(|p| {
+                    if staged > 0 {
+                        p.files.begin_staged(offer, staged, store)
+                    } else {
+                        p.files.begin_with(offer, held, store)
+                    }
+                })
                 .unwrap_or(BeginOutcome::Busy)
         };
         match outcome {

@@ -17,7 +17,9 @@ use serde_json::{json, Value};
 /// Chunks in one saved segment (768 KiB); also how often a checkpoint is made.
 pub(super) const PART_EVERY: usize = 64;
 /// Checkpoints kept at once; the oldest goes first.
-const MAX_PARTS: usize = 8;
+const MAX_PARTS: usize = 3;
+/// A checkpoint nobody went on from is dropped after this long (a day).
+const PART_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const KV_PARTS: &str = "file.parts";
 
 fn head_key(id: &str) -> String {
@@ -31,7 +33,7 @@ fn tail_key(id: &str) -> String {
 }
 
 impl Core {
-    fn part_ids(&self) -> Vec<String> {
+    pub(super) fn part_ids(&self) -> Vec<String> {
         self.kv_json(KV_PARTS).unwrap_or_default()
     }
 
@@ -67,6 +69,42 @@ impl Core {
 
     /// Saves what a transfer has so far: the new whole segments and the tail, in one batch with the list of checkpoints.
     pub(super) fn save_partial(&mut self, peer: &UserId, id: &MessageId) {
+        // A file staged in the database is its own checkpoint: only how far it got is written down.
+        if let Some((sha, size, chunks)) = self
+            .peers
+            .get_mut(peer)
+            .and_then(|p| p.files.checkpoint(id))
+        {
+            let key = id.as_str().to_owned();
+            let mut ops = vec![StorageOp::SetKv {
+                key: head_key(&key),
+                value: json!({ "sha256": sha, "size": size, "segments": 0, "staged": chunks, "at": self.now() })
+                    .to_string()
+                    .into_bytes(),
+            }];
+            let mut ids = self.part_ids();
+            ids.retain(|i| *i != key);
+            ids.push(key);
+            while ids.len() > MAX_PARTS {
+                let old = ids.remove(0);
+                ops.extend(self.part_removals(&old));
+                if let Ok(old) = MessageId::new(old) {
+                    let _ = self.ports.storage.part_drop(&old);
+                }
+            }
+            ops.push(StorageOp::SetKv {
+                key: KV_PARTS.into(),
+                value: serde_json::to_vec(&ids).unwrap_or_default(),
+            });
+            if self.ports.storage.apply(&ops).is_err() {
+                self.diag(
+                    "error",
+                    "file resume checkpoint could not be saved",
+                    "storage write failed",
+                );
+            }
+            return;
+        }
         let Some(p) = self.peers.get(peer) else {
             return;
         };
@@ -173,6 +211,67 @@ impl Core {
         out
     }
 
+    /// Drops the checkpoints of staged transfers nobody went on from for a day (they hold the file's bytes).
+    pub(super) fn expire_partials(&mut self) {
+        let now = self.now();
+        let old: Vec<String> = self
+            .part_ids()
+            .into_iter()
+            .filter(|id| {
+                self.kv_json::<Value>(&head_key(id))
+                    .and_then(|h| h.get("at").and_then(Value::as_i64))
+                    .is_some_and(|at| now - at > PART_TTL_MS)
+            })
+            .collect();
+        if old.is_empty() {
+            return;
+        }
+        let mut ids = self.part_ids();
+        let mut ops = Vec::new();
+        for id in &old {
+            ids.retain(|i| i != id);
+            ops.extend(self.part_removals(id));
+            if let Ok(m) = MessageId::new(id.clone()) {
+                let _ = self.ports.storage.part_drop(&m);
+            }
+        }
+        ops.push(StorageOp::SetKv {
+            key: KV_PARTS.into(),
+            value: serde_json::to_vec(&ids).unwrap_or_default(),
+        });
+        let _ = self.ports.storage.apply(&ops);
+    }
+
+    /// How many chunks of this offer's file are staged in the database from an earlier attempt (0 if none, or if what
+    /// is there is for another file).
+    pub(super) fn staged_chunks(&self, offer: &FileOffer) -> usize {
+        let id = offer.message_id.as_str();
+        let Some(h) = self.kv_json::<Value>(&head_key(id)) else {
+            return 0;
+        };
+        let chunks = h
+            .get("staged")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0);
+        let same = h.get("sha256").and_then(Value::as_str) == Some(offer.sha256.as_str())
+            && h.get("size").and_then(Value::as_u64) == Some(offer.size as u64);
+        let there = chunks > 0
+            && matches!(
+                self.ports
+                    .storage
+                    .part_read(&offer.message_id, (chunks * FILE_CHUNK_BYTES - 1) as u64, 1),
+                Ok(Some(b)) if b.len() == 1
+            );
+        if same && there {
+            chunks
+        } else {
+            0
+        }
+    }
+
+    /// Forgets the checkpoint of a transfer that is over. The staged file itself is not touched: when the transfer
+    /// succeeded it is about to become the stored file.
     pub(super) fn drop_partial(&mut self, id: &MessageId) {
         let mut ids = self.part_ids();
         if !ids.iter().any(|i| i == id.as_str()) {
@@ -196,6 +295,9 @@ impl Core {
         let mut ops = Vec::new();
         for id in ids {
             ops.extend(self.part_removals(&id));
+            if let Ok(id) = MessageId::new(id) {
+                let _ = self.ports.storage.part_drop(&id);
+            }
         }
         ops.push(StorageOp::SetKv {
             key: KV_PARTS.into(),

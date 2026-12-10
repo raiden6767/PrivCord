@@ -222,3 +222,60 @@ fn dropping_the_handle_stops_the_engine_thread() {
     let (h, _events) = EngineHandle::start(ports(Arc::new(Wire::default()))).unwrap();
     drop(h); // must return: the thread is told to stop and joined
 }
+
+/// A file is read from a path piece by piece, kept, and written back to a path piece by piece (a note to oneself, so no
+/// link is needed). Size limits are checked before anything is read.
+#[tokio::test]
+async fn a_file_goes_in_from_a_path_and_out_to_a_path_in_pieces() {
+    use privcord_engine::FileTarget;
+    let wire = Arc::new(Wire::default());
+    let (e, _events) = EngineHandle::start(ports(wire)).unwrap();
+    e.create_identity().await.unwrap();
+    let me = e.snapshot().await.unwrap().own_uid.unwrap();
+    let dir = std::env::temp_dir().join(format!("privcord-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("in.bin");
+    let data: Vec<u8> = (0..3_500_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src, &data).unwrap();
+
+    let id = e
+        .send_file_from(
+            FileTarget::Person(me.clone()),
+            "../in.bin",
+            "application/octet-stream",
+            &src,
+            None,
+        )
+        .await
+        .unwrap();
+    let out = dir.join("out.bin");
+    let (name, mime) = e.save_file_to(&id, &out).unwrap().expect("stored");
+    assert_eq!(std::fs::read(&out).unwrap(), data);
+    assert!(!name.contains('/'), "{name}");
+    assert_eq!(mime, "application/octet-stream");
+
+    // Nothing is stored for an empty file, a missing one, or one past the limit (a hole, so it takes no disk).
+    let empty = dir.join("empty.bin");
+    std::fs::write(&empty, b"").unwrap();
+    let huge = dir.join("huge.bin");
+    std::fs::File::create(&huge)
+        .unwrap()
+        .set_len(privcord_domain::limits::MAX_FILE_BYTES as u64 + 1)
+        .unwrap();
+    for path in [empty, huge, dir.join("missing.bin")] {
+        assert_eq!(
+            e.send_file_from(
+                FileTarget::Person(me.clone()),
+                "x",
+                "text/plain",
+                &path,
+                None
+            )
+            .await,
+            Err(ErrorCode::BadFile)
+        );
+    }
+    let unknown = privcord_domain::MessageId::new("nobody-0000").unwrap();
+    assert!(e.save_file_to(&unknown, &out).unwrap().is_none());
+    std::fs::remove_dir_all(&dir).ok();
+}

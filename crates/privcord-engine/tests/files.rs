@@ -10,7 +10,7 @@ use privcord_crypto::rng::SeededEntropy;
 use privcord_domain::{
     message::DeliveryState, privacy::ContactTrust, state::ConnectionPath, UserId,
 };
-use privcord_engine::{Core, Ports};
+use privcord_engine::{Core, FileBody, Ports};
 use privcord_ports::testing::{
     FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport,
 };
@@ -256,12 +256,17 @@ fn bad_sizes_and_unwanted_files_are_refused() {
             .send_file(&b.uid, "x", "text/plain", Vec::new(), None),
         Err(privcord_engine::ErrorCode::BadFile)
     );
+    let reserved = a.core.reserve_file_id().unwrap();
     assert_eq!(
         a.core.send_file(
             &b.uid,
             "big",
             "text/plain",
-            vec![1; 50 * 1024 * 1024 + 1],
+            FileBody::Staged {
+                id: reserved,
+                size: privcord_domain::limits::MAX_FILE_BYTES + 1,
+                sha256: "x".into(),
+            },
             None
         ),
         Err(privcord_engine::ErrorCode::BadFile)
@@ -670,10 +675,11 @@ fn erasing_a_chat_also_erases_a_saved_part_of_a_file() {
     b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
     pump_limited(&mut a, &mut b, 150);
     let held = || {
-        b.storage
-            .kv(&format!("file.part.{id}.s0"))
-            .unwrap()
-            .is_some_and(|v| !v.is_empty())
+        b.storage.part_read(&id, 0, 1).unwrap().is_some()
+            && b.storage
+                .kv(&format!("file.part.{id}"))
+                .unwrap()
+                .is_some_and(|v| !v.is_empty())
     };
     assert!(held(), "a part of the file was saved");
     let report = b
@@ -823,14 +829,15 @@ fn the_sender_never_has_more_than_one_window_in_flight_until_the_receiver_answer
 }
 
 #[test]
-fn files_up_to_fifty_megabytes_are_accepted_and_more_is_refused() {
+fn files_up_to_fifty_megabytes_go_to_a_group_and_more_is_refused() {
     let clock = FakeClock::at(1_700_000_000_000);
     let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
     befriend(&mut a, &mut b);
+    let gid = a.core.create_group("Trip", &[b.uid.clone()]).unwrap();
     assert!(a
         .core
-        .send_file(
-            &b.uid,
+        .send_group_file(
+            &gid,
             "ok.bin",
             "application/octet-stream",
             vec![7; 50 * 1024 * 1024],
@@ -838,8 +845,8 @@ fn files_up_to_fifty_megabytes_are_accepted_and_more_is_refused() {
         )
         .is_ok());
     assert_eq!(
-        a.core.send_file(
-            &b.uid,
+        a.core.send_group_file(
+            &gid,
             "no.bin",
             "application/octet-stream",
             vec![7; 50 * 1024 * 1024 + 1],
@@ -847,6 +854,17 @@ fn files_up_to_fifty_megabytes_are_accepted_and_more_is_refused() {
         ),
         Err(privcord_engine::ErrorCode::BadFile)
     );
+    // A direct chat takes the same file (and bigger ones: its limit is 500 MB).
+    assert!(a
+        .core
+        .send_file(
+            &b.uid,
+            "ok2.bin",
+            "application/octet-stream",
+            vec![7; 50 * 1024 * 1024 + 1],
+            None
+        )
+        .is_ok());
 }
 
 /// A 17 MB file crosses between two linked engines intact and is acknowledged (and prints how long the engine alone took).
@@ -973,11 +991,14 @@ fn a_file_is_staged_while_it_arrives_and_staging_is_always_cleaned_up() {
         b.storage.part_read(&id, 0, 1).unwrap().is_some(),
         "the window that arrived is staged in the database"
     );
-    // The transfer is abandoned (the link goes): the staged bytes go with it, within a minute.
+    // The link goes: what arrived is kept for the sender's next try, and goes after a day if nobody goes on from it.
     b.core.link_down(&au);
     b.clock.advance(61_000);
     b.core.tick();
-    assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None, "swept");
+    assert!(b.storage.part_read(&id, 0, 1).unwrap().is_some(), "kept");
+    b.clock.advance(25 * 3_600_000);
+    b.core.tick();
+    assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None, "expired");
 
     // A whole transfer ends with the file stored and nothing staged.
     let clock = FakeClock::at(1_700_000_000_000);
@@ -1000,4 +1021,90 @@ fn a_file_is_staged_while_it_arrives_and_staging_is_always_cleaned_up() {
     assert_eq!(file_of(b, &id).unwrap().bytes, data);
     assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None);
     assert_eq!(state_of(a, &id), DeliveryState::Delivered);
+}
+
+/// A file staged in the database by the caller (as the phone does with a file it picked) is sent without ever being held
+/// whole in memory by the engine, arrives intact, and a transfer cut off goes on from the staged bytes: the sender
+/// resends only what the receiver did not get.
+#[test]
+fn a_staged_file_is_sent_and_a_cut_transfer_resumes_from_what_is_staged() {
+    use privcord_domain::files::FileHasher;
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let data = sample(12_288 * 200 + 5);
+    let id = a.core.reserve_file_id().unwrap();
+    let mut hash = FileHasher::new();
+    for (k, piece) in data.chunks(100_000).enumerate() {
+        a.storage
+            .part_write(&id, data.len() as u64, (k * 100_000) as u64, piece)
+            .unwrap();
+        hash.update(piece);
+    }
+    // While it is being staged the sweep leaves it alone.
+    a.clock.advance(61_000);
+    a.core.tick();
+    assert!(a.storage.part_read(&id, 0, 1).unwrap().is_some());
+    let sent = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            FileBody::Staged {
+                id: id.clone(),
+                size: data.len(),
+                sha256: hash.finish_b64(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(sent, id);
+    assert_eq!(a.storage.part_read(&id, 0, 1).unwrap(), None, "committed");
+    assert_eq!(file_of(&a, &id).unwrap().bytes, data);
+
+    let (au, bu) = (a.uid.clone(), b.uid.clone());
+    a.transport.set_connected(&bu, true);
+    b.transport.set_connected(&au, true);
+    a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
+    let delivered = pump_limited(&mut a, &mut b, 120);
+    assert!(delivered >= 100);
+    assert!(file_of(&b, &id).is_none());
+    // The link goes: what arrived stays staged (nothing is copied to the key-value store) past the sweep.
+    b.core.link_down(&au);
+    a.core.link_down(&bu);
+    a.transport.drain();
+    b.transport.drain();
+    b.clock.advance(61_000);
+    b.core.tick();
+    assert!(
+        b.storage.part_read(&id, 0, 1).unwrap().is_some(),
+        "kept for the next attempt"
+    );
+    // Bob restarts from the same storage and the file goes on from there.
+    let (storage, secure, bclock) = (b.storage.clone(), b.secure.clone(), b.clock.clone());
+    let mut b = start("bob-2", storage, secure, bclock, false);
+    a.transport.set_connected(&bu, true);
+    b.transport.set_connected(&au, true);
+    a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
+    let mut resent = 0;
+    loop {
+        let (fa, fb) = (a.transport.drain(), b.transport.drain());
+        if fa.is_empty() && fb.is_empty() {
+            break;
+        }
+        for (_, f) in fa {
+            resent += usize::from(f.len() > 10_000);
+            b.core.frame_received(&au, &f);
+        }
+        for (_, f) in fb {
+            a.core.frame_received(&bu, &f);
+        }
+    }
+    assert_eq!(file_of(&b, &id).expect("file arrived").bytes, data);
+    assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None);
+    assert!(resent < 150, "resent {resent} of 201 chunks");
 }

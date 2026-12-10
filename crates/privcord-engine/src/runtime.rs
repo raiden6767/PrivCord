@@ -5,7 +5,7 @@
 //! around the engine. A timer drives retries. `shutdown` stops accepting commands, ends every session, joins the thread
 //! and reports whether it ended cleanly.
 
-use crate::core::InvitePreview;
+use crate::core::{FileBody, InvitePreview};
 use crate::{
     api::{DesktopWindow, MessagePage, SendRecipient, Snapshot},
     core::{Core, LinkSecurity, Ports},
@@ -16,11 +16,18 @@ use privcord_domain::{
     killswitch::KillSwitchReport, privacy::ContactTrust, state::ConnectionPath, ConversationId,
     MessageId, UserId,
 };
-use privcord_ports::StoredFile;
-use std::{collections::BTreeMap, sync::Mutex, thread::JoinHandle, time::Duration};
+use privcord_ports::{Storage, StoredFile};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+    time::Duration,
+};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
+/// Bytes read from or written to a file in one step.
+const STAGE_STEP: usize = 1 << 20;
 /// Commands waiting for the engine. A full queue rejects with [`ErrorCode::Busy`] instead of growing without bound.
 pub const COMMAND_QUEUE: usize = 256;
 const TICK: Duration = Duration::from_secs(1);
@@ -67,10 +74,12 @@ enum Command {
         to: FileTarget,
         name: String,
         mime: String,
-        bytes: Vec<u8>,
+        body: FileBody,
         reply_to: Option<MessageId>,
         reply: Reply<MessageId>,
     },
+    ReserveFileId(Reply<MessageId>),
+    ReleaseFileId(MessageId),
     LoadFile {
         id: MessageId,
         reply: Reply<Option<StoredFile>>,
@@ -371,10 +380,17 @@ pub enum GroupOp {
 }
 
 /// A handle to a running engine. Cheap to share by reference; dropping it shuts the engine down.
-#[derive(Debug)]
 pub struct EngineHandle {
     tx: mpsc::Sender<Command>,
+    /// The engine's database, for files read and written outside the engine's thread a piece at a time.
+    storage: Arc<dyn Storage>,
     thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for EngineHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EngineHandle(..)")
+    }
 }
 
 fn pump(core: &mut Core, cmd: Command) -> bool {
@@ -406,15 +422,15 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
             to,
             name,
             mime,
-            bytes,
+            body,
             reply_to,
             reply,
         } => drop(reply.send(match to {
-            FileTarget::Person(p) => core.send_file(&p, &name, &mime, bytes, reply_to.as_ref()),
-            FileTarget::Group(g) => {
-                core.send_group_file(&g, &name, &mime, bytes, reply_to.as_ref())
-            }
+            FileTarget::Person(p) => core.send_file(&p, &name, &mime, body, reply_to.as_ref()),
+            FileTarget::Group(g) => core.send_group_file(&g, &name, &mime, body, reply_to.as_ref()),
         })),
+        Command::ReserveFileId(reply) => drop(reply.send(core.reserve_file_id())),
+        Command::ReleaseFileId(id) => core.release_file_id(&id),
         Command::LoadFile { id, reply } => drop(reply.send(core.file(&id))),
         Command::Misc { op, reply } => drop(
             reply.send(match op {
@@ -679,6 +695,7 @@ impl EngineHandle {
         ports: Ports,
         context: &str,
     ) -> Result<(Self, EventStream), ErrorCode> {
+        let storage = ports.storage.clone();
         let mut core = Core::new_with_context(ports, context)?;
         let events = core.subscribe();
         let (tx, mut rx) = mpsc::channel::<Command>(COMMAND_QUEUE);
@@ -721,6 +738,7 @@ impl EngineHandle {
         Ok((
             Self {
                 tx,
+                storage,
                 thread: Mutex::new(Some(thread)),
             },
             events,
@@ -807,11 +825,92 @@ impl EngineHandle {
             to,
             name: name.to_owned(),
             mime: mime.to_owned(),
-            bytes,
+            body: FileBody::Bytes(bytes),
             reply_to: reply_to.cloned(),
             reply,
         })
         .await
+    }
+
+    /// Send a file that is read from `path` a piece at a time, so its size is not held in memory: it is staged in the
+    /// database (and hashed) first, then queued like any other file. Up to the limit of the chat it goes to.
+    pub async fn send_file_from(
+        &self,
+        to: FileTarget,
+        name: &str,
+        mime: &str,
+        path: &std::path::Path,
+        reply_to: Option<&MessageId>,
+    ) -> Result<MessageId, ErrorCode> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path).map_err(|_| ErrorCode::BadFile)?;
+        let size = usize::try_from(file.metadata().map_err(|_| ErrorCode::BadFile)?.len())
+            .map_err(|_| ErrorCode::BadFile)?;
+        if size == 0 || size > privcord_domain::limits::MAX_FILE_BYTES {
+            return Err(ErrorCode::BadFile);
+        }
+        let id = self.ask(Command::ReserveFileId).await?;
+        let staged = (|| -> Result<String, ErrorCode> {
+            let mut hash = privcord_domain::files::FileHasher::new();
+            let mut buf = vec![0u8; STAGE_STEP];
+            let mut at = 0usize;
+            while at < size {
+                let want = STAGE_STEP.min(size - at);
+                let Some(piece) = buf.get_mut(..want) else {
+                    return Err(ErrorCode::BadFile);
+                };
+                file.read_exact(piece).map_err(|_| ErrorCode::BadFile)?;
+                hash.update(piece);
+                self.storage
+                    .part_write(&id, size as u64, at as u64, piece)
+                    .map_err(ErrorCode::from)?;
+                at += want;
+            }
+            Ok(hash.finish_b64())
+        })();
+        let sha256 = match staged {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = self.tx.send(Command::ReleaseFileId(id)).await;
+                return Err(e);
+            }
+        };
+        self.ask(|reply| Command::SendFile {
+            to,
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            body: FileBody::Staged { id, size, sha256 },
+            reply_to: reply_to.cloned(),
+            reply,
+        })
+        .await
+    }
+
+    /// Copy a stored file to `path` a piece at a time. Returns its name and type, or `None` if there is no such file.
+    pub fn save_file_to(
+        &self,
+        id: &MessageId,
+        path: &std::path::Path,
+    ) -> Result<Option<(String, String)>, ErrorCode> {
+        use std::io::Write;
+        let Some(info) = self.storage.file_info(id).map_err(ErrorCode::from)? else {
+            return Ok(None);
+        };
+        let mut out = std::fs::File::create(path).map_err(|_| ErrorCode::BadFile)?;
+        let mut at = 0u64;
+        while at < info.size {
+            let want = usize::try_from(info.size - at).map_or(STAGE_STEP, |n| n.min(STAGE_STEP));
+            let piece = self
+                .storage
+                .file_read(id, at, want)
+                .map_err(ErrorCode::from)?
+                .filter(|p| p.len() == want)
+                .ok_or(ErrorCode::BadFile)?;
+            out.write_all(&piece).map_err(|_| ErrorCode::BadFile)?;
+            at += want as u64;
+        }
+        out.flush().map_err(|_| ErrorCode::BadFile)?;
+        Ok(Some((info.name, info.mime)))
     }
     pub async fn load_file(&self, id: &MessageId) -> Result<Option<StoredFile>, ErrorCode> {
         self.ask(|reply| Command::LoadFile {
