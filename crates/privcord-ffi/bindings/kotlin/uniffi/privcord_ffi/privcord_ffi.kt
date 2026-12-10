@@ -1168,6 +1168,12 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1350,6 +1356,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_retry_message(`ptr`: Pointer,`messageId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_save_file_path(`ptr`: Pointer,`messageId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_schedule_message(`ptr`: Pointer,`target`: RustBuffer.ByValue,`group`: Byte,`text`: RustBuffer.ByValue,`at`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -1360,7 +1368,11 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_file(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_send_file_path(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_group_file(`ptr`: Pointer,`group`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_send_group_file_path(`ptr`: Pointer,`group`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_group_message(`ptr`: Pointer,`group`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1772,6 +1784,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_retry_message(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_save_file_path(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_schedule_message(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_search(
@@ -1782,7 +1796,11 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_file(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_send_file_path(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file_path(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_group_message(
     ): Short
@@ -2145,6 +2163,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_retry_message() != 1610.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_save_file_path() != 13730.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_schedule_message() != 2140.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2160,7 +2181,13 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_file() != 52032.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_file_path() != 60374.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file() != 47013.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file_path() != 27912.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_group_message() != 844.toShort()) {
@@ -3934,6 +3961,11 @@ public interface PrivcordEngineInterface {
     fun `retryMessage`(`messageId`: kotlin.String)
     
     /**
+     * Write a file message's bytes to `path` a piece at a time. Returns its name and type, or nothing if we do not have it.
+     */
+    fun `saveFilePath`(`messageId`: kotlin.String, `path`: kotlin.String): SavedFileDto?
+    
+    /**
      * Write a message to go out at `at` (milliseconds): to a friend (`group` false, `target` their uid) or a group.
      * Kept on this device, and sent by it.
      */
@@ -3960,9 +3992,19 @@ public interface PrivcordEngineInterface {
     fun `sendFile`(`peer`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `data`: kotlin.ByteArray, `replyTo`: kotlin.String?): kotlin.String
     
     /**
+     * Send a file read from `path` a piece at a time (so a big one is never held in memory) to a person. Up to 500 MB.
+     */
+    fun `sendFilePath`(`peer`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `path`: kotlin.String, `replyTo`: kotlin.String?): kotlin.String
+    
+    /**
      * Send a file to every other member of a group.
      */
     fun `sendGroupFile`(`group`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `data`: kotlin.ByteArray, `replyTo`: kotlin.String?): kotlin.String
+    
+    /**
+     * Like `send_file_path`, to every other member of a group (at most 50 MB).
+     */
+    fun `sendGroupFilePath`(`group`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `path`: kotlin.String, `replyTo`: kotlin.String?): kotlin.String
     
     fun `sendGroupMessage`(`group`: kotlin.String, `text`: kotlin.String, `replyTo`: kotlin.String?): kotlin.String
     
@@ -5152,6 +5194,22 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
+     * Write a file message's bytes to `path` a piece at a time. Returns its name and type, or nothing if we do not have it.
+     */
+    @Throws(FfiException::class)override fun `saveFilePath`(`messageId`: kotlin.String, `path`: kotlin.String): SavedFileDto? {
+            return FfiConverterOptionalTypeSavedFileDto.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_save_file_path(
+        it, FfiConverterString.lower(`messageId`),FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Write a message to go out at `at` (milliseconds): to a friend (`group` false, `target` their uid) or a group.
      * Kept on this device, and sent by it.
      */
@@ -5232,6 +5290,22 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
+     * Send a file read from `path` a piece at a time (so a big one is never held in memory) to a person. Up to 500 MB.
+     */
+    @Throws(FfiException::class)override fun `sendFilePath`(`peer`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `path`: kotlin.String, `replyTo`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_send_file_path(
+        it, FfiConverterString.lower(`peer`),FfiConverterString.lower(`name`),FfiConverterString.lower(`mime`),FfiConverterString.lower(`path`),FfiConverterOptionalString.lower(`replyTo`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Send a file to every other member of a group.
      */
     @Throws(FfiException::class)override fun `sendGroupFile`(`group`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `data`: kotlin.ByteArray, `replyTo`: kotlin.String?): kotlin.String {
@@ -5240,6 +5314,22 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_send_group_file(
         it, FfiConverterString.lower(`group`),FfiConverterString.lower(`name`),FfiConverterString.lower(`mime`),FfiConverterByteArray.lower(`data`),FfiConverterOptionalString.lower(`replyTo`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Like `send_file_path`, to every other member of a group (at most 50 MB).
+     */
+    @Throws(FfiException::class)override fun `sendGroupFilePath`(`group`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `path`: kotlin.String, `replyTo`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_send_group_file_path(
+        it, FfiConverterString.lower(`group`),FfiConverterString.lower(`name`),FfiConverterString.lower(`mime`),FfiConverterString.lower(`path`),FfiConverterOptionalString.lower(`replyTo`),_status)
 }
     }
     )
@@ -8188,6 +8278,41 @@ public object FfiConverterTypeRestoreDto: FfiConverterRustBuffer<RestoreDto> {
 
 
 /**
+ * A file written out to a path: what it is called and what type it is.
+ */
+data class SavedFileDto (
+    var `name`: kotlin.String, 
+    var `mime`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSavedFileDto: FfiConverterRustBuffer<SavedFileDto> {
+    override fun read(buf: ByteBuffer): SavedFileDto {
+        return SavedFileDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SavedFileDto) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`mime`)
+    )
+
+    override fun write(value: SavedFileDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`mime`, buf)
+    }
+}
+
+
+
+/**
  * A message written for later on this device.
  */
 data class ScheduledDto (
@@ -10906,6 +11031,38 @@ public object FfiConverterOptionalTypePreviewDto: FfiConverterRustBuffer<Preview
         } else {
             buf.put(1)
             FfiConverterTypePreviewDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSavedFileDto: FfiConverterRustBuffer<SavedFileDto?> {
+    override fun read(buf: ByteBuffer): SavedFileDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSavedFileDto.read(buf)
+    }
+
+    override fun allocationSize(value: SavedFileDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSavedFileDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SavedFileDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSavedFileDto.write(value, buf)
         }
     }
 }
