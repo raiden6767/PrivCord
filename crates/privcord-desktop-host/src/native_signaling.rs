@@ -49,7 +49,7 @@ const TICK_EVERY: Duration = Duration::from_millis(500);
 /// A put waits this long for a relay to be online, as the page did.
 const PUT_WAIT: Duration = Duration::from_secs(20);
 const PUT_RETRY: Duration = Duration::from_secs(3);
-const IDLE_SLEEP: Duration = Duration::from_millis(20);
+const IDLE_SLEEP: Duration = Duration::from_millis(60);
 /// Keep a sustained stream from turning the worker into an unbounded busy loop while keeping traffic responsive.
 const BUSY_SLEEP: Duration = Duration::from_millis(2);
 /// A socket that has been silent this long is asked a question (a WebSocket ping, which every relay answers)...
