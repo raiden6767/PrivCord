@@ -314,7 +314,7 @@ export function Composer({
           onClick={() => fileInput.current?.click()}
           disabled={disabled || uploading}
           aria-label="Send a file"
-          title="Send a file (up to 50 MB)"
+          title="Send a file (up to 2 GB in a direct chat, 50 MB in a group)"
         >
           <PaperclipIcon size={18} />
         </button>

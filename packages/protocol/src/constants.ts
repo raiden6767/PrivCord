@@ -35,6 +35,15 @@ export const MAX_GROUP_MEMBERS = 10;
 /** Largest file that can be sent (50 MiB). The shared engine sends it in windows and resumes a cut-off transfer. */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
+/**
+ * Largest file a desktop or phone sends in a direct chat (2 GB, a little under 2 GiB so every size fits a 32-bit int on
+ * Android). Groups stay at MAX_FILE_BYTES. Big files go to and from disk in pieces, never whole through the page.
+ */
+export const MAX_DIRECT_FILE_BYTES = 2_000_000_000;
+
+/** Pieces a big file is read and handed to the engine in. */
+export const UPLOAD_SLICE_BYTES = 4 * 1024 * 1024;
+
 /** Raw bytes per file chunk. Base64 makes it 16 KiB on the wire, the safe size for a data channel message. */
 export const FILE_CHUNK_BYTES = 12 * 1024;
 

@@ -24,6 +24,8 @@ use std::sync::Arc;
 
 /// How long a retrying sender waits for `file_have` before sending the whole file (to a receiver that may not know it).
 pub(super) const HAVE_WAIT_MS: i64 = 10_000;
+/// An upload (a file handed over in pieces) that is not finished within this long is removed.
+const UPLOAD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 /// How often staged files nobody is receiving are swept out.
 const PART_SWEEP_MS: i64 = 60_000;
 /// A transfer the receiver has not answered for this long is dropped (the retry offers it again).
@@ -411,12 +413,14 @@ impl Core {
         if now - self.parts_swept_at >= PART_SWEEP_MS {
             self.parts_swept_at = now;
             self.expire_partials();
+            // An upload nobody finished within six hours is given up.
+            self.staging.retain(|_, at| now - *at < UPLOAD_TTL_MS);
             // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
             let live: Vec<MessageId> = self
                 .peers
                 .values()
                 .flat_map(|p| p.files.active_ids())
-                .chain(self.staging.iter().cloned())
+                .chain(self.staging.keys().cloned())
                 .chain(
                     self.part_ids()
                         .into_iter()

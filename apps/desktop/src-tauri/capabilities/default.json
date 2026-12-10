@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "notification:default",
+    "dialog:allow-save",
     "core:window:allow-set-content-protected",
     "core:window:allow-set-title",
     "core:window:allow-close",

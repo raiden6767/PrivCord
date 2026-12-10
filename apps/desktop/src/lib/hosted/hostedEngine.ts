@@ -6,7 +6,10 @@
  * Same job as `RustChatEngine` on Android.
  */
 import {
+  MAX_DIRECT_FILE_BYTES,
   MAX_FILE_BYTES,
+  UPLOAD_SLICE_BYTES,
+  formatBytes,
   createManualSignal,
   decodeManualSignal,
   encodeManualSignal,
@@ -819,6 +822,32 @@ export class HostedChatEngine implements ChatEngineApi {
     } catch (e) {
       return { ok: false, error: friendly(e) };
     }
+  }
+
+  async sendBigFile(convId: string, file: File, replyToId?: string): Promise<SendResult> {
+    if (!this.engine.bigFiles) return { ok: false, error: `Files can be at most ${formatBytes(MAX_FILE_BYTES)}.` };
+    if (this.kindOf(convId) === 'group') return { ok: false, error: `Groups take files up to ${formatBytes(MAX_FILE_BYTES)}.` };
+    if (file.size > MAX_DIRECT_FILE_BYTES) return { ok: false, error: `Files can be at most ${formatBytes(MAX_DIRECT_FILE_BYTES)}.` };
+    let id: string | null = null;
+    try {
+      id = await this.engine.call<string>('begin_file_upload', { size: file.size });
+      for (let offset = 0; offset < file.size; offset += UPLOAD_SLICE_BYTES) {
+        const piece = new Uint8Array(await file.slice(offset, offset + UPLOAD_SLICE_BYTES).arrayBuffer());
+        await this.engine.uploadChunk({ id, size: file.size, offset }, piece);
+      }
+      const staged = id;
+      id = null;
+      await this.engine.call('finish_file_upload', { peer: convId, id: staged, name: file.name, mime: file.type || 'application/octet-stream', size: file.size, reply_to: replyToId });
+      this.scheduleRefresh();
+      return { ok: true };
+    } catch (e) {
+      if (id) await this.engine.call('cancel_file_upload', { id }).catch(() => undefined);
+      return { ok: false, error: friendly(e) };
+    }
+  }
+
+  saveFile(messageId: string, name: string): Promise<boolean> {
+    return this.engine.saveFileAs(messageId, name);
   }
 
   async getFile(messageId: string): Promise<{ blob: Blob; meta: FileMeta } | null> {

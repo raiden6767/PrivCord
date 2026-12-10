@@ -846,32 +846,90 @@ impl EngineHandle {
         let mut file = std::fs::File::open(path).map_err(|_| ErrorCode::BadFile)?;
         let size = usize::try_from(file.metadata().map_err(|_| ErrorCode::BadFile)?.len())
             .map_err(|_| ErrorCode::BadFile)?;
+        let id = self.begin_upload(size).await?;
+        let mut buf = vec![0u8; STAGE_STEP];
+        let mut at = 0usize;
+        while at < size {
+            let want = STAGE_STEP.min(size - at);
+            let Some(piece) = buf.get_mut(..want) else {
+                self.cancel_upload(&id).await;
+                return Err(ErrorCode::BadFile);
+            };
+            let step = file
+                .read_exact(piece)
+                .map_err(|_| ErrorCode::BadFile)
+                .and_then(|()| self.upload_write(&id, size, at, piece));
+            if let Err(e) = step {
+                self.cancel_upload(&id).await;
+                return Err(e);
+            }
+            at += want;
+        }
+        self.finish_upload(to, id, name, mime, size, reply_to).await
+    }
+
+    /// Starts a file the caller will hand over in pieces (for a page that has the file but not its place on disk): the id
+    /// it is staged under. `size` is checked here, before anything is written. Give the pieces to
+    /// [`upload_write`](Self::upload_write), then [`finish_upload`](Self::finish_upload) (or give up with
+    /// [`cancel_upload`](Self::cancel_upload)); an upload left alone is removed after six hours.
+    pub async fn begin_upload(&self, size: usize) -> Result<MessageId, ErrorCode> {
         if size == 0 || size > privcord_domain::limits::MAX_FILE_BYTES {
             return Err(ErrorCode::BadFile);
         }
-        let id = self.ask(Command::ReserveFileId).await?;
-        let staged = (|| -> Result<String, ErrorCode> {
+        self.ask(Command::ReserveFileId).await
+    }
+
+    /// One piece of an upload: `data` goes at `offset` in a file of `size` bytes. Pieces may come in any order.
+    pub fn upload_write(
+        &self,
+        id: &MessageId,
+        size: usize,
+        offset: usize,
+        data: &[u8],
+    ) -> Result<(), ErrorCode> {
+        if size == 0 || size > privcord_domain::limits::MAX_FILE_BYTES {
+            return Err(ErrorCode::BadFile);
+        }
+        self.storage
+            .part_write(id, size as u64, offset as u64, data)
+            .map_err(ErrorCode::from)
+    }
+
+    /// Gives up an upload: whatever was staged is removed.
+    pub async fn cancel_upload(&self, id: &MessageId) {
+        let _ = self.tx.send(Command::ReleaseFileId(id.clone())).await;
+    }
+
+    /// The whole upload is staged: it is hashed (read back a piece at a time) and queued like any other file.
+    pub async fn finish_upload(
+        &self,
+        to: FileTarget,
+        id: MessageId,
+        name: &str,
+        mime: &str,
+        size: usize,
+        reply_to: Option<&MessageId>,
+    ) -> Result<MessageId, ErrorCode> {
+        let hashed = (|| -> Result<String, ErrorCode> {
             let mut hash = privcord_domain::files::FileHasher::new();
-            let mut buf = vec![0u8; STAGE_STEP];
             let mut at = 0usize;
             while at < size {
                 let want = STAGE_STEP.min(size - at);
-                let Some(piece) = buf.get_mut(..want) else {
-                    return Err(ErrorCode::BadFile);
-                };
-                file.read_exact(piece).map_err(|_| ErrorCode::BadFile)?;
-                hash.update(piece);
-                self.storage
-                    .part_write(&id, size as u64, at as u64, piece)
-                    .map_err(ErrorCode::from)?;
+                let piece = self
+                    .storage
+                    .part_read(&id, at as u64, want)
+                    .map_err(ErrorCode::from)?
+                    .filter(|p| p.len() == want)
+                    .ok_or(ErrorCode::BadFile)?;
+                hash.update(&piece);
                 at += want;
             }
             Ok(hash.finish_b64())
         })();
-        let sha256 = match staged {
+        let sha256 = match hashed {
             Ok(h) => h,
             Err(e) => {
-                let _ = self.tx.send(Command::ReleaseFileId(id)).await;
+                self.cancel_upload(&id).await;
                 return Err(e);
             }
         };

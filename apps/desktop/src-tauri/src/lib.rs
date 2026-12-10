@@ -266,6 +266,7 @@ pub fn run() {
     // In-app updates: the settings (public key, where to look) are in tauri.conf.json under plugins.updater.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     let builder = builder.plugin(tauri_plugin_notification::init()).setup(|app| {
         #[cfg(desktop)]
         {
@@ -299,6 +300,8 @@ pub fn run() {
         engine_host::engine_invoke,
         engine_host::engine_send_file,
         engine_host::engine_load_file,
+        engine_host::engine_upload_write,
+        engine_host::engine_save_file,
         engine_host::engine_stop,
         engine_host::engine_seed_identity,
         engine_host::engine_erase,

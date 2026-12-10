@@ -576,3 +576,102 @@ fn a_file_is_staged_in_pieces_read_in_pieces_and_committed_with_its_message() {
         assert_eq!(db.part_read(&a, 0, 4).unwrap(), None);
     }
 }
+
+/// A file is kept as rows of one megabyte: committing it copies nothing, dropping a part after its commit leaves the
+/// file alone, and every way of removing a file or its message removes its rows too.
+#[test]
+fn a_file_is_kept_in_megabyte_rows_and_every_removal_takes_the_rows_with_it() {
+    use privcord_ports::EraseScope;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.db");
+    let db = SqliteStorage::open(&path).unwrap();
+    let rows = |id: &str| -> i64 {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM file_chunks WHERE message_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let alice = UserId::new("alice").unwrap();
+    let put = |db: &SqliteStorage, id: &MessageId| {
+        let row = StoredMessage {
+            conversation: ConversationId::Direct(alice.clone()),
+            message: ChatMessage::outgoing(alice.clone(), "x", 1, id.clone(), None).unwrap(),
+        };
+        db.apply(&[
+            StorageOp::InsertMessage(row),
+            StorageOp::CommitPart {
+                message_id: id.clone(),
+                name: "f.bin".into(),
+                mime: "application/octet-stream".into(),
+            },
+        ])
+        .unwrap();
+    };
+    let whole: Vec<u8> = (0..(2 * (1 << 20) + 12_345) as u32)
+        .map(|i| (i % 253) as u8)
+        .collect();
+    let one = mid("11111111-1111-4111-8111-111111111111");
+    // Written in windows that straddle the row boundaries.
+    for (k, piece) in whole.chunks(786_432).enumerate() {
+        db.part_write(&one, whole.len() as u64, (k * 786_432) as u64, piece)
+            .unwrap();
+    }
+    assert_eq!(rows(one.as_str()), 3);
+    put(&db, &one);
+    assert_eq!(rows(one.as_str()), 3, "the commit copied nothing");
+    // A part dropped after its commit (the engine does this on some paths) leaves the stored file alone.
+    db.part_drop(&one).unwrap();
+    db.part_sweep(&[]).unwrap();
+    assert_eq!(rows(one.as_str()), 3);
+    assert!(db.file(&one).unwrap().unwrap().bytes == whole);
+    assert_eq!(
+        db.file_read(&one, (1 << 20) - 3, 10).unwrap().unwrap(),
+        whole[(1 << 20) - 3..(1 << 20) + 7]
+    );
+    // Sending a file again under the same id starts the part from nothing.
+    db.part_write(&one, 5, 0, &[1, 2, 3, 4, 5]).unwrap();
+    assert_eq!(db.part_read(&one, 0, 5).unwrap().unwrap(), [1, 2, 3, 4, 5]);
+
+    // Deleting the message, tombstoning it and erasing its conversation each remove the rows.
+    let (two, three) = (
+        mid("22222222-2222-4222-8222-222222222222"),
+        mid("33333333-3333-4333-8333-333333333333"),
+    );
+    for id in [&two, &three] {
+        db.part_write(id, whole.len() as u64, 0, &whole).unwrap();
+        put(&db, id);
+        assert_eq!(rows(id.as_str()), 3);
+    }
+    db.apply(&[StorageOp::DeleteMessage(two.clone())]).unwrap();
+    assert_eq!(rows(two.as_str()), 0);
+    assert_eq!(db.file_read(&two, 0, 1).unwrap(), None);
+    db.apply(&[StorageOp::Tombstone(three.clone())]).unwrap();
+    assert_eq!(rows(three.as_str()), 0);
+    let four = mid("44444444-4444-4444-8444-444444444444");
+    db.part_write(&four, whole.len() as u64, 0, &whole).unwrap();
+    put(&db, &four);
+    db.apply(&[StorageOp::Erase(EraseScope::Conversation(
+        ConversationId::Direct(alice.clone()),
+    ))])
+    .unwrap();
+    assert_eq!(rows(four.as_str()), 0);
+    // Rows left with nothing that owns them (a crash between steps) are swept.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO file_chunks (message_id, idx, bytes) VALUES ('orphan', 0, x'00')",
+            [],
+        )
+        .unwrap();
+    db.part_sweep(&[]).unwrap();
+    assert_eq!(rows("orphan"), 0);
+    for scope in [EraseScope::Files, EraseScope::Messages, EraseScope::All] {
+        db.part_write(&one, 3, 0, &[1, 2, 3]).unwrap();
+        db.apply(&[StorageOp::Erase(scope)]).unwrap();
+        assert_eq!(rows(one.as_str()), 0);
+    }
+}

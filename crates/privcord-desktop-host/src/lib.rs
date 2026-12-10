@@ -308,6 +308,30 @@ impl DesktopHost {
         Ok(json!(id))
     }
 
+    /// One piece of a file the page is handing over (`args`: `id`, `size`, `offset`), its bytes as they are.
+    pub fn upload_write_bytes(&self, args: &Value, data: Vec<u8>) -> Result<Value, HostError> {
+        let (size, offset) = (
+            args.get("size").and_then(Value::as_u64),
+            args.get("offset").and_then(Value::as_u64),
+        );
+        let (Some(size), Some(offset)) = (size, offset) else {
+            return Err("missing size or offset".into());
+        };
+        self.engine
+            .write_file_upload(text(args, "id")?, size, offset, data)
+            .map_err(failed)?;
+        Ok(Value::Null)
+    }
+
+    /// Writes a stored file to `path` a piece at a time. Returns `{name, mime}`, or `null` if it is no longer stored.
+    pub fn save_file_to(&self, message_id: &str, path: &str) -> Result<Value, HostError> {
+        Ok(self
+            .engine
+            .save_file_path(message_id.to_owned(), path.to_owned())
+            .map_err(failed)?
+            .map_or(Value::Null, |f| json!({ "name": f.name, "mime": f.mime })))
+    }
+
     /// The bytes of a stored file as they are, or `None` if it is no longer stored.
     pub fn load_file_bytes(&self, message_id: &str) -> Result<Option<Vec<u8>>, HostError> {
         Ok(self
@@ -364,6 +388,45 @@ impl DesktopHost {
             "accept_invite" => Ok(json!(e
                 .accept_invite(text(args, "text")?)
                 .map_err(failed)?)),
+            // a big file handed over in pieces (`engine_upload_write` carries the pieces): see `upload_write_bytes`
+            "begin_file_upload" => Ok(json!(e
+                .begin_file_upload(
+                    args.get("size")
+                        .and_then(Value::as_u64)
+                        .ok_or("missing number argument `size`")?
+                )
+                .map_err(failed)?)),
+            "finish_file_upload" => {
+                let size = args
+                    .get("size")
+                    .and_then(Value::as_u64)
+                    .ok_or("missing number argument `size`")?;
+                let id = if let Some(group) = maybe_text(args, "group") {
+                    e.finish_group_file_upload(
+                        group,
+                        text(args, "id")?,
+                        text(args, "name")?,
+                        text(args, "mime")?,
+                        size,
+                        maybe_text(args, "reply_to"),
+                    )
+                } else {
+                    e.finish_file_upload(
+                        text(args, "peer")?,
+                        text(args, "id")?,
+                        text(args, "name")?,
+                        text(args, "mime")?,
+                        size,
+                        maybe_text(args, "reply_to"),
+                    )
+                }
+                .map_err(failed)?;
+                Ok(json!(id))
+            }
+            "cancel_file_upload" => {
+                e.cancel_file_upload(text(args, "id")?).map_err(failed)?;
+                Ok(Value::Null)
+            }
             // messages
             "send_message" => Ok(json!(e
                 .send_message(

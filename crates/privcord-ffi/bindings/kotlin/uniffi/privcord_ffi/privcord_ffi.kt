@@ -1174,6 +1174,16 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1236,11 +1246,15 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_add_group_member(`ptr`: Pointer,`group`: RustBuffer.ByValue,`uid`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_begin_file_upload(`ptr`: Pointer,`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_ble_secret(`ptr`: Pointer,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_cancel_device_link(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_cancel_device_removal(`ptr`: Pointer,`device`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_cancel_file_upload(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_cancel_scheduled(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1275,6 +1289,10 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_dismiss_request(`ptr`: Pointer,`uid`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_export_backup(`ptr`: Pointer,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_finish_file_upload(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`size`: Long,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_finish_group_file_upload(`ptr`: Pointer,`group`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`size`: Long,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_frame_received(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`frame`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1438,6 +1456,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_wipe_everything(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_write_file_upload(`ptr`: Pointer,`id`: RustBuffer.ByValue,`size`: Long,`offset`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_privcord_ffi_fn_clone_securestorecallbacks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
     fun uniffi_privcord_ffi_fn_free_securestorecallbacks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1664,11 +1684,15 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_add_group_member(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_begin_file_upload(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_ble_secret(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_cancel_device_link(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_cancel_device_removal(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_cancel_file_upload(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_cancel_scheduled(
     ): Short
@@ -1703,6 +1727,10 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_privcordengine_dismiss_request(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_export_backup(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_finish_file_upload(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_finish_group_file_upload(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_frame_received(
     ): Short
@@ -1866,6 +1894,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_wipe_everything(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_write_file_upload(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_securestorecallbacks_load_identity(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_securestorecallbacks_save_identity(
@@ -1983,6 +2013,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_add_group_member() != 42035.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_begin_file_upload() != 12127.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_ble_secret() != 10999.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1990,6 +2023,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_cancel_device_removal() != 32243.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_cancel_file_upload() != 25178.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_cancel_scheduled() != 29662.toShort()) {
@@ -2041,6 +2077,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_export_backup() != 46179.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_finish_file_upload() != 42783.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_finish_group_file_upload() != 14618.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_frame_received() != 36264.toShort()) {
@@ -2284,6 +2326,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_wipe_everything() != 19049.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_write_file_upload() != 8287.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_securestorecallbacks_load_identity() != 55739.toShort()) {
@@ -3696,6 +3741,12 @@ public interface PrivcordEngineInterface {
     fun `addGroupMember`(`group`: kotlin.String, `uid`: kotlin.String)
     
     /**
+     * Starts a file the app has but cannot name a place on disk for (a page that picked it): returns the id it is staged
+     * under. Hand it over with `write_file_upload`, then send it with `finish_file_upload` (or `cancel_file_upload`).
+     */
+    fun `beginFileUpload`(`size`: kotlin.ULong): kotlin.String
+    
+    /**
      * The 32-byte secret shared with a friend. Bluetooth uses it only to choose which advertisements to accept; do not
      * store it or send it anywhere.
      */
@@ -3707,6 +3758,11 @@ public interface PrivcordEngineInterface {
      * Take back a removal asked for.
      */
     fun `cancelDeviceRemoval`(`device`: kotlin.String)
+    
+    /**
+     * Gives up an upload: what was staged is removed.
+     */
+    fun `cancelFileUpload`(`id`: kotlin.String)
     
     /**
      * Take a scheduled message back.
@@ -3784,6 +3840,16 @@ public interface PrivcordEngineInterface {
      * A passphrase-protected copy of friends, groups, channels, muted people and messages (no files, no recovery phrase).
      */
     fun `exportBackup`(`passphrase`: kotlin.String): kotlin.String
+    
+    /**
+     * Sends a staged upload to a person.
+     */
+    fun `finishFileUpload`(`peer`: kotlin.String, `id`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `size`: kotlin.ULong, `replyTo`: kotlin.String?): kotlin.String
+    
+    /**
+     * Sends a staged upload to every other member of a group (at most 50 MB).
+     */
+    fun `finishGroupFileUpload`(`group`: kotlin.String, `id`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `size`: kotlin.ULong, `replyTo`: kotlin.String?): kotlin.String
     
     /**
      * A frame arrived from `peer`.
@@ -4159,6 +4225,11 @@ public interface PrivcordEngineInterface {
      */
     fun `wipeEverything`(): WipeReportDto
     
+    /**
+     * One piece of an upload: `data` at `offset` in a file of `size` bytes.
+     */
+    fun `writeFileUpload`(`id`: kotlin.String, `size`: kotlin.ULong, `offset`: kotlin.ULong, `data`: kotlin.ByteArray)
+    
     companion object
 }
 
@@ -4305,6 +4376,23 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
+     * Starts a file the app has but cannot name a place on disk for (a page that picked it): returns the id it is staged
+     * under. Hand it over with `write_file_upload`, then send it with `finish_file_upload` (or `cancel_file_upload`).
+     */
+    @Throws(FfiException::class)override fun `beginFileUpload`(`size`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_begin_file_upload(
+        it, FfiConverterULong.lower(`size`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The 32-byte secret shared with a friend. Bluetooth uses it only to choose which advertisements to accept; do not
      * store it or send it anywhere.
      */
@@ -4342,6 +4430,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_cancel_device_removal(
         it, FfiConverterString.lower(`device`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Gives up an upload: what was staged is removed.
+     */
+    @Throws(FfiException::class)override fun `cancelFileUpload`(`id`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_cancel_file_upload(
+        it, FfiConverterString.lower(`id`),_status)
 }
     }
     
@@ -4596,6 +4699,38 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_export_backup(
         it, FfiConverterString.lower(`passphrase`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends a staged upload to a person.
+     */
+    @Throws(FfiException::class)override fun `finishFileUpload`(`peer`: kotlin.String, `id`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `size`: kotlin.ULong, `replyTo`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_finish_file_upload(
+        it, FfiConverterString.lower(`peer`),FfiConverterString.lower(`id`),FfiConverterString.lower(`name`),FfiConverterString.lower(`mime`),FfiConverterULong.lower(`size`),FfiConverterOptionalString.lower(`replyTo`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends a staged upload to every other member of a group (at most 50 MB).
+     */
+    @Throws(FfiException::class)override fun `finishGroupFileUpload`(`group`: kotlin.String, `id`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `size`: kotlin.ULong, `replyTo`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_finish_group_file_upload(
+        it, FfiConverterString.lower(`group`),FfiConverterString.lower(`id`),FfiConverterString.lower(`name`),FfiConverterString.lower(`mime`),FfiConverterULong.lower(`size`),FfiConverterOptionalString.lower(`replyTo`),_status)
 }
     }
     )
@@ -5818,6 +5953,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     }
     )
     }
+    
+
+    
+    /**
+     * One piece of an upload: `data` at `offset` in a file of `size` bytes.
+     */
+    @Throws(FfiException::class)override fun `writeFileUpload`(`id`: kotlin.String, `size`: kotlin.ULong, `offset`: kotlin.ULong, `data`: kotlin.ByteArray)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_write_file_upload(
+        it, FfiConverterString.lower(`id`),FfiConverterULong.lower(`size`),FfiConverterULong.lower(`offset`),FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    
     
 
     

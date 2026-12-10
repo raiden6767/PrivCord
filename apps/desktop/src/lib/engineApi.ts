@@ -50,6 +50,10 @@ export interface ChatEngineApi {
 
   send(convId: string, rawText: string, replyToId?: string): Promise<SendResult>;
   sendFile(convId: string, file: { name: string; mime: string; bytes: Uint8Array }, replyToId?: string): Promise<SendResult>;
+  /** Sends a big file from the person's disk in pieces (direct chats, up to 2 GB). Absent where the shell cannot. */
+  sendBigFile?(convId: string, file: File, replyToId?: string): Promise<SendResult>;
+  /** Saves a stored file where the person chooses, without loading it into the page. false if they cancel; absent where the shell cannot. */
+  saveFile?(messageId: string, name: string): Promise<boolean>;
   getFile(messageId: string): Promise<{ blob: Blob; meta: FileMeta } | null>;
   retry(messageId: string): Promise<void>;
   deleteMessage(messageId: string, everyone: boolean): void;
