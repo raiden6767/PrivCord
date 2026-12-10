@@ -160,14 +160,23 @@ impl Core {
                 &json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "ack", "messageId": id, "state": "READ", "at": at }),
             );
         }
-        sent || self
-            .put_sealed(
-                peer,
-                &json!({ "t": "ack", "id": id, "state": "READ", "at": at }),
-                PutKind::Msg,
-                RELAY_TTL_SEC,
-            )
-            .is_ok()
+        if sent {
+            return true;
+        }
+        // Through the service, to each of their devices (a device that was linked without the account key listens only on
+        // its own address, so a receipt for the account alone would never reach it): the sender's device hears at once.
+        let mut put = false;
+        for addr in self.addresses_of(peer) {
+            put |= self
+                .put_sealed(
+                    &addr,
+                    &json!({ "t": "ack", "id": id, "state": "READ", "at": at }),
+                    PutKind::Msg,
+                    RELAY_TTL_SEC,
+                )
+                .is_ok();
+        }
+        put
     }
 
     /// Remember a read receipt that could not be sent, and try again later.

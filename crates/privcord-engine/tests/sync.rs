@@ -5021,3 +5021,73 @@ fn a_friend_who_missed_the_device_notice_hears_of_it_again_and_reaches_a_lone_la
     }
     assert!(laptop.texts().contains(&"are you there".to_owned()));
 }
+
+/// With no direct link (only the relay), a message is acknowledged and, once the chat is opened, shown as read without
+/// waiting on any timer: both directions, one device or several on the sending side.
+#[test]
+fn relay_only_receipts_arrive_at_once_in_both_directions_for_one_or_two_devices() {
+    use privcord_domain::message::DeliveryState;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut fran = Device::new("fran", &clock);
+    fran.core.create_identity().unwrap();
+    let fran_uid = fran.core.own_uid().unwrap().clone();
+    let pat = phone.core.own_uid().unwrap().clone();
+    phone
+        .core
+        .add_contact(
+            &fran.core.own_card(Some("Fran")).unwrap(),
+            ContactTrust::Verified,
+        )
+        .unwrap();
+    fran.core
+        .add_contact(
+            &phone.core.own_card(Some("Pat")).unwrap(),
+            ContactTrust::Verified,
+        )
+        .unwrap();
+    phone.core.set_store_forward(true).unwrap();
+    fran.core.set_store_forward(true).unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    laptop.core.set_store_forward(true).unwrap();
+    for _ in 0..3 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        fran.online(&mut relay);
+    }
+
+    // Laptop -> Fran, then Fran opens the chat.
+    laptop.core.send_message(&fran_uid, "one", None).unwrap();
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        fran.online(&mut relay);
+    }
+    assert_eq!(
+        delivery(&laptop, "one"),
+        DeliveryState::Delivered,
+        "delivered"
+    );
+    fran.core.mark_read(&pat).unwrap();
+    fran.online(&mut relay);
+    laptop.online(&mut relay);
+    assert_eq!(delivery(&laptop, "one"), DeliveryState::Read, "read");
+
+    // Fran -> Pat's two devices; the laptop opens the chat.
+    fran.core.send_message(&pat, "two", None).unwrap();
+    for _ in 0..2 {
+        fran.online(&mut relay);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert_eq!(
+        delivery(&fran, "two"),
+        DeliveryState::Delivered,
+        "fran delivered"
+    );
+    laptop.core.mark_read(&fran_uid).unwrap();
+    laptop.online(&mut relay);
+    fran.online(&mut relay);
+    assert_eq!(delivery(&fran, "two"), DeliveryState::Read, "fran read");
+}
