@@ -294,12 +294,12 @@ pub struct Core {
     transfer_wifi: bool,
     transfer_wifi_only: bool,
     file_waits: std::collections::HashMap<(UserId, MessageId), i64>,
-    /// Files being sent, sealed in memory (shared by every recipient of the message).
+    /// Files being sent: their offers (shared by every recipient of the message).
     file_sends: std::collections::HashMap<MessageId, filestream::FileSend>,
     /// How far each recipient has got with a file, so the next window can go.
     file_streams: std::collections::HashMap<(UserId, MessageId), filestream::FileStream>,
-    /// Seals what the engine holds of files and history in memory.
-    ram_seal: Arc<privcord_crypto::ramseal::RamSeal>,
+    /// When staged files nobody is receiving any more were last swept out of the database.
+    parts_swept_at: i64,
     /// Channel mailboxes we are listening on (the adapter opens the sockets).
     channel_subscribed: HashSet<String>,
     /// The name each person gave in a channel message (they are not contacts).
@@ -390,10 +390,10 @@ impl Core {
             identity: None,
             uid: None,
             contacts: BTreeMap::new(),
-            messages: message_store::MessageStore::new(seal.clone()),
-            ram_seal: seal,
+            messages: message_store::MessageStore::new(seal),
             file_sends: std::collections::HashMap::new(),
             file_streams: std::collections::HashMap::new(),
+            parts_swept_at: 0,
             outbox: Vec::new(),
             peers: HashMap::new(),
             group_only: false,
@@ -2902,7 +2902,11 @@ impl Core {
             BeginOutcome::Ok
         } else {
             let held = self.take_partial(&offer);
-            let store = Box::new(filestream::SealedChunks::new(self.ram_seal.clone(), &id));
+            let store = Box::new(filestream::StagedChunks::new(
+                self.ports.storage.clone(),
+                &id,
+                size,
+            ));
             self.peers
                 .get_mut(peer)
                 .map(|p| p.files.begin_with(offer, held, store))
@@ -2972,6 +2976,7 @@ impl Core {
             AssembleResult::Failed(reason) => {
                 self.finish_progress(&id);
                 self.drop_partial(&id);
+                let _ = self.ports.storage.part_drop(&id);
                 self.decline(peer, &id, reason);
             }
             AssembleResult::Done { offer, bytes } => {
@@ -2992,6 +2997,7 @@ impl Core {
 
     fn store_received_file(&mut self, peer: &UserId, offer: FileOffer, bytes: Vec<u8>) {
         if self.synced_message_removed(&offer.message_id) {
+            let _ = self.ports.storage.part_drop(&offer.message_id);
             let at = self.now();
             self.send_ack(peer, &offer.message_id, at);
             return;
@@ -3020,17 +3026,26 @@ impl Core {
             conversation: conversation.clone(),
             message: message.clone(),
         };
-        let ops = [
-            StorageOp::InsertMessage(row.clone()),
+        // A file that arrived in memory is stored as it is; one that was staged in the database (no bytes here: a file is
+        // never empty) becomes the message's file in the same write.
+        let file_op = if bytes.is_empty() {
+            StorageOp::CommitPart {
+                message_id: offer.message_id.clone(),
+                name: offer.name.clone(),
+                mime: offer.mime.clone(),
+            }
+        } else {
             StorageOp::PutFile(StoredFile {
                 message_id: offer.message_id.clone(),
                 name: offer.name.clone(),
                 mime: offer.mime,
                 bytes,
-            }),
-        ];
+            })
+        };
+        let ops = [StorageOp::InsertMessage(row.clone()), file_op];
         // Not stored, so not acknowledged: the sender will send it again.
         if self.ports.storage.apply(&ops).is_err() {
+            let _ = self.ports.storage.part_drop(&offer.message_id);
             return;
         }
         self.remember(row);

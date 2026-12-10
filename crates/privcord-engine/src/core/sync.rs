@@ -161,6 +161,11 @@ impl From<&StorageOp> for PendingOp {
                 value: value.clone(),
             },
             StorageOp::PutFile(v) => Self::PutFile(v.clone()),
+            // Never queued (see `Recorder::apply`): a received file reaches the other devices through the message.
+            StorageOp::CommitPart { .. } => Self::SetKv {
+                key: "file.commit.unrecorded".into(),
+                value: Vec::new(),
+            },
             StorageOp::SetReaction {
                 message_id,
                 uid,
@@ -453,6 +458,37 @@ impl Storage for Recorder {
     }
     fn file_info(&self, id: &MessageId) -> Result<Option<privcord_ports::FileInfo>, StorageError> {
         self.inner.file_info(id)
+    }
+    fn file_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        self.inner.file_read(id, offset, len)
+    }
+    fn part_write(
+        &self,
+        id: &MessageId,
+        size: u64,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), StorageError> {
+        self.inner.part_write(id, size, offset, data)
+    }
+    fn part_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        self.inner.part_read(id, offset, len)
+    }
+    fn part_drop(&self, id: &MessageId) -> Result<(), StorageError> {
+        self.inner.part_drop(id)
+    }
+    fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError> {
+        self.inner.part_sweep(keep)
     }
     fn reactions(&self) -> Result<Vec<StoredReaction>, StorageError> {
         self.inner.reactions()

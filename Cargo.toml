@@ -51,7 +51,7 @@ ml-kem = { version = "0.2", features = ["deterministic", "zeroize"] }
 getrandom = "0.4"
 unicode-normalization = "0.1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl", "blob"] }
 proptest = "1"
 privcord-domain = { path = "crates/privcord-domain" }
 privcord-crypto = { path = "crates/privcord-crypto" }

@@ -933,3 +933,71 @@ fn a_big_file_leaves_its_timing_in_the_diagnostics_log() {
         "{log}"
     );
 }
+
+/// A file is staged in the database while it arrives and is never left there: not once it is stored, not when it is
+/// refused, and not when the transfer is abandoned.
+#[test]
+fn a_file_is_staged_while_it_arrives_and_staging_is_always_cleaned_up() {
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            sample(12_288 * 300),
+            None,
+        )
+        .unwrap();
+    let (au, bu) = (a.uid.clone(), b.uid.clone());
+    a.transport.set_connected(&bu, true);
+    b.transport.set_connected(&au, true);
+    a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
+    // Bob's answers stop after the handshake and the first window: he has staged that window, and the file is not his yet.
+    for round in 0..40 {
+        for (_, f) in a.transport.drain() {
+            b.core.frame_received(&au, &f);
+        }
+        for (_, f) in b.transport.drain() {
+            if round < 5 {
+                a.core.frame_received(&bu, &f);
+            }
+        }
+    }
+    assert!(file_of(&b, &id).is_none());
+    assert!(
+        b.storage.part_read(&id, 0, 1).unwrap().is_some(),
+        "the window that arrived is staged in the database"
+    );
+    // The transfer is abandoned (the link goes): the staged bytes go with it, within a minute.
+    b.core.link_down(&au);
+    b.clock.advance(61_000);
+    b.core.tick();
+    assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None, "swept");
+
+    // A whole transfer ends with the file stored and nothing staged.
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let data = sample(3 * 1024 * 1024 + 7);
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "w.bin",
+            "application/octet-stream",
+            data.clone(),
+            None,
+        )
+        .unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    assert_eq!(file_of(b, &id).unwrap().bytes, data);
+    assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None);
+    assert_eq!(state_of(a, &id), DeliveryState::Delivered);
+}

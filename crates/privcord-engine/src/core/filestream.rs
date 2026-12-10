@@ -5,89 +5,158 @@
 //! got far enough, so a big file never floods the link. A receiver that never answers (an older version) is sent the
 //! whole file after `HAVE_WAIT_MS` if it is small enough for that version, as before.
 //!
-//! The bytes are cut into chunks and each chunk is sealed (AES-256-GCM, a key that lives only in this run) as soon as the
-//! file is read from storage, so what the engine keeps in memory for a transfer, on either side, is ciphertext; a chunk is
-//! opened for the moment it goes into a frame or the file is assembled.
+//! Neither side holds the file in memory. The sender reads each chunk from the (encrypted) database when it goes into a
+//! frame, and works out the file's hash by reading it a piece at a time. The receiver writes what arrives to a staging
+//! file in the database, a window at a time, and the file becomes the message's file in the same write as the message
+//! (`StorageOp::CommitPart`), so what a transfer keeps in memory is never more than a window or two.
 
 use super::Core;
-use privcord_crypto::ramseal::RamSeal;
 use privcord_domain::{
     codec,
-    files::{file_chunks, ChunkStore, FileChunk, FileOffer},
+    files::{file_chunks, ChunkStore, FileChunk, FileHasher, FileOffer},
     limits::{FILE_CHUNK_BYTES, FILE_WINDOW_CHUNKS, LEGACY_MAX_FILE_BYTES},
     message::MessageKind,
     ConversationId, MessageId, UserId,
 };
+use privcord_ports::Storage;
 use serde_json::Value;
 use std::sync::Arc;
 
 /// How long a retrying sender waits for `file_have` before sending the whole file (to a receiver that may not know it).
 pub(super) const HAVE_WAIT_MS: i64 = 10_000;
+/// How often staged files nobody is receiving are swept out.
+const PART_SWEEP_MS: i64 = 60_000;
 /// A transfer the receiver has not answered for this long is dropped (the retry offers it again).
 const STALL_MS: i64 = 90_000;
 
-fn send_label(id: &MessageId, index: usize) -> String {
-    format!("send/{id}/{index}")
+/// Bytes read from the database at a time when a file's hash is worked out.
+const HASH_STEP: usize = 1 << 20;
+/// Chunks the receiver collects before they are written to the staging file (one window).
+const STAGE_EVERY_BYTES: usize = FILE_WINDOW_CHUNKS * FILE_CHUNK_BYTES;
+
+/// The chunks of a file being received: written to a staging file in the database a window at a time.
+pub(super) struct StagedChunks {
+    storage: Arc<dyn Storage>,
+    id: MessageId,
+    size: u64,
+    /// Bytes already in the staging file; those after them wait here for the next write.
+    flushed: usize,
+    pending: Vec<u8>,
+    /// A write failed: the file will not match its hash, and the sender is told it was refused.
+    broken: bool,
 }
 
-fn recv_label(id: &str, index: usize) -> String {
-    format!("recv/{id}/{index}")
-}
-
-/// The chunks of a file being received, each sealed in memory.
-#[derive(Debug)]
-pub(super) struct SealedChunks {
-    seal: Arc<RamSeal>,
-    id: String,
-    chunks: Vec<Vec<u8>>,
-}
-
-impl SealedChunks {
-    pub fn new(seal: Arc<RamSeal>, id: &MessageId) -> Self {
-        Self {
-            seal,
-            id: id.as_str().to_owned(),
-            chunks: Vec::new(),
-        }
+impl std::fmt::Debug for StagedChunks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedChunks")
+            .field("id", &self.id)
+            .field("flushed", &self.flushed)
+            .finish_non_exhaustive()
     }
 }
 
-impl ChunkStore for SealedChunks {
-    fn push(&mut self, chunk: &[u8]) {
-        // A chunk that cannot be sealed is not kept: the file then fails its hash check instead of sitting in the clear.
-        if let Ok(sealed) = self
-            .seal
-            .seal(&recv_label(&self.id, self.chunks.len()), chunk)
+impl StagedChunks {
+    pub fn new(storage: Arc<dyn Storage>, id: &MessageId, size: usize) -> Self {
+        Self {
+            storage,
+            id: id.clone(),
+            size: size as u64,
+            flushed: 0,
+            pending: Vec::new(),
+            broken: false,
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        if self
+            .storage
+            .part_write(&self.id, self.size, self.flushed as u64, &self.pending)
+            .is_err()
         {
-            self.chunks.push(sealed);
+            self.broken = true;
+        }
+        self.flushed += self.pending.len();
+        self.pending.clear();
+    }
+}
+
+impl ChunkStore for StagedChunks {
+    fn push(&mut self, chunk: &[u8]) {
+        self.pending.extend_from_slice(chunk);
+        if self.pending.len() >= STAGE_EVERY_BYTES {
+            self.flush();
         }
     }
 
     fn range(&self, from: usize, to: usize) -> Vec<u8> {
-        let mut out = Vec::new();
-        for i in from..to.min(self.chunks.len()) {
-            if let Some(plain) = self
-                .chunks
-                .get(i)
-                .and_then(|c| self.seal.open(&recv_label(&self.id, i), c))
+        let held = self.flushed + self.pending.len();
+        let (a, b) = (
+            from.saturating_mul(FILE_CHUNK_BYTES).min(held),
+            to.saturating_mul(FILE_CHUNK_BYTES).min(held),
+        );
+        let mut out = Vec::with_capacity(b.saturating_sub(a));
+        if a < self.flushed {
+            let upto = b.min(self.flushed);
+            if let Ok(Some(bytes)) =
+                self.storage
+                    .part_read(&self.id, a as u64, upto.saturating_sub(a))
             {
-                out.extend_from_slice(&plain);
+                out.extend_from_slice(&bytes);
+            }
+        }
+        if b > self.flushed {
+            let start = a.max(self.flushed) - self.flushed;
+            if let Some(tail) = self.pending.get(start..b - self.flushed) {
+                out.extend_from_slice(tail);
             }
         }
         out
     }
 
     fn take(&mut self) -> Vec<u8> {
-        let out = self.range(0, self.chunks.len());
-        self.chunks.clear();
+        self.flush();
+        let all = self.flushed;
+        let out = self
+            .storage
+            .part_read(&self.id, 0, all)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let _ = self.storage.part_drop(&self.id);
+        self.flushed = 0;
         out
+    }
+
+    fn finish_staged(&mut self, chunks: usize) -> Option<String> {
+        self.flush();
+        let total = usize::try_from(self.size).unwrap_or(usize::MAX);
+        let held = chunks.saturating_mul(FILE_CHUNK_BYTES).min(total);
+        if self.broken || self.flushed != held {
+            // Not a hash anything matches.
+            return Some(String::new());
+        }
+        let mut hash = FileHasher::new();
+        let mut at = 0;
+        while at < held {
+            let n = HASH_STEP.min(held - at);
+            match self.storage.part_read(&self.id, at as u64, n) {
+                Ok(Some(bytes)) if bytes.len() == n => hash.update(&bytes),
+                _ => return Some(String::new()),
+            }
+            at += n;
+        }
+        Some(hash.finish_b64())
     }
 }
 
-/// A file being sent: its offer and its chunks, sealed. Shared by every recipient of the message.
+/// A file being sent: its offer. The bytes stay in the database; each chunk is read when it goes out. Shared by every
+/// recipient of the message.
 pub(super) struct FileSend {
     offer: FileOffer,
-    chunks: Vec<Vec<u8>>,
+    chunks: usize,
 }
 
 /// How far one recipient has got.
@@ -105,7 +174,7 @@ pub(super) struct FileStream {
 }
 
 impl Core {
-    /// Reads a file message from storage once, makes its offer and seals its chunks.
+    /// Makes the offer for a file message: its hash is worked out once, reading the file from storage a piece at a time.
     fn ensure_send(&mut self, id: &MessageId) -> bool {
         if self.file_sends.contains_key(id) {
             return true;
@@ -116,33 +185,39 @@ impl Core {
         if row.message.kind != MessageKind::File {
             return false;
         }
-        let Ok(Some(file)) = self.ports.storage.file(id) else {
+        let Ok(Some(info)) = self.ports.storage.file_info(id) else {
             return false;
         };
+        let Ok(size) = usize::try_from(info.size) else {
+            return false;
+        };
+        let mut hash = FileHasher::new();
+        let mut at = 0;
+        while at < size {
+            let n = HASH_STEP.min(size - at);
+            match self.ports.storage.file_read(id, at as u64, n) {
+                Ok(Some(bytes)) if bytes.len() == n => hash.update(&bytes),
+                _ => return false,
+            }
+            at += n;
+        }
         let group = match &row.conversation {
             ConversationId::Group(g) => Some(g.as_str().to_owned()),
             _ => None,
         };
-        let Ok(offer) = FileOffer::make(
+        let Ok(offer) = FileOffer::describe(
             id.clone(),
             group,
-            &file.name,
-            &file.mime,
-            &file.bytes,
+            &info.name,
+            &info.mime,
+            size,
+            hash.finish_b64(),
             row.message.client_created_at,
             row.message.reply_to.clone(),
         ) else {
             return false;
         };
-        let chunks: Vec<Vec<u8>> = file
-            .bytes
-            .chunks(FILE_CHUNK_BYTES)
-            .enumerate()
-            .filter_map(|(i, c)| self.ram_seal.seal(&send_label(id, i), c).ok())
-            .collect();
-        if chunks.len() != file.bytes.len().div_ceil(FILE_CHUNK_BYTES) {
-            return false;
-        }
+        let chunks = size.div_ceil(FILE_CHUNK_BYTES);
         self.file_sends
             .insert(id.clone(), FileSend { offer, chunks });
         true
@@ -176,26 +251,29 @@ impl Core {
             return;
         };
         let (from, limit) = (st.sent_to, (st.acked + FILE_WINDOW_CHUNKS).min(st.total));
-        let frames: Vec<Value> = {
-            let Some(send) = self.file_sends.get(id) else {
-                return;
-            };
-            (from..limit)
-                .filter_map(|i| {
-                    let plain = self
-                        .ram_seal
-                        .open(&send_label(id, i), send.chunks.get(i)?)?;
-                    Some(
-                        FileChunk {
-                            message_id: id.clone(),
-                            index: i,
-                            data: codec::encode(&plain),
-                        }
-                        .to_frame(),
-                    )
-                })
-                .collect()
-        };
+        if !self.file_sends.contains_key(id) {
+            return;
+        }
+        // Read from the database as the window goes out; a chunk that cannot be read ends the window there.
+        let frames: Vec<Value> = (from..limit)
+            .map_while(|i| {
+                let plain = self
+                    .ports
+                    .storage
+                    .file_read(id, (i * FILE_CHUNK_BYTES) as u64, FILE_CHUNK_BYTES)
+                    .ok()
+                    .flatten()
+                    .filter(|b| !b.is_empty())?;
+                Some(
+                    FileChunk {
+                        message_id: id.clone(),
+                        index: i,
+                        data: codec::encode(&plain),
+                    }
+                    .to_frame(),
+                )
+            })
+            .collect();
         let mut sent = from;
         for f in frames {
             if !self.send_secure(peer, &f) {
@@ -225,7 +303,7 @@ impl Core {
         {
             return;
         }
-        let total = self.file_sends.get(&id).map_or(0, |s| s.chunks.len());
+        let total = self.file_sends.get(&id).map_or(0, |s| s.chunks);
         let next = frame
             .get("next")
             .and_then(Value::as_u64)
@@ -317,6 +395,16 @@ impl Core {
     /// whole small file to a receiver that did not answer in time.
     pub(super) fn tick_file_waits(&mut self) {
         let now = self.now();
+        // Files staged for a transfer that is over (the link dropped, the app was closed) are removed once a minute.
+        if now - self.parts_swept_at >= PART_SWEEP_MS {
+            self.parts_swept_at = now;
+            let live: Vec<MessageId> = self
+                .peers
+                .values()
+                .flat_map(|p| p.files.active_ids())
+                .collect();
+            let _ = self.ports.storage.part_sweep(&live);
+        }
         let mut stalled = std::collections::HashSet::new();
         let outbox = &self.outbox;
         self.file_streams.retain(|(peer, id), st| {
@@ -397,35 +485,5 @@ impl Core {
         }
         self.file_waits.retain(|(p, _), _| p != peer);
         self.file_streams.retain(|(p, _), _| p != peer);
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-mod tests {
-    use super::*;
-    use privcord_crypto::rng::SeededEntropy;
-
-    #[test]
-    fn the_chunks_of_a_file_in_memory_are_sealed_and_come_back_in_order() {
-        let seal = Arc::new(RamSeal::new(&mut SeededEntropy::new("file")).unwrap());
-        let id = MessageId::new("f1").unwrap();
-        let mut store = SealedChunks::new(seal, &id);
-        let secret = b"the plans for the surprise party";
-        let mut file = Vec::new();
-        for i in 0..5u8 {
-            let mut chunk = vec![i; 100];
-            chunk.extend_from_slice(secret);
-            store.push(&chunk);
-            file.extend_from_slice(&chunk);
-        }
-        // Nothing held is readable.
-        assert!(store
-            .chunks
-            .iter()
-            .all(|c| !c.windows(secret.len()).any(|w| w == secret)));
-        // A range and the whole come back exactly (the chunks here are shorter than a real one, so use `take`).
-        assert_eq!(store.take(), file);
-        assert!(store.chunks.is_empty(), "taking empties the store");
     }
 }

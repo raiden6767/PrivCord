@@ -499,3 +499,80 @@ fn random_key() -> [u8; 32] {
     getrandom::fill(&mut key).unwrap();
     key
 }
+
+#[test]
+fn a_file_is_staged_in_pieces_read_in_pieces_and_committed_with_its_message() {
+    use privcord_ports::EraseScope;
+    let db = SqliteStorage::in_memory().unwrap();
+    let alice = UserId::new("alice").unwrap();
+    let id = MessageId::new("11111111-1111-4111-8111-111111111111").unwrap();
+    let row = StoredMessage {
+        conversation: ConversationId::Direct(alice.clone()),
+        message: ChatMessage::outgoing(alice, "x", 1, id.clone(), None).unwrap(),
+    };
+    let whole: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    // Written out of order and across the size boundary of one write; read back in pieces.
+    db.part_write(&id, whole.len() as u64, 2_000_000, &whole[2_000_000..])
+        .unwrap();
+    db.part_write(&id, whole.len() as u64, 0, &whole[..2_000_000])
+        .unwrap();
+    assert!(
+        db.part_write(&id, 10, 8, &[1, 2, 3]).is_err(),
+        "past the end"
+    );
+    assert_eq!(
+        db.part_read(&id, 1_999_990, 20).unwrap().unwrap(),
+        whole[1_999_990..2_000_010]
+    );
+    assert_eq!(
+        db.part_read(&id, 2_999_990, 100).unwrap().unwrap().len(),
+        10
+    );
+    assert_eq!(db.part_read(&mid("nothing-staged"), 0, 5).unwrap(), None);
+    // Not a stored file until it is committed, and not without its message.
+    assert_eq!(db.file(&id).unwrap(), None);
+    let commit = StorageOp::CommitPart {
+        message_id: id.clone(),
+        name: "big.bin".into(),
+        mime: "application/octet-stream".into(),
+    };
+    assert!(db.apply(std::slice::from_ref(&commit)).is_err());
+    assert!(
+        db.part_read(&id, 0, 1).unwrap().is_some(),
+        "a refused commit keeps the staged bytes"
+    );
+    db.apply(&[StorageOp::InsertMessage(row), commit]).unwrap();
+    assert_eq!(db.part_read(&id, 0, 1).unwrap(), None, "staging is emptied");
+    let stored = db.file(&id).unwrap().unwrap();
+    assert_eq!(
+        (stored.name.as_str(), stored.bytes.len()),
+        ("big.bin", 3_000_000)
+    );
+    assert!(stored.bytes == whole);
+    assert_eq!(db.file_info(&id).unwrap().unwrap().size, 3_000_000);
+    // A stored file is read in pieces too.
+    assert_eq!(
+        db.file_read(&id, 123_456, 7).unwrap().unwrap(),
+        whole[123_456..123_463]
+    );
+    assert_eq!(
+        db.file_read(&id, 2_999_999, 50).unwrap().unwrap(),
+        whole[2_999_999..]
+    );
+    assert_eq!(db.file_read(&mid("nothing"), 0, 5).unwrap(), None);
+
+    // A transfer that was left behind is swept; erasing files or everything clears staging.
+    let (a, b) = (mid("aaaa"), mid("bbbb"));
+    db.part_write(&a, 4, 0, &[1, 2, 3, 4]).unwrap();
+    db.part_write(&b, 4, 0, &[1, 2, 3, 4]).unwrap();
+    db.part_sweep(std::slice::from_ref(&a)).unwrap();
+    assert!(db.part_read(&a, 0, 4).unwrap().is_some());
+    assert_eq!(db.part_read(&b, 0, 4).unwrap(), None);
+    db.part_drop(&a).unwrap();
+    assert_eq!(db.part_read(&a, 0, 4).unwrap(), None);
+    for scope in [EraseScope::Files, EraseScope::Messages, EraseScope::All] {
+        db.part_write(&a, 4, 0, &[9; 4]).unwrap();
+        db.apply(&[StorageOp::Erase(scope)]).unwrap();
+        assert_eq!(db.part_read(&a, 0, 4).unwrap(), None);
+    }
+}

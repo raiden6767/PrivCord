@@ -26,7 +26,7 @@ use std::{
 };
 
 /// The newest schema this build understands.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Each entry takes the database from version `index` to `index + 1`.
 const MIGRATIONS: &[&str] = &[
@@ -80,6 +80,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (message_id, uid)
     );
     ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;",
+    // 3 -> 4: a file being received waits here, piece by piece, until it is whole.
+    "CREATE TABLE file_parts (
+        message_id TEXT PRIMARY KEY NOT NULL,
+        bytes BLOB NOT NULL
+    );",
 ];
 
 pub struct SqliteStorage {
@@ -241,6 +246,37 @@ fn remove_backups(path: &Path, only_plain: bool) {
 }
 
 impl SqliteStorage {
+    /// Up to `len` bytes of the `bytes` of the row of `table` (`files` or `file_parts`) for `id`, from `offset`, read
+    /// without loading the rest.
+    fn read_blob(
+        &self,
+        table: &str,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        let conn = self.lock();
+        let rowid: Option<i64> = conn
+            .query_row(
+                &format!("SELECT rowid FROM {table} WHERE message_id = ?1"),
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        let Some(rowid) = rowid else {
+            return Ok(None);
+        };
+        let blob = conn
+            .blob_open("main", table, "bytes", rowid, true)
+            .map_err(unavailable)?;
+        let total = blob.len();
+        let from = usize::try_from(offset).map_or(total, |o| o.min(total));
+        let mut out = vec![0u8; len.min(total - from)];
+        blob.read_at_exact(&mut out, from).map_err(unavailable)?;
+        Ok(Some(out))
+    }
+
     /// Open (and migrate) an unencrypted database file. Only for tests and one-off tools: the apps use
     /// [`Self::open_encrypted`].
     pub fn open(path: &Path) -> Result<Self, StorageError> {
@@ -418,9 +454,9 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
                     .map_err(rej)?;
                     &[]
                 }
-                EraseScope::Messages => &["DELETE FROM messages"],
+                EraseScope::Messages => &["DELETE FROM messages", "DELETE FROM file_parts"],
                 EraseScope::Contacts => &["DELETE FROM contacts"],
-                EraseScope::Files => &["DELETE FROM files"],
+                EraseScope::Files => &["DELETE FROM files", "DELETE FROM file_parts"],
                 EraseScope::Outbox => &["DELETE FROM outbox"],
                 EraseScope::All => &[
                     "DELETE FROM messages",
@@ -428,6 +464,7 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
                     "DELETE FROM kv",
                     "DELETE FROM outbox",
                     "DELETE FROM files",
+                    "DELETE FROM file_parts",
                 ],
             };
             for q in sql {
@@ -546,6 +583,41 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
             .and_then(|mut s| s.execute(params![f.message_id.as_str(), f.name, f.mime, f.bytes]))
             .map_err(rej)?;
         }
+        StorageOp::CommitPart {
+            message_id,
+            name,
+            mime,
+        } => {
+            let size: i64 = tx
+                .query_row(
+                    "SELECT length(bytes) FROM file_parts WHERE message_id = ?1",
+                    params![message_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(rej)?;
+            let known: i64 = tx
+                .query_row(
+                    "SELECT count(*) FROM messages WHERE message_id = ?1",
+                    params![message_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(rej)?;
+            if known == 0 {
+                return Err(StorageError::Rejected);
+            }
+            tx.execute(
+                "INSERT INTO files (message_id, name, mime, bytes) VALUES (?1,?2,?3,zeroblob(?4))
+                 ON CONFLICT(message_id) DO UPDATE SET name=?2, mime=?3, bytes=zeroblob(?4)",
+                params![message_id.as_str(), name, mime, size],
+            )
+            .map_err(rej)?;
+            copy_blob(tx, "file_parts", "files", message_id.as_str())?;
+            tx.execute(
+                "DELETE FROM file_parts WHERE message_id = ?1",
+                params![message_id.as_str()],
+            )
+            .map_err(rej)?;
+        }
         StorageOp::DeleteMessage(id) => {
             tx.execute(
                 "DELETE FROM messages WHERE message_id = ?1",
@@ -656,6 +728,38 @@ fn read_messages(
         });
     }
     Ok(out)
+}
+
+/// The `bytes` of one row of `from` copied into the same-sized `bytes` of the row of `to` with the same id, a piece at a
+/// time (the file never sits whole in memory).
+fn copy_blob(conn: &Connection, from: &str, to: &str, id: &str) -> Result<(), StorageError> {
+    let rej = |_| StorageError::Rejected;
+    const STEP: usize = 1 << 20;
+    let rowid = |table: &str| -> Result<i64, StorageError> {
+        conn.query_row(
+            &format!("SELECT rowid FROM {table} WHERE message_id = ?1"),
+            params![id],
+            |r| r.get(0),
+        )
+        .map_err(rej)
+    };
+    let src = conn
+        .blob_open("main", from, "bytes", rowid(from)?, true)
+        .map_err(rej)?;
+    let mut dst = conn
+        .blob_open("main", to, "bytes", rowid(to)?, false)
+        .map_err(rej)?;
+    let total = src.len();
+    let mut buf = vec![0u8; STEP.min(total.max(1))];
+    let mut at = 0;
+    while at < total {
+        let n = (total - at).min(buf.len());
+        let piece = buf.get_mut(..n).ok_or(StorageError::Rejected)?;
+        src.read_at_exact(piece, at).map_err(rej)?;
+        dst.write_at(piece, at).map_err(rej)?;
+        at += n;
+    }
+    Ok(())
 }
 
 impl Storage for SqliteStorage {
@@ -806,12 +910,13 @@ impl Storage for SqliteStorage {
     fn file_info(&self, id: &MessageId) -> Result<Option<privcord_ports::FileInfo>, StorageError> {
         self.lock()
             .query_row(
-                "SELECT mime, length(bytes) FROM files WHERE message_id = ?1",
+                "SELECT mime, length(bytes), name FROM files WHERE message_id = ?1",
                 params![id.as_str()],
                 |r| {
                     let size: i64 = r.get(1)?;
                     Ok(privcord_ports::FileInfo {
                         mime: r.get(0)?,
+                        name: r.get(2)?,
                         size: u64::try_from(size).unwrap_or(0),
                     })
                 },
@@ -836,6 +941,101 @@ impl Storage for SqliteStorage {
             )
             .optional()
             .map_err(unavailable)
+    }
+
+    fn file_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        self.read_blob("files", id, offset, len)
+    }
+
+    fn part_write(
+        &self,
+        id: &MessageId,
+        size: u64,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), StorageError> {
+        let end = offset
+            .checked_add(data.len() as u64)
+            .ok_or(StorageError::Rejected)?;
+        if end > size {
+            return Err(StorageError::Rejected);
+        }
+        let size = i64::try_from(size).map_err(|_| StorageError::Rejected)?;
+        let conn = self.lock();
+        let have: Option<i64> = conn
+            .query_row(
+                "SELECT length(bytes) FROM file_parts WHERE message_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        if have != Some(size) {
+            conn.execute(
+                "INSERT INTO file_parts (message_id, bytes) VALUES (?1, zeroblob(?2))
+                 ON CONFLICT(message_id) DO UPDATE SET bytes = zeroblob(?2)",
+                params![id.as_str(), size],
+            )
+            .map_err(unavailable)?;
+        }
+        let rowid: i64 = conn
+            .query_row(
+                "SELECT rowid FROM file_parts WHERE message_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .map_err(unavailable)?;
+        let mut blob = conn
+            .blob_open("main", "file_parts", "bytes", rowid, false)
+            .map_err(unavailable)?;
+        blob.write_at(
+            data,
+            usize::try_from(offset).map_err(|_| StorageError::Rejected)?,
+        )
+        .map_err(unavailable)
+    }
+
+    fn part_read(
+        &self,
+        id: &MessageId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        self.read_blob("file_parts", id, offset, len)
+    }
+
+    fn part_drop(&self, id: &MessageId) -> Result<(), StorageError> {
+        self.lock()
+            .execute(
+                "DELETE FROM file_parts WHERE message_id = ?1",
+                params![id.as_str()],
+            )
+            .map(|_| ())
+            .map_err(unavailable)
+    }
+
+    fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT message_id FROM file_parts")
+            .map_err(unavailable)?;
+        let ids: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(unavailable)?
+            .filter_map(Result::ok)
+            .collect();
+        for id in ids {
+            if !keep.iter().any(|k| k.as_str() == id) {
+                conn.execute("DELETE FROM file_parts WHERE message_id = ?1", params![id])
+                    .map_err(unavailable)?;
+            }
+        }
+        Ok(())
     }
 
     fn reactions(&self) -> Result<Vec<StoredReaction>, StorageError> {
