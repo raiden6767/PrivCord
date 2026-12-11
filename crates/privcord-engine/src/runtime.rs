@@ -1130,22 +1130,3 @@ impl Drop for EngineHandle {
         }
     }
 }
-
-/// Room a file of `size` bytes needs while it is staged: its own size, an eighth over for the database's overhead, and
-/// 64 MiB so the device is not left with none.
-fn free_space_needed(size: usize) -> u64 {
-    let size = size as u64;
-    size.saturating_add(size / 8).saturating_add(64 << 20)
-}
-
-#[cfg(test)]
-mod free_space_tests {
-    use super::free_space_needed;
-
-    #[test]
-    fn a_file_needs_its_size_an_eighth_over_and_a_margin() {
-        assert_eq!(free_space_needed(0), 64 << 20);
-        assert_eq!(free_space_needed(800), 800 + 100 + (64 << 20));
-        assert!(free_space_needed(usize::MAX) >= u64::MAX / 2);
-    }
-}
