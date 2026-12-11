@@ -18,6 +18,8 @@ class DuoChatApp : Application() {
             // Copies of big files made for sending that a crash or a kill left behind (up to 2 GB each). Nothing is
             // being sent yet at start, so every one of them is leftover.
             java.io.File(cacheDir, "outgoing").deleteRecursively()
+            // Decrypted copies made for "Save" that were never finished (a crash, or the picker was dismissed).
+            java.io.File(cacheDir, "saving").deleteRecursively()
         }
         // A safety net for phones that stop the background service: a short check about every 15 minutes.
         com.duochat.app.notifications.BackgroundCheck.reconcile(this)

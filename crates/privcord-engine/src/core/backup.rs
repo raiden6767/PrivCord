@@ -165,17 +165,32 @@ impl Core {
         newest.sort_by_key(|m| std::cmp::Reverse(m.message.client_created_at));
         let mut files = Map::new();
         let mut used = 0usize;
+        let mut left_out = 0usize;
         for m in newest {
-            if let Ok(Some(f)) = self.ports.storage.file(&m.message.message_id) {
-                if used + f.bytes.len() > BACKUP_FILE_BUDGET {
-                    continue;
-                }
+            // Sized first, so a file that will not fit is never read (one can be 2 GB).
+            let id = &m.message.message_id;
+            let Ok(Some(info)) = self.ports.storage.file_info(id) else {
+                continue;
+            };
+            let size = usize::try_from(info.size).unwrap_or(usize::MAX);
+            if used.saturating_add(size) > BACKUP_FILE_BUDGET {
+                left_out += 1;
+                continue;
+            }
+            if let Ok(Some(f)) = self.ports.storage.file(id) {
                 used += f.bytes.len();
                 files.insert(
-                    m.message.message_id.to_string(),
+                    id.to_string(),
                     json!(privcord_domain::codec::encode(&f.bytes)),
                 );
             }
+        }
+        if left_out > 0 {
+            self.diag(
+                "backup",
+                "files left out of the backup (over its size budget)",
+                &left_out.to_string(),
+            );
         }
         let data = json!({
             "v": 1,
