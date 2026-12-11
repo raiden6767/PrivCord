@@ -3,7 +3,7 @@
     {
       "title": "Sending a big file shows its progress",
       "areas": ["android", "windows", "linux"],
-      "changed": "While a big file is copied in before it is sent, you now see how far it is and can cancel. If there is not enough free space on your device for the file, PrivCord says so right away instead of failing partway. A big file that could not be delivered tells you your friend may need to update.",
+      "changed": "While a big file is copied in before it is sent, you now see how far it is and can cancel. If there is not enough free space on your device for the file, PrivCord says so right away instead of failing partway. A big file that could not be delivered tells you your friend may need to update. A phone can now send up to 2 GB, like the desktop app, and clears big-file copies a crash left behind.",
       "why": "You are no longer left guessing during a long copy, and a full disk or an older app is explained instead of just failing."
     }
   ],

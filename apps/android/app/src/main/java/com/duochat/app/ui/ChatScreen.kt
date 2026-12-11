@@ -1613,7 +1613,7 @@ private fun Composer(
                 // The clip sits centred on the first line (a one-line field is 56 dp tall) and stays there as text grows.
                 if (!isChannel) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { picker.launch("*/*") }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 500 MB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 2 GB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 androidx.compose.material3.TextField(
