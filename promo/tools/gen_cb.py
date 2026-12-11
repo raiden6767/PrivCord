@@ -43,13 +43,15 @@ LINES = {
  'O1': ("On Android, Windows, and Linux.", .75, .35, .8),
  'E1': ("PrivCord. Private by design.", .85, .3, .8),
 }
+BRANDS = os.environ.get('BRANDS', 'Privcord|Priv-cord|Privcord.|Priv Cord').split('|')  # spellings tried in turn, so some takes say it as one word
+REF = {'audio_prompt_path': os.environ['REF']} if os.environ.get('REF') else {}  # reference voice (a clip we are allowed to use)
 if __name__ == '__main__':
-    m = ChatterboxTTS.from_pretrained(device='cpu'); OUT = 'public/vo_cb'; only = sys.argv[1:] 
+    m = ChatterboxTTS.from_pretrained(device='cpu'); OUT = os.environ.get('CB_DIR', 'public/vo_cb') + ''; only = sys.argv[1:] 
     TAKES = int(os.environ.get('TAKES', 2))
     for take in range(1, TAKES + 1):
         for id_, (txt, ex, cfg, temp) in LINES.items():
             f = f'{OUT}/{id_}_{take}.wav'
             if os.path.exists(f) or (only and id_ not in only): continue
             torch.manual_seed(100 * take + sum(map(ord, id_))); random.seed(take)
-            w = m.generate(txt.replace('PrivCord', os.environ.get('BRAND', 'Priv Cord')), exaggeration=min(1.0, ex + .1 * (take % 2 == 0)), cfg_weight=max(.2, cfg - .1 * (take % 2 == 0)), temperature=temp)
+            w = m.generate(txt.replace('PrivCord', BRANDS[take % len(BRANDS)]), **REF, exaggeration=min(1.0, ex + .1 * (take % 2 == 0)), cfg_weight=max(.2, cfg - .1 * (take % 2 == 0)), temperature=temp)
             ta.save(f, w, m.sr); print(id_, take, round(w.shape[-1] / m.sr, 2), flush=True)
