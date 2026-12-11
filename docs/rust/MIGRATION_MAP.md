@@ -8,13 +8,13 @@ Status meanings: **Ported, tested** = the Rust implementation exists and is chec
 
 | Status | Files | Lines |
 |---|---:|---:|
-| Ported, tested | 54 | 8441 |
+| Ported, tested | 54 | 8448 |
 | Partly ported | 0 | 0 |
 | Not yet ported | 0 | 0 |
 | Stays (UI) | 122 | 22391 |
 | Stays (platform adapter) | 86 | 16596 |
 | Replaced by a library | 3 | 208 |
-| **All mapped files** | **265** | **47636** |
+| **All mapped files** | **265** | **47643** |
 
 Ported does not mean retired: the TypeScript and Kotlin versions stay in production until the apps call the Rust engine (M7 desktop, M8 Android) and the compatibility gates pass (PRD section 16).
 
@@ -38,7 +38,7 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `packages/protocol/src/e2ee/primitives.ts` | 361 | `PublicJwk`, `PrivateJwk`, `EcdhKeypair`, `EcdsaKeypair`, `E2eeError`, `toB64Url` +18 | WebCrypto wrappers, base64url, canonical JSON | crypto::{aead,kdf,canonical}, domain::codec | Crypto | Ported, tested | M7/M8 | vectors |
 | `packages/protocol/src/e2ee/ratchet.ts` | 438 | `MAX_SKIP`, `RatchetHeader`, `encodeHeader`, `SerializedRatchetState`, `EncryptResult`, `DoubleRatchet` | Double Ratchet, envelopes, epoch-keyed group messages | crypto::e2ee::{ratchet,envelope,group_crypto} | Crypto | Ported, tested | M7/M8 | docs/e2ee-vectors.json: TypeScript conversations (out of order, replay, tamper, restart) read by Rust; Rust conversations read by TypeScript |
 | `packages/protocol/src/e2ee/x3dh.ts` | 402 | `X3DH_INFO`, `IDENTITY_PROOF_PREFIX`, `SIGNED_PREKEY_PREFIX`, `BUNDLE_VERSION`, `thumbJwk`, `identityFingerprintHex` +19 | Identity proof, X3DH bundles, prekeys and key agreement | crypto::e2ee::x3dh (identity proof in crypto::identity) | Crypto | Ported, tested | M7/M8 | docs/e2ee-vectors.json: bundle verdicts and messages, responder derives the TypeScript secret; Rust-made sessions read by TypeScript |
-| `packages/protocol/src/files.ts` | 253 | `MAX_FILE_CHUNKS`, `MAX_FILE_NAME`, `MAX_INCOMING_PER_PEER`, `FileOfferFrame`, `FileChunkFrame`, `isInlineImage` +13 | File offers, chunks, sanitising, assembler | domain::files | Domain | Ported, tested | M7/M8 | vectors, properties |
+| `packages/protocol/src/files.ts` | 260 | `MAX_FILE_CHUNKS`, `MAX_FILE_NAME`, `MAX_INCOMING_PER_PEER`, `FileOfferFrame`, `FileChunkFrame`, `isInlineImage` +13 | File offers, chunks, sanitising, assembler | domain::files | Domain | Ported, tested | M7/M8 | vectors, properties |
 | `packages/protocol/src/groups/coordinator.ts` | 374 | `GroupPushFrame`, `GroupEventsFrame`, `GroupHaveFrame`, `GroupMessageFrame`, `RelayBlobFrame`, `GroupFrame` +9 | Group coordinator: frames, introductions, sync, gossip, group messages | crypto::group_coordinator; engine::core groups (sync on link-up, fan-out, persistence) | Engine | Ported, tested | M7/M8 | TypeScript frame vectors; scenarios; three-engine tests; relay_blob frames are parsed but not relayed by the engine |
 | `packages/protocol/src/groups/events.ts` | 156 | `GroupEventType`, `GroupEvent`, `UnsignedGroupEvent`, `MAX_GROUP_NAME`, `computeEventId`, `signGroupEvent` +4 | Group event log: signing, ids, deterministic fold, roster, 10-member cap | crypto::group | Crypto | Ported, tested | M7/M8 | every TypeScript trace in docs/group-vectors.json, any arrival order |
 | `packages/protocol/src/groups/log.ts` | 222 | `GroupMemberInfo`, `GroupState`, `AddStatus`, `MAX_EVENTS_PER_GROUP`, `MAX_PENDING_EVENTS`, `GroupLog` | Group event log: signing, ids, deterministic fold, roster, 10-member cap | crypto::group | Crypto | Ported, tested | M7/M8 | every TypeScript trace in docs/group-vectors.json, any arrival order |

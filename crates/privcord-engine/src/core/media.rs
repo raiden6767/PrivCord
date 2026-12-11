@@ -53,13 +53,15 @@ pub(super) struct MediaState {
     /// (label, device address) pairs already asked for a file over a direct link.
     asked: std::collections::HashSet<(String, String)>,
     /// Whether bulk work may run now (the background plan; on until a platform says otherwise).
-    bulk: bool,
+    pub(super) bulk: bool,
     /// When (ms) the stored messages were last looked through for files this device lacks.
     history_checked: i64,
     /// When (ms) each wanted file was last asked for from the other devices through the relay, and how many times.
     asked_relay: HashMap<String, (i64, u32)>,
     /// Messages whose upload trouble was already written to the log (once each, so a relay that keeps refusing does not flood it).
     upload_trouble: std::collections::HashSet<String>,
+    /// Big files coming from the account's other devices over a direct link (`bigmedia.rs`).
+    pub(super) big: super::bigmedia::BigState,
 }
 
 impl Default for MediaState {
@@ -72,6 +74,7 @@ impl Default for MediaState {
             upload_trouble: std::collections::HashSet::new(),
             asked_relay: HashMap::new(),
             history_checked: 0,
+            big: super::bigmedia::BigState::default(),
         }
     }
 }
@@ -84,6 +87,7 @@ impl Core {
             }
             self.media.fetching.clear();
             self.media.asked.clear();
+            self.media.big.forget_requests();
         }
     }
 
@@ -113,6 +117,13 @@ impl Core {
         if let Some(sh) = id.as_str().strip_prefix(super::snapshots::SNAP_PREFIX) {
             let (bytes, key) = self.snapshot_piece_source(sh)?;
             return seal_media_with(&bytes, &key).ok();
+        }
+        // Too big for the relay's mailbox: it goes over a direct link instead (`bigmedia.rs`), never loaded whole here.
+        if self.ports.storage.file_info(id).ok()??.size
+            > u64::from(privcord_crypto::media::MAX_CHUNKS)
+                * privcord_crypto::media::CHUNK_BYTES as u64
+        {
+            return None;
         }
         let file = self.ports.storage.file(id).ok()??;
         let secret = self.media_secret()?;
@@ -177,6 +188,10 @@ impl Core {
         if !self.prefs.sync_media {
             return;
         }
+        if body.get("mediabig").is_some() {
+            self.want_big(id, body);
+            return;
+        }
         let (Some(reference), Some(file)) = (
             body.get("media")
                 .and_then(|m| serde_json::from_value::<MediaRef>(m.clone()).ok()),
@@ -206,7 +221,7 @@ impl Core {
         self.diag("file", "a file from another device is wanted", "");
     }
 
-    fn save_json<T: Serialize>(&mut self, key: &str, value: &T) {
+    pub(super) fn save_json<T: Serialize>(&mut self, key: &str, value: &T) {
         match serde_json::to_vec(value) {
             Ok(bytes) => {
                 if self
@@ -296,6 +311,7 @@ impl Core {
         if !self.media.bulk || self.transfer_waits_for_wifi() {
             return;
         }
+        self.tick_big();
         let relay = self.ports.transport.signal_available();
         let wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
         for (id, w) in &wanted {
@@ -405,6 +421,7 @@ impl Core {
         self.media
             .asked
             .retain(|(_, address)| address != peer.as_str());
+        self.media.big.forget_requests();
     }
 
     /// A file message this device has no bytes for and knows no reference for (it arrived in the history of a device linked
@@ -490,6 +507,12 @@ impl Core {
         if id.as_str().starts_with(super::snapshots::SNAP_PREFIX) {
             return;
         }
+        if payload.get("ref").is_none() {
+            if let Some(reply) = self.big_have(&id) {
+                self.send_to_device(from, &reply);
+                return;
+            }
+        }
         let Some(sealed) = self.sealed_media(&id) else {
             return;
         };
@@ -528,6 +551,24 @@ impl Core {
 
     /// Another device of ours tells us what a file we asked for by message id is, and where to fetch it.
     pub(super) fn on_media_have(&mut self, payload: &Value) {
+        if let (Some(id), Some(sha), Some(size)) = (
+            payload
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|i| MessageId::new(i).ok()),
+            payload.pointer("/big/sha").and_then(Value::as_str),
+            payload.pointer("/big/size").and_then(Value::as_u64),
+        ) {
+            let is_file_message = self
+                .messages
+                .meta(&id)
+                .is_some_and(|message| message.kind == privcord_domain::message::MessageKind::File);
+            let text = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
+            if is_file_message {
+                self.add_big(&id, sha, size, text("name"), text("mime"));
+            }
+            return;
+        }
         let (Some(id), Some(reference)) = (
             payload
                 .get("id")

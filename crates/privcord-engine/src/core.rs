@@ -59,6 +59,7 @@ use std::{
 use zeroize::Zeroizing;
 
 mod backup;
+mod bigmedia;
 mod chat_tools;
 mod devices;
 mod diag;
@@ -1469,6 +1470,8 @@ impl Core {
                 Some("sync") => self.on_sync_frame(peer, frame),
                 Some("media_want") => self.on_media_want(peer, frame),
                 Some("media_piece") => self.on_media_piece(frame),
+                Some("media_big_get") => self.on_media_big_get(peer, frame),
+                Some("media_big_data") => self.on_media_big_data(frame),
                 Some("ping") => {
                     let at = frame.get("at").cloned().unwrap_or(Value::Null);
                     self.send_secure(
