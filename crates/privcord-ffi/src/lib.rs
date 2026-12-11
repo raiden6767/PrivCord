@@ -891,6 +891,8 @@ pub enum EventDto {
         message_id: String,
         percent: u32,
     },
+    /// Something could not be stored (a full disk, a locked or damaged file).
+    StorageTrouble,
     /// A friend's file was turned away because this device keeps as many files as it takes.
     FileTurnedAway {
         name: String,
@@ -988,6 +990,7 @@ fn event_dto(e: EngineEvent) -> EventDto {
             message_id: message_id.to_string(),
             percent: u32::from(percent),
         },
+        EngineEvent::StorageTrouble => EventDto::StorageTrouble,
         EngineEvent::FileTurnedAway { name, size } => EventDto::FileTurnedAway {
             name,
             size: size as u64,

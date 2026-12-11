@@ -1,4 +1,20 @@
 {
+  "big-file-sync": [
+    {
+      "title": "Big files now reach your other devices",
+      "areas": ["android", "windows", "linux"],
+      "changed": "A file over about 13 MB used to stay on the device that had it, with no message saying so. It now goes straight from one of your devices to the other, a piece at a time, when both are on together, and carries on where it stopped if the connection drops. Files over 50 MB are still left out of backups, and the app says so.",
+      "why": "Large videos and archives were silently missing on your second device."
+    }
+  ],
+  "storage-and-big-file-notices": [
+    {
+      "title": "PrivCord tells you when it cannot save",
+      "areas": ["android", "windows", "linux"],
+      "changed": "If a setting, receipt or key could not be saved (a full disk, say), you now see a notice once, instead of finding something missing later. A friend's file that your device had no room for says so. File names that Windows cannot save (such as CON or a name ending in a dot) are made safe.",
+      "why": "A full disk or a refused file is explained instead of failing quietly, and saved files get names every system accepts."
+    }
+  ],
   "big-file-polish": [
     {
       "title": "Sending a big file shows its progress",

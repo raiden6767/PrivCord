@@ -392,8 +392,10 @@ export class HostedChatEngine implements ChatEngineApi {
           already: e.InviteFound.already === true,
         });
         this.lookup = null;
+      } else if (e.StorageTrouble) {
+        this.say('This computer could not save something. Check that its disk has free space, or your chats and settings may not be kept.');
       } else if (e.FileTurnedAway) {
-        this.say(`A file from a friend (${String(e.FileTurnedAway.name)}) was turned away: this device already keeps 8 GB of files. Delete some old ones to receive more.`);
+        this.say(`A file from a friend (${String(e.FileTurnedAway.name)}) was turned away: this device has no room for it. Free some space (delete old files) and ask your friend to send it again.`);
       } else if (e.DeviceLink) {
         const d = e.DeviceLink;
         this.deviceLink = {

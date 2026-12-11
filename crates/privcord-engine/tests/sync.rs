@@ -5091,3 +5091,114 @@ fn relay_only_receipts_arrive_at_once_in_both_directions_for_one_or_two_devices(
     fran.online(&mut relay);
     assert_eq!(delivery(&fran, "two"), DeliveryState::Read, "fran read");
 }
+
+#[test]
+fn a_file_too_big_for_the_relay_goes_to_the_other_device_over_a_direct_link() {
+    use privcord_domain::state::ConnectionPath;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-big", &clock);
+    phone.core.create_identity().unwrap();
+    let pat = phone.core.own_uid().unwrap().clone();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let phone_addr =
+        UserId::new(format!("{pat}.{}", phone.core.this_device_id().unwrap())).unwrap();
+    let laptop_addr =
+        UserId::new(format!("{pat}.{}", laptop.core.this_device_id().unwrap())).unwrap();
+
+    // One piece over what the relay's mailbox can hold (400 chunks of 32 KiB), and not a round number.
+    let size = 400 * 32 * 1024 + 4099;
+    let bytes: Vec<u8> = (0..size).map(|i| (i * 37 % 251) as u8).collect();
+    let id = phone
+        .core
+        .send_file(&fran, "film.mkv", "video/x-matroska", bytes.clone(), None)
+        .unwrap();
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(
+        relay.boxes.keys().all(|m| !m.starts_with("media-")),
+        "nothing of it goes through the relay"
+    );
+    assert!(laptop.core.file(&id).unwrap().is_none(), "no link yet");
+
+    phone.transport.set_connected(&laptop_addr, true);
+    laptop.transport.set_connected(&phone_addr, true);
+    phone
+        .core
+        .link_up(&laptop_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    laptop
+        .core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    for _ in 0..6 {
+        phone.core.tick();
+        laptop.core.tick();
+        pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    }
+    let got = laptop
+        .core
+        .file(&id)
+        .unwrap()
+        .expect("the laptop has the big file");
+    assert!(got.bytes == bytes, "every byte is where it was");
+    assert_eq!(
+        (got.name.as_str(), got.mime.as_str()),
+        ("film.mkv", "video/x-matroska")
+    );
+}
+
+#[test]
+fn a_big_file_from_before_a_device_was_linked_is_asked_for_and_streamed() {
+    use privcord_domain::state::ConnectionPath;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-big-old", &clock);
+    phone.core.create_identity().unwrap();
+    let pat = phone.core.own_uid().unwrap().clone();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    // The file is sent while the phone is the only device: its message carries no reference.
+    let size = 400 * 32 * 1024 + 11;
+    let bytes: Vec<u8> = (0..size).map(|i| (i * 29 % 247) as u8).collect();
+    let id = phone
+        .core
+        .send_file(&fran, "old.mkv", "video/x-matroska", bytes.clone(), None)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let phone_addr =
+        UserId::new(format!("{pat}.{}", phone.core.this_device_id().unwrap())).unwrap();
+    let laptop_addr =
+        UserId::new(format!("{pat}.{}", laptop.core.this_device_id().unwrap())).unwrap();
+    phone.transport.set_connected(&laptop_addr, true);
+    laptop.transport.set_connected(&phone_addr, true);
+    phone
+        .core
+        .link_up(&laptop_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    laptop
+        .core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    for _ in 0..10 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    }
+    let got = laptop
+        .core
+        .file(&id)
+        .unwrap()
+        .expect("the laptop has the old big file");
+    assert!(got.bytes == bytes, "every byte is where it was");
+}

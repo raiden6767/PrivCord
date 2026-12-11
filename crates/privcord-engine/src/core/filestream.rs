@@ -421,6 +421,7 @@ impl Core {
                 .values()
                 .flat_map(|p| p.files.active_ids())
                 .chain(self.staging.keys().cloned())
+                .chain(self.media.big.ids())
                 .chain(
                     self.part_ids()
                         .into_iter()

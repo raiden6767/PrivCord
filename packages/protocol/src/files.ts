@@ -65,14 +65,29 @@ export function isInlineAudio(mime: string): boolean {
 /** A file name that is safe to show and to save under: no path, no control characters, bounded length. */
 export function sanitizeFileName(raw: string): string {
   // eslint-disable-next-line no-control-regex
-  let name = raw.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_').replace(/^[.\s]+/, '').trim();
+  let name = windowsSafe(raw.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_').replace(/^[.\s]+/, '').trim());
   const chars = Array.from(name);
   if (chars.length > MAX_FILE_NAME) {
     const dot = name.lastIndexOf('.');
     const ext = dot > 0 && name.length - dot <= 12 ? name.slice(dot) : '';
     name = chars.slice(0, MAX_FILE_NAME - Array.from(ext).length).join('') + ext;
   }
+  name = windowsSafe(name);
   return name || 'file';
+}
+
+/** Removes any of `chars` from the end (a loop: a regex like / +$/ is slow on a long run of spaces). */
+function trimEnd(text: string, chars: string): string {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
+
+/** Windows cannot save a name that ends in a dot or a space, or one whose part before the first dot is a device name (CON, NUL.txt, COM1). */
+function windowsSafe(name: string): string {
+  const trimmed = trimEnd(name, '. ');
+  const stem = trimEnd(trimmed.split('.')[0]!, ' ').toUpperCase();
+  return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `_${trimmed}` : trimmed;
 }
 
 /** Only well-formed `type/subtype` strings are kept; anything else is treated as unknown. */

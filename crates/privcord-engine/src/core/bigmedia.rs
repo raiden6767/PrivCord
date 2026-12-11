@@ -1,0 +1,424 @@
+//! Big files between the devices of one account.
+//!
+//! A file too big for the relay (its mailbox holds about 12.8 MB: `privcord_crypto::media::MAX_CHUNKS`) never goes
+//! through it. The sync log carries only `"mediabig": { "sha", "size" }` (the file's own SHA-256, worked out by reading
+//! it a piece at a time), and the device that lacks the bytes pulls them over the direct link to another device of the
+//! account, a window at a time: it asks for a range, the holder reads just that range from its database and sends it,
+//! and the receiver writes it to a staging file (`Storage::part_write`). Neither side holds more than a window in
+//! memory. When the end is reached the staged file's hash is checked and it becomes the message's file
+//! (`StorageOp::CommitPart`). The link is already encrypted and authenticated, so a piece needs no check of its own.
+//! How far it got is kept, so a restart or a link that drops carries on from there.
+//!
+//! Older builds ignore `mediabig` and the frames, as they ignore any kind they do not know.
+
+use super::{Core, StorageOp};
+use crate::api::EngineEvent;
+use privcord_crypto::media::{CHUNK_BYTES, MAX_CHUNKS};
+use privcord_domain::{
+    codec,
+    files::{sanitize_file_name, sanitize_mime, FileHasher},
+    MessageId, UserId,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+
+/// Files kept going between this device and the others: `{ message id: BigIn }`.
+const KV_BIG: &str = "media.big";
+/// Bytes in one piece, and pieces in one window (one request).
+const PIECE: usize = CHUNK_BYTES;
+const WINDOW: u64 = 16;
+/// Bytes read from the database at a time when a hash is worked out.
+const HASH_STEP: usize = 1 << 20;
+/// A window not answered within this long is asked for again.
+const STALL_MS: i64 = 30_000;
+/// A file whose staged bytes fail the hash this often is given up on.
+const MAX_BAD: u32 = 3;
+
+/// Whether a file of this size is too big for the relay path.
+pub(super) fn is_big(size: u64) -> bool {
+    size > u64::from(MAX_CHUNKS) * CHUNK_BYTES as u64
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct BigIn {
+    size: u64,
+    /// base64url SHA-256 of the whole file.
+    sha: String,
+    name: String,
+    mime: String,
+    /// Bytes already staged.
+    next: u64,
+    /// Whole-file hash mismatches so far (a staging file that fails is dropped and fetched again).
+    #[serde(default)]
+    bad: u32,
+}
+
+#[derive(Default)]
+pub(super) struct BigState {
+    files: BTreeMap<String, BigIn>,
+    loaded: bool,
+    /// The open request per file: when it was sent and the byte it runs to.
+    asked: HashMap<String, (i64, u64)>,
+}
+
+impl BigState {
+    /// Files whose staging file must be kept.
+    pub(super) fn ids(&self) -> Vec<MessageId> {
+        self.files
+            .keys()
+            .filter_map(|i| MessageId::new(i.as_str()).ok())
+            .collect()
+    }
+
+    pub(super) fn forget_requests(&mut self) {
+        self.asked.clear();
+    }
+}
+
+impl Core {
+    /// The `mediabig` entry of a file message this install holds, when the file is too big for the relay and other
+    /// devices exist. `None` otherwise (the relay path, or nothing to do).
+    pub(super) fn big_for_sync(&mut self, id: &MessageId) -> Option<Value> {
+        if !self.prefs.sync_media
+            || !self
+                .device_list
+                .as_ref()
+                .is_some_and(|l| l.active().count() > 1)
+        {
+            return None;
+        }
+        let size = self.ports.storage.file_info(id).ok()??.size;
+        if !is_big(size) {
+            return None;
+        }
+        let sha = self.stored_hash(id, size)?;
+        Some(json!({ "sha": sha, "size": size }))
+    }
+
+    /// The SHA-256 of a stored file, read a piece at a time.
+    fn stored_hash(&self, id: &MessageId, size: u64) -> Option<String> {
+        let mut hash = FileHasher::new();
+        let mut at = 0u64;
+        while at < size {
+            let n = HASH_STEP.min(usize::try_from(size - at).unwrap_or(HASH_STEP));
+            match self.ports.storage.file_read(id, at, n) {
+                Ok(Some(bytes)) if bytes.len() == n => hash.update(&bytes),
+                _ => return None,
+            }
+            at += n as u64;
+        }
+        Some(hash.finish_b64())
+    }
+
+    /// A file message arrived from another device with a `mediabig` entry: pull the file.
+    pub(super) fn want_big(&mut self, id: &MessageId, body: &Value) {
+        let (Some(sha), Some(size)) = (
+            body.pointer("/mediabig/sha").and_then(Value::as_str),
+            body.pointer("/mediabig/size").and_then(Value::as_u64),
+        ) else {
+            return;
+        };
+        let text = |k: &str| {
+            body.pointer(&format!("/file/{k}"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        self.add_big(id, sha, size, &text("name"), &text("mime"));
+    }
+
+    /// Starts fetching a big file (from the log, or from another device telling us what it is).
+    pub(super) fn add_big(&mut self, id: &MessageId, sha: &str, size: u64, name: &str, mime: &str) {
+        if !self.prefs.sync_media
+            || !is_big(size)
+            || sha.len() != 43
+            || self.ports.storage.file_info(id).ok().flatten().is_some()
+        {
+            return;
+        }
+        self.load_big();
+        if self.media.big.files.contains_key(id.as_str()) {
+            return;
+        }
+        let Ok(usize_size) = usize::try_from(size) else {
+            return;
+        };
+        let no_room = super::over_storage_cap(self.stored_file_bytes(), usize_size)
+            || self
+                .ports
+                .storage
+                .free_bytes()
+                .is_some_and(|free| free < super::free_space_needed(usize_size));
+        let name = sanitize_file_name(name);
+        if no_room {
+            self.hub.publish(EngineEvent::FileTurnedAway {
+                name,
+                size: usize_size,
+            });
+            return;
+        }
+        self.media.big.files.insert(
+            id.to_string(),
+            BigIn {
+                size,
+                sha: sha.to_owned(),
+                name,
+                mime: sanitize_mime(mime),
+                next: 0,
+                bad: 0,
+            },
+        );
+        self.save_big();
+        self.diag("file", "a big file from another device is wanted", "");
+    }
+
+    fn load_big(&mut self) {
+        if !self.media.big.loaded {
+            self.media.big.files = self.kv_json(KV_BIG).unwrap_or_default();
+            self.media.big.loaded = true;
+        }
+    }
+
+    fn save_big(&mut self) {
+        let files = self.media.big.files.clone();
+        self.save_json(KV_BIG, &files);
+    }
+
+    /// Bulk work: asks a linked device of ours for the next window of every big file still to come, and again for one
+    /// that went quiet.
+    pub(super) fn tick_big(&mut self) {
+        self.load_big();
+        if self.media.big.files.is_empty() || !self.prefs.sync_media {
+            return;
+        }
+        let now = self.now();
+        let ids: Vec<String> = self.media.big.files.keys().cloned().collect();
+        for id in ids {
+            if self
+                .media
+                .big
+                .asked
+                .get(&id)
+                .is_some_and(|(at, _)| now.saturating_sub(*at) < STALL_MS)
+            {
+                continue;
+            }
+            self.media.big.asked.remove(&id);
+            let whole = self
+                .media
+                .big
+                .files
+                .get(&id)
+                .is_some_and(|f| f.next >= f.size);
+            match MessageId::new(id.as_str()) {
+                // Everything is staged but could not be committed yet: try again.
+                Ok(mid) if whole => self.big_done(&mid),
+                _ => self.ask_window(&id),
+            }
+        }
+    }
+
+    /// Asks the first ready device of ours for the window that follows what is staged.
+    fn ask_window(&mut self, id: &str) {
+        let Some(file) = self.media.big.files.get(id) else {
+            return;
+        };
+        let (at, size, sha) = (file.next, file.size, file.sha.clone());
+        let Some(peer) = self
+            .own_other_devices()
+            .into_iter()
+            .find(|p| self.peers.get(p).is_some_and(super::Peer::ready))
+        else {
+            return;
+        };
+        let frame = json!({ "v": 1, "kind": "media_big_get", "id": id, "sha": sha, "at": at });
+        if self.send_secure(&peer, &frame) {
+            let to = at.saturating_add(WINDOW * PIECE as u64).min(size);
+            let now = self.now();
+            self.media.big.asked.insert(id.to_owned(), (now, to));
+        }
+    }
+
+    /// Another device of ours asks for a window of a big file we hold: read from the database and sent, nothing kept.
+    pub(super) fn on_media_big_get(&mut self, peer: &UserId, frame: &Value) {
+        if !self.media.bulk || self.transfer_waits_for_wifi() || !self.prefs.sync_media {
+            return;
+        }
+        let (Some(id), Some(at)) = (
+            frame
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|i| MessageId::new(i).ok()),
+            frame.get("at").and_then(Value::as_u64),
+        ) else {
+            return;
+        };
+        let Ok(Some(info)) = self.ports.storage.file_info(&id) else {
+            return;
+        };
+        if !is_big(info.size) {
+            return;
+        }
+        let mut at = at;
+        for _ in 0..WINDOW {
+            if at >= info.size {
+                return;
+            }
+            let n = PIECE.min(usize::try_from(info.size - at).unwrap_or(PIECE));
+            let Ok(Some(bytes)) = self.ports.storage.file_read(&id, at, n) else {
+                return;
+            };
+            if bytes.len() != n {
+                return;
+            }
+            let piece = json!({
+                "v": 1, "kind": "media_big_data", "id": id, "at": at, "size": info.size, "d": codec::encode(&bytes),
+            });
+            if !self.send_secure(peer, &piece) {
+                return;
+            }
+            at += n as u64;
+        }
+    }
+
+    /// A piece of a big file: staged if it is the next one (a repeat or a stray is dropped).
+    pub(super) fn on_media_big_data(&mut self, frame: &Value) {
+        let (Some(id), Some(at), Some(size), Some(data)) = (
+            frame.get("id").and_then(Value::as_str),
+            frame.get("at").and_then(Value::as_u64),
+            frame.get("size").and_then(Value::as_u64),
+            frame
+                .get("d")
+                .and_then(Value::as_str)
+                .and_then(codec::decode),
+        ) else {
+            return;
+        };
+        self.load_big();
+        let Some(file) = self.media.big.files.get(id) else {
+            return;
+        };
+        if file.size != size || file.next != at || data.is_empty() || data.len() > PIECE {
+            return;
+        }
+        let Ok(mid) = MessageId::new(id) else {
+            return;
+        };
+        let end = at + data.len() as u64;
+        if end > size
+            || self
+                .ports
+                .storage
+                .part_write(&mid, size, at, &data)
+                .is_err()
+        {
+            self.media.big.asked.remove(id);
+            self.diag(
+                "error",
+                "a big file piece could not be staged",
+                "storage write failed",
+            );
+            return;
+        }
+        if let Some(file) = self.media.big.files.get_mut(id) {
+            file.next = end;
+        }
+        let window_to = self.media.big.asked.get(id).map_or(end, |(_, to)| *to);
+        if end >= size {
+            self.big_done(&mid);
+        } else if end >= window_to {
+            // The window is in: remember how far, and ask for the next one at once.
+            self.save_big();
+            let percent = u8::try_from((end * 100 / size.max(1)).min(99)).unwrap_or(99);
+            self.hub.publish(EngineEvent::FileProgress {
+                message_id: mid,
+                percent,
+            });
+            self.media.big.asked.remove(id);
+            self.ask_window(id);
+        } else {
+            // Pieces are still coming: the request is alive.
+            let now = self.now();
+            if let Some(open) = self.media.big.asked.get_mut(id) {
+                open.0 = now;
+            }
+        }
+    }
+
+    /// Every byte is staged: check the hash, then the staged file becomes the message's file.
+    fn big_done(&mut self, id: &MessageId) {
+        let Some(file) = self.media.big.files.get(id.as_str()).cloned() else {
+            return;
+        };
+        self.media.big.asked.remove(id.as_str());
+        let matches = self.staged_hash(id, file.size).as_deref() == Some(file.sha.as_str());
+        if !matches {
+            let _ = self.ports.storage.part_drop(id);
+            let bad = file.bad + 1;
+            if bad >= MAX_BAD {
+                self.media.big.files.remove(id.as_str());
+                self.diag(
+                    "error",
+                    "a big file from another device did not match and was given up",
+                    "",
+                );
+            } else if let Some(f) = self.media.big.files.get_mut(id.as_str()) {
+                f.next = 0;
+                f.bad = bad;
+                self.diag("error", "a big file did not match; fetching it again", "");
+            }
+            self.save_big();
+            return;
+        }
+        let stored = self.ports.storage.apply(&[StorageOp::CommitPart {
+            message_id: id.clone(),
+            name: file.name,
+            mime: file.mime,
+        }]);
+        if stored.is_ok() {
+            self.media.big.files.remove(id.as_str());
+            self.save_big();
+            self.diag("file", "a big file arrived from another device", "");
+            self.hub.publish(EngineEvent::FileProgress {
+                message_id: id.clone(),
+                percent: 100,
+            });
+        } else {
+            // The message may not be stored yet: the whole file is kept and the commit tried again at the next tick.
+            self.diag(
+                "file",
+                "a big file from another device could not be saved yet",
+                "storage write failed",
+            );
+            if let Some(f) = self.media.big.files.get_mut(id.as_str()) {
+                f.next = f.size;
+            }
+        }
+    }
+
+    fn staged_hash(&self, id: &MessageId, size: u64) -> Option<String> {
+        let mut hash = FileHasher::new();
+        let mut at = 0u64;
+        while at < size {
+            let n = HASH_STEP.min(usize::try_from(size - at).unwrap_or(HASH_STEP));
+            match self.ports.storage.part_read(id, at, n) {
+                Ok(Some(bytes)) if bytes.len() == n => hash.update(&bytes),
+                _ => return None,
+            }
+            at += n as u64;
+        }
+        Some(hash.finish_b64())
+    }
+
+    /// What a device of ours that holds a big file tells another that asked for it by message id.
+    pub(super) fn big_have(&mut self, id: &MessageId) -> Option<Value> {
+        let info = self.ports.storage.file_info(id).ok()??;
+        let sha = is_big(info.size)
+            .then(|| self.stored_hash(id, info.size))
+            .flatten()?;
+        Some(json!({
+            "t": "media-have", "id": id, "big": { "sha": sha, "size": info.size }, "name": info.name, "mime": info.mime,
+        }))
+    }
+}

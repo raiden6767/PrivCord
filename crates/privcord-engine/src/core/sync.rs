@@ -250,14 +250,22 @@ pub(crate) struct Recorder {
     inner: Arc<dyn Storage>,
     queue: Mutex<()>,
     quiet: AtomicBool,
+    /// A write failed since the engine last asked (see `take_trouble`).
+    trouble: AtomicBool,
 }
 
 impl Recorder {
+    /// Did a write fail since the last call? (Clears the mark.)
+    pub(crate) fn take_trouble(&self) -> bool {
+        self.trouble.swap(false, Ordering::SeqCst)
+    }
+
     pub(crate) fn new(inner: Arc<dyn Storage>) -> Self {
         Self {
             inner,
             queue: Mutex::new(()),
             quiet: AtomicBool::new(false),
+            trouble: AtomicBool::new(false),
         }
     }
 
@@ -323,8 +331,8 @@ impl Recorder {
     }
 }
 
-impl Storage for Recorder {
-    fn apply(&self, batch: &[StorageOp]) -> Result<(), StorageError> {
+impl Recorder {
+    fn apply_recorded(&self, batch: &[StorageOp]) -> Result<(), StorageError> {
         if self.quiet.load(Ordering::SeqCst) {
             return self.inner.apply(batch);
         }
@@ -432,6 +440,18 @@ impl Storage for Recorder {
         });
         self.inner.apply(&atomic)
     }
+}
+
+impl Storage for Recorder {
+    fn apply(&self, batch: &[StorageOp]) -> Result<(), StorageError> {
+        let done = self.apply_recorded(batch);
+        // A write that failed because the store cannot be used (a full disk, a locked or damaged file) is remembered, so the
+        // engine can tell the person once: most of these writes are fire-and-forget and would otherwise fail silently.
+        if matches!(done, Err(StorageError::Unavailable | StorageError::Corrupt)) {
+            self.trouble.store(true, Ordering::SeqCst);
+        }
+        done
+    }
     fn contacts(&self) -> Result<Vec<StoredContact>, StorageError> {
         self.inner.contacts()
     }
@@ -466,6 +486,9 @@ impl Storage for Recorder {
         len: usize,
     ) -> Result<Option<Vec<u8>>, StorageError> {
         self.inner.file_read(id, offset, len)
+    }
+    fn free_bytes(&self) -> Option<u64> {
+        self.inner.free_bytes()
     }
     fn part_write(
         &self,
@@ -976,6 +999,8 @@ impl Core {
                         if o.contains_key("file") {
                             if let Some(r) = self.media_for_sync(&row.message.message_id) {
                                 o.insert("media".into(), json!(r));
+                            } else if let Some(big) = self.big_for_sync(&row.message.message_id) {
+                                o.insert("mediabig".into(), big);
                             }
                         }
                         // Ours, written without the account key: friends whose app checks only that key get it
@@ -2517,7 +2542,7 @@ impl Core {
                             by_device.insert(id.to_owned());
                         }
                     }
-                    if body.get("media").is_some() {
+                    if body.get("media").is_some() || body.get("mediabig").is_some() {
                         with_media.push(body.clone());
                     }
                     messages.push(body.clone());
@@ -2618,10 +2643,9 @@ impl Core {
                 )?;
             }
             // A file message that came without a reference (written when its device was alone) is asked for by its id.
-            if messages
-                .iter()
-                .any(|m| m.get("file").is_some() && m.get("media").is_none())
-            {
+            if messages.iter().any(|m| {
+                m.get("file").is_some() && m.get("media").is_none() && m.get("mediabig").is_none()
+            }) {
                 self.recheck_history_files();
             }
             for body in &with_media {

@@ -1266,3 +1266,30 @@ fn the_side_that_offers_does_not_dial_someone_who_has_not_added_it_back_yet() {
         "the waiting side still announces itself"
     );
 }
+
+#[test]
+fn a_write_that_fails_in_the_background_is_told_to_the_person_once() {
+    let (mut a, _b, _au, _bu) = pair();
+    while a.events.try_recv().is_ok() {}
+    // A settings change is stored and forgotten: the call succeeds, the write fails.
+    a.storage.fail_next_applies(1);
+    let _ = a.core.set_group_only(true);
+    a.core.tick();
+    let mut told = 0;
+    while let Ok((_, e)) = a.events.try_recv() {
+        if matches!(e, privcord_engine::EngineEvent::StorageTrouble) {
+            told += 1;
+        }
+    }
+    assert_eq!(told, 1, "told once");
+    // A second failure straight after is not told again.
+    a.storage.fail_next_applies(1);
+    let _ = a.core.set_group_only(false);
+    a.core.tick();
+    while let Ok((_, e)) = a.events.try_recv() {
+        assert!(
+            !matches!(e, privcord_engine::EngineEvent::StorageTrouble),
+            "not told again within the hour"
+        );
+    }
+}
