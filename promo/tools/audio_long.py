@@ -42,7 +42,6 @@ g = np.interp(t, [0, S('T1') - .5, S('T1'), S('K1') - .2, S('K1'), S('O1') - .2,
               [0.0, 0.0, 1.0, 1.0, 0.35, 0.35, 1.2, 1.2, 0.0])
 bed *= g; bed *= 0.085 / (np.sqrt((bed[:, int(S('A1') * SR):int(S('R1') * SR)] ** 2).mean()) + 1e-9)
 sfx = np.zeros((2, N))
-for l in T['lines'][1:]: place(sfx, whoosh(), l['start'] - .22, .8)
 for i in ('T1', 'E1'): place(sfx, impact(), S(i), .8)
 place(sfx, impact(), S('H2'), .6); place(sfx, riser(1.5), S('T1') - 1.5, .7); place(sfx, riser(1.5), S('E1') - 1.5, .7)
 for i in ('N1', 'N2', 'N3'): place(sfx, impact(), S(i) + .12, .45)
