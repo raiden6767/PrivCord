@@ -65,7 +65,7 @@ pub fn sanitize_file_name(raw: &str) -> String {
         })
         .collect();
     let stripped = replaced.trim_start_matches(|c: char| c == '.' || is_js_whitespace(c));
-    let name = crate::text::js_trim(stripped).to_owned();
+    let name = windows_safe(crate::text::js_trim(stripped));
     let chars: Vec<char> = name.chars().collect();
     let name = if chars.len() > MAX_FILE_NAME {
         let ext = match name.rfind('.') {
@@ -86,10 +86,32 @@ pub fn sanitize_file_name(raw: &str) -> String {
     } else {
         name
     };
+    let name = windows_safe(&name);
     if name.is_empty() {
         "file".to_owned()
     } else {
         name
+    }
+}
+
+/// Windows cannot save a name that ends in a dot or a space, or one whose part before the first dot is a device name (`CON`,
+/// `NUL.txt`, `COM1`): the dots and spaces at the end go, and a device name gets a `_` in front. The same rule is in
+/// `packages/protocol/src/files.ts` and `apps/android/.../data/Files.kt` (they share `docs/file-vectors.json`).
+fn windows_safe(name: &str) -> String {
+    let name = name.trim_end_matches(['.', ' ']);
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper
+                .as_bytes()
+                .get(3)
+                .is_some_and(|d| (b'1'..=b'9').contains(d)));
+    if device {
+        format!("_{name}")
+    } else {
+        name.to_owned()
     }
 }
 

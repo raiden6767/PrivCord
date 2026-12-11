@@ -59,11 +59,17 @@ pub struct MemoryStorage {
     applied: AtomicUsize,
     message_scans: AtomicUsize,
     message_rows_read: AtomicUsize,
+    free_bytes: Mutex<Option<u64>>,
 }
 
 impl MemoryStorage {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// What `free_bytes` answers (a disk with that much room); `None` (the default) is "cannot tell".
+    pub fn set_free_bytes(&self, free: Option<u64>) {
+        *lock(&self.free_bytes) = free;
     }
 
     /// The next `n` calls to `apply` fail (as a crash or a full disk would), leaving nothing written.
@@ -361,6 +367,9 @@ impl Storage for MemoryStorage {
     }
     fn file(&self, id: &MessageId) -> Result<Option<StoredFile>, StorageError> {
         Ok(lock(&self.data).files.get(id).cloned())
+    }
+    fn free_bytes(&self) -> Option<u64> {
+        *lock(&self.free_bytes)
     }
     fn part_write(
         &self,

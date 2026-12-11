@@ -102,13 +102,23 @@ fun isInlineVideo(mime: String): Boolean = mime.lowercase() in INLINE_VIDEOS
 fun sanitizeFileName(raw: String): String {
     var name = raw.replace(Regex("[\\u0000-\\u001f\\u007f\\\\/:*?\"<>|]"), "_")
         .replace(Regex("^[.\\s]+"), "").trim()
+    name = windowsSafe(name)
     if (countCodePoints(name) > MAX_FILE_NAME) {
         val dot = name.lastIndexOf('.')
         val ext = if (dot > 0 && name.length - dot <= 12) name.substring(dot) else ""
         val keep = MAX_FILE_NAME - countCodePoints(ext)
         name = name.substring(0, name.offsetByCodePoints(0, keep)) + ext
     }
-    return name.ifEmpty { "file" }
+    return windowsSafe(name).ifEmpty { "file" }
+}
+
+private val DEVICE_NAME = Regex("^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$")
+
+/** Windows cannot save a name that ends in a dot or a space, or one whose part before the first dot is a device name (CON, NUL.txt, COM1). */
+private fun windowsSafe(name: String): String {
+    val trimmed = name.trimEnd('.', ' ')
+    val stem = trimmed.substringBefore('.').trimEnd(' ').uppercase(java.util.Locale.ROOT)
+    return if (DEVICE_NAME.matches(stem)) "_$trimmed" else trimmed
 }
 
 private val MIME_RE = Regex("^[a-z0-9][a-z0-9!#$&^_.+-]{0,60}/[a-z0-9][a-z0-9!#$&^_.+-]{0,100}$", RegexOption.IGNORE_CASE)

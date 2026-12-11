@@ -196,6 +196,8 @@ const AUTO_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 /** How many times a file that is not stored yet is looked for again by itself. */
 const MISSING_RETRIES = 8;
+/** Files over this stay on the device that has them: the engine does not copy them to other devices or into a backup. */
+const ONE_DEVICE_BYTES = 256 * 1024 * 1024;
 
 /** A received or sent file: a preview for safe image types, a card with Save for everything else. */
 function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadFile: LoadFile; saveFile?: SaveFile }) {
@@ -324,7 +326,13 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
         <span className="file-info">
           <strong className="file-name">{meta.name}</strong>
           <span className="small file-size">
-            {missing ? 'Not on this device yet. It arrives when another of your devices sends it.' : formatBytes(meta.size)}
+            {missing
+              ? meta.size > ONE_DEVICE_BYTES
+                ? 'Not on this device. A file this big is not copied between your devices: open it on the device that has it.'
+                : 'Not on this device yet. It arrives when another of your devices sends it.'
+              : meta.size > ONE_DEVICE_BYTES
+                ? `${formatBytes(meta.size)} · stays on this device (not synced or backed up)`
+                : formatBytes(meta.size)}
           </span>
         </span>
         {!missing ? (

@@ -1,4 +1,12 @@
 {
+  "storage-and-big-file-notices": [
+    {
+      "title": "PrivCord tells you when it cannot save",
+      "areas": ["android", "windows", "linux"],
+      "changed": "If a setting, receipt or key could not be saved (a full disk, say), you now see a notice once, instead of finding something missing later. A friend's file that your device had no room for says so, and a file over 256 MB says it stays on the device that has it. File names that Windows cannot save (such as CON or a name ending in a dot) are made safe.",
+      "why": "A full disk or a refused file is explained instead of failing quietly, and saved files get names every system accepts."
+    }
+  ],
   "big-file-polish": [
     {
       "title": "Sending a big file shows its progress",

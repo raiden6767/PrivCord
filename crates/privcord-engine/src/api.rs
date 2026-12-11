@@ -319,8 +319,11 @@ pub enum EngineEvent {
     MessageRefused {
         message_id: MessageId,
     },
-    /// A friend's file was turned away because this device already keeps as many files as it takes (the person here should
-    /// be told, so they can free room).
+    /// Something could not be stored (a full disk, a locked or damaged file): the person should check free space. Sent at
+    /// most once an hour.
+    StorageTrouble,
+    /// A friend's file was turned away because this device has no room for it (it already keeps as many files as it takes,
+    /// or its disk is nearly full): the person here should be told, so they can free room.
     FileTurnedAway {
         name: String,
         size: usize,

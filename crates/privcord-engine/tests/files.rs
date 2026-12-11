@@ -1108,3 +1108,41 @@ fn a_staged_file_is_sent_and_a_cut_transfer_resumes_from_what_is_staged() {
     assert_eq!(b.storage.part_read(&id, 0, 1).unwrap(), None);
     assert!(resent < 150, "resent {resent} of 201 chunks");
 }
+
+#[test]
+fn a_file_is_turned_away_when_the_receivers_disk_has_no_room() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("erin", &clock), node("frank", &clock));
+    befriend(&mut a, &mut b);
+    // Frank's disk has 1 MiB free: a 100 byte file needs 64 MiB of margin.
+    b.storage.set_free_bytes(Some(1 << 20));
+    let id = a
+        .core
+        .send_file(&b.uid, "a.txt", "text/plain", sample(100), None)
+        .unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    assert!(file_of(b, &id).is_none(), "nothing was stored");
+    assert_eq!(
+        state_of(a, &id),
+        DeliveryState::Failed,
+        "the sender is told it was refused"
+    );
+}
+
+#[test]
+fn a_file_is_taken_when_the_disk_has_room_or_cannot_say() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("gina", &clock), node("hugo", &clock));
+    befriend(&mut a, &mut b);
+    b.storage.set_free_bytes(Some(10 << 30));
+    let id = a
+        .core
+        .send_file(&b.uid, "a.txt", "text/plain", sample(100), None)
+        .unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [_, b] = all;
+    assert!(file_of(b, &id).is_some());
+}

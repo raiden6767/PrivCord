@@ -1161,7 +1161,10 @@ private fun FileContent(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(meta.name.ifBlank { "File" }, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(formatBytes(meta.size), style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.75f))
+                    Text(
+                        if (meta.size > ONE_DEVICE_BYTES) "${formatBytes(meta.size)} · stays on this phone (not synced or backed up)" else formatBytes(meta.size),
+                        style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.75f),
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.Filled.Download, contentDescription = null, tint = color.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
@@ -1433,8 +1436,11 @@ private fun Composer(
                 kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
                     val big = file.file
                     val done = { r: Result<Unit> -> failure = r.exceptionOrNull()?.message; cont.resume(Unit) { } }
-                    if (big != null) onSendBigFile(file.name, file.mime, big, done) else onSendFile(file.name, file.mime, file.bytes, done)
+                    // The engine now copies it into its own store (no cancelling that part): an indeterminate bar says it is working.
+                    if (big != null) { preparing = "Adding ${file.name} to the chat…" to -1f; onSendBigFile(file.name, file.mime, big, done) }
+                    else onSendFile(file.name, file.mime, file.bytes, done)
                 }
+                preparing = null
                 if (failure != null) { error = failure; return@launch }
             }
             error = null
@@ -1517,7 +1523,7 @@ private fun Composer(
                     } else {
                         LinearProgressIndicator(modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape))
                     }
-                    TextButton(onClick = { cancelPreparing = true }) { Text("Cancel") }
+                    if (fraction >= 0f) TextButton(onClick = { cancelPreparing = true }) { Text("Cancel") }
                 }
             }
             var lastError by remember { mutableStateOf(error) }
@@ -1852,6 +1858,8 @@ private const val PHOTO_READ_LIMIT = 48L * 1024 * 1024
 private const val AUTO_PREVIEW_BYTES = 8 * 1024 * 1024
 /** The biggest photo, video or recording that is loaded into memory to be shown or played. */
 private const val MAX_INLINE_BYTES = 64 * 1024 * 1024
+/** Files over this stay on the device that has them: the engine does not copy them to other devices or into a backup. */
+private const val ONE_DEVICE_BYTES = 256 * 1024 * 1024
 
 /** Writes a stored file to a folder, a piece at a time (the engine does it); null if it is not stored. Provided by the app. */
 val LocalSaveFile = androidx.compose.runtime.staticCompositionLocalOf<(suspend (String, java.io.File) -> FileMeta?)?> { null }

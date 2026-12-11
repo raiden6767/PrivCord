@@ -93,7 +93,17 @@ pub use invites::InvitePreview;
 pub const MAX_FRAME_BYTES: usize = 128 * 1024;
 /// Time for the post-quantum handshake once a link is authenticated.
 /// The most that files received and sent keep on one device (8 GiB); more are declined until some are deleted.
+/// How often the person is told that storing something failed.
+const STORAGE_TROUBLE_REPEAT_MS: i64 = 60 * 60 * 1000;
+
 const MAX_STORED_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Room a file of `size` bytes needs while it is staged or received: its own size, an eighth over for the database's
+/// overhead, and 64 MiB so the device is not left with none.
+pub(crate) fn free_space_needed(size: usize) -> u64 {
+    let size = size as u64;
+    size.saturating_add(size / 8).saturating_add(64 << 20)
+}
 
 /// Would taking `offered` more bytes of files go past what this device keeps?
 fn over_storage_cap(stored: u64, offered: usize) -> bool {
@@ -102,7 +112,14 @@ fn over_storage_cap(stored: u64, offered: usize) -> bool {
 
 #[cfg(test)]
 mod storage_cap_tests {
-    use super::{over_storage_cap, MAX_STORED_FILE_BYTES};
+    use super::{free_space_needed, over_storage_cap, MAX_STORED_FILE_BYTES};
+
+    #[test]
+    fn a_file_needs_its_size_an_eighth_over_and_a_margin() {
+        assert_eq!(free_space_needed(0), 64 << 20);
+        assert_eq!(free_space_needed(800), 800 + 100 + (64 << 20));
+        assert!(free_space_needed(usize::MAX) >= u64::MAX / 2);
+    }
 
     #[test]
     fn an_offer_that_would_pass_the_cap_is_turned_away() {
@@ -337,6 +354,8 @@ pub struct Core {
     file_streams: std::collections::HashMap<(UserId, MessageId), filestream::FileStream>,
     /// When staged files nobody is receiving any more were last swept out of the database.
     parts_swept_at: i64,
+    /// When the person was last told that storing something failed.
+    storage_trouble_told_at: i64,
     /// Files being staged by a caller that has not sent them yet (kept out of the sweep).
     staging: std::collections::HashMap<MessageId, i64>,
     /// Channel mailboxes we are listening on (the adapter opens the sockets).
@@ -433,6 +452,7 @@ impl Core {
             file_sends: std::collections::HashMap::new(),
             file_streams: std::collections::HashMap::new(),
             parts_swept_at: 0,
+            storage_trouble_told_at: i64::MIN / 2,
             staging: std::collections::HashMap::new(),
             outbox: Vec::new(),
             peers: HashMap::new(),
@@ -2064,6 +2084,14 @@ impl Core {
             return;
         }
         let now = self.now();
+        // Most writes are fire-and-forget (settings, receipts, key marks): when the store cannot be written (a full disk), the
+        // person is told, at most once an hour, instead of finding out when something is missing.
+        if self.recorder.take_trouble()
+            && now - self.storage_trouble_told_at >= STORAGE_TROUBLE_REPEAT_MS
+        {
+            self.storage_trouble_told_at = now;
+            self.hub.publish(EngineEvent::StorageTrouble);
+        }
         // An authenticated link whose post-quantum handshake did not finish in time is dropped and made again.
         let stalled: Vec<UserId> = self
             .peers
@@ -3012,9 +3040,17 @@ impl Core {
         // we are and carry on. Otherwise start from what an earlier try left (nothing if there is none).
         let continuing = self.peers.get(peer).is_some_and(|p| p.files.holds(&offer));
         // A contact cannot fill the disk: past a total of files kept on this device, new offers are declined.
-        if !continuing && over_storage_cap(self.stored_file_bytes(), size) {
-            // The wire says "too large" (older apps know no other reason), but the person here is told it is their room that ran
-            // out: they would otherwise never learn why a friend's file did not arrive.
+        // Past the cap, or a disk with no room for it: the wire says "too large" (older apps know no other reason), but the
+        // person here is told it is their room that ran out: they would otherwise never learn why a friend's file did not
+        // arrive. A disk is only asked when the offer is new, and only for files too big to be a small message.
+        let no_room = !continuing
+            && (over_storage_cap(self.stored_file_bytes(), size)
+                || self
+                    .ports
+                    .storage
+                    .free_bytes()
+                    .is_some_and(|free| free < free_space_needed(size)));
+        if no_room {
             self.hub.publish(EngineEvent::FileTurnedAway { name, size });
             self.decline(peer, &id, DeclineReason::TooLarge);
             return;
