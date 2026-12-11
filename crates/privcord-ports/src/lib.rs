@@ -243,6 +243,10 @@ pub trait Storage: Send + Sync {
     /// A file being received is staged here, piece by piece, until it is whole (`StorageOp::CommitPart`). Writes `data`
     /// at `offset` of the staged file `id`, which is `size` bytes long (it is made, filled with zeros, if it is not there
     /// or has another size).
+    /// Bytes free on the disk the database lives on, or `None` if that cannot be told (an in-memory database).
+    fn free_bytes(&self) -> Option<u64> {
+        None
+    }
     fn part_write(
         &self,
         id: &MessageId,

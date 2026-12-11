@@ -1,4 +1,28 @@
 {
+  "big-file-polish": [
+    {
+      "title": "Sending a big file shows its progress",
+      "areas": ["android", "windows", "linux"],
+      "changed": "While a big file is copied in before it is sent, you now see how far it is and can cancel. If there is not enough free space on your device for the file, PrivCord says so right away instead of failing partway. A big file that could not be delivered tells you your friend may need to update or free some room, and you are told when a friend\u2019s file was turned away because your own device is full of files. A phone can now send up to 2 GB, like the desktop app, and clears big-file copies a crash left behind.",
+      "why": "You are no longer left guessing during a long copy, and a full disk or an older app is explained instead of just failing."
+    }
+  ],
+  "be3864e": [
+    {
+      "title": "Small files above a limit are turned away correctly",
+      "areas": ["android"],
+      "changed": "The check that stops a too-big picked file now holds for every size, including files whose size the phone does not report.",
+      "why": "A file over the limit is refused or sent as a big file instead of slipping through."
+    }
+  ],
+  "picked-file-limits": [
+    {
+      "title": "Picking big or odd files is safer",
+      "areas": ["android"],
+      "changed": "A file whose size the phone cannot report correctly is now sent whole, or as a big file, instead of being cut short. Choosing a huge file as a backup or as a QR picture now says no instead of crashing the app.",
+      "why": "A file you send arrives complete, and a wrong pick cannot close the app."
+    }
+  ],
   "sync-reconnect-and-transfer-recovery": [
     {
       "title": "Check when your linked devices caught up",

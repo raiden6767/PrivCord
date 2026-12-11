@@ -23,6 +23,7 @@ export function DropSendDialog({
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [staging, setStaging] = useState<{ name: string; sent: number; total: number } | null>(null);
   const shown = useMemo(() => filterTargets(sendTargets(state), query), [state, query]);
 
   async function sendTo(convId: string) {
@@ -38,8 +39,9 @@ export function DropSendDialog({
         return;
       }
       const r = big
-        ? await engine.sendBigFile!(convId, file)
+        ? await engine.sendBigFile!(convId, file, undefined, { onProgress: (sent, total) => setStaging({ name: file.name, sent, total }) })
         : await engine.sendFile(convId, { name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+      setStaging(null);
       if (!r.ok) {
         setError(`${file.name}: ${r.error}`);
         setBusy(false);
@@ -72,6 +74,12 @@ export function DropSendDialog({
             </li>
           ))}
         </ul>
+        {staging ? (
+          <p className="small" role="status">
+            Preparing {staging.name}: {formatBytes(staging.sent)} of {formatBytes(staging.total)}
+            <progress max={staging.total} value={staging.sent} aria-label={`Preparing ${staging.name}`} />
+          </p>
+        ) : null}
         {error ? <p className="small" role="alert">{error}</p> : null}
       </div>
     </Modal>

@@ -5,6 +5,13 @@
 import type { FileMeta, WipeStore } from './chatTypes';
 import type { ChatState, SearchHit } from './chatTypes';
 
+/** Watching and stopping a big file while it is copied into the engine (staged), before it is queued. */
+export interface BigFileProgress {
+  onProgress?: (sent: number, total: number) => void;
+  /** Aborting stops the copy, removes what was staged and resolves with `{ ok: false, error: 'Cancelled.' }`. */
+  signal?: AbortSignal;
+}
+
 export interface DeviceReceipt {
   deviceId: string;
   deviceName: string | null;
@@ -51,7 +58,7 @@ export interface ChatEngineApi {
   send(convId: string, rawText: string, replyToId?: string): Promise<SendResult>;
   sendFile(convId: string, file: { name: string; mime: string; bytes: Uint8Array }, replyToId?: string): Promise<SendResult>;
   /** Sends a big file from the person's disk in pieces (direct chats, up to 2 GB). Absent where the shell cannot. */
-  sendBigFile?(convId: string, file: File, replyToId?: string): Promise<SendResult>;
+  sendBigFile?(convId: string, file: File, replyToId?: string, progress?: BigFileProgress): Promise<SendResult>;
   /** Saves a stored file where the person chooses, without loading it into the page. false if they cancel; absent where the shell cannot. */
   saveFile?(messageId: string, name: string): Promise<boolean>;
   getFile(messageId: string): Promise<{ blob: Blob; meta: FileMeta } | null>;

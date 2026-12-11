@@ -15,6 +15,9 @@ class DuoChatApp : Application() {
             cacheDir.listFiles()
                 ?.filter { f -> listOf("voice-", "preview-", "audio-").any { f.name.startsWith(it) } }
                 ?.forEach { it.delete() }
+            // Copies of big files made for sending that a crash or a kill left behind (up to 2 GB each). Nothing is
+            // being sent yet at start, so every one of them is leftover.
+            java.io.File(cacheDir, "outgoing").deleteRecursively()
         }
         // A safety net for phones that stop the background service: a short check about every 15 minutes.
         com.duochat.app.notifications.BackgroundCheck.reconcile(this)

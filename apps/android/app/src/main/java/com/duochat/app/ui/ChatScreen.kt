@@ -25,6 +25,7 @@ import com.duochat.app.data.FileMeta
 import androidx.compose.ui.graphics.asAndroidBitmap
 import com.duochat.app.data.MAX_BIG_FILE_BYTES
 import com.duochat.app.data.MAX_FILE_BYTES
+import com.duochat.app.data.readCapped
 import com.duochat.app.data.MessageType
 import com.duochat.app.data.formatBytes
 import com.duochat.app.data.isInlineImage
@@ -971,6 +972,13 @@ private fun MessageBubble(
                             modifier = Modifier.align(Alignment.End),
                         ) { Text("Not delivered · Retry", style = MaterialTheme.typography.labelLarge) }
                     }
+                    if (own && message.deliveryState == DeliveryState.FAILED && (message.file?.size ?: 0) > MAX_FILE_BYTES) {
+                        Text(
+                            "Files over ${formatBytes(MAX_FILE_BYTES)} need the latest PrivCord on both sides, and room on their phone: ask them to update or free some space.",
+                            style = MaterialTheme.typography.bodySmall, color = bodyColor.copy(alpha = 0.8f),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
                 }
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -1399,10 +1407,23 @@ private fun Composer(
         )
     }
 
+    /** A big file being copied for sending: its name, and how far the copy is (or -1 when the size is not known). */
+    var preparing by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    var cancelPreparing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
         scope.launch {
             for (uri in uris.take(5)) {
-                val read = withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) } }
+                cancelPreparing = false
+                val read = withContext(Dispatchers.IO) {
+                    runCatching {
+                        readPicked(context, uri, { done, total ->
+                            val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f
+                            preparing = (preparing?.first ?: "Preparing the file…") to fraction
+                        }, { cancelPreparing })
+                    }
+                }
+                preparing = null
+                if (cancelPreparing) { error = null; return@launch }
                 val file = read.getOrNull()
                 if (file == null) {
                     error = read.exceptionOrNull()?.message ?: "Could not read that file."
@@ -1486,6 +1507,17 @@ private fun Composer(
                         )
                     }
                     IconButton(onClick = onCancelReply) { Icon(Icons.Filled.Close, contentDescription = "Cancel reply") }
+                }
+            }
+            preparing?.let { (label, fraction) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
+                    if (fraction >= 0f) {
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape))
+                    }
+                    TextButton(onClick = { cancelPreparing = true }) { Text("Cancel") }
                 }
             }
             var lastError by remember { mutableStateOf(error) }
@@ -1581,7 +1613,7 @@ private fun Composer(
                 // The clip sits centred on the first line (a one-line field is 56 dp tall) and stays there as text grows.
                 if (!isChannel) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { picker.launch("*/*") }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 500 MB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 2 GB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 androidx.compose.material3.TextField(
@@ -1737,7 +1769,12 @@ internal class PickedFile(val name: String, val mime: String, val bytes: ByteArr
  * Reads a file the user picked. Up to 50 MB it is read into memory (photos are shrunk first); a bigger one is copied to the
  * cache folder (the caller removes it) and handed to the engine by its location, up to [MAX_BIG_FILE_BYTES].
  */
-internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile {
+internal fun readPicked(
+    context: android.content.Context,
+    uri: Uri,
+    onProgress: ((done: Long, total: Long) -> Unit)? = null,
+    cancelled: () -> Boolean = { false },
+): PickedFile {
     var name = "file"
     var size = -1L
     context.contentResolver.query(uri, null, null, null, null)?.use { c ->
@@ -1748,35 +1785,19 @@ internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile 
     }
     val type = context.contentResolver.getType(uri) ?: "application/octet-stream"
     // Photos are shrunk before sending, so a big original may be read; anything else must fit as it is.
-    if (!isShrinkable(type) && size > MAX_FILE_BYTES) return copyToCache(context, uri, name, type, size)
+    if (!isShrinkable(type) && size > MAX_FILE_BYTES) return copyToCache(context, uri, name, type, size, onProgress, cancelled)
     val limit = if (isShrinkable(type)) PHOTO_READ_LIMIT else MAX_FILE_BYTES.toLong()
     if (size > limit) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
     val bytes = try {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            if (size in 1..limit) {
-                // The size is known: one buffer of exactly that size, so a big file is never copied while it grows.
-                val buf = ByteArray(size.toInt())
-                var off = 0
-                while (off < buf.size) {
-                    val n = input.read(buf, off, buf.size - off)
-                    if (n < 0) break
-                    off += n
-                }
-                if (off == buf.size) buf else buf.copyOf(off)
-            } else {
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer, 0, n)
-                    if (out.size() > limit) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
-                }
-                out.toByteArray()
-            }
-        } ?: throw IllegalStateException("Could not open that file.")
+        context.contentResolver.openInputStream(uri)?.use { input -> readCapped(input, size, limit) }
+            ?: throw IllegalStateException("Could not open that file.")
     } catch (e: OutOfMemoryError) {
         throw IllegalStateException("This phone does not have enough free memory to send a file this big. Try a smaller one.")
+    }
+    // The provider gave no size, or a size that was too small, and the file turned out bigger: send it as a big file.
+    if (bytes == null) {
+        if (isShrinkable(type)) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
+        return copyToCache(context, uri, name, type, size, onProgress, cancelled)
     }
     val shrunk = if (isShrinkable(type) && bytes.size > SHRINK_ABOVE) shrinkPhoto(bytes, name) else null
     val picked = shrunk ?: PickedFile(name, type, bytes)
@@ -1785,11 +1806,20 @@ internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile 
 }
 
 /** Copies a big picked file into the cache folder in 1 MB steps, so it is never held in memory. */
-private fun copyToCache(context: android.content.Context, uri: Uri, name: String, type: String, size: Long): PickedFile {
+private fun copyToCache(
+    context: android.content.Context,
+    uri: Uri,
+    name: String,
+    type: String,
+    size: Long,
+    onProgress: ((done: Long, total: Long) -> Unit)?,
+    cancelled: () -> Boolean,
+): PickedFile {
     if (size > MAX_BIG_FILE_BYTES) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_BIG_FILE_BYTES)}.")
     val dir = java.io.File(context.cacheDir, "outgoing").apply { mkdirs() }
     // The copy, and the engine's own staging copy after it, both need room.
-    if (dir.usableSpace < size + size / 8 + 64L * 1024 * 1024) {
+    val need = maxOf(size, MAX_FILE_BYTES.toLong())
+    if (dir.usableSpace < need + need / 8 + 64L * 1024 * 1024) {
         throw IllegalStateException("There is not enough free space on this phone to send a file this big.")
     }
     val copy = java.io.File(dir, java.util.UUID.randomUUID().toString())
@@ -1804,6 +1834,8 @@ private fun copyToCache(context: android.content.Context, uri: Uri, name: String
                     if (n < 0) break
                     dst.write(buffer, 0, n)
                     total += n
+                    if (cancelled()) throw IllegalStateException("Cancelled.")
+                    onProgress?.invoke(total, size)
                     if (total > MAX_BIG_FILE_BYTES) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_BIG_FILE_BYTES)}.")
                 }
             }
