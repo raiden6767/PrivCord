@@ -675,3 +675,11 @@ fn a_file_is_kept_in_megabyte_rows_and_every_removal_takes_the_rows_with_it() {
         assert_eq!(rows(one.as_str()), 0);
     }
 }
+
+#[test]
+fn free_space_is_known_for_a_database_file_and_not_for_one_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let on_disk = SqliteStorage::open(&dir.path().join("db.sqlite")).unwrap();
+    assert!(on_disk.free_bytes().is_some_and(|b| b > 0));
+    assert!(SqliteStorage::in_memory().unwrap().free_bytes().is_none());
+}

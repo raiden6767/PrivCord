@@ -9834,6 +9834,12 @@ sealed class FfiException: kotlin.Exception() {
             get() = ""
     }
     
+    class DiskFull(
+        ) : FfiException() {
+        override val message
+            get() = ""
+    }
+    
     class BadChannel(
         ) : FfiException() {
         override val message
@@ -9944,18 +9950,19 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
             20 -> FfiException.GroupRefused()
             21 -> FfiException.GroupFull()
             22 -> FfiException.BadFile()
-            23 -> FfiException.BadChannel()
-            24 -> FfiException.NotJoined()
-            25 -> FfiException.NoSignaling()
-            26 -> FfiException.InvalidInvite()
-            27 -> FfiException.InviteNotFound()
-            28 -> FfiException.OwnInvite()
-            29 -> FfiException.StillInGroup()
-            30 -> FfiException.NoRoute()
-            31 -> FfiException.BadReaction()
-            32 -> FfiException.WeakPassphrase()
-            33 -> FfiException.BackupUnreadable()
-            34 -> FfiException.BackupNotYours()
+            23 -> FfiException.DiskFull()
+            24 -> FfiException.BadChannel()
+            25 -> FfiException.NotJoined()
+            26 -> FfiException.NoSignaling()
+            27 -> FfiException.InvalidInvite()
+            28 -> FfiException.InviteNotFound()
+            29 -> FfiException.OwnInvite()
+            30 -> FfiException.StillInGroup()
+            31 -> FfiException.NoRoute()
+            32 -> FfiException.BadReaction()
+            33 -> FfiException.WeakPassphrase()
+            34 -> FfiException.BackupUnreadable()
+            35 -> FfiException.BackupNotYours()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -10047,6 +10054,10 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
                 4UL
             )
             is FfiException.BadFile -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is FfiException.DiskFull -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
             )
@@ -10191,52 +10202,56 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
                 buf.putInt(22)
                 Unit
             }
-            is FfiException.BadChannel -> {
+            is FfiException.DiskFull -> {
                 buf.putInt(23)
                 Unit
             }
-            is FfiException.NotJoined -> {
+            is FfiException.BadChannel -> {
                 buf.putInt(24)
                 Unit
             }
-            is FfiException.NoSignaling -> {
+            is FfiException.NotJoined -> {
                 buf.putInt(25)
                 Unit
             }
-            is FfiException.InvalidInvite -> {
+            is FfiException.NoSignaling -> {
                 buf.putInt(26)
                 Unit
             }
-            is FfiException.InviteNotFound -> {
+            is FfiException.InvalidInvite -> {
                 buf.putInt(27)
                 Unit
             }
-            is FfiException.OwnInvite -> {
+            is FfiException.InviteNotFound -> {
                 buf.putInt(28)
                 Unit
             }
-            is FfiException.StillInGroup -> {
+            is FfiException.OwnInvite -> {
                 buf.putInt(29)
                 Unit
             }
-            is FfiException.NoRoute -> {
+            is FfiException.StillInGroup -> {
                 buf.putInt(30)
                 Unit
             }
-            is FfiException.BadReaction -> {
+            is FfiException.NoRoute -> {
                 buf.putInt(31)
                 Unit
             }
-            is FfiException.WeakPassphrase -> {
+            is FfiException.BadReaction -> {
                 buf.putInt(32)
                 Unit
             }
-            is FfiException.BackupUnreadable -> {
+            is FfiException.WeakPassphrase -> {
                 buf.putInt(33)
                 Unit
             }
-            is FfiException.BackupNotYours -> {
+            is FfiException.BackupUnreadable -> {
                 buf.putInt(34)
+                Unit
+            }
+            is FfiException.BackupNotYours -> {
+                buf.putInt(35)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

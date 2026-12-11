@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { REACTION_EMOJI, formatBytes, isInlineAudio, isInlineImage, isInlineVideo, type DeliveryState } from '@duochat/protocol';
+import { REACTION_EMOJI, MAX_FILE_BYTES, formatBytes, isInlineAudio, isInlineImage, isInlineVideo, type DeliveryState } from '@duochat/protocol';
 import type { FileMeta } from '../lib/chatTypes';
 import type { UiMessage } from '../lib/chatTypes';
 import { formatDay, formatTime } from '../lib/format';
@@ -705,7 +705,13 @@ export function MessageList({
                     {own && showDelivery ? (
                       <DeliveryIndicator
                         state={message.tick}
-                        detail={isGroup && message.total > 1 ? `${message.delivered} of ${message.total}` : undefined}
+                        detail={
+                          isGroup && message.total > 1
+                            ? `${message.delivered} of ${message.total}`
+                            : message.file && message.file.size > MAX_FILE_BYTES
+                              ? `Files over ${formatBytes(MAX_FILE_BYTES)} need the latest PrivCord on both sides: ask them to update`
+                              : undefined
+                        }
                         onRetry={() => onRetry(message.messageId)}
                       />
                     ) : null}

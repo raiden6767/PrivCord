@@ -81,6 +81,8 @@ pub enum FfiError {
     GroupFull,
     #[error("bad file")]
     BadFile,
+    #[error("not enough free space")]
+    DiskFull,
     #[error("invalid channel name")]
     BadChannel,
     #[error("channel not joined")]
@@ -131,6 +133,7 @@ impl From<ErrorCode> for FfiError {
             ErrorCode::GroupRefused => Self::GroupRefused,
             ErrorCode::GroupFull => Self::GroupFull,
             ErrorCode::BadFile => Self::BadFile,
+            ErrorCode::DiskFull => Self::DiskFull,
             ErrorCode::BadChannel => Self::BadChannel,
             ErrorCode::NotJoined => Self::NotJoined,
             ErrorCode::NoSignaling => Self::NoSignaling,

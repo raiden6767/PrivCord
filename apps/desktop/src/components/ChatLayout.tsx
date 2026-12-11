@@ -856,10 +856,10 @@ export function ChatLayout({
                   }
                   return r;
                 }}
-                onSendFile={async (file) => {
+                onSendFile={async (file, progress) => {
                   if (file.size > MAX_DIRECT_FILE_BYTES) return { ok: false as const, error: `Files can be at most ${formatBytes(MAX_DIRECT_FILE_BYTES)}.` };
                   if (file.size > MAX_FILE_BYTES && engine?.sendBigFile) {
-                    const r = await engine.sendBigFile(selected!, file, replying?.messageId);
+                    const r = await engine.sendBigFile(selected!, file, replying?.messageId, progress);
                     if (r.ok) setReplying(null);
                     return r;
                   }

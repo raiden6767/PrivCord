@@ -35,6 +35,8 @@ pub enum ErrorCode {
     GroupFull,
     #[error("That file is empty, too large or not valid.")]
     BadFile,
+    #[error("There is not enough free space on this device for a file this big.")]
+    DiskFull,
     #[error("That is not a valid channel name.")]
     BadChannel,
     #[error("You have not joined that channel.")]
