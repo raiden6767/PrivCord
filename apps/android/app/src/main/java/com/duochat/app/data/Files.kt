@@ -279,7 +279,7 @@ class FileAssembler {
  * provider reported: it only picks the first buffer, because providers can report a size that is wrong.
  */
 fun readCapped(input: java.io.InputStream, hint: Long, limit: Long): ByteArray? {
-    var buf = ByteArray(if (hint in 1..limit) hint.toInt() else 64 * 1024)
+    var buf = ByteArray(if (hint in 1..limit) hint.toInt() else minOf(limit, 64L * 1024).toInt().coerceAtLeast(1))
     var off = 0
     while (true) {
         if (off == buf.size) {
