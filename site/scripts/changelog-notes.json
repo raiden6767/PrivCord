@@ -1,13 +1,11 @@
 {
-  "leftovers-and-backup-size": [
+  "66106d5": [
     {
-      "title": "Fewer leftovers, lighter backups",
+      "title": "PrivCord tells you when it cannot save",
       "areas": ["android", "windows", "linux"],
-      "changed": "On Android, a decrypted copy made for Save that was never finished is now removed the next time the app starts, instead of staying in the cache. Making a backup no longer reads a big file into memory just to find it does not fit. A big file that another of your devices no longer has stops being asked for after about twenty minutes.",
-      "why": "Big files left copies behind and made backups slow and memory-hungry."
-    }
-  ],
-  "big-file-sync": [
+      "changed": "If a setting, receipt or key could not be saved (a full disk, say), you now see a notice once, instead of finding something missing later. A friend's file that your device had no room for says so. File names that Windows cannot save (such as CON or a name ending in a dot) are made safe.",
+      "why": "A full disk or a refused file is explained instead of failing quietly, and saved files get names every system accepts."
+    },
     {
       "title": "Big files now reach your other devices",
       "areas": ["android", "windows", "linux"],
@@ -15,12 +13,12 @@
       "why": "Large videos and archives were silently missing on your second device."
     }
   ],
-  "storage-and-big-file-notices": [
+  "d5c9cbb": [
     {
-      "title": "PrivCord tells you when it cannot save",
+      "title": "Fewer leftovers, lighter backups",
       "areas": ["android", "windows", "linux"],
-      "changed": "If a setting, receipt or key could not be saved (a full disk, say), you now see a notice once, instead of finding something missing later. A friend's file that your device had no room for says so. File names that Windows cannot save (such as CON or a name ending in a dot) are made safe.",
-      "why": "A full disk or a refused file is explained instead of failing quietly, and saved files get names every system accepts."
+      "changed": "On Android, a decrypted copy made for Save that was never finished is now removed the next time the app starts, instead of staying in the cache. Making a backup no longer reads a big file into memory just to find it does not fit. A big file that another of your devices no longer has stops being asked for after about twenty minutes.",
+      "why": "Big files left copies behind and made backups slow and memory-hungry."
     }
   ],
   "big-file-polish": [
@@ -1646,7 +1644,7 @@
       "why": "Big videos and archives can be shared directly without running out of memory."
     }
   ],
-  "network-hardening": [
+  "5c343d4": [
     {
       "title": "Sturdier connections on your network",
       "areas": ["android", "windows", "linux", "server"],
