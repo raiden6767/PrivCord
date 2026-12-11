@@ -757,7 +757,8 @@ fn a_refused_login_waits_minutes_not_seconds_and_a_busy_server_waits_a_minute() 
     });
     m.subscribe(&mailbox_for("x"), 0);
     m.socket_refused(RELAY, 502, 1_000);
-    assert!(!connects(&m.tick(2_100).actions).is_empty());
+    // A second, plus up to a quarter of it spread between clients.
+    assert!(!connects(&m.tick(2_300).actions).is_empty());
 }
 
 #[test]
@@ -896,4 +897,32 @@ fn network_change_wakes_disconnected_relays_and_respects_refusals() {
     assert!(connects(&m.tick(now).actions).is_empty());
     m.suspect_all(now);
     assert_eq!(connects(&m.tick(now).actions), vec![RELAY]);
+}
+
+#[test]
+fn clients_that_lose_a_relay_together_do_not_all_return_at_the_same_instant() {
+    // Each client noticed the drop at its own millisecond: the return times must differ, and stay within a quarter more.
+    let mut returns = std::collections::BTreeSet::new();
+    for noticed in [10_000, 10_137, 10_251, 10_499, 10_873] {
+        let mut m = SignalingMux::new(&MuxConfig {
+            relays: vec![RELAY.into()],
+            ..Default::default()
+        });
+        m.subscribe(&mailbox_for("x"), 0);
+        m.socket_closed(RELAY, noticed);
+        let mut now = noticed;
+        let back = loop {
+            now += 1;
+            if !connects(&m.tick(now).actions).is_empty() {
+                break now - noticed;
+            }
+            assert!(now < noticed + 5_000, "never came back");
+        };
+        assert!((1_000..=1_250).contains(&back), "came back after {back} ms");
+        returns.insert(back);
+    }
+    assert!(
+        returns.len() > 1,
+        "all returned after the same wait: {returns:?}"
+    );
 }

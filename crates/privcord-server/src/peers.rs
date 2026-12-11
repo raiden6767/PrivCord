@@ -40,7 +40,7 @@ fn split(url: &str) -> Result<(bool, String, u16, String), String> {
     };
     let (hostport, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
     if hostport.is_empty()
-        || hostport.contains(['@', ' ', '\\'])
+        || hostport.contains(['@', ' ', '\\', '\r', '\n', '\t'])
         || path.contains([' ', '\r', '\n'])
     {
         return Err("that address does not look right".into());
@@ -320,6 +320,7 @@ mod tests {
         assert!(split("ftp://a").is_err());
         assert!(split("http://user@a/").is_err());
         assert!(split("http://").is_err());
+        assert!(split("http://a.example\r\nX-Evil: 1/").is_err());
     }
 
     #[test]

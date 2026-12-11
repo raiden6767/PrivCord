@@ -283,7 +283,10 @@ object MyServer {
             val body = (if (status in 200..299) c.inputStream else c.errorStream)?.use {
                 val bytes = ByteArray(65537)
                 var size = 0
+                // The read timeout is per read: a server sending a byte every few seconds would otherwise hold this for days.
+                val deadline = System.nanoTime() + 20_000_000_000L
                 while (size < bytes.size) {
+                    require(System.nanoTime() < deadline) { "The server answered too slowly" }
                     val read = it.read(bytes, size, bytes.size - size)
                     if (read <= 0) break
                     size += read

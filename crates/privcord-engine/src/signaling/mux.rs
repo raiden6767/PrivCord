@@ -432,6 +432,10 @@ impl SignalingMux {
         l.sub_retry.clear();
         if !stopped {
             let delay = i64::try_from(socket_backoff_ms(l.attempt)).unwrap_or(i64::MAX);
+            // Spread by up to a quarter: when a relay restarts, every client has the same attempt count and would otherwise
+            // come back at the same instants (a storm on a small server). The millisecond a client noticed the drop
+            // differs between clients, so it is enough to spread them.
+            let delay = delay.saturating_add(now_ms.rem_euclid(delay / 4 + 1));
             l.attempt = l.attempt.saturating_add(1);
             l.retry_at = Some(now_ms + delay);
         }
