@@ -60,23 +60,24 @@ const S0: React.FC<P> = ({t0}) => {
   return (
     <AbsoluteFill style={{padding: '0 140px', justifyContent: 'center'}}>
       <div style={{width: 28 * dot, height: 28 * dot, borderRadius: 14, background: c.yellow, marginBottom: 46}} />
-      <Words l={l} t0={t0} size={210} emph={["nobody", "else's."]} />
+      <Words l={l} t0={t0} size={210} emph={["nobody", "else's"]} />
       <div style={{marginTop: 30, height: 14, width: 1130 * bar, background: c.yellow, borderRadius: 7}} />
     </AbsoluteFill>
   );
 };
 
 const S1: React.FC<P> = ({t0}) => {
-  const f = useCurrentFrame(); const l = line('L1');
+  const f = useCurrentFrame();
   const steps = ['shots/desk-maya-1.png', 'shots/desk-maya-2.png', 'shots/desk-maya-3.png', 'shots/desk-maya-4.png', 'shots/desk-maya-5.png'];
-  const k = Math.min(4, Math.floor(ease(f, 20, 120, (x) => x) * 5));
+  const k = Math.min(4, Math.floor(ease(f, 14, 70, (x) => x) * 5));
   return (
     <AbsoluteFill>
       <Shot src="shots/desk-maya-1.png" w={1100} x={740} y={170} ar={1100 / 740} z={[1.12, 1.2]} focus={[0.8, 0.3]} />
       {steps.map((s, i) => (i > 0 && k >= i ? <div key={s} style={{position: 'absolute', left: 740, top: 170, width: 1100, height: 740, borderRadius: 16, overflow: 'hidden'}}><Img src={staticFile(s)} style={{width: '100%', height: '100%', objectFit: 'cover', transformOrigin: '80% 30%', transform: `scale(${interpolate(f, [0, 150], [1.12, 1.2], clamp)})`}} /></div> : null))}
       <div style={{position: 'absolute', left: 90, top: 170, width: 600}}>
         <Img src={staticFile('icon.png')} style={{width: 120, height: 120, borderRadius: 28, marginBottom: 34, opacity: ease(f, 2, 14)}} />
-        <Words l={l} t0={t0} size={74} emph={['privcord.', 'private', 'middle.']} />
+        <Words l={line('L1')} t0={t0} size={96} emph={['privcord']} />
+        <div style={{marginTop: 26}}><Words l={line('L2')} t0={t0} size={62} emph={['private', 'middle']} /></div>
       </div>
     </AbsoluteFill>
   );
@@ -113,12 +114,12 @@ const S3: React.FC<P> = ({t0}) => {
 
 const S4: React.FC<P> = ({t0}) => {
   const f = useCurrentFrame(); const l = line('A2');
-  const rows: [string, number][] = [['Phone number', 0], ['Account', 3], ['A server that reads', 4]];
+  const rows: [string, number][] = [['Phone number', 1], ['Account', 4], ['A server that reads', 6]];
   return (
     <AbsoluteFill style={{background: c.bone, padding: '0 140px', justifyContent: 'center'}}>
       <div style={{fontFamily: theme.text, fontWeight: 700, fontSize: 34, color: c.ink, marginBottom: 36, letterSpacing: 2, textTransform: 'uppercase'}}>What PrivCord does not need</div>
       {rows.map(([label, wi], i) => {
-        const at = (wordT('A2', wi + (i === 0 ? 1 : 0)) - t0) * FPS;
+        const at = (wordT('A2', wi) - t0) * FPS;
         const p = spring({frame: f - (at - 14), fps: FPS, config: theme.spring.snappy}); const strike = ease(f, at, at + 12);
         return (
           <div key={label} style={{position: 'relative', alignSelf: 'flex-start', marginBottom: 26, fontFamily: theme.display, fontWeight: 800, fontSize: 170, lineHeight: 1, letterSpacing: -5, color: c.ink, opacity: Math.min(1, p * 1.5), transform: `translateX(${(1 - p) * -80}px)`}}>
@@ -133,24 +134,24 @@ const S4: React.FC<P> = ({t0}) => {
 
 const S5: React.FC<P> = ({t0}) => {
   const f = useCurrentFrame(); const l = line('D0');
-  const link = ease(f, 18, 60, theme.ease.inOut);
+  const link = ease(f, 8, 36, theme.ease.inOut);
   return (
     <AbsoluteFill>
       <Shot src="shots/desk-maya-5.png" w={1100} x={90} y={400} ar={16 / 9} z={[1.0, 1.08]} focus={[0.2, 0.3]} />
       <Shot src="shots/phone-chat.png" w={400} x={1420} y={300} ar={420 / 860} z={[1, 1.04]} focus={[0.5, 0.2]} enter={8} />
-      <div style={{position: 'absolute', left: 90, top: 120, width: 1500}}><Words l={l} t0={t0} size={68} emph={['laptop', 'phone', 'step.']} /></div>
+      <div style={{position: 'absolute', left: 90, top: 120, width: 1500}}><Words l={l} t0={t0} size={68} emph={['laptop', 'phone', 'step']} /></div>
       <svg style={{position: 'absolute', left: 1200, top: 600, width: 220, height: 40}} viewBox="0 0 220 40"><line x1="0" y1="20" x2={220 * link} y2="20" stroke={c.yellow} strokeWidth="6" strokeLinecap="round" strokeDasharray="2 14" /></svg>
     </AbsoluteFill>
   );
 };
 
 const S6: React.FC<P> = ({t0}) => {
-  const f = useCurrentFrame(); const p = ease(f, 14, 100, theme.ease.inOut); const l = line('F0');
+  const f = useCurrentFrame(); const p = ease(f, 6, 52, theme.ease.inOut); const l = line('F0');
   const pct = Math.round(p * 100); const gb = (1.8 * p).toFixed(1);
   const cell = (i: number) => (i / 40 < p ? c.yellow : 'rgba(243,240,232,0.12)');
   return (
     <AbsoluteFill style={{padding: '0 140px'}}>
-      <div style={{position: 'absolute', left: 140, top: 150, width: 1500}}><Words l={l} t0={t0} size={74} emph={['two', 'gigabytes,']} /></div>
+      <div style={{position: 'absolute', left: 140, top: 150, width: 1500}}><Words l={l} t0={t0} size={74} emph={['two', 'gigabytes']} /></div>
       <div style={{position: 'absolute', left: 140, top: 480, width: 1640, background: c.card, border: `1px solid ${c.line}`, borderRadius: 16, padding: '46px 54px'}}>
         <div style={{display: 'flex', justifyContent: 'space-between', fontFamily: theme.text, fontWeight: 600, fontSize: 38, color: c.bone}}>
           <span>holiday-video.mov</span><span style={{color: c.yellow}}>{gb} GB of 1.8 GB</span>
@@ -177,9 +178,9 @@ const S7: React.FC<P> = ({t0}) => {
   };
   return (
     <AbsoluteFill>
-      <div style={{position: 'absolute', left: 140, top: 150, width: 1500}}><Words l={l} t0={t0} size={74} emph={['server,', 'none']} /></div>
-      {card(140, 'Your server', 'A small self-hosted relay on a Pi or an old laptop. You hold the keys.', 14)}
-      {card(990, 'No server', 'Devices on the same network find each other directly.', 24)}
+      <div style={{position: 'absolute', left: 140, top: 150, width: 1500}}><Words l={l} t0={t0} size={74} emph={['server', 'none']} /></div>
+      {card(140, 'Your server', 'A small self-hosted relay on a Pi or an old laptop. You hold the keys.', 6)}
+      {card(990, 'No server', 'Devices on the same network find each other directly.', 12)}
     </AbsoluteFill>
   );
 };
@@ -209,7 +210,7 @@ const Wipe: React.FC<{cuts: number[]}> = ({cuts}) => {
   return (
     <>
       {cuts.map((cut) => {
-        const k = (f - (cut - 5)) / 11; if (k < 0 || k > 1) return null;
+        const k = (f - (cut - 4)) / 8; if (k < 0 || k > 1) return null;
         const x = interpolate(k, [0, 1], [-W, W], {easing: theme.ease.inOut});
         return <div key={cut} style={{position: 'absolute', top: 0, left: x, width: W, height: H, background: c.yellow}} />;
       })}

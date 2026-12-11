@@ -64,7 +64,9 @@ cuts = [l['start'] for l in T['lines'][1:]]
 for c_ in cuts: place(s, whoosh(0.4), c_ - 0.22, 0.8)
 place(s, impact(), L['E0']['start'], 0.9)
 place(s, impact(), L['L1']['start'], 0.6)
-for w_ in [L['A2']['vo'] + 0.55, L['A2']['vo'] + 1.75, L['A2']['vo'] + 2.55]: place(s, tick(), w_, 1.0)
+def word_t(id_, i):  # same char-proportional rule as src/time.ts
+    l = L[id_]; ws = l['text'].split(); wt = [len(w) + (6 if re.search(r'[.,:?]$', w) else 0) for w in ws]; return l['vo'] + sum(wt[:i]) / sum(wt) * l['dur']
+for w_ in [word_t('A2', 1), word_t('A2', 4), word_t('A2', 6)]: place(s, tick(), w_, 1.0)
 # ---- mix: bed ducks under the voice
 env = np.abs(vo).max(0); k = int(0.12 * SR); env = np.convolve(env, np.ones(k) / k, 'same'); duck = 1 - 0.6 * np.clip(env / 0.03, 0, 1)
 duck = np.convolve(duck, np.ones(int(0.15 * SR)) / int(0.15 * SR), 'same')

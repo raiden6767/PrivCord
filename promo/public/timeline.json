@@ -1,69 +1,76 @@
 {
  "fps": 30,
- "total": 37.0,
+ "total": 27.0,
  "lines": [
   {
    "id": "L0",
    "text": "Your messages. Nobody else's.",
    "start": 0.0,
    "vo": 0.12,
-   "dur": 1.984
+   "dur": 1.877
   },
   {
    "id": "L1",
-   "text": "This is PrivCord. A private messenger, with no company in the middle.",
-   "start": 3.5,
-   "vo": 3.62,
-   "dur": 4.032
+   "text": "This is PrivCord.",
+   "start": 2.5,
+   "vo": 2.62,
+   "dur": 1.173
+  },
+  {
+   "id": "L2",
+   "text": "A private messenger, with no company in the middle.",
+   "start": 4.0,
+   "vo": 4.12,
+   "dur": 2.56
   },
   {
    "id": "A0",
-   "text": "Add a friend with a QR code, or six words.",
-   "start": 8.5,
-   "vo": 8.62,
-   "dur": 2.496
+   "text": "Add a friend. A QR code, or six words.",
+   "start": 7.0,
+   "vo": 7.12,
+   "dur": 2.432
   },
   {
    "id": "A1",
-   "text": "Every message is sealed on your device, and opened only on theirs.",
-   "start": 12.0,
-   "vo": 12.12,
-   "dur": 3.733
+   "text": "Sealed on your device. Opened only on theirs.",
+   "start": 10.0,
+   "vo": 10.12,
+   "dur": 2.56
   },
   {
    "id": "A2",
-   "text": "No phone number. No account. No server that can read a thing.",
-   "start": 17.0,
-   "vo": 17.12,
-   "dur": 3.627
+   "text": "No phone number. No account. No server that reads.",
+   "start": 13.0,
+   "vo": 13.12,
+   "dur": 3.136
   },
   {
    "id": "D0",
-   "text": "Link your laptop and your phone, and they stay in step.",
-   "start": 21.5,
-   "vo": 21.62,
-   "dur": 2.88
+   "text": "Link your laptop and phone. They stay in step.",
+   "start": 16.5,
+   "vo": 16.62,
+   "dur": 2.453
   },
   {
    "id": "F0",
-   "text": "Send files up to two gigabytes, straight between devices.",
-   "start": 25.5,
-   "vo": 25.62,
-   "dur": 3.307
+   "text": "Send files up to two gigabytes.",
+   "start": 19.5,
+   "vo": 19.62,
+   "dur": 1.771
   },
   {
    "id": "R0",
-   "text": "Run your own server, or use none at all.",
-   "start": 29.5,
-   "vo": 29.62,
-   "dur": 2.197
+   "text": "Run your own server, or none.",
+   "start": 21.5,
+   "vo": 21.62,
+   "dur": 1.557
   },
   {
    "id": "E0",
    "text": "PrivCord. Private by design.",
-   "start": 33.0,
-   "vo": 33.12,
-   "dur": 2.005
+   "start": 23.5,
+   "vo": 23.62,
+   "dur": 1.92
   }
  ]
 }
