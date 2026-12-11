@@ -1,6 +1,6 @@
 {
  "fps": 30,
- "total": 74.5,
+ "total": 72.5,
  "lines": [
   {
    "id": "H1",
@@ -8,250 +8,250 @@
    "mood": "intimate",
    "start": 0.0,
    "vo": 0.12,
-   "dur": 1.252,
-   "len": 2.0
+   "dur": 0.862,
+   "len": 1.5
   },
   {
    "id": "H2",
    "text": "Nobody else's.",
    "mood": "punch",
-   "start": 2.0,
-   "vo": 2.12,
-   "dur": 1.045,
+   "start": 1.5,
+   "vo": 1.62,
+   "dur": 0.923,
    "len": 1.5
   },
   {
    "id": "T1",
-   "text": "This is PrivCord!",
+   "text": "This is PrivCord.",
    "mood": "bright",
-   "start": 3.5,
-   "vo": 3.62,
-   "dur": 1.088,
-   "len": 1.5
+   "start": 3.0,
+   "vo": 3.12,
+   "dur": 1.24,
+   "len": 2.0
   },
   {
    "id": "T2",
-   "text": "A private messenger, with no company in the middle.",
+   "text": "A private messenger. With no company in the middle.",
    "mood": "warm",
    "start": 5.0,
    "vo": 5.12,
-   "dur": 2.795,
-   "len": 3.5
+   "dur": 2.465,
+   "len": 3.0
   },
   {
    "id": "P1",
-   "text": "Most apps send every message through someone else's server.",
+   "text": "Most apps? They send every message through someone else's server.",
    "mood": "dry",
-   "start": 8.5,
-   "vo": 8.62,
-   "dur": 3.093,
-   "len": 3.5
+   "start": 8.0,
+   "vo": 8.12,
+   "dur": 3.294,
+   "len": 4.0
   },
   {
    "id": "P2",
-   "text": "PrivCord sends it straight to them.",
+   "text": "PrivCord doesn't. It goes straight to them.",
    "mood": "relief",
    "start": 12.0,
    "vo": 12.12,
-   "dur": 1.936,
+   "dur": 2.069,
    "len": 2.5
   },
   {
    "id": "S1",
-   "text": "Encrypted on your device. Opened only on theirs.",
+   "text": "It's encrypted on your device, and only they can open it.",
    "mood": "warm",
    "start": 14.5,
    "vo": 14.62,
-   "dur": 2.987,
-   "len": 3.5
-  },
-  {
-   "id": "A1",
-   "text": "To add a friend, scan a QR code.",
-   "mood": "bright",
-   "start": 18.0,
-   "vo": 18.12,
-   "dur": 2.112,
+   "dur": 2.272,
    "len": 3.0
   },
   {
-   "id": "A2",
-   "text": "Or share six simple words.",
+   "id": "A1",
+   "text": "Adding a friend? Just scan a QR code.",
    "mood": "bright",
-   "start": 21.0,
-   "vo": 21.12,
-   "dur": 1.429,
+   "start": 17.5,
+   "vo": 17.62,
+   "dur": 1.939,
+   "len": 2.5
+  },
+  {
+   "id": "A2",
+   "text": "Or share six little words.",
+   "mood": "bright",
+   "start": 20.0,
+   "vo": 20.12,
+   "dur": 1.426,
    "len": 2.0
   },
   {
    "id": "N1",
    "text": "No phone number.",
    "mood": "punch",
-   "start": 23.0,
-   "vo": 23.12,
-   "dur": 1.003,
+   "start": 22.0,
+   "vo": 22.12,
+   "dur": 0.851,
    "len": 1.5
   },
   {
    "id": "N2",
    "text": "No account.",
    "mood": "punch",
-   "start": 24.5,
-   "vo": 24.62,
-   "dur": 0.783,
+   "start": 23.5,
+   "vo": 23.62,
+   "dur": 0.692,
    "len": 1.5
   },
   {
    "id": "N3",
    "text": "No server that reads.",
    "mood": "punch",
-   "start": 26.0,
-   "vo": 26.12,
-   "dur": 1.161,
+   "start": 25.0,
+   "vo": 25.12,
+   "dur": 1.172,
    "len": 2.0
   },
   {
    "id": "C1",
    "text": "Then, just talk.",
    "mood": "warm",
-   "start": 28.0,
-   "vo": 28.12,
-   "dur": 1.131,
+   "start": 27.0,
+   "vo": 27.12,
+   "dur": 1.236,
    "len": 2.0
   },
   {
    "id": "X1",
    "text": "Send voice notes. Photos. Reactions.",
    "mood": "bright",
-   "start": 30.0,
-   "vo": 30.12,
-   "dur": 2.347,
-   "len": 3.0
+   "start": 29.0,
+   "vo": 29.12,
+   "dur": 1.724,
+   "len": 2.5
   },
   {
    "id": "X2",
    "text": "Sent. Delivered. Read. You always know.",
    "mood": "warm",
-   "start": 33.0,
-   "vo": 33.12,
-   "dur": 2.517,
+   "start": 31.5,
+   "vo": 31.62,
+   "dur": 2.431,
    "len": 3.0
   },
   {
    "id": "G1",
    "text": "Groups of up to ten!",
    "mood": "bright",
-   "start": 36.0,
-   "vo": 36.12,
-   "dur": 1.088,
-   "len": 1.5
+   "start": 34.5,
+   "vo": 34.62,
+   "dur": 1.188,
+   "len": 2.0
   },
   {
    "id": "D1",
-   "text": "Your laptop and your phone stay in step.",
+   "text": "Your laptop and your phone? They stay in step.",
    "mood": "warm",
-   "start": 37.5,
-   "vo": 37.62,
-   "dur": 2.091,
+   "start": 36.5,
+   "vo": 36.62,
+   "dur": 1.941,
    "len": 2.5
   },
   {
    "id": "B1",
-   "text": "Friend offline? Your message waits, sealed, until they're back.",
+   "text": "Friend offline? Your message just waits, sealed, until they're back.",
    "mood": "warm",
-   "start": 40.0,
-   "vo": 40.12,
-   "dur": 3.307,
+   "start": 39.0,
+   "vo": 39.12,
+   "dur": 3.529,
    "len": 4.0
   },
   {
    "id": "F1",
    "text": "Send files up to two gigabytes, in a direct chat, straight from one device to another.",
    "mood": "bright",
-   "start": 44.0,
-   "vo": 44.12,
-   "dur": 3.691,
+   "start": 43.0,
+   "vo": 43.12,
+   "dur": 3.847,
    "len": 4.5
   },
   {
    "id": "B2",
-   "text": "No internet? Your devices can sync over Wi-Fi, or Bluetooth.",
+   "text": "No internet? Your devices can still sync, over Wi-Fi, or Bluetooth.",
    "mood": "bright",
-   "start": 48.5,
-   "vo": 48.62,
-   "dur": 3.776,
+   "start": 47.5,
+   "vo": 47.62,
+   "dur": 4.041,
    "len": 4.5
   },
   {
    "id": "BK",
    "text": "Back up your chats, locked with your passphrase.",
    "mood": "warm",
-   "start": 53.0,
-   "vo": 53.12,
-   "dur": 2.496,
+   "start": 52.0,
+   "vo": 52.12,
+   "dur": 2.128,
    "len": 3.0
   },
   {
    "id": "DL",
    "text": "Changed your mind? Delete it, for everyone.",
    "mood": "dry",
-   "start": 56.0,
-   "vo": 56.12,
-   "dur": 2.315,
+   "start": 55.0,
+   "vo": 55.12,
+   "dur": 2.177,
    "len": 3.0
   },
   {
    "id": "V1",
    "text": "Make it look the way you like.",
    "mood": "warm",
-   "start": 59.0,
-   "vo": 59.12,
-   "dur": 1.472,
+   "start": 58.0,
+   "vo": 58.12,
+   "dur": 1.171,
    "len": 2.0
   },
   {
    "id": "R1",
    "text": "Run your own server, on a Raspberry Pi, or an old laptop.",
    "mood": "bright",
-   "start": 61.0,
-   "vo": 61.12,
-   "dur": 3.243,
-   "len": 4.0
+   "start": 60.0,
+   "vo": 60.12,
+   "dur": 2.923,
+   "len": 3.5
   },
   {
    "id": "R2",
    "text": "Or run none at all.",
    "mood": "relief",
-   "start": 65.0,
-   "vo": 65.12,
-   "dur": 1.488,
+   "start": 63.5,
+   "vo": 63.62,
+   "dur": 1.339,
    "len": 2.0
   },
   {
    "id": "K1",
    "text": "You hold the keys.",
    "mood": "intimate",
-   "start": 67.0,
-   "vo": 67.12,
-   "dur": 1.592,
-   "len": 2.0
+   "start": 65.5,
+   "vo": 65.62,
+   "dur": 1.038,
+   "len": 1.5
   },
   {
    "id": "O1",
    "text": "On Android, Windows, and Linux.",
    "mood": "bright",
-   "start": 69.0,
-   "vo": 69.12,
-   "dur": 1.899,
+   "start": 67.0,
+   "vo": 67.12,
+   "dur": 1.875,
    "len": 2.5
   },
   {
    "id": "E1",
    "text": "PrivCord. Private by design.",
    "mood": "finale",
-   "start": 71.5,
-   "vo": 71.62,
-   "dur": 2.408,
+   "start": 69.5,
+   "vo": 69.62,
+   "dur": 2.204,
    "len": 3.0
   }
  ]
