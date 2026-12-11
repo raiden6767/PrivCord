@@ -1,4 +1,12 @@
 {
+  "leftovers-and-backup-size": [
+    {
+      "title": "Fewer leftovers, lighter backups",
+      "areas": ["android", "windows", "linux"],
+      "changed": "On Android, a decrypted copy made for Save that was never finished is now removed the next time the app starts, instead of staying in the cache. Making a backup no longer reads a big file into memory just to find it does not fit. A big file that another of your devices no longer has stops being asked for after about twenty minutes.",
+      "why": "Big files left copies behind and made backups slow and memory-hungry."
+    }
+  ],
   "big-file-sync": [
     {
       "title": "Big files now reach your other devices",

@@ -32,6 +32,9 @@ const WINDOW: u64 = 16;
 const HASH_STEP: usize = 1 << 20;
 /// A window not answered within this long is asked for again.
 const STALL_MS: i64 = 30_000;
+/// A file asked for this many times in a row without a single new byte is left alone until the app restarts (every
+/// device that had it may have deleted it): about twenty minutes.
+const MAX_STALLS: u32 = 40;
 /// A file whose staged bytes fail the hash this often is given up on.
 const MAX_BAD: u32 = 3;
 
@@ -60,6 +63,8 @@ pub(super) struct BigState {
     loaded: bool,
     /// The open request per file: when it was sent and the byte it runs to.
     asked: HashMap<String, (i64, u64)>,
+    /// Requests in a row that brought nothing.
+    stalls: HashMap<String, u32>,
 }
 
 impl BigState {
@@ -204,7 +209,18 @@ impl Core {
             {
                 continue;
             }
-            self.media.big.asked.remove(&id);
+            if self.media.big.asked.remove(&id).is_some() {
+                *self.media.big.stalls.entry(id.clone()).or_default() += 1;
+            }
+            if self
+                .media
+                .big
+                .stalls
+                .get(&id)
+                .is_some_and(|n| *n >= MAX_STALLS)
+            {
+                continue;
+            }
             let whole = self
                 .media
                 .big
@@ -324,6 +340,7 @@ impl Core {
         if let Some(file) = self.media.big.files.get_mut(id) {
             file.next = end;
         }
+        self.media.big.stalls.remove(id);
         let window_to = self.media.big.asked.get(id).map_or(end, |(_, to)| *to);
         if end >= size {
             self.big_done(&mid);
