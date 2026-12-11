@@ -57,9 +57,9 @@ fun BackupSection(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val text = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.use { String(it.readBytes()) } }.getOrNull()
+                runCatching { context.contentResolver.openInputStream(uri)?.use { com.duochat.app.data.readCapped(it, -1, MAX_BACKUP_READ)?.let { b -> String(b) } } }.getOrNull()
             }
-            if (text == null) { status = "Could not read that file."; return@launch }
+            if (text == null) { status = "Could not read that file (is it a PrivCord backup?)."; return@launch }
             onImport(text, pass) { r -> status = r.fold({ it }, { it.message ?: "Could not restore." }) }
         }
     }
@@ -143,3 +143,6 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
     }
     note?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }
 }
+
+/** A backup holds at most the newest 50 MB of files plus the chats; a file far bigger than that is not one. */
+private const val MAX_BACKUP_READ = 256L * 1024 * 1024

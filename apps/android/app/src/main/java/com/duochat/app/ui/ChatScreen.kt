@@ -25,6 +25,7 @@ import com.duochat.app.data.FileMeta
 import androidx.compose.ui.graphics.asAndroidBitmap
 import com.duochat.app.data.MAX_BIG_FILE_BYTES
 import com.duochat.app.data.MAX_FILE_BYTES
+import com.duochat.app.data.readCapped
 import com.duochat.app.data.MessageType
 import com.duochat.app.data.formatBytes
 import com.duochat.app.data.isInlineImage
@@ -1752,31 +1753,15 @@ internal fun readPicked(context: android.content.Context, uri: Uri): PickedFile 
     val limit = if (isShrinkable(type)) PHOTO_READ_LIMIT else MAX_FILE_BYTES.toLong()
     if (size > limit) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
     val bytes = try {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            if (size in 1..limit) {
-                // The size is known: one buffer of exactly that size, so a big file is never copied while it grows.
-                val buf = ByteArray(size.toInt())
-                var off = 0
-                while (off < buf.size) {
-                    val n = input.read(buf, off, buf.size - off)
-                    if (n < 0) break
-                    off += n
-                }
-                if (off == buf.size) buf else buf.copyOf(off)
-            } else {
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer, 0, n)
-                    if (out.size() > limit) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
-                }
-                out.toByteArray()
-            }
-        } ?: throw IllegalStateException("Could not open that file.")
+        context.contentResolver.openInputStream(uri)?.use { input -> readCapped(input, size, limit) }
+            ?: throw IllegalStateException("Could not open that file.")
     } catch (e: OutOfMemoryError) {
         throw IllegalStateException("This phone does not have enough free memory to send a file this big. Try a smaller one.")
+    }
+    // The provider gave no size, or a size that was too small, and the file turned out bigger: send it as a big file.
+    if (bytes == null) {
+        if (isShrinkable(type)) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
+        return copyToCache(context, uri, name, type, size)
     }
     val shrunk = if (isShrinkable(type) && bytes.size > SHRINK_ABOVE) shrinkPhoto(bytes, name) else null
     val picked = shrunk ?: PickedFile(name, type, bytes)
@@ -1789,7 +1774,8 @@ private fun copyToCache(context: android.content.Context, uri: Uri, name: String
     if (size > MAX_BIG_FILE_BYTES) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_BIG_FILE_BYTES)}.")
     val dir = java.io.File(context.cacheDir, "outgoing").apply { mkdirs() }
     // The copy, and the engine's own staging copy after it, both need room.
-    if (dir.usableSpace < size + size / 8 + 64L * 1024 * 1024) {
+    val need = maxOf(size, MAX_FILE_BYTES.toLong())
+    if (dir.usableSpace < need + need / 8 + 64L * 1024 * 1024) {
         throw IllegalStateException("There is not enough free space on this phone to send a file this big.")
     }
     val copy = java.io.File(dir, java.util.UUID.randomUUID().toString())

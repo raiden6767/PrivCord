@@ -368,7 +368,7 @@ private fun decodeCaptured(image: ImageProxy): String? {
 
 /** A picture from the gallery. */
 private fun decodeImage(context: Context, uri: Uri): String? = runCatching {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    val bytes = context.contentResolver.openInputStream(uri)?.use { com.duochat.app.data.readCapped(it, -1, 32L * 1024 * 1024) } ?: return null
     decodeBitmap(bitmapFrom(bytes) ?: return null)
 }.getOrNull()
 

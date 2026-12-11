@@ -273,3 +273,21 @@ class FileAssembler {
 
     fun clear() = active.clear()
 }
+
+/**
+ * Reads [input] to its end into one array, or returns null if it holds more than [limit] bytes. [hint] is the size the
+ * provider reported: it only picks the first buffer, because providers can report a size that is wrong.
+ */
+fun readCapped(input: java.io.InputStream, hint: Long, limit: Long): ByteArray? {
+    var buf = ByteArray(if (hint in 1..limit) hint.toInt() else 64 * 1024)
+    var off = 0
+    while (true) {
+        if (off == buf.size) {
+            if (off >= limit) return if (input.read() < 0) buf else null
+            buf = buf.copyOf(minOf(limit, maxOf(buf.size * 2L, 64L * 1024)).toInt().coerceAtLeast(off + 1))
+        }
+        val n = input.read(buf, off, buf.size - off)
+        if (n < 0) return if (off == buf.size) buf else buf.copyOf(off)
+        off += n
+    }
+}

@@ -235,3 +235,27 @@ class TurnShareTest {
         assertNull(TurnShare.parse(TurnShare.PREFIX + "x".repeat(3000)))
     }
 }
+
+class ReadCappedTest {
+    private fun read(n: Int, hint: Long, limit: Long) = readCapped(java.io.ByteArrayInputStream(bytesOf(n)), hint, limit)
+
+    @Test fun `a right size is read whole`() = assertEquals(1000, read(1000, 1000, 5000)!!.size)
+
+    @Test fun `a size that is too small does not cut the file`() {
+        val got = read(3000, 100, 5000)!!
+        assertEquals(3000, got.size)
+        assertTrue(got.contentEquals(bytesOf(3000)))
+    }
+
+    @Test fun `a size that is too big does not pad the file`() = assertEquals(10, read(10, 4000, 5000)!!.size)
+
+    @Test fun `no size at all still reads everything`() = assertEquals(200_000, read(200_000, -1, 1_000_000)!!.size)
+
+    @Test fun `a file of exactly the limit fits and one byte more does not`() {
+        assertEquals(5000, read(5000, -1, 5000)!!.size)
+        assertNull(read(5001, -1, 5000))
+        assertNull(read(5001, 5000, 5000))
+    }
+
+    @Test fun `an empty file is empty`() = assertEquals(0, read(0, 0, 5000)!!.size)
+}
