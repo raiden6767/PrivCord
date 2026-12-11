@@ -709,7 +709,7 @@ export function MessageList({
                           isGroup && message.total > 1
                             ? `${message.delivered} of ${message.total}`
                             : message.file && message.file.size > MAX_FILE_BYTES
-                              ? `Files over ${formatBytes(MAX_FILE_BYTES)} need the latest PrivCord on both sides: ask them to update`
+                              ? `Files over ${formatBytes(MAX_FILE_BYTES)} need the latest PrivCord on both sides, and room on their device: ask them to update or free some space`
                               : undefined
                         }
                         onRetry={() => onRetry(message.messageId)}

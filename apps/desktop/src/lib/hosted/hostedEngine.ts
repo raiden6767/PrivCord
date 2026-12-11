@@ -392,6 +392,8 @@ export class HostedChatEngine implements ChatEngineApi {
           already: e.InviteFound.already === true,
         });
         this.lookup = null;
+      } else if (e.FileTurnedAway) {
+        this.say(`A file from a friend (${String(e.FileTurnedAway.name)}) was turned away: this device already keeps 8 GB of files. Delete some old ones to receive more.`);
       } else if (e.DeviceLink) {
         const d = e.DeviceLink;
         this.deviceLink = {

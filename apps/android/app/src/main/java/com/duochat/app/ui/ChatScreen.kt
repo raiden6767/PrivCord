@@ -974,7 +974,7 @@ private fun MessageBubble(
                     }
                     if (own && message.deliveryState == DeliveryState.FAILED && (message.file?.size ?: 0) > MAX_FILE_BYTES) {
                         Text(
-                            "Files over ${formatBytes(MAX_FILE_BYTES)} need the latest PrivCord on both sides: ask them to update.",
+                            "Files over ${formatBytes(MAX_FILE_BYTES)} need the latest PrivCord on both sides, and room on their phone: ask them to update or free some space.",
                             style = MaterialTheme.typography.bodySmall, color = bodyColor.copy(alpha = 0.8f),
                             modifier = Modifier.align(Alignment.End),
                         )

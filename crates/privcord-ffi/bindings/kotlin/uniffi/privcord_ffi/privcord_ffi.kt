@@ -9210,6 +9210,15 @@ sealed class EventDto {
     }
     
     /**
+     * A friend's file was turned away because this device keeps as many files as it takes.
+     */
+    data class FileTurnedAway(
+        val `name`: kotlin.String, 
+        val `size`: kotlin.ULong) : EventDto() {
+        companion object
+    }
+    
+    /**
      * A file has started to arrive in `conversation` (it is not stored until it is whole).
      */
     data class FileIncoming(
@@ -9320,22 +9329,26 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            23 -> EventDto.FileIncoming(
+            23 -> EventDto.FileTurnedAway(
+                FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            24 -> EventDto.FileIncoming(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            24 -> EventDto.FileQueued(
+            25 -> EventDto.FileQueued(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            25 -> EventDto.Wiped
-            26 -> EventDto.Lagged(
+            26 -> EventDto.Wiped
+            27 -> EventDto.Lagged(
                 FfiConverterULong.read(buf),
                 )
-            27 -> EventDto.ShutDown
+            28 -> EventDto.ShutDown
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9501,6 +9514,14 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 + FfiConverterUInt.allocationSize(value.`percent`)
             )
         }
+        is EventDto.FileTurnedAway -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`name`)
+                + FfiConverterULong.allocationSize(value.`size`)
+            )
+        }
         is EventDto.FileIncoming -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -9659,8 +9680,14 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterUInt.write(value.`percent`, buf)
                 Unit
             }
-            is EventDto.FileIncoming -> {
+            is EventDto.FileTurnedAway -> {
                 buf.putInt(23)
+                FfiConverterString.write(value.`name`, buf)
+                FfiConverterULong.write(value.`size`, buf)
+                Unit
+            }
+            is EventDto.FileIncoming -> {
+                buf.putInt(24)
                 FfiConverterString.write(value.`conversation`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterString.write(value.`name`, buf)
@@ -9668,23 +9695,23 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 Unit
             }
             is EventDto.FileQueued -> {
-                buf.putInt(24)
+                buf.putInt(25)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterUInt.write(value.`frames`, buf)
                 Unit
             }
             is EventDto.Wiped -> {
-                buf.putInt(25)
+                buf.putInt(26)
                 Unit
             }
             is EventDto.Lagged -> {
-                buf.putInt(26)
+                buf.putInt(27)
                 FfiConverterULong.write(value.`missed`, buf)
                 Unit
             }
             is EventDto.ShutDown -> {
-                buf.putInt(27)
+                buf.putInt(28)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

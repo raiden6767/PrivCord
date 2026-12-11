@@ -642,6 +642,7 @@ class RustChatEngine(
                 _state.update { it.copy(transfers = progress.toMap()) }
                 requestRefresh()
             }
+            is EventDto.FileTurnedAway -> say("A file from a friend (${event.name}) was turned away: this phone already keeps 8 GB of files. Delete some old ones to receive more.")
             is EventDto.FileQueued -> senders[event.peer]?.beginTransfer(event.messageId, event.frames.toLong())
             is EventDto.PeerStateChanged -> requestRefresh()
             is EventDto.ContactRemoved -> { forgetPeerState(event.uid); requestRefresh() }

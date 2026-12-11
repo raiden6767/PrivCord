@@ -891,6 +891,11 @@ pub enum EventDto {
         message_id: String,
         percent: u32,
     },
+    /// A friend's file was turned away because this device keeps as many files as it takes.
+    FileTurnedAway {
+        name: String,
+        size: u64,
+    },
     /// A file has started to arrive in `conversation` (it is not stored until it is whole).
     FileIncoming {
         conversation: String,
@@ -982,6 +987,10 @@ fn event_dto(e: EngineEvent) -> EventDto {
         } => EventDto::FileProgress {
             message_id: message_id.to_string(),
             percent: u32::from(percent),
+        },
+        EngineEvent::FileTurnedAway { name, size } => EventDto::FileTurnedAway {
+            name,
+            size: size as u64,
         },
         EngineEvent::FileIncoming {
             conversation,
