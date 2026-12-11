@@ -3,11 +3,11 @@ import {AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrent
 import {theme, W, H, FPS} from './theme';
 import {line, lines, total, fr, wordT, words, Line} from './time';
 
-const c = theme.c;
-const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
-const ease = (f: number, a: number, b: number, e = theme.ease.out) => interpolate(f, [a, b], [0, 1], {...clamp, easing: e});
+export const c = theme.c;
+export const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
+export const ease = (f: number, a: number, b: number, e = theme.ease.out) => interpolate(f, [a, b], [0, 1], {...clamp, easing: e});
 
-const Fonts = () => (
+export const Fonts = () => (
   <style>{`
 @font-face{font-family:'Bricolage Grotesque';src:url(${staticFile('fonts/bricolage-grotesque-latin.woff2')}) format('woff2');font-weight:200 800}
 @font-face{font-family:'Inter';src:url(${staticFile('fonts/Inter-Regular.otf')});font-weight:400}
@@ -16,7 +16,7 @@ const Fonts = () => (
 );
 
 /** Words land just before they are spoken. `emph` words turn yellow. */
-const Words: React.FC<{l: Line; t0: number; size: number; emph?: string[]; color?: string; hot?: string; align?: 'left' | 'center'; weight?: number}> = ({l, t0, size, emph = [], color = c.bone, hot = c.yellow, align = 'left', weight = 700}) => {
+export const Words: React.FC<{l: Line; t0: number; size: number; emph?: string[]; color?: string; hot?: string; align?: 'left' | 'center'; weight?: number}> = ({l, t0, size, emph = [], color = c.bone, hot = c.yellow, align = 'left', weight = 700}) => {
   const f = useCurrentFrame();
   return (
     <div style={{display: 'flex', flexWrap: 'wrap', columnGap: size * 0.24, rowGap: size * 0.04, justifyContent: align === 'center' ? 'center' : 'flex-start', fontFamily: theme.display, fontWeight: weight, fontSize: size, lineHeight: 1.04, letterSpacing: -size * 0.025}}>
@@ -30,7 +30,7 @@ const Words: React.FC<{l: Line; t0: number; size: number; emph?: string[]; color
 };
 
 /** A real screenshot in a hairline frame, with a slow camera drift. */
-const Shot: React.FC<{src: string; w: number; x: number; y: number; z?: [number, number]; focus?: [number, number]; enter?: number; ar: number; rise?: number}> = ({src, w, x, y, z = [1, 1.06], focus = [0.5, 0.5], enter = 0, ar, rise = 60}) => {
+export const Shot: React.FC<{src: string; w: number; x: number; y: number; z?: [number, number]; focus?: [number, number]; enter?: number; ar: number; rise?: number}> = ({src, w, x, y, z = [1, 1.06], focus = [0.5, 0.5], enter = 0, ar, rise = 60}) => {
   const f = useCurrentFrame(); const {durationInFrames: D} = useVideoConfig();
   const p = spring({frame: f - enter, fps: FPS, config: theme.spring.smooth});
   const sc = interpolate(f, [0, D], z, clamp);
@@ -42,7 +42,7 @@ const Shot: React.FC<{src: string; w: number; x: number; y: number; z?: [number,
   );
 };
 
-const Chip: React.FC<{text: string; at: number; t0: number; x: number; y: number; dark?: boolean}> = ({text, at, t0, x, y, dark}) => {
+export const Chip: React.FC<{text: string; at: number; t0: number; x: number; y: number; dark?: boolean}> = ({text, at, t0, x, y, dark}) => {
   const f = useCurrentFrame(); const p = spring({frame: f - (at - t0) * FPS, fps: FPS, config: theme.spring.snappy});
   return <div style={{position: 'absolute', left: x, top: y, opacity: Math.min(1, p * 1.5), transform: `translateY(${(1 - p) * 24}px) scale(${0.96 + 0.04 * p})`, background: dark ? c.ink : c.yellow, color: dark ? c.yellow : c.ink, fontFamily: theme.text, fontWeight: 700, fontSize: 34, padding: '14px 26px', borderRadius: 999}}>{text}</div>;
 };
