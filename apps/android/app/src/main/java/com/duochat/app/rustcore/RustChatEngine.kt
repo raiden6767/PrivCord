@@ -642,6 +642,7 @@ class RustChatEngine(
                 _state.update { it.copy(transfers = progress.toMap()) }
                 requestRefresh()
             }
+            is EventDto.FileTurnedAway -> say("A file from a friend (${event.name}) was turned away: this phone already keeps 8 GB of files. Delete some old ones to receive more.")
             is EventDto.FileQueued -> senders[event.peer]?.beginTransfer(event.messageId, event.frames.toLong())
             is EventDto.PeerStateChanged -> requestRefresh()
             is EventDto.ContactRemoved -> { forgetPeerState(event.uid); requestRefresh() }
@@ -1265,7 +1266,8 @@ class RustChatEngine(
         is uniffi.privcord_ffi.FfiException.InvalidCard -> "That is not a valid invite. Check the words, or ask your friend to share it again."
         is uniffi.privcord_ffi.FfiException.OwnCard -> "That is your own invite. Send it to a friend instead."
         is uniffi.privcord_ffi.FfiException.UnknownContact -> "Unknown friend."
-        is uniffi.privcord_ffi.FfiException.BadFile -> "That file cannot be sent. It must not be empty, and can be 500 MB at most (50 MB in a group)."
+        is uniffi.privcord_ffi.FfiException.BadFile -> "That file cannot be sent. It must not be empty, and can be 2 GB at most (50 MB in a group)."
+        is uniffi.privcord_ffi.FfiException.DiskFull -> "There is not enough free space on this phone for a file this big."
         is uniffi.privcord_ffi.FfiException.Busy -> "The app is busy. Try again in a moment."
         is uniffi.privcord_ffi.FfiException.GroupFull -> "That group is full (10 members at most)."
         is uniffi.privcord_ffi.FfiException.NoSuchGroup -> "That group no longer exists."

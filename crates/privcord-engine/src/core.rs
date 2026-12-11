@@ -94,6 +94,24 @@ pub const MAX_FRAME_BYTES: usize = 128 * 1024;
 /// Time for the post-quantum handshake once a link is authenticated.
 /// The most that files received and sent keep on one device (8 GiB); more are declined until some are deleted.
 const MAX_STORED_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Would taking `offered` more bytes of files go past what this device keeps?
+fn over_storage_cap(stored: u64, offered: usize) -> bool {
+    stored.saturating_add(offered as u64) > MAX_STORED_FILE_BYTES
+}
+
+#[cfg(test)]
+mod storage_cap_tests {
+    use super::{over_storage_cap, MAX_STORED_FILE_BYTES};
+
+    #[test]
+    fn an_offer_that_would_pass_the_cap_is_turned_away() {
+        assert!(!over_storage_cap(0, 1_000_000));
+        assert!(!over_storage_cap(MAX_STORED_FILE_BYTES - 10, 10));
+        assert!(over_storage_cap(MAX_STORED_FILE_BYTES - 10, 11));
+        assert!(over_storage_cap(u64::MAX, 1));
+    }
+}
 const PQ_SETUP_MS: i64 = 10_000;
 /// A link that is open but whose own handshake never finishes (the other side froze, does not know us, or dropped our hello)
 /// is dropped after this long, so it cannot hold one of the few dial slots for ever.
@@ -2994,9 +3012,10 @@ impl Core {
         // we are and carry on. Otherwise start from what an earlier try left (nothing if there is none).
         let continuing = self.peers.get(peer).is_some_and(|p| p.files.holds(&offer));
         // A contact cannot fill the disk: past a total of files kept on this device, new offers are declined.
-        if !continuing
-            && self.stored_file_bytes().saturating_add(size as u64) > MAX_STORED_FILE_BYTES
-        {
+        if !continuing && over_storage_cap(self.stored_file_bytes(), size) {
+            // The wire says "too large" (older apps know no other reason), but the person here is told it is their room that ran
+            // out: they would otherwise never learn why a friend's file did not arrive.
+            self.hub.publish(EngineEvent::FileTurnedAway { name, size });
             self.decline(peer, &id, DeclineReason::TooLarge);
             return;
         }

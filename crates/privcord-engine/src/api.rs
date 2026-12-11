@@ -319,6 +319,12 @@ pub enum EngineEvent {
     MessageRefused {
         message_id: MessageId,
     },
+    /// A friend's file was turned away because this device already keeps as many files as it takes (the person here should
+    /// be told, so they can free room).
+    FileTurnedAway {
+        name: String,
+        size: usize,
+    },
     PeerStateChanged {
         peer: UserId,
         state: ConnectionState,

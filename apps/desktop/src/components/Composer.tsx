@@ -1,8 +1,8 @@
-import type { ChatEngineApi } from '../lib/engineApi';
+import type { BigFileProgress, ChatEngineApi } from '../lib/engineApi';
 import { useLinkedDraft } from '../lib/linkedDraft';
 import { displayMentions, encodeMentions, type MentionChoice } from '../lib/mentions';
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
-import { MAX_TEXT_LENGTH, countCodePoints } from '@duochat/protocol';
+import { MAX_TEXT_LENGTH, countCodePoints, formatBytes } from '@duochat/protocol';
 import { ClockIcon, MicIcon, PaperclipIcon, SendIcon, XIcon } from './Icons';
 import type { ScheduledMessage } from '../lib/chatTypes';
 
@@ -37,7 +37,7 @@ export function Composer({
   draftConversation?: string;
   draftRevision?: number;
   onSend: (text: string) => Promise<{ ok: true } | { ok: false; error: string }>;
-  onSendFile: (file: File) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onSendFile: (file: File, progress?: BigFileProgress) => Promise<{ ok: true } | { ok: false; error: string }>;
   disabled: boolean;
   placeholder: string;
   reply: { name: string; preview: string } | null;
@@ -51,6 +51,9 @@ export function Composer({
   const [recording, setRecording] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  /** A big file being copied into the engine: how far it is, and how to stop it. */
+  const [staging, setStaging] = useState<{ name: string; sent: number; total: number } | null>(null);
+  const stagingAbort = useRef<AbortController | null>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const changeText = useLinkedDraft(draftTool, draftConversation, draftRevision, setText, setError);
@@ -129,7 +132,15 @@ export function Composer({
     try {
       // One at a time: each goes to every recipient before the next starts.
       for (const file of files.slice(0, 5)) {
-        const result = await onSendFile(file);
+        const abort = new AbortController();
+        stagingAbort.current = abort;
+        const result = await onSendFile(file, {
+          signal: abort.signal,
+          onProgress: (sent, total) => setStaging(total > 0 ? { name: file.name, sent, total } : null),
+        });
+        setStaging(null);
+        stagingAbort.current = null;
+        if (abort.signal.aborted) return;
         if (!result.ok) {
           setError(result.error);
           return;
@@ -285,6 +296,17 @@ export function Composer({
             Cancel
           </button>
           <span className="muted small">Sent from this device at that time (when it is running).</span>
+        </div>
+      ) : null}
+      {staging ? (
+        <div className="composer-staging" role="status">
+          <span className="composer-staging-name">
+            Preparing {staging.name}: {formatBytes(staging.sent)} of {formatBytes(staging.total)}
+          </span>
+          <progress max={staging.total} value={staging.sent} aria-label={`Preparing ${staging.name}`} />
+          <button type="button" className="button ghost small" onClick={() => stagingAbort.current?.abort()}>
+            Cancel
+          </button>
         </div>
       ) : null}
       {error ? (

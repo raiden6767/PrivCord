@@ -1101,6 +1101,17 @@ impl Storage for SqliteStorage {
         }
     }
 
+    fn free_bytes(&self) -> Option<u64> {
+        let conn = self.conn.lock().ok()?;
+        let dir = std::path::Path::new(conn.path()?).parent()?.to_path_buf();
+        let dir = if dir.as_os_str().is_empty() {
+            ".".into()
+        } else {
+            dir
+        };
+        fs4::available_space(dir).ok()
+    }
+
     fn part_write(
         &self,
         id: &MessageId,

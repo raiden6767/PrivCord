@@ -18,7 +18,7 @@ import {
   type NetworkConfig,
 } from '@duochat/protocol';
 import { NO_PREFS, type ChatState, type DeviceLinkState, type PrefsView, type SearchHit } from '../chatTypes';
-import type { ChatEngineApi, DeviceReceipt, SendResult } from '../engineApi';
+import type { BigFileProgress, ChatEngineApi, DeviceReceipt, SendResult } from '../engineApi';
 import { HostedEngine, type EngineBridge } from '../engineBridge';
 import { uidMatchesKeys, type DeviceIdentity } from '../identity';
 import type { FileMeta, StoredMessage, WipeStore } from '../chatTypes';
@@ -81,6 +81,7 @@ export function friendly(error: unknown): string {
     ['GroupFull', 'That group is full.'],
     ['NotAdmin', 'Only the person who made the group can do that.'],
     ['BadFile', 'That file could not be sent.'],
+    ['DiskFull', 'There is not enough free space on this device for a file this big.'],
     ['WeakPassphrase', 'Use a longer passphrase (at least 12 characters).'],
     ['BackupUnreadable', 'That backup could not be opened. Check the passphrase and the file.'],
     ['BackupNotYours', 'That backup belongs to a different identity.'],
@@ -391,6 +392,8 @@ export class HostedChatEngine implements ChatEngineApi {
           already: e.InviteFound.already === true,
         });
         this.lookup = null;
+      } else if (e.FileTurnedAway) {
+        this.say(`A file from a friend (${String(e.FileTurnedAway.name)}) was turned away: this device already keeps 8 GB of files. Delete some old ones to receive more.`);
       } else if (e.DeviceLink) {
         const d = e.DeviceLink;
         this.deviceLink = {
@@ -824,17 +827,21 @@ export class HostedChatEngine implements ChatEngineApi {
     }
   }
 
-  async sendBigFile(convId: string, file: File, replyToId?: string): Promise<SendResult> {
+  async sendBigFile(convId: string, file: File, replyToId?: string, progress?: BigFileProgress): Promise<SendResult> {
     if (!this.engine.bigFiles) return { ok: false, error: `Files can be at most ${formatBytes(MAX_FILE_BYTES)}.` };
     if (this.kindOf(convId) === 'group') return { ok: false, error: `Groups take files up to ${formatBytes(MAX_FILE_BYTES)}.` };
     if (file.size > MAX_DIRECT_FILE_BYTES) return { ok: false, error: `Files can be at most ${formatBytes(MAX_DIRECT_FILE_BYTES)}.` };
     let id: string | null = null;
     try {
       id = await this.engine.call<string>('begin_file_upload', { size: file.size });
+      progress?.onProgress?.(0, file.size);
       for (let offset = 0; offset < file.size; offset += UPLOAD_SLICE_BYTES) {
+        if (progress?.signal?.aborted) throw new Error('Cancelled.');
         const piece = new Uint8Array(await file.slice(offset, offset + UPLOAD_SLICE_BYTES).arrayBuffer());
         await this.engine.uploadChunk({ id, size: file.size, offset }, piece);
+        progress?.onProgress?.(Math.min(offset + piece.length, file.size), file.size);
       }
+      if (progress?.signal?.aborted) throw new Error('Cancelled.');
       const staged = id;
       id = null;
       await this.engine.call('finish_file_upload', { peer: convId, id: staged, name: file.name, mime: file.type || 'application/octet-stream', size: file.size, reply_to: replyToId });

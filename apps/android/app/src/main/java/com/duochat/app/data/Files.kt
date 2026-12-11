@@ -18,7 +18,7 @@ const val MAX_GROUP_MEMBERS = 10
 const val MAX_FILE_BYTES = 50 * 1024 * 1024
 
 /** The biggest file a direct chat takes: it is read and written a piece at a time, never held whole in memory. */
-const val MAX_BIG_FILE_BYTES = 500L * 1024 * 1024
+const val MAX_BIG_FILE_BYTES = 2_000_000_000L
 const val FILE_CHUNK_BYTES = 12 * 1024
 const val MAX_REPLY_PREVIEW = 120
 const val MAX_FILE_NAME = 120
