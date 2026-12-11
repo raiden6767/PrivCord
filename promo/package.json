@@ -1,0 +1,2 @@
+{"name":"privcord-promo","private":true,"version":"1.0.0","scripts":{"render":"remotion render src/index.ts Film out/film.mp4 --codec h264 --crf 18","still":"remotion still src/index.ts Film"},
+"dependencies":{"@remotion/cli":"4.0.290","remotion":"4.0.290","react":"18.3.1","react-dom":"18.3.1","@remotion/google-fonts":"4.0.290"},"devDependencies":{"typescript":"5.6.3","@types/react":"18.3.12"}}

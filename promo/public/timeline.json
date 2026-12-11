@@ -1,0 +1,69 @@
+{
+ "fps": 30,
+ "total": 37.0,
+ "lines": [
+  {
+   "id": "L0",
+   "text": "Your messages. Nobody else's.",
+   "start": 0.0,
+   "vo": 0.12,
+   "dur": 1.984
+  },
+  {
+   "id": "L1",
+   "text": "This is PrivCord. A private messenger, with no company in the middle.",
+   "start": 3.5,
+   "vo": 3.62,
+   "dur": 4.032
+  },
+  {
+   "id": "A0",
+   "text": "Add a friend with a QR code, or six words.",
+   "start": 8.5,
+   "vo": 8.62,
+   "dur": 2.496
+  },
+  {
+   "id": "A1",
+   "text": "Every message is sealed on your device, and opened only on theirs.",
+   "start": 12.0,
+   "vo": 12.12,
+   "dur": 3.733
+  },
+  {
+   "id": "A2",
+   "text": "No phone number. No account. No server that can read a thing.",
+   "start": 17.0,
+   "vo": 17.12,
+   "dur": 3.627
+  },
+  {
+   "id": "D0",
+   "text": "Link your laptop and your phone, and they stay in step.",
+   "start": 21.5,
+   "vo": 21.62,
+   "dur": 2.88
+  },
+  {
+   "id": "F0",
+   "text": "Send files up to two gigabytes, straight between devices.",
+   "start": 25.5,
+   "vo": 25.62,
+   "dur": 3.307
+  },
+  {
+   "id": "R0",
+   "text": "Run your own server, or use none at all.",
+   "start": 29.5,
+   "vo": 29.62,
+   "dur": 2.197
+  },
+  {
+   "id": "E0",
+   "text": "PrivCord. Private by design.",
+   "start": 33.0,
+   "vo": 33.12,
+   "dur": 2.005
+  }
+ ]
+}
