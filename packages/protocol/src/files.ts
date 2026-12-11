@@ -76,10 +76,17 @@ export function sanitizeFileName(raw: string): string {
   return name || 'file';
 }
 
+/** Removes any of `chars` from the end (a loop: a regex like / +$/ is slow on a long run of spaces). */
+function trimEnd(text: string, chars: string): string {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
+
 /** Windows cannot save a name that ends in a dot or a space, or one whose part before the first dot is a device name (CON, NUL.txt, COM1). */
 function windowsSafe(name: string): string {
-  const trimmed = name.replace(/[. ]+$/, '');
-  const stem = trimmed.split('.')[0]!.replace(/ +$/, '').toUpperCase();
+  const trimmed = trimEnd(name, '. ');
+  const stem = trimEnd(trimmed.split('.')[0]!, ' ').toUpperCase();
   return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `_${trimmed}` : trimmed;
 }
 
