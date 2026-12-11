@@ -188,7 +188,7 @@ impl App {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&ip_group(ip))
-            || self.guard.is_blocked(ip, now_ms())
+            || self.guard.is_blocked(ip_group(ip), now_ms())
     }
 
     /// An address failed at something (a wrong token, a wrong proof): enough of those and it is blocked for a while.

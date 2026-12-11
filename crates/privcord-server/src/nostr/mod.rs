@@ -491,6 +491,10 @@ impl Nostr {
         if raw_len > c.max_event_bytes + 512 {
             return reject("invalid: event too large");
         }
+        // Before the signature is checked (which costs real work): an event nobody signed in to send is not looked at.
+        if c.auth_required && sess.auth().is_none() {
+            return reject("auth-required: authenticate first");
+        }
         let e = match Event::parse(ev) {
             Ok(e) => e,
             Err(why) => return reject(why),
@@ -507,9 +511,6 @@ impl Nostr {
         }
         if e.kind == AUTH_KIND {
             return reject("invalid: authentication events are not published");
-        }
-        if c.auth_required && sess.auth().is_none() {
-            return reject("auth-required: authenticate first");
         }
         // NIP-70: a protected event (a lone "-" tag) is only taken from its own author, signed in (NIP-42).
         if e.tags

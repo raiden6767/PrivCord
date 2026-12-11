@@ -159,3 +159,42 @@ fn a_forwarded_for_header_is_believed_only_from_a_proxy_we_can_trust() {
     assert_eq!(ip("198.51.100.9", &list), "203.0.113.7");
     assert_eq!(ip("127.0.0.1", &list), "127.0.0.1");
 }
+
+#[test]
+fn a_turn_login_must_last_long_enough_for_the_apps_to_renew_it_in_time() {
+    use privcord_server::config::Config;
+    let mut c = Config::default();
+    c.turn.enabled = true;
+    c.turn.public_ip = "203.0.113.5".into();
+    let said = |c: &Config| c.problems().join(" | ");
+    assert!(!said(&c).contains("ttl_secs"), "{}", said(&c));
+    // Apps fetch a new login with under 15 minutes left, so a shorter life makes them ask again and again.
+    for bad in [0, 600, 1799, 8 * 86_400] {
+        c.turn.ttl_secs = bad;
+        assert!(said(&c).contains("turn.ttl_secs"), "{bad}: {}", said(&c));
+    }
+    for fine in [1800, 3600, 7 * 86_400] {
+        c.turn.ttl_secs = fine;
+        assert!(!said(&c).contains("ttl_secs"), "{fine}: {}", said(&c));
+    }
+}
+
+#[test]
+fn a_limit_of_zero_that_would_turn_everyone_away_is_refused_at_start() {
+    use privcord_server::config::Config;
+    let mut c = Config::default();
+    c.relay.enabled = true;
+    c.nostr.enabled = true;
+    let said = |c: &Config| c.problems().join(" | ");
+    assert!(!said(&c).contains("at least 1"), "{}", said(&c));
+    c.relay.max_conns_per_ip = 0;
+    c.relay.max_subs_per_conn = 0;
+    c.nostr.max_subs_per_conn = 0;
+    let s = said(&c);
+    assert!(
+        s.contains("relay.max_conns_per_ip")
+            && s.contains("relay.max_subs_per_conn")
+            && s.contains("nostr.max_subs_per_conn"),
+        "{s}"
+    );
+}

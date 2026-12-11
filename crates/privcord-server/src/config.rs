@@ -422,6 +422,25 @@ impl Config {
                 out.push(format!("{name} \"{v}\" is not an address like 0.0.0.0:443"));
             }
         }
+        // A limit of 0 here is not "no limit": every connection or subscription is over it, so nobody could connect or listen.
+        if self.relay.enabled && self.relay.max_conns_per_ip == 0 {
+            out.push(
+                "relay.max_conns_per_ip must be at least 1 (0 would turn every connection away)"
+                    .into(),
+            );
+        }
+        if self.relay.enabled && self.relay.max_subs_per_conn == 0 {
+            out.push(
+                "relay.max_subs_per_conn must be at least 1 (0 would refuse every subscription)"
+                    .into(),
+            );
+        }
+        if self.nostr.enabled && self.nostr.max_subs_per_conn == 0 {
+            out.push(
+                "nostr.max_subs_per_conn must be at least 1 (0 would refuse every subscription)"
+                    .into(),
+            );
+        }
         if self.turn.enabled {
             if !self.turn.stun_only && self.turn.public_ip.parse::<std::net::IpAddr>().is_err() {
                 out.push("turn.public_ip must be this machine's public IP address (phones are told to send traffic there)".into());
@@ -438,6 +457,14 @@ impl Config {
                 out.push(
                     "turn.min_port and turn.max_port must be a range of ports, lowest first".into(),
                 );
+            }
+            // The apps fetch a new login when under 15 minutes are left on it: a shorter life than that makes every app ask
+            // again and again (and be turned away), and a week is already long for a password that is not revoked.
+            if !(1800..=7 * 86_400).contains(&self.turn.ttl_secs) {
+                out.push(format!(
+                    "turn.ttl_secs {} must be between 1800 (30 minutes) and 604800 (a week)",
+                    self.turn.ttl_secs
+                ));
             }
             for u in &self.turn.users {
                 if !u.contains(':') {

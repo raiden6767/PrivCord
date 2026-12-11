@@ -77,6 +77,11 @@ fn header<'a>(msg: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+/// Whether `host` (`address` or `address:port`) is exactly the machine at `ip`: not one whose address merely starts the same.
+fn on_machine(host: &str, ip: &str) -> bool {
+    host.rsplit_once(':').map_or(host, |(h, _)| h) == ip
+}
+
 /// `http://host:port/path` into (`host:port`, `/path`).
 fn split_url(url: &str) -> Option<(String, String)> {
     let rest = url.strip_prefix("http://")?;
@@ -134,7 +139,7 @@ pub async fn discover_at(target: &str, wait: Duration) -> Result<Gateway, String
         split_url(location).ok_or("the router's description address is not usable")?;
     // The description must come from the machine that answered: not whatever address a reply names.
     let answered_by = from.ip().to_string();
-    if !host.starts_with(&answered_by) && host.split(':').next() != Some(answered_by.as_str()) {
+    if !on_machine(&host, &answered_by) {
         return Err("the router's description is on another machine; ignored".into());
     }
     let (status, xml) = http(
@@ -331,6 +336,14 @@ pub fn describe(s: &State) -> (bool, String) {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_description_must_be_on_the_machine_that_answered_exactly() {
+        assert!(on_machine("192.168.1.1:5000", "192.168.1.1"));
+        assert!(on_machine("192.168.1.1", "192.168.1.1"));
+        assert!(!on_machine("192.168.1.100:5000", "192.168.1.1"));
+        assert!(!on_machine("192.168.1.1.evil.example:80", "192.168.1.1"));
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A pretend router: answers the UDP search, serves a description and takes SOAP calls, recording them.

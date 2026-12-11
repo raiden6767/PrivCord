@@ -501,6 +501,10 @@ async fn a_relay_that_wants_authentication_asks_and_checks() {
         .await
         .1
         .starts_with("auth-required"));
+    // An event that is not even well formed is turned away for the missing login, not looked at (its signature costs work).
+    c.send(json!(["EVENT", { "id": "00", "sig": "00" }])).await;
+    let m = c.next().await;
+    assert!(m[3].as_str().unwrap().starts_with("auth-required"), "{m}");
     let wrong = make(
         &k,
         22242,
