@@ -185,11 +185,15 @@ export class HostedRuntime {
         const online = p.online === true;
         if (online !== this.nativeOnline) diag('net', 'native relay status', online ? 'online' : 'offline');
         this.nativeOnline = online;
-        this.o.changed();
+        this.checkOnline();
       });
       if (this.stopped) return;
       const initial = await this.o.nativeSignaling().catch(() => false);
-      if (!receivedStatus) this.nativeOnline = initial;
+      if (this.stopped) return;
+      if (!receivedStatus) {
+        this.nativeOnline = initial;
+        this.checkOnline();
+      }
       diag('net', 'native relay status at start', this.nativeOnline ? 'online' : 'offline');
     }
     // Dial everyone the moment the relays come online instead of waiting out the engine's retry delay.
@@ -278,18 +282,32 @@ export class HostedRuntime {
     diag('ble', 'nearby search started', `manual=${manual}`);
     let link: BleLike | null = null;
     let inbound = Promise.resolve();
+    const eligible = () => {
+      const current = this.o.network();
+      return !this.stopped && current.transportMode !== 'INTERNET_ONLY' &&
+        (manual || current.bluetooth) && !this.isOpen(peer) && !this.links.get(peer)?.manual;
+    };
     const handlers: BleHandlers = {
       onOpen: () => {
-        if (!link || this.ble.get(peer) !== link) return;
-        const currentNetwork = this.o.network();
-        if (this.stopped || currentNetwork.transportMode === 'INTERNET_ONLY' || (!manual && !currentNetwork.bluetooth)) {
+        if (!link) return;
+        if (this.ble.get(peer) !== link || !eligible()) {
+          if (this.ble.get(peer) === link) this.ble.delete(peer);
           link.close();
           return;
         }
+        // A pending automatic WebRTC negotiation must not replace the radio handshake.
+        this.closeLink(peer, false);
         this.bleNext.delete(peer);
         diag('ble', 'nearby link opened');
         // Bluetooth is not encrypted: the engine does the secure-channel handshake itself ("layered").
-        inbound = this.o.engine.linkUp(peer, 'bluetooth', 'layered').catch(() => undefined);
+        const opened = link;
+        inbound = this.o.engine.linkUp(peer, 'bluetooth', 'layered').catch(() => {
+          if (this.ble.get(peer) !== opened) return;
+          this.ble.delete(peer);
+          opened.close();
+          diag('ble', 'Bluetooth link registration failed');
+          this.o.changed();
+        });
         this.o.changed();
       },
       onClose: () => {
@@ -314,7 +332,7 @@ export class HostedRuntime {
         : await getBleBridge().then((bridge) => (bridge ? new BleTransport(bridge, handlers) : null));
       if (!link) throw new Error('Bluetooth is not available in this build or on this computer.');
       const secretHex = await this.o.engine.call<string>('ble_secret', { peer });
-      if (this.stopped || this.o.network().transportMode === 'INTERNET_ONLY') throw new Error('Bluetooth search was cancelled.');
+      if (!eligible()) throw new Error('Bluetooth search was cancelled.');
       this.ble.set(peer, link);
       await link.connect(Uint8Array.from(secretHex.match(/../g) ?? [], (h) => Number.parseInt(h, 16)));
     } catch (error) {
@@ -332,6 +350,7 @@ export class HostedRuntime {
     const network = this.o.network();
     if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth || this.bleBusy || this.ble.get(peer)?.isOpen || this.isOpen(peer)) return;
     const now = this.now();
+    if (this.ble.size || this.links.get(peer)?.manual) return;
     const next = this.bleNext.get(peer) ?? { at: 0, attempt: 0 };
     if (now < next.at) return;
     this.bleNext.set(peer, { at: now + Math.min(120_000, 15_000 * 2 ** Math.min(next.attempt, 3)), attempt: next.attempt + 1 });
@@ -479,6 +498,7 @@ export class HostedRuntime {
 
   private newLink(peer: string): Link {
     // Private mode: a WebRTC connection would go around Tor and show our address, so there are none.
+    if (this.ble.get(peer)?.isOpen) throw new Error('This friend is already connected over Bluetooth.');
     if (this.o.network().torMode) throw new Error('Direct connections are off in private mode (Tor).');
     if (this.o.network().transportMode === 'BLUETOOTH_ONLY') {
       throw new Error('WebRTC is off in Bluetooth-only mode. Connect over Bluetooth while nearby.');
@@ -520,10 +540,11 @@ export class HostedRuntime {
     this.heard.add(peer);
     const network = this.o.network();
     if (network.torMode || network.transportMode === 'BLUETOOTH_ONLY') return; // direct connections are disabled by this policy
+    if (this.ble.get(peer)?.isOpen) return;
     const manual = this.links.get(peer);
     if (manual?.manual && !manual.transport.isOpen && kind !== 'Answer') return;
     if (kind === 'Ready') {
-      if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
+      if (this.isOpen(peer)) return;
       // They are online right now: forget the retry delay for this friend and offer without waiting.
       void this.o.engine.call('reset_dial_backoff', { peer }).catch(() => undefined);
       const existing = this.links.get(peer);
@@ -549,6 +570,11 @@ export class HostedRuntime {
   private async opened(peer: string): Promise<void> {
     const link = this.links.get(peer);
     if (!link) return;
+    const scan = this.ble.get(peer);
+    if (scan && !scan.isOpen) {
+      this.ble.delete(peer);
+      scan.close();
+    }
     this.attempts.delete(peer);
     link.manual = false;
     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background.

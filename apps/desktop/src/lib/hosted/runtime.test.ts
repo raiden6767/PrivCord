@@ -411,3 +411,85 @@ describe('connection replacement', () => {
     finally { t.runtime.stop(); }
   });
 });
+
+describe('Bluetooth and relay recovery', () => {
+  function radio() {
+    const network = { bluetooth: true };
+    const links: { open: () => void; closed: boolean }[] = [];
+    const t = setup(network, {
+      createBle: async (handlers) => {
+        const link = {
+          isOpen: false, closed: false,
+          open() { this.isOpen = true; handlers.onOpen(); },
+          async connect() {},
+          sendText: () => true,
+          close() { this.closed = true; this.isOpen = false; handlers.onClose(); },
+        };
+        links.push(link);
+        return link;
+      },
+    });
+    const invoke = t.bridge.invoke;
+    t.bridge.invoke = async (command, args) => command === 'ble_secret' ? 'ab'.repeat(32) : invoke(command, args);
+    return { ...t, network, links };
+  }
+
+  it('ignores a late Bluetooth open when WebRTC won the race', async () => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      await t.runtime.manualOffer('bbb');
+      t.transports[0]!.isOpen = true;
+      t.transports[0]!.handlers.onOpen();
+      t.links[0]!.open();
+      await flush();
+      expect(t.links[0]!.closed).toBe(true);
+      expect(t.calls.filter((c) => c.command === 'link_up').map((c) => c.args.path)).toEqual(['unknown']);
+      await t.runtime.connectBluetooth('ccc');
+    } finally { t.runtime.stop(); }
+  });
+
+  it('keeps a Bluetooth link when an automatic offer arrives late', async () => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      t.links[0]!.open();
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp: 'OLD' } });
+      await flush();
+      expect(t.transports).toHaveLength(0);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('releases the scan slot after the engine rejects a Bluetooth link', async () => {
+    const t = radio();
+    const invoke = t.bridge.invoke;
+    t.bridge.invoke = async (command, args) => {
+      if (command === 'link_up') throw new Error('registration failed');
+      return invoke(command, args);
+    };
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      t.links[0]!.open();
+      await flush();
+      expect(t.links[0]!.closed).toBe(true);
+      await t.runtime.connectBluetooth('ccc');
+    } finally { t.runtime.stop(); }
+  });
+
+  it('notices a relay drop and recovery inside one polling interval', async () => {
+    const t = setup({}, { nativeSignaling: async () => true });
+    const statuses: boolean[] = [];
+    t.bridge.signalStatus = async (online) => { statuses.push(online); };
+    await t.runtime.attach();
+    try {
+      t.emit('signal-status', { online: false });
+      t.emit('signal-status', { online: true });
+      await flush();
+      expect(statuses).toEqual([true, false, true]);
+      expect(t.calls.filter((c) => c.command === 'reset_dial_backoff')).toHaveLength(2);
+    } finally { t.runtime.stop(); }
+  });
+});
