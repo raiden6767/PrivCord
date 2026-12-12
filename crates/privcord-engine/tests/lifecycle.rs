@@ -148,6 +148,9 @@ fn pings_keep_a_quiet_link_alive_and_silence_kills_it() {
     ));
     assert!(a.transport.drain_closed().is_empty());
 
+    // A corrected local clock must not keep a silent peer online for ten minutes.
+    a.clock.advance(-600_000);
+    a.core.tick();
     // Bob goes silent (no pongs, no frames). Within the dead-link time Alice drops the link and asks for it to be closed.
     for _ in 0..8 {
         a.clock.advance(2_000);
@@ -948,6 +951,60 @@ fn idle_relay_reconnects_preserve_quiet_backoff_but_allow_focus_and_direct_fallb
         1,
         "direct-only operation still resets normal backoff"
     );
+}
+
+#[test]
+fn crossed_offers_keep_the_newest_even_when_the_clock_stops_or_moves_back() {
+    use privcord_engine::SignalMessage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    let (sender, receiver) = if a.uid.as_str() < b.uid.as_str() {
+        (&mut a, &mut b)
+    } else {
+        (&mut b, &mut a)
+    };
+    for delta in [0, -60_000] {
+        let mut sent = Vec::new();
+        for name in ["old", "latest"] {
+            sender
+                .core
+                .send_signal(&receiver.uid, &SignalMessage::Offer(name.into()))
+                .unwrap();
+            sent.push(put_blobs(sender).remove(0));
+            clock.advance(delta);
+        }
+        for (mailbox, blob, _) in sent.into_iter().rev() {
+            receiver.core.signal_blob(&mailbox, &blob);
+        }
+        let offers: Vec<_> = drain_events(receiver)
+            .into_iter()
+            .filter_map(|event| match event {
+                EngineEvent::SignalReceived {
+                    message: SignalMessage::Offer(sdp),
+                    ..
+                } => Some(sdp),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offers, ["latest"]);
+    }
+}
+
+#[test]
+fn a_backward_clock_correction_does_not_block_dialing() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.core.tick();
+    drain_events(&mut a);
+    clock.advance(-600_000);
+    a.core.tick();
+    assert!(drain_events(&mut a)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::DialRequested { .. })));
 }
 
 #[test]
@@ -2111,4 +2168,58 @@ fn after_both_removed_each_other_and_added_again_a_dropped_link_is_set_up_again_
             "after {removals} removals: the offerer opens the answer"
         );
     }
+}
+
+#[test]
+fn rotated_inboxes_release_old_relay_slots() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let b = node("bob", &clock);
+    let card = b.core.own_card(None).unwrap();
+    let mut active = std::collections::HashSet::new();
+    let mut counts = Vec::new();
+    for step in 0..7 {
+        if step > 0 && step <= 5 {
+            a.core.add_contact(&card, ContactTrust::Verified).unwrap();
+            a.core.remove_contact(&b.uid).unwrap();
+        }
+        a.transport.set_signaling(step != 5);
+        a.core.tick();
+        for op in a.transport.drain_signals() {
+            match op {
+                SignalOp::Subscribe(m) => {
+                    active.insert(m);
+                }
+                SignalOp::Unsubscribe(m) => {
+                    active.remove(&m);
+                }
+                _ => {}
+            }
+        }
+        counts.push(active.len());
+    }
+    assert!(counts[2] > counts[0]);
+    // Other sync mailboxes can stay registered while offline.
+    assert_eq!(counts[2], counts[3]);
+    assert_eq!(counts[2], counts[4]);
+    assert!(counts[5] < counts[2]);
+    assert_eq!(counts[6], counts[2]);
+}
+
+#[test]
+fn clock_rollback_preserves_the_relay_retry_interval() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.transport.set_signaling(true);
+    a.core.set_store_forward(true).unwrap();
+    a.core.send_message(&b.uid, "retry me", None).unwrap();
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+    clock.advance(-600_000);
+    a.core.tick();
+    assert!(put_blobs(&a).is_empty());
+    clock.advance(60_000);
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
 }

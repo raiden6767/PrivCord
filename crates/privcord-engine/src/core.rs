@@ -244,6 +244,7 @@ struct Peer {
     /// in our answer), and the sender's own time on the newest offer seen from them (older ones replayed by a relay are
     /// dropped).
     offer_out: Option<String>,
+    offer_out_at: i64,
     offer_in: Option<String>,
     offer_in_at: i64,
     /// Protocol v2: the post-quantum channel inside the link. The link carries nothing else until it is ready.
@@ -271,6 +272,7 @@ impl Peer {
             last_attempt_at: 0,
             bad_frames: 0,
             offer_out: None,
+            offer_out_at: 0,
             pq: None,
             pq_deadline: 0,
             linked_at: 0,
@@ -357,6 +359,7 @@ pub struct Core {
     parts_swept_at: i64,
     /// When the person was last told that storing something failed.
     storage_trouble_told_at: i64,
+    last_link_tick: Option<i64>,
     /// Files being staged by a caller that has not sent them yet (kept out of the sweep).
     staging: std::collections::HashMap<MessageId, i64>,
     /// Channel mailboxes we are listening on (the adapter opens the sockets).
@@ -454,6 +457,7 @@ impl Core {
             file_streams: std::collections::HashMap::new(),
             parts_swept_at: 0,
             storage_trouble_told_at: i64::MIN / 2,
+            last_link_tick: None,
             staging: std::collections::HashMap::new(),
             outbox: Vec::new(),
             peers: HashMap::new(),
@@ -2087,6 +2091,27 @@ impl Core {
             return;
         }
         let now = self.now();
+        // A wall-clock correction must not strand timers in the future. Keep
+        // offer ordering separate: the remote side remembers our last stamp.
+        if let Some(previous) = self
+            .last_link_tick
+            .replace(now)
+            .filter(|previous| now < *previous)
+        {
+            self.sealed.adjust_retry_clock(previous.saturating_sub(now));
+            for p in self.peers.values_mut() {
+                if p.last_attempt_at > now {
+                    p.attempts = 0;
+                    p.last_attempt_at = 0;
+                }
+                if p.liveness.quiet_for(now) < 0 {
+                    p.liveness.on_inbound(now);
+                }
+                p.last_ping_at = p.last_ping_at.min(now);
+                p.linked_at = p.linked_at.min(now);
+                p.pq_deadline = p.pq_deadline.min(now.saturating_add(PQ_SETUP_MS));
+            }
+        }
         // Most writes are fire-and-forget (settings, receipts, key marks): when the store cannot be written (a full disk), the
         // person is told, at most once an hour, instead of finding out when something is missing.
         if self.recorder.take_trouble()
