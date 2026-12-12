@@ -244,6 +244,7 @@ struct Peer {
     /// in our answer), and the sender's own time on the newest offer seen from them (older ones replayed by a relay are
     /// dropped).
     offer_out: Option<String>,
+    offer_out_at: i64,
     offer_in: Option<String>,
     offer_in_at: i64,
     /// Protocol v2: the post-quantum channel inside the link. The link carries nothing else until it is ready.
@@ -271,6 +272,7 @@ impl Peer {
             last_attempt_at: 0,
             bad_frames: 0,
             offer_out: None,
+            offer_out_at: 0,
             pq: None,
             pq_deadline: 0,
             linked_at: 0,
@@ -357,6 +359,7 @@ pub struct Core {
     parts_swept_at: i64,
     /// When the person was last told that storing something failed.
     storage_trouble_told_at: i64,
+    last_link_tick: Option<i64>,
     /// Files being staged by a caller that has not sent them yet (kept out of the sweep).
     staging: std::collections::HashMap<MessageId, i64>,
     /// Channel mailboxes we are listening on (the adapter opens the sockets).
@@ -454,6 +457,7 @@ impl Core {
             file_streams: std::collections::HashMap::new(),
             parts_swept_at: 0,
             storage_trouble_told_at: i64::MIN / 2,
+            last_link_tick: None,
             staging: std::collections::HashMap::new(),
             outbox: Vec::new(),
             peers: HashMap::new(),
@@ -575,6 +579,7 @@ impl Core {
             }
         }
         self.outbox = self.ports.storage.outbox()?;
+        self.repair_outbox_deadlines();
         self.messages
             .load_metadata(self.ports.storage.message_metadata()?);
         let owed: BTreeSet<_> = self
@@ -666,6 +671,7 @@ impl Core {
             self.messages.insert(row, &|id| pinned.contains(id));
         }
         self.outbox = outbox;
+        self.repair_outbox_deadlines();
         self.reactions.clear();
         for reaction in reactions {
             self.reactions
@@ -1479,8 +1485,8 @@ impl Core {
                 Some("media_want") => self.on_media_want(peer, frame),
                 Some("media_piece") => self.on_media_piece(frame),
                 Some("media_big_get") => self.on_media_big_get(peer, frame),
-                Some("media_big_data") => self.on_media_big_data(frame),
-                Some("media_big_none") => self.on_media_big_none(frame),
+                Some("media_big_data") => self.on_media_big_data(peer, frame),
+                Some("media_big_none") => self.on_media_big_none(peer, frame),
                 Some("ping") => {
                     let at = frame.get("at").cloned().unwrap_or(Value::Null);
                     self.send_secure(
@@ -1767,6 +1773,16 @@ impl Core {
         text: &str,
         reply_to: Option<&MessageId>,
     ) -> Result<MessageId, ErrorCode> {
+        self.send_message_with_schedule(peer, text, reply_to, None)
+    }
+
+    fn send_message_with_schedule(
+        &mut self,
+        peer: &UserId,
+        text: &str,
+        reply_to: Option<&MessageId>,
+        schedule_update: Option<StorageOp>,
+    ) -> Result<MessageId, ErrorCode> {
         self.require_live()?;
         let own = self.uid.clone().ok_or(ErrorCode::NoIdentity)?;
         let to_self = &own == peer;
@@ -1813,6 +1829,7 @@ impl Core {
         if let Some(entry) = &recipient {
             ops.push(StorageOp::PutOutbox(entry.clone()));
         }
+        ops.extend(schedule_update);
         self.ports.storage.apply(&ops)?;
         self.remember(row);
         if let Some(entry) = recipient {
@@ -2089,6 +2106,20 @@ impl Core {
         people
     }
 
+    // Scheduled sends live separately. An unsent outbox row should be due
+    // immediately, and even a file retry cannot be hours in the future.
+    fn repair_outbox_deadlines(&mut self) {
+        let now = self.now();
+        for entry in &mut self.outbox {
+            if entry.next_try_ms > now
+                && (entry.attempts == 0
+                    || entry.next_try_ms > now.saturating_add(FILE_RETRY_AFTER_MS))
+            {
+                entry.next_try_ms = now;
+            }
+        }
+    }
+
     /// Time passes: ping live links, drop silent ones, ask adapters to dial what is due, resend what was never
     /// acknowledged, and keep invites moving.
     pub fn tick(&mut self) {
@@ -2096,6 +2127,31 @@ impl Core {
             return;
         }
         let now = self.now();
+        // A wall-clock correction must not strand timers in the future. Keep
+        // offer ordering separate: the remote side remembers our last stamp.
+        if let Some(previous) = self
+            .last_link_tick
+            .replace(now)
+            .filter(|previous| now < *previous)
+        {
+            let delta = previous.saturating_sub(now);
+            self.sealed.adjust_retry_clock(delta);
+            for entry in &mut self.outbox {
+                entry.next_try_ms = entry.next_try_ms.saturating_sub(delta);
+            }
+            for p in self.peers.values_mut() {
+                if p.last_attempt_at > now {
+                    p.attempts = 0;
+                    p.last_attempt_at = 0;
+                }
+                if p.liveness.quiet_for(now) < 0 {
+                    p.liveness.on_inbound(now);
+                }
+                p.last_ping_at = p.last_ping_at.min(now);
+                p.linked_at = p.linked_at.min(now);
+                p.pq_deadline = p.pq_deadline.min(now.saturating_add(PQ_SETUP_MS));
+            }
+        }
         // Most writes are fire-and-forget (settings, receipts, key marks): when the store cannot be written (a full disk), the
         // person is told, at most once an hour, instead of finding out when something is missing.
         if self.recorder.take_trouble()
@@ -2534,6 +2590,16 @@ impl Core {
         text: &str,
         reply_to: Option<&MessageId>,
     ) -> Result<MessageId, ErrorCode> {
+        self.send_group_message_with_schedule(group_id, text, reply_to, None)
+    }
+
+    fn send_group_message_with_schedule(
+        &mut self,
+        group_id: &str,
+        text: &str,
+        reply_to: Option<&MessageId>,
+        schedule_update: Option<StorageOp>,
+    ) -> Result<MessageId, ErrorCode> {
         self.require_live()?;
         let own = self.uid.clone().ok_or(ErrorCode::NoIdentity)?;
         let groups = self.groups.as_ref().ok_or(ErrorCode::NoIdentity)?;
@@ -2584,6 +2650,7 @@ impl Core {
             .collect();
         let mut ops = vec![StorageOp::InsertMessage(row.clone())];
         ops.extend(entries.iter().cloned().map(StorageOp::PutOutbox));
+        ops.extend(schedule_update);
         self.ports.storage.apply(&ops)?;
         self.remember(row);
         self.outbox.extend(entries);
@@ -2652,12 +2719,6 @@ impl Core {
         let now = self.now();
         let entries: Vec<OutboxEntry> = recipients
             .iter()
-            .filter(|r| {
-                !self
-                    .outbox
-                    .iter()
-                    .any(|o| &o.message_id == id && &o.recipient == *r)
-            })
             .map(|r| OutboxEntry {
                 message_id: id.clone(),
                 recipient: r.clone(),
@@ -2677,6 +2738,10 @@ impl Core {
         if let Some(whole) = self.message(id) {
             self.messages.warm(whole);
         }
+        // Replace existing deadlines only after the durable outbox update succeeds.
+        self.outbox
+            .retain(|o| &o.message_id != id || !recipients.contains(&o.recipient));
+        self.sealed.reset_message_retry(id);
         self.outbox.extend(entries);
         self.hub.publish(EngineEvent::MessageStatusChanged {
             message_id: id.clone(),

@@ -224,23 +224,15 @@ impl Wipe<'_> {
         };
         match id {
             "conv.transfers.cancel" => {
-                self.core.drop_all_partials();
-                if let Some(u) = self.peer_of() {
-                    for (_, p) in self
-                        .core
-                        .peers
-                        .iter_mut()
-                        .filter(|(a, _)| Core::person_of(a) == u)
-                    {
-                        p.files.clear();
-                    }
-                }
+                self.core.cancel_chat_transfers(&conv);
                 Ok((StepStatus::Erased, None))
             }
             "conv.messages.erase" => {
                 let r = self.storage(StorageOp::Erase(EraseScope::Conversation(conv.clone())));
-                self.core.drop_all_partials();
                 if r.is_ok() {
+                    if let Some(peer) = self.peer_of() {
+                        self.core.forget_owed_reads(&peer);
+                    }
                     self.forget_messages_where(|c| *c != conv);
                 }
                 r

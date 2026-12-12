@@ -70,9 +70,19 @@ impl Core {
 
     /// Messages waiting to be sent, soonest first.
     pub fn scheduled(&self) -> Vec<Scheduled> {
-        let mut all: Vec<Scheduled> = self.kv_json(KV_SCHEDULED).unwrap_or_default();
+        self.read_schedule().unwrap_or_default()
+    }
+
+    // A transient read error must never turn a list update into a replacement
+    // of the entire queue or make a cancellation appear successful.
+    fn read_schedule(&self) -> Result<Vec<Scheduled>, ErrorCode> {
+        let Some(bytes) = self.ports.storage.kv(KV_SCHEDULED)? else {
+            return Ok(Vec::new());
+        };
+        let mut all: Vec<Scheduled> =
+            serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
         all.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
-        all
+        Ok(all)
     }
 
     pub(super) fn save_scheduled_list(&mut self, all: &[Scheduled]) -> Result<(), ErrorCode> {
@@ -118,7 +128,7 @@ impl Core {
             return Err(ErrorCode::UnknownContact);
         }
         let now = self.now();
-        let mut all = self.scheduled();
+        let mut all = self.read_schedule()?;
         if all.len() >= MAX_SCHEDULED || at > now + MAX_AHEAD_MS {
             return Err(ErrorCode::Busy);
         }
@@ -138,7 +148,7 @@ impl Core {
 
     /// Takes a scheduled message back (nothing is sent).
     pub fn cancel_scheduled(&mut self, id: &str) -> Result<(), ErrorCode> {
-        let mut all = self.scheduled();
+        let mut all = self.read_schedule()?;
         let before = all.len();
         all.retain(|s| s.id != id);
         if all.len() != before {
@@ -151,41 +161,49 @@ impl Core {
     /// a passing reason stays for the next tick.
     pub(super) fn tick_scheduled(&mut self) {
         let now = self.now();
-        let due: Vec<Scheduled> = self
-            .scheduled()
-            .into_iter()
-            .filter(|s| s.at <= now)
-            .collect();
-        if due.is_empty() {
-            return;
-        }
-        let mut done = Vec::new();
-        for s in due {
+        let mut all = self.scheduled();
+        let mut index = 0;
+        while index < all.len() {
+            let s = all.remove(index);
+            if s.at > now {
+                break;
+            }
+            // Commit removal with the outgoing message and its outbox entries.
+            // A crash or failed write must leave either the schedule or the send.
+            let Ok(value) = serde_json::to_vec(&all) else {
+                return;
+            };
+            let update = Some(StorageOp::SetKv {
+                key: KV_SCHEDULED.into(),
+                value,
+            });
             let sent: Result<MessageId, ErrorCode> = if s.group {
-                self.send_group_message(&s.target, &s.text, None)
+                self.send_group_message_with_schedule(&s.target, &s.text, None, update)
             } else {
                 match UserId::new(s.target.as_str()) {
-                    Ok(u) => self.send_message(&u, &s.text, None),
+                    Ok(u) => self.send_message_with_schedule(&u, &s.text, None, update),
                     Err(_) => Err(ErrorCode::UnknownContact),
                 }
             };
             match sent {
-                Ok(_)
-                | Err(
+                Ok(_) => {}
+                Err(
                     ErrorCode::UnknownContact
                     | ErrorCode::NoSuchGroup
                     | ErrorCode::DirectNotAllowed
                     | ErrorCode::EmptyMessage
                     | ErrorCode::MessageTooLong,
                 ) => {
-                    done.push(s.id);
+                    if self.save_scheduled(&all).is_err() {
+                        return;
+                    }
                 }
-                Err(_) => {}
+                Err(_) => {
+                    all.insert(index, s);
+                    index += 1;
+                }
             }
         }
-        let mut all = self.scheduled();
-        all.retain(|s| !done.contains(&s.id));
-        let _ = self.save_scheduled(&all);
     }
 }
 

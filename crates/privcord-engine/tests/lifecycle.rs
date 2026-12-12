@@ -148,6 +148,9 @@ fn pings_keep_a_quiet_link_alive_and_silence_kills_it() {
     ));
     assert!(a.transport.drain_closed().is_empty());
 
+    // A corrected local clock must not keep a silent peer online for ten minutes.
+    a.clock.advance(-600_000);
+    a.core.tick();
     // Bob goes silent (no pongs, no frames). Within the dead-link time Alice drops the link and asks for it to be closed.
     for _ in 0..8 {
         a.clock.advance(2_000);
@@ -292,6 +295,10 @@ fn six_word_invites_pair_two_people_through_a_signaling_service() {
     );
     assert!(b.core.snapshot().contacts.iter().any(|c| c.uid == a.uid));
 
+    // The first receipt is delayed until Bob has already sent a second request.
+    clock.advance(61_000);
+    b.core.tick();
+    assert!(b.transport.drain_signals().iter().any(|op| matches!(op, SignalOp::Put { mailbox, .. } if mailbox == &privcord_crypto::seal::mailbox_for(a.uid.as_str()))));
     // Alice sees a request, with the safety number both sides will see, and accepts it.
     a.core.signal_blob(&mailbox, &reply[0]);
     let alice_box = privcord_crypto::seal::mailbox_for(a.uid.as_str());
@@ -821,6 +828,9 @@ fn a_read_receipt_that_cannot_be_sent_yet_is_kept_and_sent_when_a_route_appears(
     clock.advance(20_000);
     b.core.tick();
     assert!(put_blobs(&b).is_empty(), "and not again");
+    let mut b = restart(b, "bob restarted");
+    b.core.tick();
+    assert!(put_blobs(&b).is_empty(), "already sent before restart");
 }
 
 #[test]
@@ -944,6 +954,60 @@ fn idle_relay_reconnects_preserve_quiet_backoff_but_allow_focus_and_direct_fallb
         1,
         "direct-only operation still resets normal backoff"
     );
+}
+
+#[test]
+fn crossed_offers_keep_the_newest_even_when_the_clock_stops_or_moves_back() {
+    use privcord_engine::SignalMessage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    let (sender, receiver) = if a.uid.as_str() < b.uid.as_str() {
+        (&mut a, &mut b)
+    } else {
+        (&mut b, &mut a)
+    };
+    for delta in [0, -60_000] {
+        let mut sent = Vec::new();
+        for name in ["old", "latest"] {
+            sender
+                .core
+                .send_signal(&receiver.uid, &SignalMessage::Offer(name.into()))
+                .unwrap();
+            sent.push(put_blobs(sender).remove(0));
+            clock.advance(delta);
+        }
+        for (mailbox, blob, _) in sent.into_iter().rev() {
+            receiver.core.signal_blob(&mailbox, &blob);
+        }
+        let offers: Vec<_> = drain_events(receiver)
+            .into_iter()
+            .filter_map(|event| match event {
+                EngineEvent::SignalReceived {
+                    message: SignalMessage::Offer(sdp),
+                    ..
+                } => Some(sdp),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offers, ["latest"]);
+    }
+}
+
+#[test]
+fn a_backward_clock_correction_does_not_block_dialing() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.core.tick();
+    drain_events(&mut a);
+    clock.advance(-600_000);
+    a.core.tick();
+    assert!(drain_events(&mut a)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::DialRequested { .. })));
 }
 
 #[test]
@@ -1078,6 +1142,14 @@ fn adding_someone_from_their_qr_code_asks_them_to_add_us_back() {
     assert!(drain_events(&mut b)
         .iter()
         .any(|e| matches!(e, EngineEvent::InviteRequest { uid } if *uid == a.uid)));
+    // A failed save must be retried even when the request list hasn't changed.
+    b.storage.fail_next_applies(100);
+    b.core.tick();
+    b.storage.fail_next_applies(0);
+    b.core.tick();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&b.storage.kv("invites.pending.v1").unwrap().unwrap()).unwrap();
+    assert!(saved["requests"][a.uid.as_str()].is_string());
     assert_eq!(b.core.accept_request(&a.uid).unwrap(), a.uid);
     assert!(b.core.snapshot().requests.is_empty());
     assert!(b.core.snapshot().contacts.iter().any(|c| c.uid == a.uid));
@@ -2099,4 +2171,178 @@ fn after_both_removed_each_other_and_added_again_a_dropped_link_is_set_up_again_
             "after {removals} removals: the offerer opens the answer"
         );
     }
+}
+
+#[test]
+fn rotated_inboxes_release_old_relay_slots() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let b = node("bob", &clock);
+    let card = b.core.own_card(None).unwrap();
+    let mut active = std::collections::HashSet::new();
+    let mut counts = Vec::new();
+    for step in 0..7 {
+        if step > 0 && step <= 5 {
+            a.core.add_contact(&card, ContactTrust::Verified).unwrap();
+            a.core.remove_contact(&b.uid).unwrap();
+        }
+        a.transport.set_signaling(step != 5);
+        a.core.tick();
+        for op in a.transport.drain_signals() {
+            match op {
+                SignalOp::Subscribe(m) => {
+                    active.insert(m);
+                }
+                SignalOp::Unsubscribe(m) => {
+                    active.remove(&m);
+                }
+                _ => {}
+            }
+        }
+        counts.push(active.len());
+    }
+    assert!(counts[2] > counts[0]);
+    // Other sync mailboxes can stay registered while offline.
+    assert_eq!(counts[2], counts[3]);
+    assert_eq!(counts[2], counts[4]);
+    assert!(counts[5] < counts[2]);
+    assert_eq!(counts[6], counts[2]);
+}
+
+#[test]
+fn clock_rollback_preserves_the_relay_retry_interval() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.transport.set_signaling(true);
+    a.core.set_store_forward(true).unwrap();
+    a.core.send_message(&b.uid, "retry me", None).unwrap();
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+    clock.advance(-600_000);
+    a.core.tick();
+    assert!(put_blobs(&a).is_empty());
+    clock.advance(60_000);
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+}
+
+#[test]
+fn clearing_a_chat_cancels_offline_read_receipts() {
+    let (_, a, mut b, _) = relayed_and_received();
+    b.transport.set_signaling(false);
+    b.core.mark_read(&a.uid).unwrap();
+    let mut b = restart(b, "offline restart");
+    b.core
+        .kill_switch_conversation(ConversationId::Direct(a.uid.clone()), false);
+    let mut b = restart(b, "online restart");
+    b.transport.set_signaling(true);
+    b.core.tick();
+    assert!(put_blobs(&b).is_empty());
+}
+
+#[test]
+fn deleted_message_does_not_send_a_queued_read_receipt() {
+    let (_, mut a, mut b, id) = relayed_and_received();
+    b.transport.set_signaling(false);
+    b.core.mark_read(&a.uid).unwrap();
+    b.core.delete_message(&id, false).unwrap();
+    let mut b = restart(b, "after deletion");
+    b.transport.set_signaling(true);
+    b.core.tick();
+    for (mailbox, blob, _) in put_blobs(&b) {
+        a.core.signal_blob(&mailbox, &blob);
+    }
+    assert_eq!(
+        state_of_message(&a, &id),
+        privcord_domain::message::DeliveryState::Delivered
+    );
+}
+
+#[test]
+fn manual_retry_resends_a_lost_direct_frame_immediately() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "lost", None).unwrap();
+    assert!(!a.transport.drain().is_empty());
+    a.core.retry_message(&id).unwrap();
+    pump(&mut a, &mut b);
+    assert_eq!(
+        state_of_message(&a, &id),
+        privcord_domain::message::DeliveryState::Delivered
+    );
+}
+
+#[test]
+fn manual_retry_resends_a_lost_relay_message_immediately() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.transport.set_signaling(true);
+    a.core.set_store_forward(true).unwrap();
+    let id = a.core.send_message(&b.uid, "lost", None).unwrap();
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+    a.core.retry_message(&id).unwrap();
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+}
+
+#[test]
+fn scheduled_send_survives_a_failed_write_without_duplicates() {
+    for n in 1..=5 {
+        let clock = FakeClock::at(1_700_000_000_000);
+        let mut a = node("alice", &clock);
+        a.core
+            .schedule_message(a.uid.as_str(), false, "once", 1_700_000_000_000)
+            .unwrap();
+        a.storage.fail_apply_at(n);
+        a.core.tick();
+        a.storage.fail_apply_at(0);
+        let mut a = restart(a, "restart");
+        a.core.tick();
+        assert_eq!(
+            a.storage.messages().unwrap().len(),
+            1,
+            "failure at write {n}"
+        );
+        assert!(a.core.scheduled().is_empty());
+    }
+}
+
+#[test]
+fn a_clock_correction_during_restart_cannot_strand_queued_messages() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "waiting", None).unwrap();
+    clock.advance(-3_600_000);
+    let mut a = restart(a, "restart");
+    connect(&mut a, &mut b);
+    assert_eq!(
+        state_of_message(&a, &id),
+        privcord_domain::message::DeliveryState::Delivered
+    );
+}
+
+#[test]
+fn unreadable_schedule_is_never_overwritten_or_reported_cancelled() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let key = "scheduled.v1";
+    let damaged = b"[{".to_vec();
+    a.storage
+        .apply(&[privcord_ports::StorageOp::SetKv {
+            key: key.into(),
+            value: damaged.clone(),
+        }])
+        .unwrap();
+    assert!(a.core.cancel_scheduled("pending").is_err());
+    assert!(a
+        .core
+        .schedule_message(a.uid.as_str(), false, "new", 1_700_000_000_000)
+        .is_err());
+    assert_eq!(a.storage.kv(key).unwrap(), Some(damaged));
 }

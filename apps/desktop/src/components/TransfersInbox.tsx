@@ -11,24 +11,30 @@ export function TransfersInbox({ engine, state, close, openChat }: {
 }) {
   const [items, setItems] = useState<Transfer[]>([]);
   const [error, setError] = useState('');
-  const [loadError, setLoadError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const refresh = async () => setItems((await engine.chatTool!<{items: Transfer[]}>('transfers', '')).items);
-  // The list is asked for when the inbox opens and whenever a file message changes; it is asked for again every few
-  // seconds only while something is still moving, not while everything is idle, finished or paused.
-  const fileSignature = useMemo(() => Object.values(state.messages).flat()
-    .filter((m) => m.type === 'file').map((m) => `${m.messageId}:${m.progress ?? ''}:${m.deliveryState ?? ''}`).join('|'), [state.messages]);
-  const moving = items.some((file) => file.state === 'sending' || file.state === 'receiving');
   useEffect(() => {
+    if (busy !== null) return;
     let active = true;
-    const tick = () => void engine.chatTool!<{items: Transfer[]}>('transfers', '').then(({ items }) => {
-      if (active) { setItems(items); setLoaded(true); setLoadError(''); }
-    }, () => { if (active) setLoadError('Could not load transfers.'); });
-    tick();
-    const timer = moving ? setInterval(tick, 2500) : undefined;
-    return () => { active = false; if (timer) clearInterval(timer); };
-  }, [engine, moving, fileSignature]);
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const { items } = await engine.chatTool!<{items: Transfer[]}>('transfers', '');
+        if (active) {
+          setItems(items);
+          setLoaded(true);
+          setLoadFailed(false);
+        }
+      } catch {
+        if (active) setLoadFailed(true);
+      } finally {
+        if (active) timer = window.setTimeout(tick, 2500);
+      }
+    };
+    void tick();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [engine, busy]);
   const displayed = new Map(items.map((file) => [file.id, file]));
   const progress = new Map<string, number>();
   for (const [conversation, messages] of Object.entries(state.messages)) {
@@ -45,12 +51,13 @@ export function TransfersInbox({ engine, state, close, openChat }: {
       () => engine.chatTool!(file.state === 'paused' ? 'resume' : 'pause', file.id);
     setBusy(file.id);
     setError('');
-    void Promise.resolve(action()).then(refresh).catch(() => setError('Could not update that transfer.')).finally(() => setBusy(null));
+    void Promise.resolve().then(action).catch(() => setError('Could not update that transfer.')).finally(() => setBusy(null));
   }
   return (
     <Modal open onClose={close} title="Transfers">
       {!displayed.size && loaded ? <p className="muted small">No file transfers yet.</p> : null}
-      {loadError || error ? <p role="alert" className="error-text small">{loadError || error}</p> : null}
+      {loadFailed ? <p role="alert" className="error-text small">Could not load transfers.</p> : null}
+      {error ? <p role="alert" className="error-text small">{error}</p> : null}
       <ul className="host-list">
         {[...displayed.values()].sort((a, b) => Number(a.state === 'complete') - Number(b.state === 'complete')).map((file) => {
           const pct = progress.get(file.id);

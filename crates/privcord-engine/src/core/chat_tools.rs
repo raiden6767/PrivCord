@@ -261,7 +261,9 @@ impl Core {
                         .map_err(|_| ErrorCode::Storage)?,
                 }])?;
                 self.transfer_wifi_only = value == "true";
-                if !self.transfer_waits_for_wifi() {
+                if self.transfer_waits_for_wifi() {
+                    self.media.big.forget_requests();
+                } else {
                     self.resume_file_offers(|_| true)?;
                 }
                 Value::Null
@@ -269,7 +271,9 @@ impl Core {
             "wifi_available" => {
                 let blocked = self.transfer_waits_for_wifi();
                 self.transfer_wifi = value == "true";
-                if blocked && !self.transfer_waits_for_wifi() {
+                if self.transfer_waits_for_wifi() {
+                    self.media.big.forget_requests();
+                } else if blocked {
                     self.resume_file_offers(|_| true)?;
                 }
                 Value::Null

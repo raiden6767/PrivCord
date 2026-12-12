@@ -80,6 +80,25 @@ const OWED_RETRY_MS: i64 = 15_000;
 const MAX_OWED_READS: usize = 500;
 const SEEN_SAVE_EVERY_MS: i64 = 20_000;
 
+impl SealedState {
+    pub(super) fn reset_message_retry(&mut self, id: &MessageId) {
+        self.relayed.retain(|(m, _), _| m != id);
+        self.meshed.retain(|(m, _), _| m != id);
+    }
+
+    // Preserve elapsed retry time and attempt counts across a backward clock step.
+    pub(super) fn adjust_retry_clock(&mut self, delta: i64) {
+        for (at, _) in self.relayed.values_mut() {
+            *at = at.saturating_sub(delta);
+        }
+        for (at, _) in self.meshed.values_mut() {
+            *at = at.saturating_sub(delta);
+        }
+        self.owed_try_at = self.owed_try_at.saturating_sub(delta);
+        self.seen_saved_at = self.seen_saved_at.saturating_sub(delta);
+    }
+}
+
 impl Core {
     pub(super) fn inbound_transport(&self) -> privcord_domain::message::TransportKind {
         if self.relay_inbound {
@@ -223,6 +242,15 @@ impl Core {
         }
     }
 
+    pub(super) fn forget_owed_reads(&mut self, peer: &UserId) {
+        self.load_owed_reads();
+        let before = self.sealed.owed_reads.len();
+        self.sealed.owed_reads.retain(|(p, _, _)| p != peer);
+        if self.sealed.owed_reads.len() != before {
+            self.save_owed_reads();
+        }
+    }
+
     /// Try the read receipts that are still owed (every few seconds, while any are).
     fn tick_owed_reads(&mut self) {
         self.load_owed_reads();
@@ -232,15 +260,22 @@ impl Core {
         }
         self.sealed.owed_try_at = now + OWED_RETRY_MS;
         let rows = std::mem::take(&mut self.sealed.owed_reads);
+        let before = rows.len();
         let mut left = Vec::new();
         for (peer, id, at) in rows {
+            // A single message may have been deleted locally or by another
+            // device while we were offline. Never revive its receipt.
+            if self.deleted.contains(&id)
+                || !self.messages.meta(&id).is_some_and(|m| m.sender_id == peer)
+            {
+                continue;
+            }
             if !self.send_read_receipt(&peer, &id, at) {
                 left.push((peer, id, at));
             }
         }
-        let changed = left.len() != self.sealed.owed_reads.len();
         self.sealed.owed_reads = left;
-        if changed || !self.sealed.owed_reads.is_empty() {
+        if self.sealed.owed_reads.len() != before {
             self.save_owed_reads();
         }
     }
@@ -352,11 +387,15 @@ impl Core {
                 let mut raw = [0u8; 8];
                 self.ports.entropy.fill(&mut raw)?;
                 let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-                self.peers
+                let link = self
+                    .peers
                     .entry(peer.clone())
-                    .or_insert_with(super::Peer::offline)
-                    .offer_out = Some(id.clone());
-                json!({ "t": "offer", "sdp": sdp, "o": id, "at": now })
+                    .or_insert_with(super::Peer::offline);
+                link.offer_out = Some(id.clone());
+                // The receiver orders attempts by this field. Rapid retries can share
+                // a millisecond and a network time correction can move it backwards.
+                link.offer_out_at = now.max(link.offer_out_at.saturating_add(1));
+                json!({ "t": "offer", "sdp": sdp, "o": id, "at": link.offer_out_at })
             }
             SignalMessage::Answer(sdp) => {
                 match self.peers.get(peer).and_then(|p| p.offer_in.clone()) {
@@ -789,13 +828,25 @@ impl Core {
         self.tick_owed_reads();
         let available = self.ports.transport.signal_available();
         if !available {
-            self.sealed.subscribed.clear();
+            for m in self.sealed.subscribed.drain(..) {
+                self.ports.transport.signal_unsubscribe(&m);
+            }
             return;
         }
         let Some(uid) = self.uid.clone() else {
             return;
         };
-        for m in self.own_mailboxes() {
+        // Transports can retain subscriptions across reconnects. Release expired
+        // generations before requesting new slots on a capacity-limited relay.
+        let wanted = self.own_mailboxes();
+        self.sealed.subscribed.retain(|m| {
+            let keep = wanted.contains(m);
+            if !keep {
+                self.ports.transport.signal_unsubscribe(m);
+            }
+            keep
+        });
+        for m in wanted {
             if !self.sealed.subscribed.contains(&m) {
                 if self.ports.transport.signal_subscribe(&m).is_ok() {
                     self.diag("relay", "listening", &format!("box={m}"));

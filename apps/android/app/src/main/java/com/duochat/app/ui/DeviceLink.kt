@@ -74,42 +74,37 @@ fun DevicesSection(
     if (state.devices.size > 1) {
         val targets = state.devices.filter { !it.thisDevice && !it.stale && it.removalAt == null }
         var checking by remember { mutableStateOf<Map<String, String>?>(null) }
-        var syncStatus by remember { mutableStateOf<String?>(null) }
-        var timedOut by remember { mutableStateOf(false) }
-        val notChecked = state.devices.count { !it.thisDevice && it.stale }
+        var attempt by remember { mutableStateOf(0) }
+        var expired by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
         val baseline = checking
         val matched = baseline != null && targets.isNotEmpty() && targets.all { device ->
             device.syncConfirmed == true &&
                 state.prefs.confirmedChecks[device.id]?.let { it != baseline[device.id] } == true
         }
-        LaunchedEffect(baseline, matched, timedOut, notChecked) {
+        LaunchedEffect(attempt, baseline) {
             if (baseline == null) return@LaunchedEffect
-            if (matched) {
-                // Also when the confirmation arrives after the wait ran out: the status must not stay on "still waiting".
-                syncStatus = if (notChecked > 0) {
-                    "Chat history matched on all active linked devices. $notChecked not seen for 90 days " +
-                        (if (notChecked == 1) "was" else "were") + " not checked."
-                } else {
-                    "Chat history matched on all linked devices."
-                }
-                checking = null
-                timedOut = false
-                return@LaunchedEffect
-            }
-            if (timedOut) return@LaunchedEffect
             kotlinx.coroutines.delay(SYNC_CONFIRMATION_TIMEOUT_MS)
-            syncStatus = "Still waiting for confirmation. Open PrivCord on your other devices and try again."
-            timedOut = true
+            expired = true
         }
-        TextButton(enabled = (checking == null || timedOut) && targets.isNotEmpty(), onClick = {
-            val requested = state.prefs.confirmedChecks
-            checking = requested
-            timedOut = false
-            syncStatus = "Checking linked devices…"
+        val syncStatus = when {
+            failed -> "Could not request sync. Try again."
+            baseline == null -> null
+            matched && targets.size == state.devices.count { !it.thisDevice } -> "Chat history matched on all linked devices."
+            matched -> "Chat history matched on active devices only."
+            expired -> "Still waiting for confirmation. Open PrivCord on your other devices and check for updates."
+            else -> "Checking linked devices…"
+        }
+        TextButton(enabled = (baseline == null || expired || matched) && targets.isNotEmpty(), onClick = {
+            attempt += 1
+            val requested = attempt
+            checking = state.prefs.confirmedChecks.toMap()
+            failed = false
+            expired = false
             onSyncNow { result ->
-                if (result.isFailure && checking === requested) {
+                if (result.isFailure && attempt == requested) {
                     checking = null
-                    syncStatus = "Could not request sync. Try again."
+                    failed = true
                 }
             }
         }) { Text("Sync now") }
