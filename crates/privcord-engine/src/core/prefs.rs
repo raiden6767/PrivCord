@@ -78,6 +78,10 @@ pub struct Prefs {
     /// Authenticated chat-history reports observed by this device. Never saved as a preference.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sync_checked_at: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmed_checks: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_progress: Option<String>,
 }
 
 impl Default for Prefs {
@@ -91,6 +95,8 @@ impl Default for Prefs {
             silent_chats: Vec::new(),
             sync_media: true,
             sync_checked_at: BTreeMap::new(),
+            confirmed_checks: BTreeMap::new(),
+            invite_progress: None,
         }
     }
 }
@@ -134,7 +140,11 @@ impl Core {
     pub fn prefs(&self) -> Prefs {
         let mut p = self.prefs.clone();
         p.tidy(self.now());
+        p.invite_progress = self.invite_progress();
         p.sync_checked_at = self.sync_report_times();
+        if let Some(sync) = &self.sync {
+            p.confirmed_checks.clone_from(&sync.confirmed_checks);
+        }
         p
     }
 

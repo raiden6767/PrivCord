@@ -156,27 +156,32 @@ fun AddFriendScreen(
                     Spacer(Modifier.height(12.dp))
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
-                            when (answer.state) {
-                                com.duochat.app.data.AnswerState.SENDING -> {
-                                    Text("Sending your invite to ${answer.name}…", style = MaterialTheme.typography.bodyMedium)
-                                }
-                                com.duochat.app.data.AnswerState.SENT -> {
-                                    Text("Invite queued for ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "Waiting for ${answer.name} to accept in PrivCord.",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    TextButton(onClick = onRetryAnswer) { Text("Send it again") }
-                                }
-                                com.duochat.app.data.AnswerState.FAILED -> {
-                                    Text("Your invite did not reach ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
-                                    Text(answer.error ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        "You can try again, or show ${answer.name} your own six words from this screen so they can add you.",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Button(onClick = onRetryAnswer) { Text("Send it again") }
+                            when (state.prefs.inviteProgress) {
+                                "received" -> Text("Request received. Waiting for ${answer.name} to accept.")
+                                "accepted" -> Text("Request accepted. You’re connected.")
+                                "expired" -> Text("Request expired. Ask for a new invite.")
+                                else -> when (answer.state) {
+                                    com.duochat.app.data.AnswerState.SENDING -> {
+                                        Text("Sending your invite to ${answer.name}…", style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    com.duochat.app.data.AnswerState.SENT -> {
+                                        Text("Invite queued for ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Waiting for ${answer.name} to accept in PrivCord.",
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        TextButton(onClick = onRetryAnswer) { Text("Send it again") }
+                                    }
+                                    com.duochat.app.data.AnswerState.FAILED -> {
+                                        Text("Your invite did not reach ${answer.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                                        Text(answer.error ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "You can try again, or show ${answer.name} your own six words from this screen so they can add you.",
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Button(onClick = onRetryAnswer) { Text("Send it again") }
+                                    }
                                 }
                             }
                         }

@@ -12,7 +12,7 @@ import { AddFriendDialog } from './AddFriendDialog';
 import { QuickSend } from './QuickSend';
 import { parseSettings } from '../lib/settings';
 import { baseState, contact, fakeEngine, group, message, type FakeEngine } from '../test/fakeEngine';
-import type { ChatState } from '../lib/chatTypes';
+import { NO_PREFS, type ChatState } from '../lib/chatTypes';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -118,9 +118,26 @@ it('requests a catch-up from Settings > Devices', async () => {
   await vi.waitFor(() => expect(tab()).toBeDefined());
   await click(tab());
   const button = qa('[role="dialog"] button').find((el) => el.textContent?.trim() === 'Sync now');
-  await click(button);
-  expect(engine.calls.syncNow).toHaveBeenCalledOnce();
-  expect(document.body.textContent).toContain('Checking linked devices');
+  vi.useFakeTimers();
+  try {
+    await click(button);
+    expect(engine.calls.syncNow).toHaveBeenCalledOnce();
+    // The first relay submission failed. The retry starts at 25 seconds.
+    act(() => { vi.advanceTimersByTime(28_000); });
+    expect(document.body.textContent).toContain('Checking linked devices');
+    engine.push({
+      devices: state.devices?.map((d) => ({ ...d, syncConfirmed: true })),
+      prefs: { ...NO_PREFS, confirmedChecks: { two: "fresh" } },
+    });
+    expect(document.body.textContent).toContain('Chat history matched on all linked devices.');
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(document.body.textContent).toContain('Chat history matched on all linked devices.');
+    await click(button);
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(document.body.textContent).toContain('Still waiting for confirmation');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('opens Saved messages and sends to the current account', async () => {

@@ -545,6 +545,10 @@ pub(super) struct SyncState {
     remote_summaries: BTreeMap<String, Summary>,
     report_times: BTreeMap<String, i64>,
     manual_check_at: Option<i64>,
+    check_retry_at: Option<i64>,
+    check_id: String,
+    replies: BTreeMap<String, String>,
+    pub(super) confirmed_checks: BTreeMap<String, String>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
     background_batch_at: Option<i64>,
@@ -788,6 +792,10 @@ impl Core {
             remote_summaries: BTreeMap::new(),
             report_times: BTreeMap::new(),
             manual_check_at: None,
+            check_retry_at: None,
+            check_id: String::new(),
+            replies: BTreeMap::new(),
+            confirmed_checks: BTreeMap::new(),
             pushed,
             background_batch_at: None,
             group_counts,
@@ -1313,7 +1321,13 @@ impl Core {
             .map_or_else(BTreeMap::new, |sync| sync.report_times.clone())
     }
 
-    fn remember_sync_summary(&mut self, device: &str, reported: &Summary, sent_at: Option<i64>) {
+    fn remember_sync_summary(
+        &mut self,
+        device: &str,
+        reported: &Summary,
+        sent_at: Option<i64>,
+        reply: Option<&str>,
+    ) {
         let Some(sync) = self.sync.as_mut() else {
             return;
         };
@@ -1354,7 +1368,14 @@ impl Core {
             sync.report_times.insert(device.to_owned(), at);
             true
         });
-        if changed || newer {
+        let answered = !sync.check_id.is_empty()
+            && reply == Some(sync.check_id.as_str())
+            && sync.confirmed_checks.get(device) != Some(&sync.check_id);
+        if answered {
+            sync.confirmed_checks
+                .insert(device.to_owned(), sync.check_id.clone());
+        }
+        if changed || newer || answered {
             self.hub.publish(EngineEvent::SettingsChanged);
         }
     }
@@ -1373,12 +1394,16 @@ impl Core {
         let payload = json!({
             "t": "hello", "list": list.to_json(), "summary": sync.replica.summary(),
             "sent_at": now, "check": check,
+            "request_id": check.then_some(&sync.check_id), "replies": sync.replies,
         });
         let posted = self.post_self(&payload);
         if let Some(s) = self.sync.as_mut() {
             let now = self.ports.clock.now_ms();
             s.last_hello = now;
             s.hello_due_at = (!posted).then_some(now + HELLO_WITH_GAPS_MS);
+            if posted {
+                s.replies.clear();
+            }
             if posted || !check {
                 s.manual_check_at = None;
             }
@@ -1408,19 +1433,23 @@ impl Core {
     }
 
     /// Request fresh sync reports without resetting unrelated friends' connection backoff.
-    pub(super) fn request_account_sync(&mut self) {
+    pub(super) fn request_account_sync(&mut self) -> Result<(), ErrorCode> {
+        let bytes: [u8; 16] = privcord_crypto::rng::random_array(&mut *self.ports.entropy)?;
         self.refresh_account_sync();
         let now = self.now();
         if let Some(sync) = self.sync.as_mut() {
             sync.manual_check_at = Some(now);
+            sync.check_retry_at = Some(now + HELLO_WITH_GAPS_MS);
+            sync.check_id = privcord_domain::codec::hex(&bytes);
         }
         for peer in self.own_other_devices() {
             if self.peers.get(&peer).is_some_and(super::Peer::ready) {
-                self.send_link_sync_hello(&peer, true);
+                self.send_link_sync_hello(&peer, true, None);
             } else {
                 self.reset_dial_backoff(Some(&peer));
             }
         }
+        Ok(())
     }
 
     pub(super) fn refresh_account_sync(&mut self) {
@@ -1546,6 +1575,27 @@ impl Core {
         // A lone install posts nothing at all (risk 25): it only listens. It says hello once it knows another device of
         // the account, or when it was itself set up from the recovery phrase (it is joining an account that already
         // has a device).
+        // A relay may accept a request and lose it before any device sees it.
+        // Retry once for missing replies, using the same challenge.
+        if self
+            .sync
+            .as_ref()
+            .is_some_and(|s| s.check_retry_at.is_some_and(|at| at <= now))
+        {
+            let peers = self.own_other_devices();
+            if let Some(s) = self.sync.as_mut() {
+                let due = s.check_retry_at.take().unwrap_or(now);
+                if now.saturating_sub(due) < 15_000
+                    && peers
+                        .iter()
+                        .filter_map(Self::device_of)
+                        .any(|id| s.confirmed_checks.get(id) != Some(&s.check_id))
+                {
+                    s.manual_check_at = Some(now);
+                    s.hello_due_at = Some(now);
+                }
+            }
+        }
         let joined = matches!(self.ports.storage.kv(KV_JOINED), Ok(Some(_)));
         let talk = joined || self.sync.as_ref().is_some_and(|s| !s.others.is_empty());
         let due = self.sync.as_ref().is_some_and(|s| {
@@ -1620,17 +1670,17 @@ impl Core {
     /// A direct link to another device of ours is up (step 7): say where our log stands; it answers with what we lack,
     /// and with its own summary if we hold what it lacks. No relay, no relay size limits.
     pub(super) fn link_sync_hello(&mut self, peer: &UserId) {
-        self.send_link_sync_hello(peer, false);
+        self.send_link_sync_hello(peer, false, None);
     }
 
-    fn send_link_sync_hello(&mut self, peer: &UserId, check: bool) {
+    fn send_link_sync_hello(&mut self, peer: &UserId, check: bool, reply: Option<&str>) {
         if !self.direct_sync_allowed(peer) || self.sync_projection_pending() {
             return;
         }
         let Some(s) = self.sync.as_mut() else { return };
         let summary = s.replica.summary();
         let text = serde_json::to_string(&summary).unwrap_or_default();
-        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "check": check });
+        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "check": check, "request_id": check.then_some(&s.check_id), "reply": reply });
         if self.send_secure(peer, &frame) {
             if let Some(s) = self.sync.as_mut() {
                 s.link_told.insert(peer.to_string(), text);
@@ -1671,7 +1721,12 @@ impl Core {
                     return;
                 };
                 if let Some(device) = Self::device_of(peer) {
-                    self.remember_sync_summary(device, &theirs, Some(now));
+                    self.remember_sync_summary(
+                        device,
+                        &theirs,
+                        Some(now),
+                        frame.get("reply").and_then(Value::as_str),
+                    );
                 }
                 let Some(s) = self.sync.as_ref() else { return };
                 let base_note = s
@@ -1718,7 +1773,11 @@ impl Core {
                     );
                 }
                 if behind || frame.get("check").and_then(Value::as_bool) == Some(true) {
-                    self.link_sync_hello(peer);
+                    let reply = frame
+                        .get("request_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| id.len() == 32);
+                    self.send_link_sync_hello(peer, false, reply);
                 }
             }
             Some("entries") if self.direct_sync_allowed(peer) => {
@@ -1917,11 +1976,22 @@ impl Core {
                     .get("sent_at")
                     .and_then(Value::as_i64)
                     .filter(|at| *at >= 0 && *at <= now.saturating_add(MANUAL_CHECK_MS));
-                self.remember_sync_summary(device, &theirs, sent_at);
+                let reply = self
+                    .device_id
+                    .as_deref()
+                    .and_then(|id| payload.get("replies")?.get(id)?.as_str());
+                self.remember_sync_summary(device, &theirs, sent_at, reply);
                 if payload.get("check").and_then(Value::as_bool) == Some(true)
                     && sent_at.is_some_and(|at| now.saturating_sub(at) <= MANUAL_CHECK_MS)
                 {
                     if let Some(sync) = self.sync.as_mut() {
+                        if let Some(id) = payload
+                            .get("request_id")
+                            .and_then(Value::as_str)
+                            .filter(|id| id.len() == 32)
+                        {
+                            sync.replies.insert(device.to_owned(), id.to_owned());
+                        }
                         let due = now.max(sync.last_hello.saturating_add(HELLO_AFTER_PUT_MS));
                         sync.hello_due_at = Some(sync.hello_due_at.map_or(due, |at| at.min(due)));
                     }

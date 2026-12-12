@@ -117,7 +117,7 @@ impl Core {
         };
         let result = match action {
             "sync_now" => {
-                self.request_account_sync();
+                self.request_account_sync()?;
                 Value::Null
             }
 

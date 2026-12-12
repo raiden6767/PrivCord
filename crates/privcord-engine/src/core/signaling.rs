@@ -492,6 +492,11 @@ impl Core {
         let kind = text("t").unwrap_or("?").to_owned();
         self.diag("relay", "received", &format!("t={kind} from={from}"));
         match text("t") {
+            Some("invite_received") => {
+                if let Some(iv) = text("iv") {
+                    self.invite_received(&Self::person_of(&from), iv);
+                }
+            }
             Some("ready") => {
                 // They are online and waiting: if we dial, do it now.
                 self.reset_dial_backoff(Some(&from));

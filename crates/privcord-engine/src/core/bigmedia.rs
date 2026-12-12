@@ -65,6 +65,7 @@ pub(super) struct BigState {
     asked: HashMap<String, (i64, u64)>,
     /// Requests in a row that brought nothing.
     stalls: HashMap<String, u32>,
+    retry_save: HashMap<String, i64>,
 }
 
 impl BigState {
@@ -200,6 +201,15 @@ impl Core {
         let now = self.now();
         let ids: Vec<String> = self.media.big.files.keys().cloned().collect();
         for id in ids {
+            if self
+                .media
+                .big
+                .retry_save
+                .get(&id)
+                .is_some_and(|at| now < *at)
+            {
+                continue;
+            }
             if self
                 .media
                 .big
@@ -369,7 +379,14 @@ impl Core {
             return;
         };
         self.media.big.asked.remove(id.as_str());
-        let matches = self.staged_hash(id, file.size).as_deref() == Some(file.sha.as_str());
+        self.media.big.retry_save.remove(id.as_str());
+        let matches = match self.staged_hash(id, file.size) {
+            Ok(hash) => hash.as_deref() == Some(file.sha.as_str()),
+            Err(_) => {
+                self.defer_big_save(id);
+                return;
+            }
+        };
         if !matches {
             let _ = self.ports.storage.part_drop(id);
             let bad = file.bad + 1;
@@ -408,24 +425,32 @@ impl Core {
                 "a big file from another device could not be saved yet",
                 "storage write failed",
             );
-            if let Some(f) = self.media.big.files.get_mut(id.as_str()) {
-                f.next = f.size;
-            }
+            self.defer_big_save(id);
         }
     }
 
-    fn staged_hash(&self, id: &MessageId, size: u64) -> Option<String> {
+    fn defer_big_save(&mut self, id: &MessageId) {
+        let retry = self.now().saturating_add(STALL_MS);
+        self.media.big.retry_save.insert(id.to_string(), retry);
+        self.save_big();
+    }
+
+    fn staged_hash(
+        &self,
+        id: &MessageId,
+        size: u64,
+    ) -> Result<Option<String>, privcord_ports::StorageError> {
         let mut hash = FileHasher::new();
         let mut at = 0u64;
         while at < size {
             let n = HASH_STEP.min(usize::try_from(size - at).unwrap_or(HASH_STEP));
-            match self.ports.storage.part_read(id, at, n) {
-                Ok(Some(bytes)) if bytes.len() == n => hash.update(&bytes),
-                _ => return None,
+            match self.ports.storage.part_read(id, at, n)? {
+                Some(bytes) if bytes.len() == n => hash.update(&bytes),
+                _ => return Ok(None),
             }
             at += n as u64;
         }
-        Some(hash.finish_b64())
+        Ok(Some(hash.finish_b64()))
     }
 
     /// What a device of ours that holds a big file tells another that asked for it by message id.

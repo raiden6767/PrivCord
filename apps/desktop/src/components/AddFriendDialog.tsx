@@ -15,6 +15,7 @@ export function AddFriendDialog({
   onClose,
   engine,
   answer,
+  progress,
   onAdded,
 }: {
   open: boolean;
@@ -22,6 +23,7 @@ export function AddFriendDialog({
   engine: ChatEngineApi | null;
   /** Whether our own invite reached the friend whose words we typed. */
   answer: InviteAnswer | null;
+  progress?: string;
   onAdded: (uid: string) => void;
 }) {
   const [done, setDone] = useState<{ uid: string; name: string } | null>(null);
@@ -103,7 +105,11 @@ export function AddFriendDialog({
         <div className="verify-panel">
           <CheckIcon size={22} />
           <h3>{done.name} was added</h3>
-          {!answer || answer.status === 'sending' ? (
+          {answer?.uid === done.uid && progress ? (
+            <p role="status">{progress === 'accepted' ? 'Request accepted. You’re connected.'
+              : progress === 'received' ? 'Request received. Waiting for acceptance.'
+              : 'Request expired. Ask for a new invite.'}</p>
+          ) : !answer || answer.status === 'sending' ? (
             <p className="muted" role="status">
               Sending your invite to {done.name}…
             </p>

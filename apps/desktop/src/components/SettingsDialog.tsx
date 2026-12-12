@@ -408,7 +408,7 @@ export function SettingsDialog({
         {section === 'devices' ? (
           <section className="settings-section">
             <DevicesStrip engine={engine} state={state} />
-            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.syncCheckedAt} /> : null}
+            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.confirmedChecks} /> : null}
             {state.devices && state.devices.length > 0 ? (
               <ul className="device-list" aria-label="Your devices">
                 {state.devices.map((d) => (
@@ -762,17 +762,20 @@ function timeToMinutes(t: string): number {
 }
 
 
+// Allow the 25-second relay retry and time for the other device to reply.
+const SYNC_CONFIRMATION_TIMEOUT_MS = 45_000;
+
 function SyncNow({ request, devices, reports = {} }: {
   request: () => Promise<void>;
   devices: DeviceInfo[];
-  reports?: Record<string, number>;
+  reports?: Record<string, string>;
 }) {
-  const [baseline, setBaseline] = useState<Record<string, number> | null>(null);
+  const [baseline, setBaseline] = useState<Record<string, string> | null>(null);
   const [status, setStatus] = useState('');
   const [failed, setFailed] = useState(false);
   const targets = devices.filter((d) => !d.thisDevice && !d.stale && !d.removalAt);
   const matched = baseline !== null && targets.length > 0 && targets.every(
-    (d) => d.syncConfirmed === true && (reports[d.id] ?? 0) > (baseline[d.id] ?? 0),
+    (d) => d.syncConfirmed === true && !!reports[d.id] && reports[d.id] !== baseline[d.id],
   );
   useEffect(() => {
     if (!baseline) return;
@@ -784,7 +787,7 @@ function SyncNow({ request, devices, reports = {} }: {
     const timer = window.setTimeout(() => {
       setStatus('Still waiting for confirmation. Open PrivCord on your other devices and try again.');
       setBaseline(null);
-    }, 20_000);
+    }, SYNC_CONFIRMATION_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [baseline, matched]);
   return (

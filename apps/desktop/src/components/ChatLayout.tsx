@@ -925,7 +925,7 @@ export function ChatLayout({
         channels={state.channels}
         onJoined={open}
       />
-      <AddFriendDialog open={dialog === 'add'} onClose={() => setDialog(null)} engine={engine} answer={state.answer} onAdded={open} />
+      <AddFriendDialog open={dialog === 'add'} onClose={() => setDialog(null)} engine={engine} answer={state.answer} progress={state.prefs?.inviteProgress} onAdded={open} />
       <NewGroupDialog open={dialog === 'group'} onClose={() => setDialog(null)} engine={engine} state={state} onCreated={open} />
       <GroupDetailsDialog
         open={dialog === 'details' && group !== null}

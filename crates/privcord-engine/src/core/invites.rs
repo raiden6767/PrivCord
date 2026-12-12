@@ -96,6 +96,8 @@ struct Answer {
     uid: UserId,
     rv: Rendezvous,
     status: AnswerStatus,
+    request_iv: Option<String>,
+    progress: Option<&'static str>,
     /// Stop listening on the mailbox at this time.
     unsubscribe_at: Option<i64>,
 }
@@ -141,6 +143,22 @@ impl Core {
     /// We added this person from their card and they have not added us back yet (the request is still being sent).
     pub(super) fn awaiting_acceptance(&self, person: &UserId) -> bool {
         self.invites.hellos.contains_key(person)
+    }
+
+    pub(super) fn invite_progress(&self) -> Option<String> {
+        self.invites.answer.as_ref()?.progress.map(str::to_owned)
+    }
+
+    pub(super) fn invite_received(&mut self, from: &UserId, iv: &str) {
+        if let Some(answer) = self.invites.answer.as_mut() {
+            if answer.uid == *from
+                && answer.request_iv.as_deref() == Some(iv)
+                && answer.progress.is_none()
+            {
+                answer.progress = Some("received");
+                self.hub.publish(EngineEvent::AnswerChanged);
+            }
+        }
     }
 
     /// Messages (and setup) wait on the relay, sealed, for a friend who is offline. On unless the person turned it off:
@@ -595,6 +613,10 @@ impl Core {
             let expired = self.invites.hellos.get(&uid).is_none_or(|h| h.until <= now);
             if linked || expired || !self.contacts.contains_key(&uid) {
                 self.invites.hellos.remove(&uid);
+                if let Some(answer) = self.invites.answer.as_mut().filter(|a| a.uid == uid) {
+                    answer.progress = Some(if linked { "accepted" } else { "expired" });
+                    self.hub.publish(EngineEvent::AnswerChanged);
+                }
                 continue;
             }
             let mut keep = None;
@@ -618,6 +640,9 @@ impl Core {
             let payload = serde_json::json!({ "t": "hello", "card": card });
             self.diag("invite", "asking to be added back", uid.as_str());
             if let Ok(blob) = self.seal_to(&uid, &payload) {
+                if let Some(answer) = self.invites.answer.as_mut().filter(|a| a.uid == uid) {
+                    answer.request_iv = Some(blob.iv.clone());
+                }
                 // A failed send is tried again on the next round.
                 let stored = self.put_everywhere(
                     &privcord_crypto::seal::mailbox_for(uid.as_str()),
@@ -675,6 +700,23 @@ impl Core {
             return;
         };
         let uid = contact.uid.clone();
+        // Acknowledge the authenticated request independently of the user's decision.
+        let receipt = serde_json::json!({"t":"invite_received", "iv":blob.iv});
+        if let Ok(ack) = privcord_crypto::seal::seal(
+            identity,
+            &uid,
+            &contact.card.dh,
+            &receipt,
+            &mut *self.ports.entropy,
+        ) {
+            let mailbox = privcord_crypto::seal::mailbox_for(uid.as_str());
+            let _ = self.ports.transport.signal_put(
+                &mailbox,
+                &ack.encode(),
+                PutKind::Sig,
+                LIVE_TTL_SEC,
+            );
+        }
         let new = !self.invites.requests.contains_key(&uid);
         self.invites.requests.insert(
             uid.clone(),
@@ -708,6 +750,8 @@ impl Core {
             uid,
             rv,
             status,
+            request_iv: None,
+            progress: None,
             unsubscribe_at,
         });
         self.hub.publish(EngineEvent::AnswerChanged);

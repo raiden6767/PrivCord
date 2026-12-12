@@ -685,7 +685,8 @@ class RustChatEngine(
         if (hubStatus() != SignalingStatus.ONLINE) return
         val now = System.currentTimeMillis()
         val existing = links[peer]
-        if (existing != null && !existing.isOpen && now - (dialStartedAt[peer] ?: 0L) < OFFER_TIMEOUT_MS) return
+        if (existing?.isOpen == true || bleLinks[peer]?.isOpen == true) return
+        if (existing != null && now - (dialStartedAt[peer] ?: 0L) < OFFER_TIMEOUT_MS) return
         dialStartedAt[peer] = now
         attempts.merge(peer, 1, Int::plus)
         if (initiator) {
@@ -758,15 +759,23 @@ class RustChatEngine(
         return created
     }
 
+    private fun discardAttempt(peer: String, transport: WebRtcTransport) {
+        if (links.remove(peer, transport)) {
+            dialStartedAt.remove(peer)
+            transport.close()
+        }
+    }
+
     private suspend fun offer(peer: String) {
         val t = runCatching { newTransport(peer) }.getOrNull() ?: return
         val sdp = runCatching { t.createOffer() }.onFailure {
+            discardAttempt(peer, t)
             com.duochat.app.engine.Diag.log("link", "offer creation failed")
         }.getOrNull() ?: return
+        if (links[peer] !== t) return
         if (!signal(peer, SignalKindDto.OFFER, sdp)) {
             // Nothing carried it: drop this half-made connection, so the engine's next try is not held back by it.
-            if (links.remove(peer, t)) t.close()
-            dialStartedAt.remove(peer)
+            discardAttempt(peer, t)
         }
     }
 
@@ -792,6 +801,7 @@ class RustChatEngine(
         when (kind) {
             SignalKindDto.READY -> {
                 // They are online right now: forget the retry delay for this friend and offer without waiting.
+                if (links[peer]?.isOpen == true || bleLinks[peer]?.isOpen == true) return
                 io { runCatching { engine?.resetDialBackoff(peer) } }
                 val ex = links[peer]
                 val busy = ex != null && !ex.isOpen && System.currentTimeMillis() - (dialStartedAt[peer] ?: 0L) < READY_GUARD_MS
@@ -805,8 +815,12 @@ class RustChatEngine(
                 // Private mode (Tor): never answer. The answer carries this phone's addresses to the other side.
                 if (networkConfig().torMode) return
                 val t = runCatching { newTransport(peer) }.getOrNull() ?: return
-                val answer = runCatching { t.acceptOffer(sdp) }.getOrNull() ?: return
-                signal(peer, SignalKindDto.ANSWER, answer)
+                val answer = runCatching { t.acceptOffer(sdp) }.onFailure {
+                    discardAttempt(peer, t)
+                }.getOrNull() ?: return
+                if (links[peer] === t && !signal(peer, SignalKindDto.ANSWER, answer)) {
+                    discardAttempt(peer, t)
+                }
             }
             SignalKindDto.ANSWER -> {
                 if (sdp == null) return

@@ -1,4 +1,18 @@
 {
+  "connection-checks-and-recovery": [
+    {
+      "title": "A clearer answer when you sync",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync now waits through a retry and checks for a fresh reply from each device. Friend requests can show when they arrive.",
+      "why": "An old reply or a slow connection could make it hard to tell whether your chats had caught up."
+    },
+    {
+      "title": "Recover from interrupted connections and file saves",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord retries stalled connections and gives your device time to save a downloaded file after a temporary storage problem.",
+      "why": "You can avoid restarting a connection or downloading a large file again."
+    }
+  ],
   "66106d5": [
     {
       "title": "PrivCord tells you when it cannot save",

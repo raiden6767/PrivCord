@@ -441,6 +441,18 @@ impl Core {
         out.push_str(&format!(
             "- Friends: {contacts}, live links: {linked}\n- Messages waiting to send: {queued}\n- Requests waiting for a tap: {requests}\n- Public channels: {channels}\n- Connection service: {relay}\n- Store-and-forward: {store}\n"
         ));
+        let confirmations = self.device_sync_confirmations();
+        let matched = confirmations.values().filter(|v| **v).count();
+        let catching_up = confirmations.len() - matched;
+        let waiting = self
+            .outbox
+            .iter()
+            .filter(|row| !self.person_ready(&row.recipient))
+            .count();
+        out.push_str(&format!(
+            "- Waiting for a peer connection: {waiting}\n- Linked devices reporting matching history: {matched}\n- Devices catching up: {catching_up}\n- Active file streams: {}\n- Files awaiting a response: {}\n",
+            self.file_streams.len(), self.file_waits.len()
+        ));
         let errors = self.diag.lines.iter().filter(|l| l.cat == "error").count();
         out.push_str(&format!("- Errors in this log: {errors}\n"));
         out.push_str("\n## What happened, oldest first\n\n```\n");

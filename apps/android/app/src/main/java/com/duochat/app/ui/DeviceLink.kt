@@ -40,6 +40,9 @@ import com.duochat.app.data.DeviceRemoval
 import java.text.DateFormat
 import java.util.Date
 
+// Allow the 25-second relay retry and time for the other device to reply.
+private const val SYNC_CONFIRMATION_TIMEOUT_MS = 45_000L
+
 /*
  * Linking another device of the account (docs/design/syncengine.md §2). The device holding the account key shows a
  * code (a QR code); the new device scans it; both show the same 6 digits; the person confirms on the first device.
@@ -70,25 +73,25 @@ fun DevicesSection(
     }
     if (state.devices.size > 1) {
         val targets = state.devices.filter { !it.thisDevice && !it.stale && it.removalAt == null }
-        var checking by remember { mutableStateOf<Map<String, Long>?>(null) }
+        var checking by remember { mutableStateOf<Map<String, String>?>(null) }
         var syncStatus by remember { mutableStateOf<String?>(null) }
         val baseline = checking
         val matched = baseline != null && targets.isNotEmpty() && targets.all { device ->
             device.syncConfirmed == true &&
-                (state.prefs.syncCheckedAt[device.id] ?: 0) > (baseline[device.id] ?: 0)
+                state.prefs.confirmedChecks[device.id]?.let { it != baseline[device.id] } == true
         }
         LaunchedEffect(baseline, matched) {
             if (baseline == null) return@LaunchedEffect
             if (matched) {
                 syncStatus = "Chat history matched on all linked devices."
             } else {
-                kotlinx.coroutines.delay(20_000)
+                kotlinx.coroutines.delay(SYNC_CONFIRMATION_TIMEOUT_MS)
                 syncStatus = "Still waiting for confirmation. Open PrivCord on your other devices and try again."
             }
             checking = null
         }
         TextButton(enabled = checking == null && targets.isNotEmpty(), onClick = {
-            val requested = state.prefs.syncCheckedAt
+            val requested = state.prefs.confirmedChecks
             checking = requested
             syncStatus = "Checking linked devices…"
             onSyncNow { result ->

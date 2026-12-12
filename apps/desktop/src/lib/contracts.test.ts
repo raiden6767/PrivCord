@@ -24,6 +24,20 @@ const text = (paths: string[]) => paths.map((p) => readFileSync(p, 'utf8')).join
 describe('engine and screens agree', () => {
   const rust = text(files(join(root, 'crates'), '.rs')) + text(files(join(root, 'apps/desktop/src-tauri/src'), '.rs'));
 
+  it('both apps wait through a relay retry and the reply delay', () => {
+    const sync = text([join(root, 'crates/privcord-engine/src/core/sync.rs')]);
+    const retry = Number(sync.match(/HELLO_WITH_GAPS_MS: i64 = (\d+) \* 1000/)?.[1]) * 1000;
+    const screens = [
+      'apps/desktop/src/components/SettingsDialog.tsx',
+      'apps/android/app/src/main/java/com/duochat/app/ui/DeviceLink.kt',
+    ];
+    for (const path of screens) {
+      const source = text([join(root, path)]);
+      const timeout = source.match(/SYNC_CONFIRMATION_TIMEOUT_MS = ([0-9_]+)/)?.[1];
+      expect(Number(timeout?.replaceAll('_', '')), path).toBeGreaterThanOrEqual(retry + 10_000);
+    }
+  });
+
   it('every device-link stage the engine can report is handled by both the desktop and the Android screen', () => {
     const engine = text(files(join(root, 'crates/privcord-engine/src'), '.rs'));
     const stages = new Set<string>();

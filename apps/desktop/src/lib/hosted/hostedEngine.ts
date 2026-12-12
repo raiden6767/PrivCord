@@ -1164,6 +1164,10 @@ export function shapePrefs(raw: unknown): PrefsView | null {
     secureScreen: r.secure_screen === true,
     silentChats: strings(r.silent_chats),
     syncMedia: r.sync_media !== false,
+    ...(typeof r.invite_progress === 'string' ? { inviteProgress: r.invite_progress } : {}),
+    ...(r.confirmed_checks ? { confirmedChecks: Object.fromEntries(
+      Object.entries(r.confirmed_checks).filter(([, value]) => typeof value === 'string'),
+    ) as Record<string, string> } : {}),
     ...(r.sync_checked_at ? { syncCheckedAt: shapeHops(r.sync_checked_at) } : {}),
   };
 }

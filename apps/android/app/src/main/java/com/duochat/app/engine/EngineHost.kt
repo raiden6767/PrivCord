@@ -241,8 +241,8 @@ object EngineHost {
 
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    scope?.launch { engine?.onTransferNetworkChanged() }
                     val restored = route.validated(network, validated) ?: return
+                    if (!restored) scope?.launch { engine?.onTransferNetworkChanged() }
                     val kind = when {
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"

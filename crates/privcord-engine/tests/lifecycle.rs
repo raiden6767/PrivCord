@@ -294,6 +294,14 @@ fn six_word_invites_pair_two_people_through_a_signaling_service() {
 
     // Alice sees a request, with the safety number both sides will see, and accepts it.
     a.core.signal_blob(&mailbox, &reply[0]);
+    let alice_box = privcord_crypto::seal::mailbox_for(a.uid.as_str());
+    a.core.signal_blob(&alice_box, &reply[2]);
+    for op in a.transport.drain_signals() {
+        if let SignalOp::Put { mailbox, blob, .. } = op {
+            b.core.signal_blob(&mailbox, &blob);
+        }
+    }
+    assert_eq!(b.core.prefs().invite_progress.as_deref(), Some("received"));
     let req = a.core.snapshot().requests;
     assert_eq!(req.len(), 1);
     assert_eq!(req[0].uid, b.uid);

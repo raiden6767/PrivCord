@@ -926,3 +926,20 @@ fn clients_that_lose_a_relay_together_do_not_all_return_at_the_same_instant() {
         "all returned after the same wait: {returns:?}"
     );
 }
+
+#[test]
+fn hung_socket_opens_have_a_deadline_even_with_native_pings() {
+    let mut m = mux().with_transport_liveness();
+    m.subscribe("mailbox", 100);
+    assert_eq!(m.next_tick_at(), Some(30_100));
+    let expired = m.tick(30_100);
+    assert_eq!(
+        expired
+            .actions
+            .iter()
+            .filter(|a| matches!(a, Action::Close { .. }))
+            .count(),
+        2
+    );
+    assert_eq!(connects(&m.tick(40_000).actions).len(), 2);
+}

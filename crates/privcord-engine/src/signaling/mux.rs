@@ -38,6 +38,7 @@ pub const REFUSED_LOGIN_WAIT_MS: i64 = 300_000;
 /// Wait after a relay said it is busy (HTTP 429/503).
 pub const BUSY_WAIT_MS: i64 = 60_000;
 /// The first wait before a refused subscription is asked for again; it doubles up to [`SUB_RETRY_MAX_MS`].
+const CONNECT_TIMEOUT_MS: i64 = 30_000;
 const SUB_RETRY_BASE_MS: i64 = 2_000;
 const SUB_RETRY_MAX_MS: i64 = 30_000;
 /// A relay that says it holds as many subscriptions as it will on one connection is not going to change its mind in seconds
@@ -378,6 +379,7 @@ impl SignalingMux {
         for l in &mut self.links {
             if l.state == State::Down && l.retry_at.is_none_or(|t| t <= now_ms) {
                 l.state = State::Connecting;
+                l.opened_at = now_ms;
                 l.retry_at = None;
                 out.actions.push(Action::Connect { url: l.url.clone() });
             }
@@ -811,6 +813,7 @@ impl SignalingMux {
         let puts = self.puts.values().map(|put| put.deadline);
         let links = self.links.iter().filter_map(|link| match link.state {
             State::Down if !self.subs.is_empty() => link.retry_at,
+            State::Connecting => Some(link.opened_at.saturating_add(CONNECT_TIMEOUT_MS)),
             State::Open if self.ping_every_ms != i64::MAX / 4 => Some(
                 link.last_rx
                     .saturating_add(self.dead_after_ms)
@@ -819,7 +822,12 @@ impl SignalingMux {
             ),
             _ => None,
         });
-        puts.chain(links).min()
+        let subscriptions = self
+            .links
+            .iter()
+            .filter(|l| l.state == State::Open)
+            .flat_map(|l| l.sub_retry.values().filter_map(|(at, _)| *at));
+        puts.chain(links).chain(subscriptions).min()
     }
 
     /// Time passes: reconnect what is due, give up on puts nobody answered, ping quiet links and replace silent ones.
@@ -848,6 +856,11 @@ impl SignalingMux {
         // Links that went quiet, and links to ping.
         let mut dead = Vec::new();
         for l in &mut self.links {
+            if l.state == State::Connecting
+                && now_ms.saturating_sub(l.opened_at) >= CONNECT_TIMEOUT_MS
+            {
+                dead.push(l.url.clone());
+            }
             if l.state != State::Open {
                 continue;
             }

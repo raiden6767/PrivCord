@@ -634,6 +634,22 @@ fn sync_now_refreshes_linked_device_confirmation_without_new_messages() {
         laptop.online(&mut relay);
     }
     assert!(phone.core.prefs().sync_checked_at[&id] > previous);
+    let first = phone.core.prefs().confirmed_checks[&id].clone();
+    assert_eq!(first.len(), 32);
+    phone.core.chat_tool("sync_now", "", "").unwrap();
+    relay.lose = true;
+    phone.online(&mut relay);
+    relay.lose = false;
+    clock.advance(21_000);
+    laptop.online(&mut relay);
+    phone.online(&mut relay);
+    assert_eq!(phone.core.prefs().confirmed_checks[&id], first);
+    for _ in 0..10 {
+        clock.advance(1_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert_ne!(phone.core.prefs().confirmed_checks[&id], first);
     assert_eq!(
         phone
             .core
