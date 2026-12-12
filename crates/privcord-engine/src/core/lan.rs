@@ -11,9 +11,11 @@ use privcord_crypto::selfbox::{lan_beacon, open_lan_beacon};
 use privcord_domain::{link_policy::is_initiator, UserId};
 use serde_json::{json, Value};
 
-/// A beacon older or newer than this (by the sender's clock) is ignored, so one recorded on the network cannot be
+/// A beacon older or newer than this (by the sender's clock) is ignored. It is wide on purpose: two devices whose
+/// clocks differ by minutes (a phone that has not synced its clock) must still find each other, and a replayed beacon
+/// only makes us dial an address that then has to pass the authenticated handshake. One recorded on the network cannot be
 /// played back much later.
-const BEACON_WINDOW_MS: i64 = 2 * 60 * 1000;
+const BEACON_WINDOW_MS: i64 = 60 * 60 * 1000;
 
 /// Another device of ours, heard on the local network.
 #[derive(Debug, Clone, PartialEq, Eq)]
