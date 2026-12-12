@@ -157,14 +157,7 @@ class RustChatEngine(
     private class Incoming(val conversation: String, val sender: String, val name: String, val size: Long, val since: Long = System.currentTimeMillis())
     private val incoming = ConcurrentHashMap<String, Incoming>()
 
-    private class ManualHold {
-        var transport: WebRtcTransport? = null
-        var peerCard: String? = null
-        var bound: String? = null
-        val pending = ArrayDeque<String>()
-    }
-
-    private val manual = ManualHold()
+    @Volatile private var manual: ManualSession<WebRtcTransport>? = null
     /**
      * Everything that flows INTO the engine from the radio links goes through this one queue, in order: link up and down and
      * every frame. Frames must reach the engine in the order they arrived (a file is chunks, the handshake is a sequence),
@@ -172,7 +165,7 @@ class RustChatEngine(
      */
     private sealed class Inbound {
         class Up(val peer: String, val path: PathKind, val kind: LinkKind) : Inbound()
-        class Down(val peer: String, val onNetworkChange: Boolean = false) : Inbound()
+        class Down(val peer: String) : Inbound()
         class Frame(val peer: String, val text: String) : Inbound()
         class RelayBlob(val mailbox: String, val blob: String) : Inbound()
         data object RefreshBackgroundPolicy : Inbound()
@@ -206,7 +199,7 @@ class RustChatEngine(
                 deliver { e.linkUp(op.peer, op.path, op.kind) }
             }
             is Inbound.Down -> if (lan?.isOpen(op.peer) != true &&
-                (!op.onNetworkChange || links[op.peer]?.isOpen != true && bleLinks[op.peer]?.isOpen != true)
+                links[op.peer]?.isOpen != true && bleLinks[op.peer]?.isOpen != true
             ) {
                 // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
                 for ((id, f) in incoming.entries.toList()) if (f.conversation == op.peer) { incoming.remove(id); progress.remove(id) }
@@ -268,7 +261,7 @@ class RustChatEngine(
                 if (senders[peer] !== this@Outbound) break
                 val local = lan?.takeIf { it.isOpen(peer) }
                 val web = links[peer]?.takeIf { it.isOpen }
-                val ble = bleLinks[peer]?.takeIf { it.isOpen }
+                val ble = if (web == null) bleLinks[peer]?.takeIf { it.isOpen } else null
                 val ok = when {
                     local != null -> local.send(peer, frame)
                     web != null -> web.awaitWritable() && senders[peer] === this@Outbound && web.sendJson(frame)
@@ -287,7 +280,7 @@ class RustChatEngine(
                     if (local == null && lan?.isOpen(peer) != true) {
                         if (web != null && links.remove(peer, web)) web.close()
                         if (ble != null && bleLinks.remove(peer, ble)) ble.close()
-                        if (links[peer] == null && bleLinks[peer] == null) inbound.trySend(Inbound.Down(peer))
+                        if (links[peer]?.isOpen != true && bleLinks[peer]?.isOpen != true) inbound.trySend(Inbound.Down(peer))
                     }
                     break
                 }
@@ -483,6 +476,7 @@ class RustChatEngine(
     override fun stop() {
         if (stopped) return
         stopped = true
+        cancelManual()
         com.duochat.app.engine.Diag.log("app", "engine stopping", "")
         com.duochat.app.engine.Diag.detach()
         com.duochat.app.engine.BackgroundPolicy.removeListener(backgroundPolicyChanged)
@@ -712,13 +706,14 @@ class RustChatEngine(
             app, networkConfig().iceServers(), networkConfig().forceRelay,
             object : WebRtcTransport.Handlers {
                 override fun onOpen() {
-                    if (links[peer] !== mine[0] || lan?.isOpen(peer) == true) return
+                    val active = mine[0] ?: return
+                    if (links[peer] !== active || lan?.isOpen(peer) == true) return
                     com.duochat.app.engine.Diag.log("link", "secure data channel open")
                     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background and
                     // corrected afterwards, so connecting never waits for the statistics.
                     inbound.trySend(Inbound.Up(peer, PathKind.UNKNOWN, LinkKind.ENCRYPTED))
                     scope.launch {
-                        val current = links[peer] ?: return@launch
+                        val current = active
                         for (wait in longArrayOf(0L, 1_500L)) {
                             delay(wait)
                             val path = runCatching { current.connectionPath() }.getOrNull()
@@ -736,8 +731,10 @@ class RustChatEngine(
                 }
 
                 override fun onClose() {
-                    val current = links[peer]
-                    if (lan?.isOpen(peer) == true || bleLinks[peer]?.isOpen == true || current != null && current !== mine[0]) return
+                    val current = mine[0] ?: return
+                    if (!links.remove(peer, current)) return
+                    current.close()
+                    if (lan?.isOpen(peer) == true || bleLinks[peer]?.isOpen == true) return
                     com.duochat.app.engine.Diag.log("link", "connection closed")
                     stopSender(peer)
                     inbound.trySend(Inbound.Down(peer))
@@ -1668,7 +1665,15 @@ class RustChatEngine(
         scope.launch { call { setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY) } }
         if (network.transportMode == com.duochat.app.data.TransportMode.BLUETOOTH_ONLY || network.torMode) {
             // Bluetooth-only and Tor both forbid direct WebRTC links.
-            for ((peer, link) in links.entries.toList()) if (links.remove(peer, link)) link.close()
+            for ((peer, link) in links.entries.toList()) {
+                if (!links.remove(peer, link)) continue
+                if (link.isOpen && bleLinks[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
+                    stopSender(peer)
+                    inbound.trySend(Inbound.Down(peer))
+                }
+                link.close()
+            }
+            cancelManual()
             dialStartedAt.clear()
         }
         if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
@@ -1705,7 +1710,7 @@ class RustChatEngine(
             if ((!wasOpen || stale) && links.remove(peer, link)) {
                 if (wasOpen && lan?.isOpen(peer) != true && bleLinks[peer]?.isOpen != true && links[peer]?.isOpen != true) {
                     stopSender(peer)
-                    inbound.trySend(Inbound.Down(peer, onNetworkChange = true))
+                    inbound.trySend(Inbound.Down(peer))
                 }
                 link.close()
                 dialStartedAt.remove(peer)
@@ -1763,41 +1768,53 @@ class RustChatEngine(
         return json.getString("sdp") to json.getString("card")
     }
 
-    private fun manualTransport(): WebRtcTransport {
+    private fun manualTransport(card: String?): ManualSession<WebRtcTransport> {
         check(!networkConfig().torMode) { "Connection codes make a direct link, which Tor mode turns off. Turn Tor mode off in Settings > Connection to use them." }
         check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) { "Connection codes use WebRTC, which Bluetooth-only mode turns off. Change the transport mode in Settings > Connection to use them." }
-        manual.transport?.close()
-        manual.pending.clear()
-        manual.bound = null
-        val created = WebRtcTransport(
+        check(!stopped) { "PrivCord has stopped." }
+        val session = ManualSession<WebRtcTransport>(card)
+        session.transport = WebRtcTransport(
             app, networkConfig().iceServers(), networkConfig().forceRelay,
             object : WebRtcTransport.Handlers {
-                override fun onOpen() { scope.launch { onManualOpen() } }
+                override fun onOpen() {
+                    scope.launch { if (manual === session) onManualOpen(session) }
+                }
 
                 override fun onClose() {
-                    scope.launch {
-                        val bound = manual.bound
-                        if (bound != null) inbound.trySend(Inbound.Down(bound)) else _state.update { it.copy(manual = ManualState()) }
-                        requestRefresh()
-                    }
+                    val peer = session.bound
+                    if (peer != null) {
+                        if (!links.remove(peer, session.transport)) return
+                        session.transport.close()
+                        if (bleLinks[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
+                            stopSender(peer)
+                            inbound.trySend(Inbound.Down(peer))
+                        }
+                    } else if (manual === session) cancelManual()
+                    else return
+                    scope.launch { requestRefresh() }
                 }
 
                 override fun onFrame(data: String) {
-                    val bound = manual.bound
-                    if (bound != null) inbound.trySend(Inbound.Frame(bound, data))
-                    else if (manual.pending.size < 20) manual.pending.addLast(data)
+                    session.frame(data, manual === session) { peer, frame ->
+                        if (links[peer] === session.transport) inbound.trySend(Inbound.Frame(peer, frame))
+                    }
                 }
 
-                override fun onError(message: String) { say(message) }
+                override fun onError(message: String) {
+                    if (manual === session) say(message)
+                }
             },
         )
-        manual.transport = created
-        return created
+        val old = manual
+        manual = session
+        old?.transport?.close()
+        return session
     }
 
-    private suspend fun onManualOpen() {
-        val card = manual.peerCard ?: return
+    private suspend fun onManualOpen(session: ManualSession<WebRtcTransport>) {
+        val card = session.peerCard ?: return
         val preview = call { previewInvite(card) }.getOrNull()
+        if (manual !== session) return
         _state.update {
             it.copy(
                 manual = ManualState(
@@ -1810,53 +1827,55 @@ class RustChatEngine(
 
     override suspend fun createManualOffer(): String {
         val card = engine?.ownCard(ownName().ifBlank { null }) ?: throw IllegalStateException("Identity is not ready.")
-        val t = manualTransport()
-        manual.peerCard = null
+        val session = manualTransport(null)
         return try {
-            encodeCode("offer", t.createOffer(), card)
+            encodeCode("offer", session.transport.createOffer(), card).also { check(manual === session) { "Offer cancelled." } }
         } catch (e: Exception) {
-            manual.transport?.close()
+            if (manual === session) cancelManual()
             throw e
         }
     }
 
     override suspend fun applyManualAnswer(code: String) {
         val (sdp, card) = decodeCode(code, "answer")
-        val t = manual.transport ?: throw IllegalStateException("Create an offer before pasting an answer.")
-        manual.peerCard = card
-        t.applyAnswer(sdp)
+        val session = manual ?: throw IllegalStateException("Create an offer before pasting an answer.")
+        session.peerCard = card
+        session.transport.applyAnswer(sdp)
     }
 
     override suspend fun acceptManualOffer(code: String): String {
         val (sdp, card) = decodeCode(code, "offer")
         val own = engine?.ownCard(ownName().ifBlank { null }) ?: throw IllegalStateException("Identity is not ready.")
-        val t = manualTransport()
-        manual.peerCard = card
+        val session = manualTransport(card)
         return try {
-            encodeCode("answer", t.acceptOffer(sdp), own)
+            encodeCode("answer", session.transport.acceptOffer(sdp), own).also { check(manual === session) { "Answer cancelled." } }
         } catch (e: Exception) {
-            manual.transport?.close()
+            if (manual === session) cancelManual()
             throw e
         }
     }
 
     /** The user compared the safety number: save the friend and hand the open channel to the engine. */
     override fun confirmManual() {
+        val session = manual ?: return
         scope.launch {
-            val card = manual.peerCard ?: return@launch
-            val t = manual.transport ?: return@launch
+            if (manual !== session) return@launch
+            val card = session.peerCard ?: return@launch
+            val t = session.transport
+            if (!t.isOpen) return@launch
             val uid = call { acceptInvite(card) }.getOrElse { say(it.message ?: "Could not add them."); return@launch }
+            if (manual !== session || !t.isOpen) return@launch
             call { setChecked(uid, true) }
-            links.remove(uid)?.close()
-            links[uid] = t
-            manual.bound = uid
-            manual.transport = null
-            inbound.trySend(Inbound.Up(uid, PathKind.UNKNOWN, LinkKind.ENCRYPTED))
-            // Frames the other side sent while we were still comparing numbers, in the order they came.
-            while (manual.pending.isNotEmpty()) inbound.trySend(Inbound.Frame(uid, manual.pending.removeFirst()))
+            if (manual !== session || !t.isOpen) return@launch
+            stopSender(uid)
+            links.put(uid, t)?.close()
+            session.bind(uid, {
+                inbound.trySend(Inbound.Up(uid, PathKind.UNKNOWN, LinkKind.ENCRYPTED))
+            }) { peer, frame -> inbound.trySend(Inbound.Frame(peer, frame)) }
+            manual = null
             scope.launch {
                 val path = runCatching { t.connectionPath() }.getOrNull()
-                if (path != null) io { runCatching { engine?.setLinkPath(uid, path.toKind()) } }
+                if (path != null) io { if (links[uid] === t) runCatching { engine?.setLinkPath(uid, path.toKind()) } }
             }
             _state.update { it.copy(manual = ManualState()) }
             say("Added. Both phones have to confirm within a few seconds for the secure link to finish.")
@@ -1865,10 +1884,9 @@ class RustChatEngine(
     }
 
     override fun cancelManual() {
-        manual.transport?.close()
-        manual.transport = null
-        manual.pending.clear()
-        manual.peerCard = null
+        val session = manual
+        manual = null
+        session?.transport?.close()
         _state.update { it.copy(manual = ManualState()) }
     }
 
