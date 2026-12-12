@@ -211,7 +211,13 @@ class RelaySockets(
                 inFlight[p.id] = p
                 runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, at) }
                     .onSuccess { apply(client, it) }
-                    .onFailure { inFlight.remove(p.id) }
+                    // An unexpected native error must not lose the submission: it goes round again, like a refused one.
+                    .onFailure {
+                        inFlight.remove(p.id)?.let { again ->
+                            again.retryAt = now() + 3_000L
+                            if (again.retryAt < again.until) waiting.add(again)
+                        }
+                    }
             }
         }
         scheduleTick(client)

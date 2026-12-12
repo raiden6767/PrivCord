@@ -773,27 +773,35 @@ function SyncNow({ request, devices, reports = {} }: {
   const [baseline, setBaseline] = useState<Record<string, string> | null>(null);
   const [status, setStatus] = useState('');
   const [failed, setFailed] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
   const targets = devices.filter((d) => !d.thisDevice && !d.stale && !d.removalAt);
+  const notChecked = devices.filter((d) => !d.thisDevice && d.stale).length;
   const matched = baseline !== null && targets.length > 0 && targets.every(
     (d) => d.syncConfirmed === true && !!reports[d.id] && reports[d.id] !== baseline[d.id],
   );
   useEffect(() => {
     if (!baseline) return;
     if (matched) {
-      setStatus('Chat history matched on all linked devices.');
+      // Also when the confirmation arrives after the wait ran out: the status must not stay on "still waiting".
+      setStatus(notChecked > 0
+        ? `Chat history matched on all active linked devices. ${notChecked} device${notChecked === 1 ? '' : 's'} not seen for 90 days ${notChecked === 1 ? 'was' : 'were'} not checked.`
+        : 'Chat history matched on all linked devices.');
       setBaseline(null);
+      setTimedOut(false);
       return;
     }
+    if (timedOut) return;
     const timer = window.setTimeout(() => {
       setStatus('Still waiting for confirmation. Open PrivCord on your other devices and try again.');
-      setBaseline(null);
+      setTimedOut(true);
     }, SYNC_CONFIRMATION_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [baseline, matched]);
+  }, [baseline, matched, timedOut, notChecked]);
   return (
     <div className="button-row">
-      <button type="button" className="button secondary" disabled={baseline !== null || targets.length === 0} onClick={() => {
+      <button type="button" className="button secondary" disabled={(baseline !== null && !timedOut) || targets.length === 0} onClick={() => {
         setBaseline({ ...reports });
+        setTimedOut(false);
         setFailed(false);
         setStatus('Checking linked devices…');
         void request().catch(() => {

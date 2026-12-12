@@ -32,9 +32,11 @@ const WINDOW: u64 = 16;
 const HASH_STEP: usize = 1 << 20;
 /// A window not answered within this long is asked for again.
 const STALL_MS: i64 = 30_000;
-/// A file asked for this many times in a row without a single new byte is left alone until the app restarts (every
-/// device that had it may have deleted it): about twenty minutes.
+/// A file asked for this many times in a row without a single new byte is asked for only every `SLOW_MS` from then on
+/// (every device that had it may have deleted it, or be off): about twenty minutes of asking every half minute. It is
+/// never given up for good: a device coming back, a new link or a restart starts the quick asking again.
 const MAX_STALLS: u32 = 40;
+const SLOW_MS: i64 = 15 * 60_000;
 /// A file whose staged bytes fail the hash this often is given up on.
 const MAX_BAD: u32 = 3;
 
@@ -65,6 +67,16 @@ pub(super) struct BigState {
     asked: HashMap<String, (i64, u64)>,
     /// Requests in a row that brought nothing.
     stalls: HashMap<String, u32>,
+    /// Which of our other devices is asked next for each file (it moves on when one does not answer or lacks the file),
+    /// and when each file was last asked for.
+    turn: HashMap<String, usize>,
+    last_try: HashMap<String, i64>,
+    /// Saving a fully staged file failed this often in a row: the wait before the next try grows with it.
+    save_fails: HashMap<String, u32>,
+    /// Files whose staged bytes already matched their hash (the commit is retried without reading them all again).
+    verified: std::collections::HashSet<String>,
+    /// Hashes of stored files worked out already: `{ message id: (size, sha) }`.
+    hashes: HashMap<String, (u64, String)>,
     retry_save: HashMap<String, i64>,
 }
 
@@ -77,8 +89,11 @@ impl BigState {
             .collect()
     }
 
+    /// A link went down or came up: open requests are void, and files that had gone quiet are asked for quickly again.
     pub(super) fn forget_requests(&mut self) {
         self.asked.clear();
+        self.stalls.clear();
+        self.turn.clear();
     }
 }
 
@@ -98,8 +113,26 @@ impl Core {
         if !is_big(size) {
             return None;
         }
-        let sha = self.stored_hash(id, size)?;
+        let sha = self.cached_hash(id, size)?;
         Some(json!({ "sha": sha, "size": size }))
+    }
+
+    /// [`Self::stored_hash`], remembered: a big file is read through once, not at every sync or request.
+    fn cached_hash(&mut self, id: &MessageId, size: u64) -> Option<String> {
+        if let Some((s, sha)) = self.media.big.hashes.get(id.as_str()) {
+            if *s == size {
+                return Some(sha.clone());
+            }
+        }
+        let sha = self.stored_hash(id, size)?;
+        if self.media.big.hashes.len() >= 64 {
+            self.media.big.hashes.clear();
+        }
+        self.media
+            .big
+            .hashes
+            .insert(id.to_string(), (size, sha.clone()));
+        Some(sha)
     }
 
     /// The SHA-256 of a stored file, read a piece at a time.
@@ -221,6 +254,8 @@ impl Core {
             }
             if self.media.big.asked.remove(&id).is_some() {
                 *self.media.big.stalls.entry(id.clone()).or_default() += 1;
+                // The device asked did not answer: the next ask goes to another.
+                *self.media.big.turn.entry(id.clone()).or_default() += 1;
             }
             if self
                 .media
@@ -228,6 +263,12 @@ impl Core {
                 .stalls
                 .get(&id)
                 .is_some_and(|n| *n >= MAX_STALLS)
+                && self
+                    .media
+                    .big
+                    .last_try
+                    .get(&id)
+                    .is_some_and(|at| now.saturating_sub(*at) < SLOW_MS)
             {
                 continue;
             }
@@ -251,11 +292,13 @@ impl Core {
             return;
         };
         let (at, size, sha) = (file.next, file.size, file.sha.clone());
-        let Some(peer) = self
+        let ready: Vec<UserId> = self
             .own_other_devices()
             .into_iter()
-            .find(|p| self.peers.get(p).is_some_and(super::Peer::ready))
-        else {
+            .filter(|p| self.peers.get(p).is_some_and(super::Peer::ready))
+            .collect();
+        let turn = self.media.big.turn.get(id).copied().unwrap_or_default();
+        let Some(peer) = ready.get(turn % ready.len().max(1)).cloned() else {
             return;
         };
         let frame = json!({ "v": 1, "kind": "media_big_get", "id": id, "sha": sha, "at": at });
@@ -263,6 +306,7 @@ impl Core {
             let to = at.saturating_add(WINDOW * PIECE as u64).min(size);
             let now = self.now();
             self.media.big.asked.insert(id.to_owned(), (now, to));
+            self.media.big.last_try.insert(id.to_owned(), now);
         }
     }
 
@@ -280,12 +324,15 @@ impl Core {
         ) else {
             return;
         };
-        let Ok(Some(info)) = self.ports.storage.file_info(&id) else {
-            return;
+        let info = match self.ports.storage.file_info(&id) {
+            Ok(Some(info)) if is_big(info.size) => info,
+            // This device does not have the file: say so, so the asker turns to another device at once.
+            Ok(_) => {
+                self.send_secure(peer, &json!({ "v": 1, "kind": "media_big_none", "id": id }));
+                return;
+            }
+            Err(_) => return,
         };
-        if !is_big(info.size) {
-            return;
-        }
         let mut at = at;
         for _ in 0..WINDOW {
             if at >= info.size {
@@ -305,6 +352,17 @@ impl Core {
                 return;
             }
             at += n as u64;
+        }
+    }
+
+    /// The device asked does not hold the file: ask another one at the next tick.
+    pub(super) fn on_media_big_none(&mut self, frame: &Value) {
+        let Some(id) = frame.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if self.media.big.asked.remove(id).is_some() {
+            *self.media.big.stalls.entry(id.to_owned()).or_default() += 1;
+            *self.media.big.turn.entry(id.to_owned()).or_default() += 1;
         }
     }
 
@@ -380,14 +438,20 @@ impl Core {
         };
         self.media.big.asked.remove(id.as_str());
         self.media.big.retry_save.remove(id.as_str());
-        let matches = match self.staged_hash(id, file.size) {
-            Ok(hash) => hash.as_deref() == Some(file.sha.as_str()),
-            Err(_) => {
-                self.defer_big_save(id);
-                return;
+        let matches = if self.media.big.verified.contains(id.as_str()) {
+            true
+        } else {
+            match self.staged_hash(id, file.size) {
+                Ok(hash) => hash.as_deref() == Some(file.sha.as_str()),
+                Err(_) => {
+                    self.defer_big_save(id);
+                    return;
+                }
             }
         };
-        if !matches {
+        if matches {
+            self.media.big.verified.insert(id.to_string());
+        } else {
             let _ = self.ports.storage.part_drop(id);
             let bad = file.bad + 1;
             if bad >= MAX_BAD {
@@ -411,6 +475,8 @@ impl Core {
             mime: file.mime,
         }]);
         if stored.is_ok() {
+            self.media.big.verified.remove(id.as_str());
+            self.media.big.save_fails.remove(id.as_str());
             self.media.big.files.remove(id.as_str());
             self.save_big();
             self.diag("file", "a big file arrived from another device", "");
@@ -430,7 +496,12 @@ impl Core {
     }
 
     fn defer_big_save(&mut self, id: &MessageId) {
-        let retry = self.now().saturating_add(STALL_MS);
+        // 30 s, then twice as long each time, at most about 16 minutes: a failing disk is not read through every half
+        // minute.
+        let fails = self.media.big.save_fails.entry(id.to_string()).or_default();
+        *fails = fails.saturating_add(1);
+        let wait = STALL_MS.saturating_mul(1 << (*fails - 1).min(5));
+        let retry = self.now().saturating_add(wait);
         self.media.big.retry_save.insert(id.to_string(), retry);
         self.save_big();
     }
@@ -456,9 +527,11 @@ impl Core {
     /// What a device of ours that holds a big file tells another that asked for it by message id.
     pub(super) fn big_have(&mut self, id: &MessageId) -> Option<Value> {
         let info = self.ports.storage.file_info(id).ok()??;
-        let sha = is_big(info.size)
-            .then(|| self.stored_hash(id, info.size))
-            .flatten()?;
+        let sha = if is_big(info.size) {
+            self.cached_hash(id, info.size)?
+        } else {
+            return None;
+        };
         Some(json!({
             "t": "media-have", "id": id, "big": { "sha": sha, "size": info.size }, "name": info.name, "mime": info.mime,
         }))
