@@ -100,8 +100,8 @@ enum class ConnectionPath(val label: String, val detail: String) {
         "Connected over Bluetooth LE within radio range. No internet or server is involved.",
     ),
     DIRECT_LAN(
-        "Direct, same network",
-        "Both devices are on the same network and talk straight to each other.",
+        "Direct, peer to peer",
+        "The devices communicate directly without a relay.",
     ),
     DIRECT_P2P(
         "Direct, peer to peer",
@@ -109,19 +109,20 @@ enum class ConnectionPath(val label: String, val detail: String) {
     ),
     RELAYED(
         "Relayed through TURN",
-        "No direct path was possible, so traffic passes through a TURN relay server. " +
+        "Traffic passes through a TURN relay server. " +
             "It is still end-to-end encrypted, but the relay sees that you are talking and when.",
     ),
 }
 
 /**
  * Maps the selected candidate pair's types (host / srflx / prflx / relay) to the
- * route the traffic really takes. Null while either type is unknown.
+ * route the traffic really takes. One relay candidate is enough to identify a relayed path.
  */
 fun classifyConnectionPath(localType: String?, remoteType: String?): ConnectionPath? {
-    if (localType.isNullOrEmpty() || remoteType.isNullOrEmpty()) return null
+    if (localType == "relay" || remoteType == "relay") return ConnectionPath.RELAYED
+    fun direct(type: String?) = type == "host" || type == "srflx" || type == "prflx"
+    if (!direct(localType) || !direct(remoteType)) return null
     return when {
-        localType == "relay" || remoteType == "relay" -> ConnectionPath.RELAYED
         localType == "host" && remoteType == "host" -> ConnectionPath.DIRECT_LAN
         else -> ConnectionPath.DIRECT_P2P
     }

@@ -87,6 +87,9 @@ class NetworkConfigTest {
         assertEquals(ConnectionPath.RELAYED, classifyConnectionPath("relay", "host"))
         assertEquals(ConnectionPath.RELAYED, classifyConnectionPath("host", "relay"))
         assertNull(classifyConnectionPath(null, "host"))
+        assertEquals(ConnectionPath.RELAYED, classifyConnectionPath(null, "relay"))
+        assertEquals(ConnectionPath.RELAYED, classifyConnectionPath("relay", null))
+        assertNull(classifyConnectionPath("unknown", "host"))
         assertNull(classifyConnectionPath("host", ""))
     }
 

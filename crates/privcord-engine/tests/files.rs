@@ -674,6 +674,8 @@ fn erasing_a_chat_also_erases_a_saved_part_of_a_file() {
     a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
     b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
     pump_limited(&mut a, &mut b, 150);
+    let mut c = node("carol", &clock);
+    befriend(&mut b, &mut c);
     let held = || {
         b.storage.part_read(&id, 0, 1).unwrap().is_some()
             && b.storage
@@ -682,6 +684,9 @@ fn erasing_a_chat_also_erases_a_saved_part_of_a_file() {
                 .is_some_and(|v| !v.is_empty())
     };
     assert!(held(), "a part of the file was saved");
+    b.core
+        .kill_switch_conversation(ConversationId::Direct(c.uid.clone()), false);
+    assert!(held(), "another chat must keep its file progress");
     let report = b
         .core
         .kill_switch_conversation(ConversationId::Direct(au.clone()), false);

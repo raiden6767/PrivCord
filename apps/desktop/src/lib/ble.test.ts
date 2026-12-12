@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BleTransport, type BleBridge, type BleBridgeEvent } from './ble';
 import { bleAcceptTags, chunkMessage } from './bleFraming';
 
@@ -145,4 +145,29 @@ describe('BleTransport (fake bridge; no hardware)', () => {
     expect(seen.errors.some((m) => /write failed/i.test(m))).toBe(true);
     expect(t.isOpen).toBe(false);
   });
+});
+
+it('closes a stalled write once and drops queued chunks and late errors', async () => {
+  const { t, emit, bridge, seen, log } = setup();
+  await t.connect(secret);
+  emit({ kind: 'open', maxChunk: 8 });
+  let reject!: (error: Error) => void;
+  const write = vi.fn(() => new Promise<void>((_, fail) => { reject = fail; }));
+  bridge.write = write;
+  vi.useFakeTimers();
+  try {
+    t.sendText('a message spanning several chunks');
+    t.sendText('queued');
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(t.isOpen).toBe(false);
+    expect(seen.errors).toEqual(['Bluetooth write timed out.']);
+    reject(new Error('late error'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(write).toHaveBeenCalledOnce();
+    expect(log.disconnects).toBe(1);
+    expect(seen.close).toBe(1);
+    expect(seen.errors).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

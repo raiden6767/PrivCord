@@ -569,6 +569,11 @@ impl FileAssembler {
         (t.next > 0).then(|| (&t.offer, t.bytes.range(from, to.min(t.next))))
     }
 
+    /// The active offer, including transfers still waiting for the first chunk.
+    pub fn active_offer(&self, id: &MessageId) -> Option<&FileOffer> {
+        self.active.get(id.as_str()).map(|t| &t.offer)
+    }
+
     /// Ids of the transfers in progress.
     pub fn active_ids(&self) -> Vec<MessageId> {
         self.active

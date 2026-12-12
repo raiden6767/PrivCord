@@ -132,14 +132,26 @@ export class BleTransport implements MessageTransport {
 
   private writeChunks(chunks: Uint8Array[]): boolean {
     if (!this.open) return false;
-    for (const chunk of chunks) {
-      this.writes = this.writes
-        .then(() => (this.open ? this.bridge.write(hex(chunk)) : undefined))
-        .catch((error) => {
-          this.handlers.onError(`Bluetooth write failed: ${String(error)}`);
+    // Queue a frame, not thousands of promise callbacks for its individual chunks.
+    this.writes = this.writes.then(async () => {
+      for (const chunk of chunks) {
+        if (!this.open) return;
+        const timer = setTimeout(() => {
+          if (!this.open) return;
+          this.handlers.onError('Bluetooth write timed out.');
           this.close();
-        });
-    }
+        }, 30_000);
+        try {
+          await this.bridge.write(hex(chunk));
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }).catch((error) => {
+      if (!this.open) return;
+      this.handlers.onError(`Bluetooth write failed: ${String(error)}`);
+      this.close();
+    });
     return true;
   }
 

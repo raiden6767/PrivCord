@@ -27,31 +27,51 @@ export function playedBars(currentTime: number, duration: number, bars: number):
 
 const cache = new Map<string, { peaks: number[]; duration: number }>();
 
+// Limit peak memory when several recordings enter the viewport together.
+// Keep the queue usable after an unsupported recording fails to decode.
+let pending: Promise<void> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const result = pending.then(work);
+  pending = result.then(() => undefined, () => undefined);
+  return result;
+}
+
 /** Decode the audio and reduce it to bars; cached per message id. Rejects when the browser cannot decode it. */
-export async function waveformFor(id: string, data: ArrayBuffer, buckets = 48): Promise<{ peaks: number[]; duration: number }> {
-  const hit = cache.get(id);
-  if (hit) return hit;
-  const ctx = new OfflineAudioContext(1, 1, 44100);
-  const audio = await ctx.decodeAudioData(data);
-  const peaks = bucketPeaks(
-    Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i)),
-    buckets,
-  );
-  if (peaks.length === 0) throw new Error('empty audio');
-  const waveform = { peaks, duration: audio.duration };
-  cache.set(id, waveform);
-  return waveform;
+export async function waveformFor(id: string, blob: Blob, buckets = 48, signal?: AbortSignal): Promise<{ peaks: number[]; duration: number }> {
+  return oneAtATime(async () => {
+    if (signal?.aborted) throw new Error('Preview closed');
+    const key = JSON.stringify([id, buckets]);
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const ctx = new OfflineAudioContext(1, 1, 44100);
+    const data = await blob.arrayBuffer();
+    if (signal?.aborted) throw new Error('Preview closed');
+    const audio = await ctx.decodeAudioData(data);
+    const peaks = bucketPeaks(
+      Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i)),
+      buckets,
+    );
+    if (peaks.length === 0) throw new Error('empty audio');
+    const waveform = { peaks, duration: audio.duration };
+    if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+    cache.set(key, waveform);
+    return waveform;
+  });
 }
 
 
 /** Give an unindexed recording a seekable playback source without changing the stored attachment. */
-export async function seekableWav(blob: Blob): Promise<Blob | null> {
+export async function seekableWav(blob: Blob, signal?: AbortSignal): Promise<Blob | null> {
+  return oneAtATime(() => signal?.aborted ? Promise.resolve(null) : convertWav(blob, signal));
+}
+
+async function convertWav(blob: Blob, signal?: AbortSignal): Promise<Blob | null> {
   const ctx = new OfflineAudioContext(1, 1, 44100);
   const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
   const channels = Math.min(audio.numberOfChannels, 2);
   // Bound the temporary allocation. Five-minute recordings fit even in stereo.
   const size = audio.length * channels * 2;
-  if (size > 64 * 1024 * 1024) return null;
+  if (signal?.aborted || size > 64 * 1024 * 1024) return null;
   const bytes = new ArrayBuffer(44 + size);
   const view = new DataView(bytes);
   for (const [offset, tag] of [[0, 'RIFF'], [8, 'WAVE'], [12, 'fmt '], [36, 'data']] as const) {

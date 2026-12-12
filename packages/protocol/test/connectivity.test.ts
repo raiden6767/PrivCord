@@ -193,6 +193,8 @@ describe('connection path', () => {
     expect(classifyPath('relay', 'srflx').kind).toBe('relayed');
     expect(classifyPath('host', 'relay').kind).toBe('relayed');
     expect(classifyPath('unknown', 'host').kind).toBe('unknown');
+    expect(classifyPath('relay', 'unknown').kind).toBe('relayed');
+    expect(classifyPath('unknown', 'relay').kind).toBe('relayed');
   });
 
   it('reads the selected pair out of getStats', () => {
