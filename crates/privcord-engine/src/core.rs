@@ -813,10 +813,15 @@ impl Core {
             }
             _ => trust,
         };
+        // A name the person gave this friend (it differs from the one on their card) survives meeting them again.
+        let name = match self.contacts.get(&contact.uid) {
+            Some(e) if e.stored.name != e.contact.card.name => e.stored.name.clone(),
+            _ => contact.card.name.clone(),
+        };
         let stored = StoredContact {
             uid: contact.uid.clone(),
             card: card_text.trim().to_owned(),
-            name: contact.card.name.clone(),
+            name,
             trust,
             checked: self
                 .contacts
