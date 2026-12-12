@@ -155,8 +155,13 @@ export class HostedRuntime {
 
   /** Start listening to what the engine asks for. */
   async attach(): Promise<void> {
-    const on = async (event: string, handler: (payload: never) => void) => {
-      this.unsubscribe.push(await this.o.engine.on(event, handler as (payload: unknown) => void));
+    const on = async <T>(event: string, handler: (payload: T) => void) => {
+      if (this.stopped) return;
+      const off = await this.o.engine.on(event, (payload) => {
+        if (!this.stopped) handler(payload as T);
+      });
+      if (this.stopped) off();
+      else this.unsubscribe.push(off);
     };
     await on('event', (e: unknown) => this.onEngineEvent(e));
     await on('frame', (p: { peer: string; frame: string }) => this.onFrame(p.peer, p.frame));
@@ -174,16 +179,21 @@ export class HostedRuntime {
     await on('signal-unsubscribe', (p: { mailbox: string }) => this.unsubscribeMailbox(p.mailbox));
     await on('signal-put', (p: { mailbox: string; blob: string; kind: string; ttlSec: number }) => void this.put(p));
     if (this.o.nativeSignaling) {
+      let receivedStatus = false;
       await on('signal-status', (p: { online: boolean }) => {
+        receivedStatus = true;
         const online = p.online === true;
         if (online !== this.nativeOnline) diag('net', 'native relay status', online ? 'online' : 'offline');
         this.nativeOnline = online;
         this.o.changed();
       });
-      this.nativeOnline = await this.o.nativeSignaling().catch(() => false);
+      if (this.stopped) return;
+      const initial = await this.o.nativeSignaling().catch(() => false);
+      if (!receivedStatus) this.nativeOnline = initial;
       diag('net', 'native relay status at start', this.nativeOnline ? 'online' : 'offline');
     }
     // Dial everyone the moment the relays come online instead of waiting out the engine's retry delay.
+    if (this.stopped) return;
     this.watcher = setInterval(() => this.checkOnline(), 1_000);
   }
 
@@ -335,9 +345,11 @@ export class HostedRuntime {
     const link = this.newLink(peer);
     link.manual = true;
     try {
-      return await link.transport.createOffer();
+      const offer = await link.transport.createOffer();
+      if (this.links.get(peer) !== link) throw new Error('This connection attempt ended.');
+      return offer;
     } catch (error) {
-      this.closeLink(peer, false);
+      if (this.links.get(peer) === link) this.closeLink(peer, false);
       throw error;
     }
   }
@@ -347,9 +359,11 @@ export class HostedRuntime {
     const link = this.newLink(peer);
     link.manual = true;
     try {
-      return await link.transport.acceptOffer(sdp);
+      const answer = await link.transport.acceptOffer(sdp);
+      if (this.links.get(peer) !== link) throw new Error('This connection attempt ended.');
+      return answer;
     } catch (error) {
-      this.closeLink(peer, false);
+      if (this.links.get(peer) === link) this.closeLink(peer, false);
       throw error;
     }
   }
@@ -442,6 +456,7 @@ export class HostedRuntime {
     const network = this.o.network();
     if (network.transportMode !== 'INTERNET_ONLY') this.maybeBluetooth(peer);
     if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode) return; // radio-only or private mode: never start WebRTC
+    if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
     const waiting = this.links.get(peer);
     if (waiting?.manual && !waiting.transport.isOpen) return; // a code is out: leave it alone
     if (!this.hubsOnline()) {
@@ -455,13 +470,11 @@ export class HostedRuntime {
     if (existing && !existing.transport.isOpen && now - existing.startedAt < OFFER_TIMEOUT_MS) return;
     this.attempts.set(peer, (this.attempts.get(peer) ?? 0) + 1);
     if (initiator) await this.offer(peer);
-    else await this.send_signal(peer, 'ready');
+    else await this.send_signal(peer, 'ready').catch(() => diag('link', 'ready signal failed'));
   }
 
   private async send_signal(peer: string, kind: 'ready' | 'offer' | 'answer', sdp?: string): Promise<void> {
-    await this.o.engine.call('send_signal', { peer, kind, sdp }).catch(() => {
-      diag('link', 'signaling message could not be sent', kind);
-    });
+    await this.o.engine.call('send_signal', { peer, kind, sdp });
   }
 
   private newLink(peer: string): Link {
@@ -473,16 +486,15 @@ export class HostedRuntime {
     this.closeLink(peer, false);
     // The old link reports its closing a moment after the new one is in place; that must not take the new one down.
     let mine: LinkTransport | undefined;
+    const current = () => !this.stopped && !!mine && this.links.get(peer)?.transport === mine;
     const handlers: PeerTransportHandlers = {
-      onOpen: () => void this.opened(peer),
-      onClose: () => {
-        const current = this.links.get(peer);
-        if (current && mine && current.transport !== mine) return;
-        this.closeLink(peer, true);
+      onOpen: () => { if (current()) void this.opened(peer); },
+      onClose: () => { if (current()) this.closeLink(peer, true); },
+      onFrame: (data) => {
+        if (current()) void this.o.engine.frameReceived(peer, data).catch(() => undefined);
       },
-      onFrame: (data) => void this.o.engine.frameReceived(peer, data).catch(() => undefined),
-      onStateChange: () => this.o.changed(),
-      onError: () => diag('link', 'WebRTC transport error'),
+      onStateChange: () => { if (current()) this.o.changed(); },
+      onError: () => { if (current()) diag('link', 'WebRTC transport error'); },
     };
     const rtc = this.o.rtcConfig();
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
@@ -496,9 +508,10 @@ export class HostedRuntime {
     const link = this.newLink(peer);
     try {
       const sdp = await link.transport.createOffer();
-      await this.send_signal(peer, 'offer', sdp);
+      if (this.links.get(peer) === link) await this.send_signal(peer, 'offer', sdp);
     } catch {
-      diag('link', 'offer creation failed');
+      if (this.links.get(peer) !== link) return;
+      diag('link', 'offer could not be created or sent');
       this.closeLink(peer, false);
     }
   }
@@ -510,6 +523,7 @@ export class HostedRuntime {
     const manual = this.links.get(peer);
     if (manual?.manual && !manual.transport.isOpen && kind !== 'Answer') return;
     if (kind === 'Ready') {
+      if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
       // They are online right now: forget the retry delay for this friend and offer without waiting.
       void this.o.engine.call('reset_dial_backoff', { peer }).catch(() => undefined);
       const existing = this.links.get(peer);
@@ -518,8 +532,10 @@ export class HostedRuntime {
     } else if (kind === 'Offer' && sdp) {
       const link = this.newLink(peer);
       try {
-        await this.send_signal(peer, 'answer', await link.transport.acceptOffer(sdp));
+        const answer = await link.transport.acceptOffer(sdp);
+        if (this.links.get(peer) === link) await this.send_signal(peer, 'answer', answer);
       } catch {
+        if (this.links.get(peer) !== link) return;
         diag('link', 'offer could not be answered');
         this.closeLink(peer, false);
       }
@@ -536,9 +552,14 @@ export class HostedRuntime {
     this.attempts.delete(peer);
     link.manual = false;
     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background.
-    await this.o.engine.linkUp(peer, 'unknown', 'encrypted').catch(() => {
+    try {
+      await this.o.engine.linkUp(peer, 'unknown', 'encrypted');
+    } catch {
+      if (this.links.get(peer) === link) this.closeLink(peer, true);
       diag('link', 'secure link could not be registered');
-    });
+      return;
+    }
+    if (this.links.get(peer) !== link) return;
     diag('link', 'secure data channel open');
     this.o.changed();
     void this.measurePath(peer, link);
@@ -547,6 +568,7 @@ export class HostedRuntime {
   private async measurePath(peer: string, link: Link): Promise<void> {
     try {
       const stats = await link.transport.getStats();
+      if (this.links.get(peer) !== link) return;
       const pair = stats ? selectedPairFromStats(stats as never) : null;
       const path = pair ? classifyPath(pair.local, pair.remote) : classifyPath('unknown', 'unknown');
       await this.o.engine.call('set_link_path', { peer, path: PATH_NAMES[path.kind] ?? 'unknown' });
@@ -600,7 +622,9 @@ export class HostedRuntime {
     link.writing = true;
     try {
       while (link.outbound.length > 0 && !link.closing) {
-        if (!(await link.transport.drain(1_000_000, 60_000))) {
+        const ready = await link.transport.drain(1_000_000, 60_000).catch(() => false);
+        if (this.links.get(peer) !== link) return;
+        if (!ready) {
           diag('link', 'data channel stayed backed up');
           this.closeLink(peer, true);
           return;

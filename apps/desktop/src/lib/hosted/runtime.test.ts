@@ -310,3 +310,104 @@ describe('HostedRuntime relays', () => {
     t.runtime.stop();
   });
 });
+
+describe('connection replacement', () => {
+  it('releases an unsent offer so the next dial can run immediately', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      const invoke = t.bridge.invoke;
+      t.bridge.invoke = async (command, args) => {
+        if (command === 'send_signal') throw new Error('NoRoute');
+        return invoke(command, args);
+      };
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(t.transports[0]!.closed).toBe(true);
+      t.bridge.invoke = invoke;
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(sentSignals(t.calls)).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('does not leave listeners attached when stopped during startup', async () => {
+    const t = setup();
+    const attaching = t.runtime.attach();
+    t.runtime.stop();
+    await attaching;
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      expect(t.hub.onBlob).toBeNull();
+    } finally { t.runtime.stop(); }
+  });
+
+  it('keeps a working channel on a duplicate ready or dial event', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      await t.runtime.manualOffer('bbb');
+      const original = t.transports[0]!;
+      original.isOpen = true;
+      original.handlers.onOpen();
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Ready', sdp: null } });
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(original.closed).toBe(false);
+      expect(t.transports).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  for (const ok of [true, false]) {
+    it(`ignores a delayed buffer result (${ok}) and callbacks from a replaced transport`, async () => {
+      const t = setup();
+      await t.runtime.attach();
+      try {
+        await t.runtime.manualOffer('bbb');
+        const old = t.transports[0]!;
+        old.isOpen = true;
+        let finish!: (result: boolean) => void;
+        old.drain = () => new Promise<boolean>((resolve) => { finish = resolve; });
+        t.emit('frame', { peer: 'bbb', frame: 'stale' });
+        await t.runtime.manualOffer('bbb');
+        old.handlers.onOpen();
+        old.handlers.onFrame('old data');
+        finish(ok);
+        await flush();
+        expect(t.transports[1]!.closed).toBe(false);
+        expect(old.sent).toEqual([]);
+        expect(t.calls.filter((c) => ['link_up', 'frame_received', 'link_down'].includes(c.command))).toEqual([]);
+      } finally { t.runtime.stop(); }
+    });
+  }
+
+  it('does not publish an answer from a superseded negotiation', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      for (const sdp of ['first', 'second']) {
+        t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp } });
+      }
+      await flush();
+      expect(sentSignals(t.calls)).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('uses a live status event over an older initial relay status', async () => {
+    let finish!: (online: boolean) => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const t = setup({}, { nativeSignaling: () => new Promise<boolean>((resolve) => { finish = resolve; started(); }) });
+    const attached = t.runtime.attach();
+    await ready;
+    t.emit('signal-status', { online: true });
+    finish(false);
+    await attached;
+    try { expect(t.runtime.signalingStatus()).toBe('online'); }
+    finally { t.runtime.stop(); }
+  });
+});
