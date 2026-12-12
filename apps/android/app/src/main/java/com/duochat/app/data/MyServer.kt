@@ -239,7 +239,7 @@ object MyServer {
             val identity = info?.identity
             if (identity?.state == ServerIdentity.State.CHANGED) continue
             if (saved.key.isNotEmpty() &&
-                (info == null || identity == null || identity.key != saved.key || info.error != null ||
+                (info == null || identity == null || identity.key != saved.key ||
                     (identity.state != ServerIdentity.State.VERIFIED && identity.state != ServerIdentity.State.NEW) ||
                     now - info.checkedAt >= RECHECK_MS)
             ) continue

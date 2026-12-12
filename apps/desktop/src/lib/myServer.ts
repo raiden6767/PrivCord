@@ -306,7 +306,9 @@ export function overlay(net: NetworkConfig, servers: Known[]): NetworkConfig {
   for (const { saved, info } of servers) {
     // A server that is not the one that was added gets nothing: no relay address (it would carry the token), no login.
     if (info?.identity?.state === 'changed') continue;
-    if (saved.key && (info?.identity?.key !== saved.key || info.error
+    // A refresh that only failed to reach the server (`info.error`) keeps the identity it proved before: the relay stays in use
+    // until that proof is older than RECHECK_MS, so one dropped request does not take the relay away for minutes.
+    if (saved.key && (info?.identity?.key !== saved.key
         || (info.identity.state !== 'verified' && info.identity.state !== 'new')
         || Date.now() - info.checkedAt >= RECHECK_MS)) continue;
     const url = relayUrl(saved);

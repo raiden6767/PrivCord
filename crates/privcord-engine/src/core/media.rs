@@ -31,6 +31,9 @@ const KV_PARTS: &str = "media.parts.";
 /// at most this many times in one run: a file that every device has deleted must not be asked for for ever.
 const ASK_AGAIN_MS: i64 = 6 * 3600 * 1000;
 const ASK_AT_MOST: u32 = 12;
+/// A file asked for over a direct link, and still not whole after this long, is asked for again over the same link: the
+/// other device says nothing when it cannot send (on mobile data, low battery), and the link may stay up for days.
+const ASK_LINK_AGAIN_MS: i64 = 30 * 60 * 1000;
 /// A file that is wanted is first given this long to arrive by itself (its pieces are usually already on their way): asking
 /// at once would make the other device put them up a second time.
 const FIRST_ASK_AFTER_MS: i64 = 5 * 60 * 1000;
@@ -50,8 +53,8 @@ pub(super) struct MediaState {
     fetching: HashMap<String, (MessageId, MediaAssembler)>,
     /// Labels we listen on at the relay.
     subscribed: std::collections::HashSet<String>,
-    /// (label, device address) pairs already asked for a file over a direct link.
-    asked: std::collections::HashSet<(String, String)>,
+    /// (label, device address) pairs asked for a file over a direct link, and when.
+    asked: HashMap<(String, String), i64>,
     /// Whether bulk work may run now (the background plan; on until a platform says otherwise).
     pub(super) bulk: bool,
     /// When (ms) the stored messages were last looked through for files this device lacks.
@@ -69,7 +72,7 @@ impl Default for MediaState {
         Self {
             fetching: HashMap::new(),
             subscribed: std::collections::HashSet::new(),
-            asked: std::collections::HashSet::new(),
+            asked: HashMap::new(),
             bulk: true,
             upload_trouble: std::collections::HashSet::new(),
             asked_relay: HashMap::new(),
@@ -353,9 +356,18 @@ impl Core {
                     continue;
                 }
                 let key = (mbox.label.clone(), peer.to_string());
-                if self.media.asked.insert(key) {
+                let now = self.now();
+                let due = self
+                    .media
+                    .asked
+                    .get(&key)
+                    .is_none_or(|at| now.saturating_sub(*at) >= ASK_LINK_AGAIN_MS);
+                if due {
                     let frame = serde_json::json!({ "v": 1, "kind": "media_want", "id": mid, "ref": w.reference });
-                    self.send_secure(&peer, &frame);
+                    // Marked as asked only once it went out: a request that never left is made again.
+                    if self.send_secure(&peer, &frame) {
+                        self.media.asked.insert(key, now);
+                    }
                 }
             }
             if relay
@@ -420,7 +432,7 @@ impl Core {
     pub(super) fn media_link_down(&mut self, peer: &UserId) {
         self.media
             .asked
-            .retain(|(_, address)| address != peer.as_str());
+            .retain(|(_, address), _| address != peer.as_str());
         self.media.big.forget_requests();
     }
 
@@ -660,6 +672,7 @@ impl Core {
         );
         for (index, data) in pieces {
             let Ok(blob) = mbox.seal(&device, index, data, &mut *self.ports.entropy) else {
+                self.requeue_last(&mut out, &id);
                 return;
             };
             if self
@@ -676,6 +689,8 @@ impl Core {
                         "",
                     );
                 }
+                // To the back of the line: one file the relay keeps refusing must not hold every other file back.
+                self.requeue_last(&mut out, &id);
                 return;
             }
         }
@@ -686,6 +701,15 @@ impl Core {
             "",
         );
         done(self, &mut out);
+    }
+
+    /// A file whose upload failed waits behind the others.
+    fn requeue_last(&mut self, out: &mut Vec<String>, id: &str) {
+        if out.len() > 1 && out.first().is_some_and(|f| f == id) {
+            let first = out.remove(0);
+            out.push(first);
+            self.save_json(KV_OUT, out);
+        }
     }
 
     pub(super) fn is_media_mailbox(&self, mailbox: &str) -> bool {
@@ -848,7 +872,7 @@ impl Core {
         if self.media.subscribed.remove(mailbox) {
             self.ports.transport.signal_unsubscribe(mailbox);
         }
-        self.media.asked.retain(|(l, _)| l != mailbox);
+        self.media.asked.retain(|(l, _), _| l != mailbox);
         let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
         let Some(w) = wanted.remove(id.as_str()) else {
             return;

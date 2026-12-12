@@ -303,12 +303,10 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     }
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let router = net::router(app.clone());
-    peers::keep_fresh(app.clone(), stopped.clone());
-    tunnel::keep_up(app.clone(), stopped.clone());
-    backups::keep_backing_up(app.clone(), stopped.clone());
     let mut for_server = stopped.clone();
-    // HTTPS: the same web side, over TLS, on its own port.
-    let (tls_addr, tls_server) = match (&tls, https_listen.is_empty()) {
+    // Everything that can fail (a port taken, the admin files) is done before any task is started: a start that fails then
+    // leaves nothing running that still holds the event database or a port, so the supervisor's fallback start can reuse them.
+    let tls_ready = match (&tls, https_listen.is_empty()) {
         (Some(t), false) => {
             let tcp = tokio::net::TcpListener::bind(&https_listen)
                 .await
@@ -316,6 +314,45 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
             let listener =
                 tls::TlsListener::new(tcp, t.https.clone()).map_err(|e| e.to_string())?;
             let addr = axum::serve::Listener::local_addr(&listener).map_err(|e| e.to_string())?;
+            Some((listener, addr))
+        }
+        _ => None,
+    };
+    enum AdminIo {
+        Tls(tls::TlsListener),
+        Plain(tokio::net::TcpListener),
+    }
+    let admin_ready = if admin_cfg.enabled {
+        let (state, first) = admin::AdminState::open(
+            &data_dir,
+            app.clone(),
+            tls.as_ref().is_some_and(|t| t.self_signed),
+        )?;
+        let tcp = tokio::net::TcpListener::bind(&admin_cfg.listen)
+            .await
+            .map_err(|e| {
+                format!(
+                    "could not listen for the admin panel on {}: {e}",
+                    admin_cfg.listen
+                )
+            })?;
+        let bound = tcp.local_addr().map_err(|e| e.to_string())?;
+        let io = match (admin_cfg.tls, &tls) {
+            (true, Some(t)) => AdminIo::Tls(
+                tls::TlsListener::new(tcp, t.https.clone()).map_err(|e| e.to_string())?,
+            ),
+            _ => AdminIo::Plain(tcp),
+        };
+        Some((state, first, io, bound))
+    } else {
+        None
+    };
+    peers::keep_fresh(app.clone(), stopped.clone());
+    tunnel::keep_up(app.clone(), stopped.clone());
+    backups::keep_backing_up(app.clone(), stopped.clone());
+    // HTTPS: the same web side, over TLS, on its own port.
+    let (tls_addr, tls_server) = match tls_ready {
+        Some((listener, addr)) => {
             let routes = net::router(app.clone());
             let mut stop_tls = stopped.clone();
             let task = tokio::spawn(async move {
@@ -326,50 +363,33 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
             });
             (Some(addr), Some(task))
         }
-        _ => (None, None),
+        None => (None, None),
     };
     // The admin panel, on its own listener.
-    let (admin_addr, admin_server, admin_token) = if admin_cfg.enabled {
-        let (state, first) = admin::AdminState::open(
-            &data_dir,
-            app.clone(),
-            tls.as_ref().is_some_and(|t| t.self_signed),
-        )?;
-        let _ = app.admin.set(Arc::downgrade(&state));
-        let tcp = tokio::net::TcpListener::bind(&admin_cfg.listen)
-            .await
-            .map_err(|e| {
-                format!(
-                    "could not listen for the admin panel on {}: {e}",
-                    admin_cfg.listen
-                )
-            })?;
-        let bound = tcp.local_addr().map_err(|e| e.to_string())?;
-        let routes = admin::router(state);
-        let mut stop_admin = stopped.clone();
-        let shutdown = async move {
-            let _ = stop_admin.wait_for(|s| *s).await;
-        };
-        let task = match (admin_cfg.tls, &tls) {
-            (true, Some(t)) => {
-                let listener =
-                    tls::TlsListener::new(tcp, t.https.clone()).map_err(|e| e.to_string())?;
-                tokio::spawn(async move {
+    let (admin_addr, admin_server, admin_token) = match admin_ready {
+        Some((state, first, io, bound)) => {
+            let _ = app.admin.set(Arc::downgrade(&state));
+            let routes = admin::router(state);
+            let mut stop_admin = stopped.clone();
+            let shutdown = async move {
+                let _ = stop_admin.wait_for(|s| *s).await;
+            };
+            let task = match io {
+                AdminIo::Tls(listener) => tokio::spawn(async move {
                     serve::run(listener, routes, http_limits, shutdown).await;
-                })
-            }
-            _ => {
-                let listener = tcp.tap_io(|c| {
-                    let _ = c.set_nodelay(true);
-                });
-                tokio::spawn(async move {
-                    serve::run(listener, routes, http_limits, shutdown).await;
-                })
-            }
-        };
-        (Some(bound), Some(task), first)
-    } else {
-        (None, None, None)
+                }),
+                AdminIo::Plain(tcp) => {
+                    let listener = tcp.tap_io(|c| {
+                        let _ = c.set_nodelay(true);
+                    });
+                    tokio::spawn(async move {
+                        serve::run(listener, routes, http_limits, shutdown).await;
+                    })
+                }
+            };
+            (Some(bound), Some(task), first)
+        }
+        None => (None, None, None),
     };
     // A renewed certificate file is picked up without a restart.
     let cert_watch = tls.clone().map(|t| {

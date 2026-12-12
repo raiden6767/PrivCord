@@ -25,6 +25,7 @@ export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; e
       await action();
       setOpen(false);
       setPhrase('');
+      setPassphrase('');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

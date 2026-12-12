@@ -338,6 +338,11 @@ impl Core {
                     privcord_crypto::devices::DeviceError::TooMany => ErrorCode::GroupFull,
                     _ => ErrorCode::Crypto,
                 })?;
+            // The grant goes out first: a device list that names a device which never received its grant would wait for
+            // it for ever (it would show as a device that never answers a sync check).
+            if !self.link_put(&mailbox, STEP_GRANT, &grant) {
+                return Ok(false);
+            }
             self.ports.storage.apply(&[StorageOp::SetKv {
                 key: super::devices::KV_DEVICE_LIST.into(),
                 value: list.to_json().into_bytes(),
@@ -346,7 +351,7 @@ impl Core {
             if let Some(s) = self.sync.as_mut() {
                 s.devices_changed(&list);
             }
-            let sent = self.link_put(&mailbox, STEP_GRANT, &grant);
+            let sent = true;
             // This device list is the first authoritative indication that another install exists.
             // Backfill now so a freshly linked install does not depend on a later device-list echo.
             self.backfill();

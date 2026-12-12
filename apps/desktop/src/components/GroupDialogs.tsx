@@ -265,7 +265,8 @@ export function GroupDetailsDialog({
                 disabled={picked.size === 0}
                 onClick={() =>
                   void run(async () => {
-                    for (const uid of picked) await engine!.addGroupMember(group.groupId, uid);
+                    // After a partial failure the ones already added are members now: a retry must skip them.
+                    for (const uid of picked) if (!memberIds.has(uid)) await engine!.addGroupMember(group.groupId, uid);
                     reset();
                     setAdding(false);
                   })

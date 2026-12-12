@@ -59,7 +59,13 @@ object AutoBackup {
             val name = PREFIX + java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.ROOT).format(java.util.Date(now)) + ".txt"
             val doc = DocumentsContract.createDocument(c.contentResolver, parent, "text/plain", name)
                 ?: error("The folder refused a new file. Choose the folder again.")
-            c.contentResolver.openOutputStream(doc)?.use { it.write(text.toByteArray()) } ?: error("Could not write the file.")
+            try {
+                c.contentResolver.openOutputStream(doc)?.use { it.write(text.toByteArray()) } ?: error("Could not write the file.")
+            } catch (e: Throwable) {
+                // A half-written file would count as one of the three newest, and the next success would prune a good one for it.
+                runCatching { DocumentsContract.deleteDocument(c.contentResolver, doc) }
+                throw e
+            }
             prune(c, tree)
         }
         prefs(c).edit().apply {

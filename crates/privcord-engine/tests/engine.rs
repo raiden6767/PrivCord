@@ -975,6 +975,23 @@ fn a_friend_can_be_given_a_name_of_your_own_and_it_can_be_cleared() {
 }
 
 #[test]
+fn meeting_a_friend_again_keeps_the_name_you_gave_them() {
+    let (mut a, b, _au, bu) = pair();
+    a.core.rename_contact(&bu, "Mum").unwrap();
+    let card = b.core.own_card(None).unwrap();
+    a.core.add_contact(&card, ContactTrust::Introduced).unwrap();
+    let shown = a
+        .core
+        .snapshot()
+        .contacts
+        .iter()
+        .find(|c| c.uid == bu)
+        .map(|c| c.display_name.clone())
+        .unwrap();
+    assert_eq!(shown, "Mum");
+}
+
+#[test]
 fn the_route_of_a_link_that_is_already_up_can_be_corrected_afterwards() {
     use privcord_engine::LinkSecurity;
     let (mut a, mut b, au, bu) = pair();

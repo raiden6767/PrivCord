@@ -147,6 +147,11 @@ impl Core {
         self.invites.hellos.contains_key(person)
     }
 
+    /// A blob that could not be handled yet counts as new again when it is replayed (see `handle_own_blob`).
+    pub(super) fn forget_seen_blob(&mut self, id: &str) {
+        self.invites.seen.forget(id);
+    }
+
     pub(super) fn invite_progress(&self) -> Option<String> {
         self.invites.answer.as_ref()?.progress.map(str::to_owned)
     }
