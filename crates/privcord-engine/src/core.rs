@@ -1370,25 +1370,28 @@ impl Core {
         let Some(mut session) = self.peers.get_mut(peer).and_then(|p| p.session.take()) else {
             return;
         };
+        // Looked up before the match: a session taken out above must always go back, or the link would sit "connecting"
+        // with nothing to finish it (and never be dialed again).
+        let own_key = if matches!(session, Session::Secure(_)) {
+            None
+        } else {
+            self.link_key(peer)
+        };
         let outcome = match &mut session {
             Session::Secure(channel) => Hello::from_value(value)
                 .map(|hello| channel.accept(&hello).map(|()| Vec::new()).map_err(|_| ())),
-            Session::Legacy(auth) => {
-                let Some(own) = self.link_key(peer) else {
-                    return;
-                };
-                match auth.on_frame(&own, value) {
+            Session::Legacy(auth) => match own_key.as_ref() {
+                None => Some(Err(())),
+                Some(own) => match auth.on_frame(own, value) {
                     Ok(Some(out)) => Some(Ok(out)),
                     Ok(None) => None,
                     Err(_) => Some(Err(())),
-                }
-            }
-            Session::Layered(l) => {
-                let Some(own) = self.link_key(peer) else {
-                    return;
-                };
-                Self::layered_step(l, &own, value)
-            }
+                },
+            },
+            Session::Layered(l) => match own_key.as_ref() {
+                None => Some(Err(())),
+                Some(own) => Self::layered_step(l, own, value),
+            },
         };
         let ready = match &session {
             Session::Secure(c) => c.ready(),

@@ -627,6 +627,7 @@ impl Core {
         if let Some(o) = notice.as_object_mut() {
             o.insert("t".into(), json!("devices"));
         }
+        let mut changed = false;
         for uid in due {
             if self
                 .put_sealed(&uid, &notice, PutKind::Msg, NOTICE_TTL_SEC)
@@ -634,7 +635,12 @@ impl Core {
             {
                 told.insert(uid.to_string(), list.version);
                 told_at.insert(uid.to_string(), now);
+                changed = true;
             }
+        }
+        // Nothing went out (a friend we cannot seal to yet): no write on every tick for it.
+        if !changed {
+            return;
         }
         let _ = self.ports.storage.apply(&[
             Self::told_op(&told),

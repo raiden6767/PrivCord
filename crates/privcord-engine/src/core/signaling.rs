@@ -460,6 +460,7 @@ impl Core {
             // Perhaps their keys or device list have not reached us yet: when the relay hands it over again (every
             // reconnect gives back a week), it gets another try instead of being dropped as "seen before" for good.
             self.sealed.seen.forget(&replay);
+            self.forget_seen_blob(&replay);
             self.diag(
                 "relay",
                 "message from a friend could not be opened or its signature did not match",
@@ -469,6 +470,7 @@ impl Core {
         };
         if !self.known_address(&from) {
             self.sealed.seen.forget(&replay);
+            self.forget_seen_blob(&replay);
             self.diag(
                 "relay",
                 "message from an address not in their device list",
