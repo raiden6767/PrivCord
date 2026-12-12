@@ -175,20 +175,52 @@ impl Core {
                     })
                     .collect();
                 files.sort_unstable_by_key(|(_, meta)| std::cmp::Reverse(meta.client_created_at));
-                let rows: Vec<_> = files.into_iter().take(200).filter_map(|(id, meta)| {
-                    let message = self.message(id)?;
-                    let outgoing = &meta.sender_id == own && !matches!(&meta.conversation, ConversationId::Direct(peer) if peer == own);
+                // Every unfinished transfer is listed, however old (a big file waiting for a device must not drop off
+                // the list because newer ones were added); of the finished ones only the 200 newest.
+                let mut finished = 0usize;
+                let mut rows: Vec<Value> = Vec::new();
+                for (id, meta) in files {
+                    if rows.len() >= 1000 {
+                        break;
+                    }
+                    let Some(message) = self.message(id) else {
+                        continue;
+                    };
+                    let outgoing = &meta.sender_id == own
+                        && !matches!(&meta.conversation, ConversationId::Direct(peer) if peer == own);
                     let stored = self.ports.storage.file_info(id).ok().flatten().is_some();
                     let state = if outgoing {
-                        if meta.delivery_state == DeliveryState::Failed { "failed" }
-                        else if matches!(meta.delivery_state, DeliveryState::Delivered | DeliveryState::Read) { "complete" }
-                        else if self.paused_files.contains(id) { "paused" }
-                        else if self.transfer_waits_for_wifi() { "wifi" }
-                        else if active.contains(id) { "sending" }
-                        else { "waiting" }
-                    } else if stored { "complete" } else { "waiting" };
-                    Some(json!({ "id": id, "conversation": meta.conversation.storage_key(), "name": message.message.text, "outgoing": outgoing, "state": state }))
-                }).collect();
+                        if meta.delivery_state == DeliveryState::Failed {
+                            "failed"
+                        } else if matches!(
+                            meta.delivery_state,
+                            DeliveryState::Delivered | DeliveryState::Read
+                        ) {
+                            "complete"
+                        } else if self.paused_files.contains(id) {
+                            "paused"
+                        } else if self.transfer_waits_for_wifi() {
+                            "wifi"
+                        } else if active.contains(id) {
+                            "sending"
+                        } else {
+                            "waiting"
+                        }
+                    } else if stored {
+                        "complete"
+                    } else if active.contains(id) {
+                        "receiving"
+                    } else {
+                        "waiting"
+                    };
+                    if state == "complete" {
+                        finished += 1;
+                        if finished > 200 {
+                            continue;
+                        }
+                    }
+                    rows.push(json!({ "id": id, "conversation": meta.conversation.storage_key(), "name": message.message.text, "outgoing": outgoing, "state": state }));
+                }
                 json!({ "items": rows, "wifi_only": self.transfer_wifi_only })
             }
             "file_transfer_settings" => json!({

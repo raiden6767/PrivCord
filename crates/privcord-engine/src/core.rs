@@ -1472,6 +1472,7 @@ impl Core {
                 Some("media_piece") => self.on_media_piece(frame),
                 Some("media_big_get") => self.on_media_big_get(peer, frame),
                 Some("media_big_data") => self.on_media_big_data(frame),
+                Some("media_big_none") => self.on_media_big_none(frame),
                 Some("ping") => {
                     let at = frame.get("at").cloned().unwrap_or(Value::Null);
                     self.send_secure(

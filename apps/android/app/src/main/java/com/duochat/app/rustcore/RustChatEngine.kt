@@ -187,6 +187,7 @@ class RustChatEngine(
 
     private suspend fun deliver(block: () -> Unit) {
         var tries = 0
+        var failures = 0
         while (true) {
             try {
                 block()
@@ -194,8 +195,13 @@ class RustChatEngine(
             } catch (busy: uniffi.privcord_ffi.FfiException.Busy) {
                 if (++tries > 4000) return // the engine has been busy for 20 s: give up on this one
                 delay(5)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
-                return
+                // An unexpected native error: try again a few times (the engine may have been mid-restart) before this one
+                // item is dropped, so one hiccup does not lose a frame or a relay blob.
+                if (++failures > 3) return
+                delay(50L * failures)
             }
         }
     }
