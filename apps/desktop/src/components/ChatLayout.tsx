@@ -978,7 +978,8 @@ export function ChatLayout({
       <NukeDialog
         autoRun={panic}
         open={dialog === 'nuke'}
-        onClose={() => setDialog(null)}
+        // A panic wipe that stopped part way must not make the next, manual open of this dialog erase at once.
+        onClose={() => { setDialog(null); setPanic(false); }}
         engine={engine}
         uid={LOCAL_ID}
         peerUid=""

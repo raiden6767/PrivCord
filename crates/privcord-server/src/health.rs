@@ -125,6 +125,8 @@ pub fn data_bytes(dir: &Path) -> u64 {
             return 0;
         };
         rd.filter_map(Result::ok)
+            // A running backup's scratch copies (up to three times the data) are not what the server keeps.
+            .filter(|e| !e.file_name().to_string_lossy().starts_with(".backup-"))
             .map(|e| match e.metadata() {
                 Ok(m) if m.is_dir() && depth < 3 => walk(&e.path(), depth + 1),
                 Ok(m) => m.len(),

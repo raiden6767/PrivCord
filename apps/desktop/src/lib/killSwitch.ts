@@ -239,11 +239,14 @@ export async function runAppKillSwitch(
   deps: DesktopKillSwitchDeps,
   onProgress?: (report: KillSwitchReport) => void,
 ): Promise<KillSwitchReport> {
+  // Only a run that was interrupted resumes. A finished report (a panic wipe never clears it) must not make the next
+  // wipe skip every step it lists as erased: that run would claim a wipe it never did.
+  const previous = deps.loadReport();
   return runKillSwitch(createAppKillSwitchExecutor(deps), deps, {
     scope: 'application',
     mode: 'local-only',
     onProgress,
-    existingReport: deps.loadReport() ?? undefined,
+    existingReport: previous && previous.finishedAt === null ? previous : undefined,
   });
 }
 
