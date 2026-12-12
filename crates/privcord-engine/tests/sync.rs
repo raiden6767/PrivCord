@@ -2904,8 +2904,11 @@ fn devices_of_one_account_find_each_other_on_the_local_network_and_nobody_else_c
     let mut other = Device::new("stranger", &clock);
     other.core.create_identity().unwrap();
     assert!(other.core.lan_beacon_seen(&from_phone).is_none());
-    // A beacon recorded and played back much later is ignored.
+    // A few minutes of clock difference still finds the device (the handshake authenticates), but a beacon
+    // recorded and played back hours later is ignored.
     clock.advance(10 * 60 * 1000);
+    assert!(laptop.core.lan_beacon_seen(&from_phone).is_some());
+    clock.advance(2 * 60 * 60 * 1000);
     assert!(laptop.core.lan_beacon_seen(&from_phone).is_none());
 }
 
