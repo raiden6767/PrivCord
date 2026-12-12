@@ -62,28 +62,29 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
     if (ref.current) ref.current.playbackRate = speed;
   }, [speed, src]);
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
     setWaveform(null);
     setPosition(0);
     setMediaDuration(0);
     setNeedsSeekableSource(false);
     void (async () => {
       try {
-        const decoded = await waveformFor(id, await blob.arrayBuffer());
-        if (live) setWaveform(decoded);
+        const decoded = await waveformFor(id, blob, 48, controller.signal);
+        if (!controller.signal.aborted) setWaveform(decoded);
       } catch {
         /* the plain player stays */
       }
     })();
     return () => {
-      live = false;
+      controller.abort();
     };
   }, [blob, id]);
   useEffect(() => {
     if (!needsSeekableSource) return;
     let active = true;
     let url: string | undefined;
-    void seekableWav(blob).then((wav) => {
+    const controller = new AbortController();
+    void seekableWav(blob, controller.signal).then((wav) => {
       const audio = ref.current;
       if (!active || !audio || !wav) return;
       resume.current = { position: audio.currentTime, play: !audio.paused };
@@ -92,6 +93,7 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
     }).catch(() => undefined);
     return () => {
       active = false;
+      controller.abort();
       resume.current = null;
       if (url) URL.revokeObjectURL(url);
       setSeekableSrc(null);
@@ -207,6 +209,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   const [missing, setMissing] = useState(false);
   // How many times the file has been looked for again: it may still be on its way from another of the person's devices.
   const [tries, setTries] = useState(0);
+  const [manualRetry, setManualRetry] = useState(0);
   const [viewing, setViewing] = useState(false);
   const isImage = !!meta && isInlineImage(meta.mime);
   const isVideo = !!meta && isInlineVideo(meta.mime);
@@ -257,12 +260,12 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
       made = URL.createObjectURL(f.blob);
       setUrl(made);
       setBlob(f.blob);
-    });
+    }).catch(() => { if (!revoked) setMissing(true); });
     return () => {
       revoked = true;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [message.messageId, preview, wanted, near, loadFile, tries]);
+  }, [message.messageId, preview, wanted, near, loadFile, tries, manualRetry]);
 
   async function save() {
     // Big files never pass through the page: the shell asks where to save and writes them straight to disk.
@@ -274,7 +277,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
       }
       return;
     }
-    const f = await loadFile(message.messageId);
+    const f = await loadFile(message.messageId).catch(() => null);
     if (!f) {
       setMissing(true);
       return;
@@ -314,7 +317,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
       ) : null}
       {isVideo && url ? <video className="file-video" src={url} controls preload="metadata" playsInline /> : null}
       {isAudio && url && blob ? <AudioPlayer id={message.messageId} src={url} blob={blob} label={meta.name.startsWith('voice-note') ? 'Voice note' : meta.name} /> : null}
-      {preview && !wanted && !missing ? (
+      {preview && meta.size <= DIRECT_SAVE_BYTES && !wanted && !missing ? (
         <button type="button" className="button secondary small" onClick={() => { setRequested(true); setNear(true); }}>
           Load preview ({formatBytes(meta.size)})
         </button>
@@ -340,7 +343,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
             <DownloadIcon size={17} />
           </button>
         ) : (
-          <button type="button" className="button secondary small" onClick={() => { setMissing(false); setTries(0); }}>
+          <button type="button" className="button secondary small" onClick={() => { setMissing(false); setTries(0); setManualRetry((n) => n + 1); }}>
             Check again
           </button>
         )}
