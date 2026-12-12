@@ -220,32 +220,54 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   const [requested, setRequested] = useState(false);
   const wanted = (requested || (!!meta && meta.size <= AUTO_PREVIEW_BYTES)) && (!meta || meta.size <= DIRECT_SAVE_BYTES);
 
+  const [reservedHeight, setReservedHeight] = useState(0);
   useEffect(() => {
     const element = previewRef.current;
-    if (!preview || !wanted || near || !element) return;
+    if (!preview || !wanted || !element) return;
     if (typeof IntersectionObserver === 'undefined') {
       setNear(true);
       return;
     }
+    // Avoid accumulating a Blob and a decoded preview for every attachment
+    // crossed while scrolling. Keep playback and open lightboxes intact.
+    let visible = true;
+    let timer: number | undefined;
+    const release = () => {
+      const media = element.querySelector<HTMLMediaElement>('audio,video');
+      if (visible || viewing || (media && !media.paused)) return;
+      setReservedHeight(element.offsetHeight);
+      setNear(false);
+      setUrl(null);
+      setBlob(null);
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!visible) timer = window.setTimeout(release, 5000);
+    };
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setNear(true);
-        observer.disconnect();
-      }
+      if (!entries.length) return;
+      visible = entries[entries.length - 1]!.isIntersecting;
+      if (visible) setNear(true);
+      schedule();
     }, { root: element.closest('.message-scroll'), rootMargin: '320px 0px' });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [near, preview, wanted]);
+    element.addEventListener('pause', schedule, true);
+    return () => {
+      window.clearTimeout(timer);
+      element.removeEventListener('pause', schedule, true);
+      observer.disconnect();
+    };
+  }, [preview, wanted, viewing]);
 
   // A file that is not here yet is looked for again, a little less often each time (it can arrive from another device).
   useEffect(() => {
-    if (!missing || tries >= MISSING_RETRIES) return;
+    if (!missing || (preview && wanted && !near) || tries >= MISSING_RETRIES) return;
     const timer = window.setTimeout(() => {
       setMissing(false);
       setTries((n) => n + 1);
     }, Math.min(2000 * 2 ** tries, 30_000));
     return () => window.clearTimeout(timer);
-  }, [missing, tries]);
+  }, [missing, tries, near, preview, wanted]);
 
   useEffect(() => {
     if (!preview || !wanted || !near) return;
@@ -295,7 +317,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
 
   if (!meta) return <p className="bubble-text">{message.text}</p>;
   return (
-    <div className="file-bubble" ref={previewRef}>
+    <div className="file-bubble" ref={previewRef} style={reservedHeight && !missing ? { minHeight: reservedHeight } : undefined}>
       {isImage && url ? (
         <button type="button" className="file-image-button" onClick={() => setViewing(true)} aria-label={`Open ${meta.name}`}>
           <img className="file-image" src={url} alt={meta.name} />

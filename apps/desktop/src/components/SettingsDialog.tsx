@@ -771,35 +771,36 @@ function SyncNow({ request, devices, reports = {} }: {
   reports?: Record<string, string>;
 }) {
   const [baseline, setBaseline] = useState<Record<string, string> | null>(null);
-  const [status, setStatus] = useState('');
+  const [expired, setExpired] = useState(false);
   const [failed, setFailed] = useState(false);
-  const targets = devices.filter((d) => !d.thisDevice && !d.stale && !d.removalAt);
+  const generation = useRef(0);
+  const linked = devices.filter((d) => !d.thisDevice);
+  const targets = linked.filter((d) => !d.stale && !d.removalAt);
   const matched = baseline !== null && targets.length > 0 && targets.every(
     (d) => d.syncConfirmed === true && !!reports[d.id] && reports[d.id] !== baseline[d.id],
   );
+  // Keep listening after timeout. A new attempt replaces the old baseline.
   useEffect(() => {
     if (!baseline) return;
-    if (matched) {
-      setStatus('Chat history matched on all linked devices.');
-      setBaseline(null);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setStatus('Still waiting for confirmation. Open PrivCord on your other devices and try again.');
-      setBaseline(null);
-    }, SYNC_CONFIRMATION_TIMEOUT_MS);
+    const timer = window.setTimeout(() => setExpired(true), SYNC_CONFIRMATION_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [baseline, matched]);
+  }, [baseline]);
+  const status = failed ? 'Could not request sync. Try again.'
+    : !baseline ? ''
+    : matched ? (targets.length === linked.length ? 'Chat history matched on all linked devices.' : 'Chat history matched on active devices only.')
+    : expired ? 'Still waiting for confirmation. Open PrivCord on your other devices and check for updates.'
+    : 'Checking linked devices…';
   return (
     <div className="button-row">
-      <button type="button" className="button secondary" disabled={baseline !== null || targets.length === 0} onClick={() => {
+      <button type="button" className="button secondary" disabled={(!!baseline && !expired && !matched) || targets.length === 0} onClick={() => {
+        const attempt = ++generation.current;
         setBaseline({ ...reports });
+        setExpired(false);
         setFailed(false);
-        setStatus('Checking linked devices…');
         void request().catch(() => {
+          if (generation.current !== attempt) return;
           setBaseline(null);
           setFailed(true);
-          setStatus('Could not request sync. Try again.');
         });
       }}>
         Sync now

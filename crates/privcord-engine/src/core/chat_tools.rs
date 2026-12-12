@@ -175,7 +175,14 @@ impl Core {
                     })
                     .collect();
                 files.sort_unstable_by_key(|(_, meta)| std::cmp::Reverse(meta.client_created_at));
-                let rows: Vec<_> = files.into_iter().take(200).filter_map(|(id, meta)| {
+                // Limit recent history without hiding older transfers that still have controls.
+                let queued: std::collections::HashSet<_> =
+                    self.outbox.iter().map(|row| &row.message_id).collect();
+                let rows: Vec<_> = files.into_iter().enumerate().filter_map(|(index, (id, meta))| {
+                    if index >= 200 && !active.contains(id) && !queued.contains(id)
+                        && !self.paused_files.contains(id) && meta.delivery_state != DeliveryState::Failed {
+                        return None;
+                    }
                     let message = self.message(id)?;
                     let outgoing = &meta.sender_id == own && !matches!(&meta.conversation, ConversationId::Direct(peer) if peer == own);
                     let stored = self.ports.storage.file_info(id).ok().flatten().is_some();

@@ -135,6 +135,14 @@ it('requests a catch-up from Settings > Devices', async () => {
     await click(button);
     act(() => { vi.advanceTimersByTime(60_000); });
     expect(document.body.textContent).toContain('Still waiting for confirmation');
+    expect(button?.hasAttribute('disabled')).toBe(false);
+    engine.push({
+      devices: [...state.devices!.map((d) => ({ ...d, syncConfirmed: true })),
+        { id: 'three', name: 'Old phone', addedAt: 3, thisDevice: false, stale: true }],
+      prefs: { ...NO_PREFS, confirmedChecks: { two: 'late' } },
+    });
+    expect(document.body.textContent).toContain('Chat history matched on active devices only.');
+    expect(document.body.textContent).not.toContain('Still waiting for confirmation');
   } finally {
     vi.useRealTimers();
   }
@@ -431,4 +439,35 @@ it('shows how far a friend connection has got in the details column', async () =
   if (!q('aside.details-panel')) await click(byLabel('Details'));
   expect(q('[data-testid="stage"]')?.textContent).toContain('Setting up a secure line');
   expect(qa('.stage-bar li.on')).toHaveLength(2);
+});
+
+it('unloads a distant attachment and reloads it when it returns to view', async () => {
+  let visible: (near: boolean) => void = () => { throw new Error('Preview was not observed'); };
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private notify: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(element: Element) {
+      if (element.classList.contains('file-bubble')) visible = (near) => this.notify([{ isIntersecting: near }]);
+    }
+    disconnect() {}
+    unobserve() {}
+  });
+  const meta = { name: 'pic.png', mime: 'image/png', size: 3, sha256: '' };
+  const photo = message('photo', 'u-ann', meta.name, false, { type: 'file', file: meta });
+  const state = baseState({ contacts: [contact('u-ann', 'Ann')], messages: { 'u-ann': [photo] } });
+  const getFile = vi.fn(async () => ({ meta, blob: new Blob(['pic']) }));
+  await show(state, { engine: fakeEngine(state, { getFile }) });
+  await click(chatRow('Ann'));
+  vi.useFakeTimers();
+  try {
+    await act(async () => visible(true));
+    expect(q('.file-image')).not.toBeNull();
+    act(() => visible(false));
+    act(() => { vi.advanceTimersByTime(5100); });
+    expect(q('.file-image')).toBeNull();
+    await act(async () => visible(true));
+    expect(getFile).toHaveBeenCalledTimes(2);
+    expect(q('.file-image')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -66,9 +66,18 @@ pub(super) struct BigState {
     /// Requests in a row that brought nothing.
     stalls: HashMap<String, u32>,
     retry_after: HashMap<String, i64>,
+    storage_failures: HashMap<String, u32>,
 }
 
 impl BigState {
+    fn storage_retry_delay(&mut self, id: &str) -> i64 {
+        // A failed commit can require reading the whole staged file again.
+        let failures = self.storage_failures.entry(id.to_owned()).or_default();
+        let delay = STALL_MS << *failures;
+        *failures = (*failures + 1).min(5);
+        delay
+    }
+
     /// Files whose staging file must be kept.
     pub(super) fn ids(&self) -> Vec<MessageId> {
         self.files
@@ -380,6 +389,7 @@ impl Core {
         if let Some(file) = self.media.big.files.get_mut(id) {
             file.next = end;
         }
+        self.media.big.storage_failures.remove(id);
         self.media.big.stalls.remove(id);
         let window_to = self.media.big.asked.get(id).map_or(end, |(_, to)| *to);
         if end >= size {
@@ -419,6 +429,7 @@ impl Core {
             }
         };
         if !matches {
+            self.media.big.storage_failures.remove(id.as_str());
             let _ = self.ports.storage.part_drop(id);
             let bad = file.bad + 1;
             if bad >= MAX_BAD {
@@ -442,6 +453,7 @@ impl Core {
             mime: file.mime,
         }]);
         if stored.is_ok() {
+            self.media.big.storage_failures.remove(id.as_str());
             self.media.big.files.remove(id.as_str());
             self.save_big();
             self.diag("file", "a big file arrived from another device", "");
@@ -461,7 +473,9 @@ impl Core {
     }
 
     fn defer_big_save(&mut self, id: &MessageId) {
-        let retry = self.now().saturating_add(STALL_MS);
+        let retry = self
+            .now()
+            .saturating_add(self.media.big.storage_retry_delay(id.as_str()));
         self.media.big.retry_after.insert(id.to_string(), retry);
         self.save_big();
     }
@@ -499,6 +513,15 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storage_retry_is_bounded_and_independent_per_file() {
+        let mut state = BigState::default();
+        for multiplier in [1, 2, 4, 8, 16, 32, 32] {
+            assert_eq!(state.storage_retry_delay("one"), multiplier * STALL_MS);
+        }
+        assert_eq!(state.storage_retry_delay("two"), STALL_MS);
+    }
 
     #[test]
     fn a_stalled_source_yields_to_the_next_device_and_unrelated_disconnects_do_not_interrupt_it() {
