@@ -325,6 +325,8 @@ impl Core {
         for addr in due {
             // The first batch for an address is not a top-up; only later ones wait out the cooldown.
             let later = self.keys.issued.contains_key(&addr);
+            let had = self.keys.issued.get(&addr).map_or(0, Vec::len);
+            let told = self.keys.told_gen.get(&addr).copied();
             if later {
                 self.keys.topup_at.insert(addr.clone(), now);
             }
@@ -343,9 +345,21 @@ impl Core {
                 .put_sealed(&addr, &payload, PutKind::Msg, KEYS_TTL_SEC)
                 .is_err()
             {
-                // Not handed over: try again on a later tick.
-                self.keys.issued.remove(&addr);
-                self.keys.told_gen.remove(&addr);
+                // Not handed over: try again on a later tick. Only the keys just made go: the friend still holds the earlier
+                // ones and may seal a message to them, which could not be opened once their private halves were erased.
+                if later {
+                    if let Some(list) = self.keys.issued.get_mut(&addr) {
+                        list.truncate(had);
+                    }
+                    // The failed top-up must not hold the next try off for the whole cooldown.
+                    self.keys.topup_at.remove(&addr);
+                } else {
+                    self.keys.issued.remove(&addr);
+                }
+                match told {
+                    Some(g) => self.keys.told_gen.insert(addr.clone(), g),
+                    None => self.keys.told_gen.remove(&addr),
+                };
                 self.save_keys();
             }
         }

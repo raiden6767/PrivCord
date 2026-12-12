@@ -27,6 +27,8 @@ use serde_json::{json, Value};
 
 const RELAY_TTL_SEC: u32 = 7 * 24 * 3600;
 const LIVE_TTL_SEC: u32 = 120;
+/// An offer older than the newest one we took, by less than this, is a replay (live signals last two minutes on a relay).
+const OFFER_REPLAY_WINDOW_MS: i64 = 5 * 60_000;
 /// How often a group message for a member we have no link to is handed again to the members we do have links to.
 const MESH_RETRY_MS: i64 = 15_000;
 /// A direct link gets this long to come up (the dial starts the moment the message is sent) before the message is also
@@ -416,11 +418,8 @@ impl Core {
         if !self.sealed.seen_loaded {
             self.persist_seen();
         }
-        if !self
-            .sealed
-            .seen
-            .first_time(&privcord_crypto::seal::replay_id(&blob))
-        {
+        let replay = privcord_crypto::seal::replay_id(&blob);
+        if !self.sealed.seen.first_time(&replay) {
             self.diag("relay", "message seen before, dropped", blob.from.as_str());
             return;
         }
@@ -458,6 +457,9 @@ impl Core {
             return;
         };
         let Some((Value::Object(payload), from)) = self.open_from_contact(&blob, &keys) else {
+            // Perhaps their keys or device list have not reached us yet: when the relay hands it over again (every
+            // reconnect gives back a week), it gets another try instead of being dropped as "seen before" for good.
+            self.sealed.seen.forget(&replay);
             self.diag(
                 "relay",
                 "message from a friend could not be opened or its signature did not match",
@@ -466,6 +468,7 @@ impl Core {
             return;
         };
         if !self.known_address(&from) {
+            self.sealed.seen.forget(&replay);
             self.diag(
                 "relay",
                 "message from an address not in their device list",
@@ -521,7 +524,9 @@ impl Core {
                     .entry(from.clone())
                     .or_insert_with(super::Peer::offline);
                 if let Some(at) = at {
-                    if at < peer.offer_in_at {
+                    // A relay replays an offer within its two-minute life: only a slightly older one is a replay. A
+                    // device whose clock was corrected backwards (it started with a wrong time) is heard again.
+                    if at < peer.offer_in_at && peer.offer_in_at - at < OFFER_REPLAY_WINDOW_MS {
                         return;
                     }
                     peer.offer_in_at = at;

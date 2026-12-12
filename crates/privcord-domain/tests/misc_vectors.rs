@@ -448,6 +448,12 @@ fn liveness_scheduling_and_buffers_follow_the_apps_rules() {
             && seen.first_time("c")
     );
     assert!(seen.first_time("a"), "oldest was forgotten");
+
+    let mut seen = SeenSet::new(4);
+    assert!(seen.first_time("x"));
+    seen.forget("x");
+    assert!(seen.first_time("x"), "a forgotten id counts as new again");
+    assert_eq!(seen.ids(), ["x"], "and is kept once");
 }
 
 #[test]
