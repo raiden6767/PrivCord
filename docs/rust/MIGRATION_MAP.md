@@ -8,13 +8,13 @@ Status meanings: **Ported, tested** = the Rust implementation exists and is chec
 
 | Status | Files | Lines |
 |---|---:|---:|
-| Ported, tested | 54 | 8453 |
+| Ported, tested | 54 | 8459 |
 | Partly ported | 0 | 0 |
 | Not yet ported | 0 | 0 |
-| Stays (UI) | 122 | 22455 |
+| Stays (UI) | 122 | 22458 |
 | Stays (platform adapter) | 86 | 16662 |
 | Replaced by a library | 3 | 208 |
-| **All mapped files** | **265** | **47778** |
+| **All mapped files** | **265** | **47787** |
 
 Ported does not mean retired: the TypeScript and Kotlin versions stay in production until the apps call the Rust engine (M7 desktop, M8 Android) and the compatibility gates pass (PRD section 16).
 
@@ -51,7 +51,7 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `packages/protocol/src/pairing.ts` | 164 | `PAIRING_RECORD_VERSION`, `PairingStatus`, `PairingRecord`, `PairingStoreState`, `PairingStatusInput`, `ReconnectBackoffOptions` +12 | Saved pairing records, reconnect backoff | domain::pairing | Domain | Ported, tested | M7/M8 | docs/misc-vectors.json: parse cases, status table, delays; Rust output read by TypeScript |
 | `packages/protocol/src/peerAuth.ts` | 178 | `AuthHello`, `AuthProof`, `AuthAck`, `AckFrame`, `ReadFrame`, `PingFrame` +4 | Legacy hello/auth_proof/auth_ok handshake; ack, read, ping, pong frames | crypto::peer_auth, domain::peer; engine::core (LinkSecurity::TransportEncrypted) | Crypto/Engine | Ported, tested | M7/M8 | TypeScript transcript accepted in Rust and Rust transcript accepted by TypeScript checks; engine tests |
 | `packages/protocol/src/privacy.ts` | 18 | `ContactTrustLevel`, `canStartDirect`, `acceptsDirect` | Group-only direct-message rule | domain::privacy | Domain | Ported, tested | M7/M8 | vectors |
-| `packages/protocol/src/recovery/identity.ts` | 179 | `RECOVERY_DERIVATION_VERSION`, `REQUIRED_WORDS`, `DerivationPurpose`, `generateRecoveryPhrase`, `RecoveryWordValidation`, `validateRecoveryPhrase` +4 | Recovery phrase, seed, derivation, identity | crypto::identity | Crypto | Ported, tested | M7/M8 | vectors for 4 phrases |
+| `packages/protocol/src/recovery/identity.ts` | 185 | `RECOVERY_DERIVATION_VERSION`, `REQUIRED_WORDS`, `DerivationPurpose`, `generateRecoveryPhrase`, `RecoveryWordValidation`, `validateRecoveryPhrase` +4 | Recovery phrase, seed, derivation, identity | crypto::identity | Crypto | Ported, tested | M7/M8 | vectors for 4 phrases |
 | `packages/protocol/src/recovery/index.ts` | 3 | (none) | Re-exports | n/a | Tooling | Replaced by a library | With the package | n/a |
 | `packages/protocol/src/recovery/nistP256.ts` | 175 | `ScalarP256Error`, `scalarToBytes`, `bytesToScalar`, `publicPointFromScalar` | Hand-written P-256 scalar multiplication | p256 crate | Crypto | Replaced by a library | Delete with the TypeScript package | n/a |
 | `packages/protocol/src/safetyNumber.ts` | 76 | `jwkThumbprintInput`, `deriveSafetyNumber`, `exportPublicJwk`, `importPublicJwk`, `signatureToBase64`, `signatureFromBase64` | Safety numbers | crypto::safety | Crypto | Ported, tested | M7/M8 | vector |
@@ -68,9 +68,9 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `apps/desktop/src/components/AutoBackupControl.tsx` | 96 | `AutoBackupControl` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/Avatar.tsx` | 38 | `Avatar`, `BrandMark` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/ChannelsDialog.tsx` | 112 | `ChannelsDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
-| `apps/desktop/src/components/ChatLayout.tsx` | 1006 | `ChatLayout` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
+| `apps/desktop/src/components/ChatLayout.tsx` | 1007 | `ChatLayout` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/CommandPalette.tsx` | 65 | `PaletteItem`, `CommandPalette` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
-| `apps/desktop/src/components/Composer.tsx` | 414 | `Composer` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
+| `apps/desktop/src/components/Composer.tsx` | 415 | `Composer` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/DetailsPanel.tsx` | 81 | `DetailsPanel` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/DeviceLinkDialog.tsx` | 262 | `DeviceLinkDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/DeviceRow.tsx` | 136 | `DeviceRow` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
@@ -79,7 +79,7 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `apps/desktop/src/components/FilterPills.tsx` | 31 | `ChatFilter`, `FilterPills` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/FirstRun.test.tsx` | 42 | (none) | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/FirstRun.tsx` | 351 | `FIRST_FRIEND_KEY`, `FirstRunProps`, `FirstRun` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
-| `apps/desktop/src/components/GroupDialogs.tsx` | 340 | `NewGroupDialog`, `GroupDetailsDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
+| `apps/desktop/src/components/GroupDialogs.tsx` | 341 | `NewGroupDialog`, `GroupDetailsDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/Icons.tsx` | 324 | `IconProps`, `SendIcon`, `ChatIcon`, `ShieldIcon`, `LockIcon`, `SettingsIcon` +38 | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/Insights.tsx` | 358 | `SealedBadge`, `DeliveryHealth`, `DevicesStrip`, `WhatsNew`, `WhatsNewBanner`, `DiagLogCard` +1 | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/KillSwitchDialogs.tsx` | 553 | `NukeDialog`, `ClearChatDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |

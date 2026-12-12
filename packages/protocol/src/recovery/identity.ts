@@ -52,16 +52,22 @@ export interface RecoveryWordValidation {
 }
 
 /** Structural + wordlist + checksum validation, without deriving anything. */
+/** Lower case, one space between words: a phrase pasted with line breaks or double spaces is still the same phrase. */
+function normalizePhrase(phrase: string): string {
+  return phrase.trim().toLowerCase().split(/\s+/).join(' ');
+}
+
 export function validateRecoveryPhrase(phrase: string): RecoveryWordValidation {
   if (typeof phrase !== 'string' || phrase.trim().length === 0) {
     return { ok: false, error: 'Enter your recovery phrase.' };
   }
-  const words = phrase.trim().toLowerCase().split(/\s+/);
+  const normal = normalizePhrase(phrase);
+  const words = normal.split(' ');
   if (words.length !== REQUIRED_WORDS) {
     return { ok: false, error: `A recovery phrase must be exactly ${REQUIRED_WORDS} words.` };
   }
   try {
-    const valid = validateMnemonic(phrase.trim().toLowerCase(), wordlist);
+    const valid = validateMnemonic(normal, wordlist);
     if (!valid) {
       return { ok: false, error: 'This phrase does not match the DuoChat word list or checksum.' };
     }
@@ -83,7 +89,7 @@ export async function deriveSeed(
 ): Promise<Uint8Array> {
   const validation = validateRecoveryPhrase(phrase);
   if (!validation.ok) throw new E2eeError(`Invalid recovery phrase: ${validation.error}`);
-  const seed = await mnemonicToSeed(phrase.trim().toLowerCase(), passphrase);
+  const seed = await mnemonicToSeed(normalizePhrase(phrase), passphrase);
   return new Uint8Array(seed);
 }
 
