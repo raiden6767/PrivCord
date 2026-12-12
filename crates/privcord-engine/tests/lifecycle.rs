@@ -292,6 +292,10 @@ fn six_word_invites_pair_two_people_through_a_signaling_service() {
     );
     assert!(b.core.snapshot().contacts.iter().any(|c| c.uid == a.uid));
 
+    // The first receipt is delayed until Bob has already sent a second request.
+    clock.advance(61_000);
+    b.core.tick();
+    assert!(b.transport.drain_signals().iter().any(|op| matches!(op, SignalOp::Put { mailbox, .. } if mailbox == &privcord_crypto::seal::mailbox_for(a.uid.as_str()))));
     // Alice sees a request, with the safety number both sides will see, and accepts it.
     a.core.signal_blob(&mailbox, &reply[0]);
     let alice_box = privcord_crypto::seal::mailbox_for(a.uid.as_str());
@@ -1078,6 +1082,14 @@ fn adding_someone_from_their_qr_code_asks_them_to_add_us_back() {
     assert!(drain_events(&mut b)
         .iter()
         .any(|e| matches!(e, EngineEvent::InviteRequest { uid } if *uid == a.uid)));
+    // A failed save must be retried even when the request list hasn't changed.
+    b.storage.fail_next_applies(100);
+    b.core.tick();
+    b.storage.fail_next_applies(0);
+    b.core.tick();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&b.storage.kv("invites.pending.v1").unwrap().unwrap()).unwrap();
+    assert!(saved["requests"][a.uid.as_str()].is_string());
     assert_eq!(b.core.accept_request(&a.uid).unwrap(), a.uid);
     assert!(b.core.snapshot().requests.is_empty());
     assert!(b.core.snapshot().contacts.iter().any(|c| c.uid == a.uid));

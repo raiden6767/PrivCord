@@ -23,7 +23,7 @@ use privcord_domain::{
     ConversationId, UserId,
 };
 use privcord_ports::EraseScope;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const KV_STORE_FORWARD: &str = "settings.store_forward";
 pub(super) const KV_NAME: &str = "profile.name";
@@ -96,7 +96,7 @@ struct Answer {
     uid: UserId,
     rv: Rendezvous,
     status: AnswerStatus,
-    request_iv: Option<String>,
+    request_ivs: VecDeque<String>,
     progress: Option<&'static str>,
     /// Stop listening on the mailbox at this time.
     unsubscribe_at: Option<i64>,
@@ -152,7 +152,7 @@ impl Core {
     pub(super) fn invite_received(&mut self, from: &UserId, iv: &str) {
         if let Some(answer) = self.invites.answer.as_mut() {
             if answer.uid == *from
-                && answer.request_iv.as_deref() == Some(iv)
+                && answer.request_ivs.iter().any(|sent| sent == iv)
                 && answer.progress.is_none()
             {
                 answer.progress = Some("received");
@@ -506,13 +506,12 @@ impl Core {
             let Some(identity) = self.identity.as_ref() else {
                 return;
             };
+            // A transient read error must not replace saved requests with an empty list.
+            let Ok(raw) = self.ports.storage.kv(KV_PENDING) else {
+                return;
+            };
             self.invites.pending_loaded = true;
-            let saved: serde_json::Value = self
-                .ports
-                .storage
-                .kv(KV_PENDING)
-                .ok()
-                .flatten()
+            let saved: serde_json::Value = raw
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
             let now = self.now();
@@ -589,23 +588,34 @@ impl Core {
         let bytes =
             serde_json::to_vec(&serde_json::json!({ "requests": requests, "hellos": hellos }))
                 .unwrap_or_default();
-        if bytes != self.invites.pending_saved {
-            self.invites.pending_saved = bytes.clone();
-            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                key: KV_PENDING.into(),
-                value: bytes,
-            }]);
+        if bytes != self.invites.pending_saved
+            && self
+                .ports
+                .storage
+                .apply(&[StorageOp::SetKv {
+                    key: KV_PENDING.into(),
+                    value: bytes.clone(),
+                }])
+                .is_ok()
+        {
+            self.invites.pending_saved = bytes;
         }
     }
 
     /// Sends the "please add me back" requests that are due, until the link is up or the time runs out.
     fn send_hellos(&mut self) {
         let now = self.now();
+        let accepted = self
+            .invites
+            .answer
+            .as_ref()
+            .map(|a| &a.uid)
+            .filter(|uid| self.invites.hellos.contains_key(*uid) && self.person_ready(uid));
         let due: Vec<UserId> = self
             .invites
             .hellos
             .iter()
-            .filter(|(_, h)| h.next_at <= now)
+            .filter(|(uid, h)| h.next_at <= now || h.until <= now || accepted == Some(*uid))
             .map(|(u, _)| u.clone())
             .collect();
         for uid in due {
@@ -649,7 +659,12 @@ impl Core {
             self.diag("invite", "asking to be added back", uid.as_str());
             if let Ok(blob) = self.seal_to(&uid, &payload) {
                 if let Some(answer) = self.invites.answer.as_mut().filter(|a| a.uid == uid) {
-                    answer.request_iv = Some(blob.iv.clone());
+                    // A receipt may arrive after a later attempt. Keep a bounded
+                    // history scoped to this answer, never a previous invitation.
+                    if answer.request_ivs.len() >= 16 {
+                        answer.request_ivs.pop_front();
+                    }
+                    answer.request_ivs.push_back(blob.iv.clone());
                 }
                 // A failed send is tried again on the next round.
                 let stored = self.put_everywhere(
@@ -760,7 +775,7 @@ impl Core {
             uid,
             rv,
             status,
-            request_iv: None,
+            request_ivs: VecDeque::new(),
             progress: None,
             unsubscribe_at,
         });
