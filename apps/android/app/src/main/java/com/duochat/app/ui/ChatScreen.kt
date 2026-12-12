@@ -1443,7 +1443,8 @@ private fun Composer(
                 preparing = null
                 if (failure != null) { error = failure; return@launch }
             }
-            error = null
+            // Only the first five are taken at once: say so, instead of dropping the rest without a word.
+            error = if (uris.size > 5) "Sent the first 5 of ${uris.size} files. Pick the rest again." else null
         }
     }
 

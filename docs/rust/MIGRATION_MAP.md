@@ -8,13 +8,13 @@ Status meanings: **Ported, tested** = the Rust implementation exists and is chec
 
 | Status | Files | Lines |
 |---|---:|---:|
-| Ported, tested | 54 | 8459 |
+| Ported, tested | 54 | 8460 |
 | Partly ported | 0 | 0 |
 | Not yet ported | 0 | 0 |
-| Stays (UI) | 122 | 22458 |
+| Stays (UI) | 122 | 22462 |
 | Stays (platform adapter) | 86 | 16675 |
 | Replaced by a library | 3 | 208 |
-| **All mapped files** | **265** | **47800** |
+| **All mapped files** | **265** | **47805** |
 
 Ported does not mean retired: the TypeScript and Kotlin versions stay in production until the apps call the Rust engine (M7 desktop, M8 Android) and the compatibility gates pass (PRD section 16).
 
@@ -38,7 +38,7 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `packages/protocol/src/e2ee/primitives.ts` | 361 | `PublicJwk`, `PrivateJwk`, `EcdhKeypair`, `EcdsaKeypair`, `E2eeError`, `toB64Url` +18 | WebCrypto wrappers, base64url, canonical JSON | crypto::{aead,kdf,canonical}, domain::codec | Crypto | Ported, tested | M7/M8 | vectors |
 | `packages/protocol/src/e2ee/ratchet.ts` | 438 | `MAX_SKIP`, `RatchetHeader`, `encodeHeader`, `SerializedRatchetState`, `EncryptResult`, `DoubleRatchet` | Double Ratchet, envelopes, epoch-keyed group messages | crypto::e2ee::{ratchet,envelope,group_crypto} | Crypto | Ported, tested | M7/M8 | docs/e2ee-vectors.json: TypeScript conversations (out of order, replay, tamper, restart) read by Rust; Rust conversations read by TypeScript |
 | `packages/protocol/src/e2ee/x3dh.ts` | 402 | `X3DH_INFO`, `IDENTITY_PROOF_PREFIX`, `SIGNED_PREKEY_PREFIX`, `BUNDLE_VERSION`, `thumbJwk`, `identityFingerprintHex` +19 | Identity proof, X3DH bundles, prekeys and key agreement | crypto::e2ee::x3dh (identity proof in crypto::identity) | Crypto | Ported, tested | M7/M8 | docs/e2ee-vectors.json: bundle verdicts and messages, responder derives the TypeScript secret; Rust-made sessions read by TypeScript |
-| `packages/protocol/src/files.ts` | 260 | `MAX_FILE_CHUNKS`, `MAX_FILE_NAME`, `MAX_INCOMING_PER_PEER`, `FileOfferFrame`, `FileChunkFrame`, `isInlineImage` +13 | File offers, chunks, sanitising, assembler | domain::files | Domain | Ported, tested | M7/M8 | vectors, properties |
+| `packages/protocol/src/files.ts` | 261 | `MAX_FILE_CHUNKS`, `MAX_FILE_NAME`, `MAX_INCOMING_PER_PEER`, `FileOfferFrame`, `FileChunkFrame`, `isInlineImage` +13 | File offers, chunks, sanitising, assembler | domain::files | Domain | Ported, tested | M7/M8 | vectors, properties |
 | `packages/protocol/src/groups/coordinator.ts` | 374 | `GroupPushFrame`, `GroupEventsFrame`, `GroupHaveFrame`, `GroupMessageFrame`, `RelayBlobFrame`, `GroupFrame` +9 | Group coordinator: frames, introductions, sync, gossip, group messages | crypto::group_coordinator; engine::core groups (sync on link-up, fan-out, persistence) | Engine | Ported, tested | M7/M8 | TypeScript frame vectors; scenarios; three-engine tests; relay_blob frames are parsed but not relayed by the engine |
 | `packages/protocol/src/groups/events.ts` | 156 | `GroupEventType`, `GroupEvent`, `UnsignedGroupEvent`, `MAX_GROUP_NAME`, `computeEventId`, `signGroupEvent` +4 | Group event log: signing, ids, deterministic fold, roster, 10-member cap | crypto::group | Crypto | Ported, tested | M7/M8 | every TypeScript trace in docs/group-vectors.json, any arrival order |
 | `packages/protocol/src/groups/log.ts` | 222 | `GroupMemberInfo`, `GroupState`, `AddStatus`, `MAX_EVENTS_PER_GROUP`, `MAX_PENDING_EVENTS`, `GroupLog` | Group event log: signing, ids, deterministic fold, roster, 10-member cap | crypto::group | Crypto | Ported, tested | M7/M8 | every TypeScript trace in docs/group-vectors.json, any arrival order |
@@ -73,9 +73,9 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `apps/desktop/src/components/Composer.tsx` | 415 | `Composer` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/DetailsPanel.tsx` | 81 | `DetailsPanel` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/DeviceLinkDialog.tsx` | 262 | `DeviceLinkDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
-| `apps/desktop/src/components/DeviceRow.tsx` | 136 | `DeviceRow` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
+| `apps/desktop/src/components/DeviceRow.tsx` | 137 | `DeviceRow` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/DigitBoxes.tsx` | 65 | `DigitBoxes` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
-| `apps/desktop/src/components/DropSendDialog.tsx` | 87 | `DropSendDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
+| `apps/desktop/src/components/DropSendDialog.tsx` | 89 | `DropSendDialog` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/FilterPills.tsx` | 31 | `ChatFilter`, `FilterPills` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/FirstRun.test.tsx` | 42 | (none) | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
 | `apps/desktop/src/components/FirstRun.tsx` | 351 | `FIRST_FRIEND_KEY`, `FirstRunProps`, `FirstRun` | React components and hooks | UI | UI | Stays (UI) | Stays; hooks become thin wrappers over Tauri commands in M7 | n/a |
@@ -277,7 +277,7 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `apps/android/app/src/main/java/com/duochat/app/ui/BackupSection.kt` | 148 | `BackupSection`, `AutomaticBackups` | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
 | `apps/android/app/src/main/java/com/duochat/app/ui/BatteryAndDelivery.kt` | 217 | `BatteryAndDelivery`, `DeliveryOption`, `BatteryTestDialog` | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
 | `apps/android/app/src/main/java/com/duochat/app/ui/ChannelsDialog.kt` | 90 | `ChannelsDialog` | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
-| `apps/android/app/src/main/java/com/duochat/app/ui/ChatScreen.kt` | 2089 | `ChatScreen`, `Banner`, `MessageList`, `DaySeparator`, `MessageBubble`, `FileContent` +16 | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
+| `apps/android/app/src/main/java/com/duochat/app/ui/ChatScreen.kt` | 2090 | `ChatScreen`, `Banner`, `MessageList`, `DaySeparator`, `MessageBubble`, `FileContent` +16 | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
 | `apps/android/app/src/main/java/com/duochat/app/ui/Clipboard.kt` | 34 | `copySensitive` | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
 | `apps/android/app/src/main/java/com/duochat/app/ui/DeviceLink.kt` | 563 | `DevicesSection`, `RemoveDeviceDialog`, `LinkHostDialog`, `LinkJoinContent`, `Digits`, `endText` | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
 | `apps/android/app/src/main/java/com/duochat/app/ui/DiagLogSection.kt` | 131 | `DiagLogSection` | Compose screens | UI | UI | Stays (UI) | Stays | n/a |
