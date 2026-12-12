@@ -1,4 +1,12 @@
 {
+  "download-links-and-source": [
+    {
+      "title": "Find the right PrivCord installer",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The GitHub project page now links directly to the Android, Windows, Debian, Fedora and Arch Linux downloads.",
+      "why": "You can pick the package for your device without searching through release files."
+    }
+  ],
   "restart-delivery": [
     {
       "title": "Messages arrive after you reopen PrivCord",

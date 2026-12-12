@@ -24,6 +24,12 @@ writeFileSync(index, home);
 
 for (const [slug, [title, desc]] of Object.entries(PAGES)) {
   let h = home
+    // Keep the FAQ structured data on the page that actually presents those questions.
+    .replace(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/, (_, data) => {
+      const schema = JSON.parse(data);
+      schema['@graph'] = schema['@graph'].filter((entry) => slug === 'faq' || entry['@type'] !== 'FAQPage');
+      return '<script type="application/ld+json">' + JSON.stringify(schema) + '</script>';
+    })
     // the page lives one folder down, so relative links climb out of it
     .replace(/(\s(?:href|src))="(?!https?:|#|\/|data:|__)([^"]+)"/g, '$1="../$2"')
     // icons by full address: a relative one breaks when the page is opened as /features (no trailing slash) or in a preview

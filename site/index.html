@@ -36,7 +36,19 @@
       "url": "__SITE_URL__/",
       "image": "__SITE_URL__/assets/social-preview.png",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-      "codeRepository": "https://github.com/__REPO__"
+      "downloadUrl": "__SITE_URL__/download/",
+      "sameAs": "https://github.com/__REPO__",
+      "isBasedOn": { "@id": "https://github.com/__REPO__#source" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://github.com/__REPO__#source",
+      "name": "PrivCord encrypted peer-to-peer messenger",
+      "codeRepository": "https://github.com/__REPO__",
+      "url": "https://github.com/__REPO__",
+      "programmingLanguage": ["Rust", "Kotlin", "TypeScript"],
+      "runtimePlatform": ["Android", "Windows", "Linux"],
+      "license": "https://github.com/__REPO__/blob/main/LICENSE"
     },
     {
       "@type": "FAQPage",

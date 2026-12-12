@@ -2,7 +2,7 @@
   <img src="docs/brand/privcord-icon.png" alt="PrivCord logo: a yellow letter P shaped like a chat bubble, on a near-black background" width="128">
 </p>
 
-# PrivCord — encrypted peer-to-peer messenger
+# PrivCord — encrypted peer-to-peer messenger for Android, Windows and Linux
 
 [![CI](https://github.com/raiden6767/PrivCord/actions/workflows/ci.yml/badge.svg)](https://github.com/raiden6767/PrivCord/actions/workflows/ci.yml)
 ![Platforms: Android, Windows, and Linux](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux-blue)
@@ -10,7 +10,9 @@
 ![End-to-end encrypted](https://img.shields.io/badge/chats-end--to--end%20encrypted-brightgreen)
 ![License: PC-NC](https://img.shields.io/badge/license-PC--NC%20(source--available)-lightgrey)
 
-**PrivCord is an end-to-end encrypted chat app for Android, Windows, and Linux.** Add friends with a QR code or six words and chat without providing a phone number or email address. Send voice notes and files, join group chats, and sync conversations between linked devices. The apps share a Rust messaging engine.
+**PrivCord lets you chat without a phone number or email address.** Scan a QR code or exchange six words to start an end-to-end encrypted conversation. Send voice notes, share files up to 2 GB in direct chats, and sync messages between your phone and computer.
+
+The Android app uses Kotlin and Jetpack Compose. The Windows and Linux apps use Tauri and React. All three share a [Rust messaging engine](crates/privcord-engine).
 
 PrivCord connects devices directly over WebRTC when possible. You can run your own relay for offline delivery and TURN for connections that need help. Android also has an experimental Bluetooth mesh for nearby messaging without internet access.
 
@@ -124,9 +126,17 @@ your own: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The app shows the real conne
 
 ## Get it
 
-Download the published builds for [Android](https://github.com/raiden6767/PrivCord/releases/tag/Android),
-[Windows](https://github.com/raiden6767/PrivCord/releases/tag/Windows), and
-[Linux](https://github.com/raiden6767/PrivCord/releases/tag/Linux) from GitHub Releases.
+Choose the installer for your device. These links point to the latest published GitHub release for each platform.
+
+| Platform | Download |
+| --- | --- |
+| Android ARM64 | [Android APK](https://github.com/raiden6767/PrivCord/releases/download/Android/PrivCord.apk) |
+| Windows x64 | [Windows installer (.exe)](https://github.com/raiden6767/PrivCord/releases/download/Windows/PrivCord-setup.exe) |
+| Debian and Ubuntu x86-64 | [Debian package (.deb)](https://github.com/raiden6767/PrivCord/releases/download/Linux/PrivCord-amd64.deb) |
+| Fedora x86-64 | [RPM package](https://github.com/raiden6767/PrivCord/releases/download/Linux/PrivCord-x86_64.rpm) |
+| Arch Linux x86-64 | [Arch package (.pkg.tar.zst)](https://github.com/raiden6767/PrivCord/releases/download/Linux/PrivCord-x86_64.pkg.tar.zst) |
+
+[Linux checksums](https://github.com/raiden6767/PrivCord/releases/download/Linux/SHA256SUMS) · [Installation instructions](https://raiden6767.github.io/PrivCord/download/) · [Self-hosting guide](https://raiden6767.github.io/PrivCord/server/)
 
 The **Test builds** workflow produces Android and Windows preview artifacts. Download previews within three days.
 Pull request CI previews expire after one day. For building from source, see
