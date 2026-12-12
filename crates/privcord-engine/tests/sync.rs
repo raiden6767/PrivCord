@@ -615,6 +615,32 @@ fn an_idle_linked_device_catches_up_after_the_first_copy_of_a_friends_message_is
 }
 
 #[test]
+fn sync_now_handles_a_linked_device_clock_one_minute_ahead() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut phone, _, _, mut relay) = chatting_pair(&clock);
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let id = laptop.core.this_device_id().unwrap().to_owned();
+    for _ in 0..5 {
+        clock.advance(30_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let previous = phone.core.prefs().confirmed_checks.get(&id).cloned();
+    phone.core.chat_tool("sync_now", "", "").unwrap();
+    for _ in 0..10 {
+        clock.advance(1_000);
+        phone.online(&mut relay);
+        clock.advance(60_000);
+        laptop.online(&mut relay);
+        clock.advance(-60_000);
+    }
+    assert_ne!(
+        phone.core.prefs().confirmed_checks.get(&id),
+        previous.as_ref()
+    );
+}
+
+#[test]
 fn sync_now_refreshes_linked_device_confirmation_without_new_messages() {
     let clock = FakeClock::at(1_700_000_000_000);
     let (mut phone, _, _, mut relay) = chatting_pair(&clock);
@@ -5180,6 +5206,13 @@ fn a_file_too_big_for_the_relay_goes_to_the_other_device_over_a_direct_link() {
         .link_up(&phone_addr, ConnectionPath::DirectLan)
         .unwrap();
     pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    // Pause after sending the request but before the first window arrives.
+    laptop.core.tick();
+    laptop.core.set_bulk_allowed(false);
+    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    assert!(laptop.core.file(&id).unwrap().is_none());
+    laptop.core.set_bulk_allowed(true);
+    // Resume immediately, without advancing the 30-second request timeout.
     for _ in 0..6 {
         phone.core.tick();
         laptop.core.tick();

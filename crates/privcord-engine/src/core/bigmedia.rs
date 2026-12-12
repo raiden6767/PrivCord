@@ -32,8 +32,7 @@ const WINDOW: u64 = 16;
 const HASH_STEP: usize = 1 << 20;
 /// A window not answered within this long is asked for again.
 const STALL_MS: i64 = 30_000;
-/// A file asked for this many times in a row without a single new byte is left alone until the app restarts (every
-/// device that had it may have deleted it): about twenty minutes.
+/// A file asked for this many times in a row without a single new byte backs off for an hour.
 const MAX_STALLS: u32 = 40;
 /// A file whose staged bytes fail the hash this often is given up on.
 const MAX_BAD: u32 = 3;
@@ -63,18 +62,40 @@ pub(super) struct BigState {
     loaded: bool,
     /// The open request per file: when it was sent and the byte it runs to.
     asked: HashMap<String, (i64, u64)>,
+    source: HashMap<String, UserId>,
     /// Requests in a row that brought nothing.
     stalls: HashMap<String, u32>,
-    retry_save: HashMap<String, i64>,
+    retry_after: HashMap<String, i64>,
+    storage_failures: HashMap<String, u32>,
 }
 
 impl BigState {
+    fn storage_retry_delay(&mut self, id: &str) -> i64 {
+        // A failed commit can require reading the whole staged file again.
+        let failures = self.storage_failures.entry(id.to_owned()).or_default();
+        let delay = STALL_MS << *failures;
+        *failures = (*failures + 1).min(5);
+        delay
+    }
+
     /// Files whose staging file must be kept.
     pub(super) fn ids(&self) -> Vec<MessageId> {
         self.files
             .keys()
             .filter_map(|i| MessageId::new(i.as_str()).ok())
             .collect()
+    }
+
+    fn order_sources(&self, id: &str, ready: &mut [UserId]) {
+        if let Some(index) = ready.iter().position(|p| self.source.get(id) == Some(p)) {
+            // Keep the working source, but move past one that timed out.
+            let skip = usize::from(self.stalls.contains_key(id));
+            ready.rotate_left(index + skip);
+        }
+    }
+
+    pub(super) fn disconnected(&mut self, peer: &UserId) {
+        self.asked.retain(|id, _| self.source.get(id) != Some(peer));
     }
 
     pub(super) fn forget_requests(&mut self) {
@@ -204,7 +225,7 @@ impl Core {
             if self
                 .media
                 .big
-                .retry_save
+                .retry_after
                 .get(&id)
                 .is_some_and(|at| now < *at)
             {
@@ -229,6 +250,11 @@ impl Core {
                 .get(&id)
                 .is_some_and(|n| *n >= MAX_STALLS)
             {
+                self.media.big.stalls.remove(&id);
+                self.media
+                    .big
+                    .retry_after
+                    .insert(id, now.saturating_add(3_600_000));
                 continue;
             }
             let whole = self
@@ -251,15 +277,18 @@ impl Core {
             return;
         };
         let (at, size, sha) = (file.next, file.size, file.sha.clone());
-        let Some(peer) = self
+        let mut ready: Vec<_> = self
             .own_other_devices()
             .into_iter()
-            .find(|p| self.peers.get(p).is_some_and(super::Peer::ready))
-        else {
-            return;
-        };
+            .filter(|p| self.peers.get(p).is_some_and(super::Peer::ready))
+            .collect();
+        self.media.big.order_sources(id, &mut ready);
         let frame = json!({ "v": 1, "kind": "media_big_get", "id": id, "sha": sha, "at": at });
-        if self.send_secure(&peer, &frame) {
+        if let Some(peer) = ready
+            .into_iter()
+            .find(|peer| self.send_secure(peer, &frame))
+        {
+            self.media.big.source.insert(id.to_owned(), peer);
             let to = at.saturating_add(WINDOW * PIECE as u64).min(size);
             let now = self.now();
             self.media.big.asked.insert(id.to_owned(), (now, to));
@@ -309,7 +338,16 @@ impl Core {
     }
 
     /// A piece of a big file: staged if it is the next one (a repeat or a stray is dropped).
-    pub(super) fn on_media_big_data(&mut self, frame: &Value) {
+    pub(super) fn on_media_big_data(&mut self, peer: &UserId, frame: &Value) {
+        if !self.media.bulk || self.transfer_waits_for_wifi() || !self.prefs.sync_media {
+            return;
+        }
+        let Some(key) = frame.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if !self.media.big.asked.contains_key(key) || self.media.big.source.get(key) != Some(peer) {
+            return;
+        }
         let (Some(id), Some(at), Some(size), Some(data)) = (
             frame.get("id").and_then(Value::as_str),
             frame.get("at").and_then(Value::as_u64),
@@ -340,6 +378,7 @@ impl Core {
                 .is_err()
         {
             self.media.big.asked.remove(id);
+            self.defer_big_save(&mid);
             self.diag(
                 "error",
                 "a big file piece could not be staged",
@@ -350,6 +389,7 @@ impl Core {
         if let Some(file) = self.media.big.files.get_mut(id) {
             file.next = end;
         }
+        self.media.big.storage_failures.remove(id);
         self.media.big.stalls.remove(id);
         let window_to = self.media.big.asked.get(id).map_or(end, |(_, to)| *to);
         if end >= size {
@@ -378,8 +418,9 @@ impl Core {
         let Some(file) = self.media.big.files.get(id.as_str()).cloned() else {
             return;
         };
+        self.media.big.source.remove(id.as_str());
         self.media.big.asked.remove(id.as_str());
-        self.media.big.retry_save.remove(id.as_str());
+        self.media.big.retry_after.remove(id.as_str());
         let matches = match self.staged_hash(id, file.size) {
             Ok(hash) => hash.as_deref() == Some(file.sha.as_str()),
             Err(_) => {
@@ -388,6 +429,7 @@ impl Core {
             }
         };
         if !matches {
+            self.media.big.storage_failures.remove(id.as_str());
             let _ = self.ports.storage.part_drop(id);
             let bad = file.bad + 1;
             if bad >= MAX_BAD {
@@ -411,6 +453,7 @@ impl Core {
             mime: file.mime,
         }]);
         if stored.is_ok() {
+            self.media.big.storage_failures.remove(id.as_str());
             self.media.big.files.remove(id.as_str());
             self.save_big();
             self.diag("file", "a big file arrived from another device", "");
@@ -430,8 +473,10 @@ impl Core {
     }
 
     fn defer_big_save(&mut self, id: &MessageId) {
-        let retry = self.now().saturating_add(STALL_MS);
-        self.media.big.retry_save.insert(id.to_string(), retry);
+        let retry = self
+            .now()
+            .saturating_add(self.media.big.storage_retry_delay(id.as_str()));
+        self.media.big.retry_after.insert(id.to_string(), retry);
         self.save_big();
     }
 
@@ -462,5 +507,41 @@ impl Core {
         Some(json!({
             "t": "media-have", "id": id, "big": { "sha": sha, "size": info.size }, "name": info.name, "mime": info.mime,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_retry_is_bounded_and_independent_per_file() {
+        let mut state = BigState::default();
+        for multiplier in [1, 2, 4, 8, 16, 32, 32] {
+            assert_eq!(state.storage_retry_delay("one"), multiplier * STALL_MS);
+        }
+        assert_eq!(state.storage_retry_delay("two"), STALL_MS);
+    }
+
+    #[test]
+    fn a_stalled_source_yields_to_the_next_device_and_unrelated_disconnects_do_not_interrupt_it() {
+        let a = UserId::new("a".repeat(64)).unwrap();
+        let b = UserId::new("b".repeat(64)).unwrap();
+        let mut state = BigState::default();
+        state.source.insert("file".into(), a.clone());
+        state.stalls.insert("file".into(), 1);
+        let mut ready = [a.clone(), b.clone()];
+        state.order_sources("file", &mut ready);
+        assert_eq!(ready[0], b);
+        state.source.insert("file".into(), b.clone());
+        state.stalls.remove("file");
+        state.asked.insert("file".into(), (1, 100));
+        state.disconnected(&a);
+        assert!(state.asked.contains_key("file"));
+        let mut ready = [a, b.clone()];
+        state.order_sources("file", &mut ready);
+        assert_eq!(ready[0], b);
+        state.disconnected(&b);
+        assert!(state.asked.is_empty());
     }
 }

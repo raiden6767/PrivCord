@@ -21,7 +21,6 @@ import uniffi.privcord_ffi.SignalingNews
 import uniffi.privcord_ffi.SignalingStep
 import uniffi.privcord_ffi.SocketAction
 import java.util.concurrent.ConcurrentHashMap
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -38,12 +37,6 @@ class RelaySockets(
     /** The relays' state changed (online or not): refresh what the screen shows. */
     private val changed: () -> Unit,
 ) {
-    private class Pending(val mailbox: String, val blob: String, val live: Boolean, val ttlSec: Int, val until: Long) {
-        // The relay keeps message IDs across connections and process restarts; reuse this ID on retry.
-        val id: String = UUID.randomUUID().toString()
-        var retryAt = 0L
-    }
-
     @Volatile private var rust: SignalingClient? = null
     @Volatile private var http: OkHttpClient? = null
     private val sockets = ConcurrentHashMap<String, WebSocket>()
@@ -51,8 +44,8 @@ class RelaySockets(
     /** Bumped each time a socket is opened or closed on purpose, so a late callback from an old socket is ignored. */
     private val generation = ConcurrentHashMap<String, AtomicInteger>()
     private val mailboxes = LinkedHashSet<String>()
-    private val waiting = ArrayList<Pending>()
-    private val inFlight = ConcurrentHashMap<String, Pending>()
+    private val waiting = ArrayList<RelayPublication>()
+    private val inFlight = ConcurrentHashMap<String, RelayPublication>()
     private var ticker: Job? = null
     private var tickAt: Long? = null
     private var networkUp = true
@@ -165,7 +158,7 @@ class RelaySockets(
         val client = rust ?: return false
         if (waiting.size + inFlight.size >= MAX_PENDING) return false
         if (client.status() == RelayStatus.ERROR || client.status() == RelayStatus.IDLE) return false
-        waiting.add(Pending(mailbox, blob, live, ttlSec, now() + PUT_WAIT_MS))
+        waiting.add(RelayPublication(mailbox, blob, live, ttlSec, now() + PUT_WAIT_MS))
         flush(client)
         return true
     }
@@ -211,10 +204,14 @@ class RelaySockets(
                 inFlight[p.id] = p
                 runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, at) }
                     .onSuccess { apply(client, it) }
-                    .onFailure { inFlight.remove(p.id) }
+                    .onFailure { retry(p.id) }
             }
         }
         scheduleTick(client)
+    }
+
+    private fun retry(id: String) {
+        inFlight.remove(id)?.scheduleRetry(now())?.let { waiting.add(it) }
     }
 
     private fun setStatus(status: RelayStatus) {
@@ -235,10 +232,7 @@ class RelaySockets(
                     is SignalingNews.Blob -> if (rust === client) deliver(n.mailbox, n.blob)
                     is SignalingNews.PutOk -> inFlight.remove(n.putId)
                     // A relay refused it, or none answered: it goes round again until its time is up.
-                    is SignalingNews.PutFailed -> inFlight.remove(n.putId)?.let {
-                        it.retryAt = now() + 3_000L
-                        if (it.retryAt < it.until) waiting.add(it)
-                    }
+                    is SignalingNews.PutFailed -> retry(n.putId)
                 }
             }
             for (a in step.actions) {

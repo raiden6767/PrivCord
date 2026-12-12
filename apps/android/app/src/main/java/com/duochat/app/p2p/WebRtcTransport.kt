@@ -36,8 +36,9 @@ class WebRtcTransport(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var peerConnection: PeerConnection? = null
-    private var dataChannel: DataChannel? = null
-    private var closedByUs = false
+    @Volatile private var dataChannel: DataChannel? = null
+    @Volatile private var closedByUs = false
+    private val iceChanges = java.util.concurrent.atomic.AtomicLong()
     private val iceGatherLock = Any()
     private var iceGatherContinuation: kotlinx.coroutines.CancellableContinuation<Unit>? = null
 
@@ -98,19 +99,24 @@ class WebRtcTransport(
      */
     override suspend fun awaitWritable(): Boolean {
         val channel = dataChannel ?: return false
-        var lastLevel = channel.bufferedAmount()
-        var lastProgressAt = System.currentTimeMillis()
-        while (isOpen && channel.bufferedAmount() > HIGH_WATER_BYTES) {
-            val level = channel.bufferedAmount()
-            val now = System.currentTimeMillis()
+        var lastLevel = Long.MAX_VALUE
+        var lastProgressAt = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            // Detach under the same lock in close(), before disposing native resources.
+            val level = synchronized(this) {
+                if (!isOpen || dataChannel !== channel) return false
+                channel.bufferedAmount()
+            }
+            if (level <= HIGH_WATER_BYTES) return true
+            val now = android.os.SystemClock.elapsedRealtime()
             if (level < lastLevel) lastProgressAt = now
             lastLevel = level
             if (now - lastProgressAt > STALL_LIMIT_MS) return false
             kotlinx.coroutines.delay(15)
         }
-        return isOpen
     }
 
+    @Synchronized
     override fun sendJson(value: String): Boolean {
         val channel = dataChannel ?: return false
         return try {
@@ -155,13 +161,17 @@ class WebRtcTransport(
     }
 
     override fun close() {
-        closedByUs = true
-        isOpen = false
+        val detached = synchronized(this) {
+            closedByUs = true
+            isOpen = false
+            iceChanges.incrementAndGet()
+            dataChannel.also { dataChannel = null }
+        }
         val gather = synchronized(iceGatherLock) {
             iceGatherContinuation.also { iceGatherContinuation = null }
         }
         gather?.cancel()
-        dataChannel?.let { channel ->
+        detached?.let { channel ->
             try {
                 channel.unregisterObserver()
                 channel.close()
@@ -170,7 +180,6 @@ class WebRtcTransport(
                 // Ignore double-close.
             }
         }
-        dataChannel = null
         peerConnection?.let { pc ->
             try {
                 pc.close()
@@ -193,13 +202,14 @@ class WebRtcTransport(
                 override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
 
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                    val change = iceChanges.incrementAndGet()
                     iceState = state?.name?.lowercase()
                     // The network under the link went away (Wi-Fi <-> mobile, out of range). A blip comes back within a
                     // few seconds; if it has not, close now so the engine dials again over what is there, instead of
                     // waiting out the 14 s silence that would otherwise end it.
                     if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
                         mainHandler.postDelayed({
-                            if (!closedByUs && iceState == "disconnected") handlers.onClose()
+                            if (!closedByUs && iceChanges.get() == change && iceState == "disconnected") handlers.onClose()
                         }, DISCONNECTED_GRACE_MS)
                     }
                 }
@@ -254,15 +264,16 @@ class WebRtcTransport(
                 override fun onBufferedAmountChange(previousAmount: Long) = Unit
 
                 override fun onStateChange() {
+                    if (dataChannel !== channel || closedByUs) return
                     when (channel.state()) {
                         DataChannel.State.OPEN -> {
                             isOpen = true
-                            mainHandler.post { handlers.onOpen() }
+                            mainHandler.post { if (dataChannel === channel && isOpen) handlers.onOpen() }
                         }
 
                         DataChannel.State.CLOSED -> {
                             isOpen = false
-                            if (!closedByUs) mainHandler.post { handlers.onClose() }
+                            if (!closedByUs) mainHandler.post { if (dataChannel === channel) handlers.onClose() }
                         }
 
                         else -> Unit
@@ -274,7 +285,7 @@ class WebRtcTransport(
                     val bytes = ByteArray(data.remaining())
                     data.get(bytes)
                     val text = String(bytes, Charsets.UTF_8)
-                    mainHandler.post { handlers.onFrame(text) }
+                    mainHandler.post { if (dataChannel === channel) handlers.onFrame(text) }
                 }
             },
         )

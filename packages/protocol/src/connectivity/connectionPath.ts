@@ -9,9 +9,6 @@ export type ConnectionPath =
 
 /** Classify the *selected* ICE candidate pair. Never inferred from configuration. */
 export function classifyPath(local: CandidateType, remote: CandidateType): ConnectionPath {
-  if (local === 'unknown' || remote === 'unknown') {
-    return { kind: 'unknown', label: 'Unknown path', detail: 'The browser did not report the selected connection path.' };
-  }
   if (local === 'relay' || remote === 'relay') {
     return {
       kind: 'relayed',
@@ -19,8 +16,11 @@ export function classifyPath(local: CandidateType, remote: CandidateType): Conne
       detail: 'Traffic passes through a TURN server. It is still end-to-end encrypted, but it is not a direct connection.',
     };
   }
+  if (local === 'unknown' || remote === 'unknown') {
+    return { kind: 'unknown', label: 'Unknown path', detail: 'The browser did not report the selected connection path.' };
+  }
   if (local === 'host' && remote === 'host') {
-    return { kind: 'direct-lan', label: 'Direct, same network', detail: 'Connected straight to the other device on the same network.' };
+    return { kind: 'direct-lan', label: 'Direct, peer to peer', detail: 'The devices communicate directly without a relay.' };
   }
   return {
     kind: 'direct-nat',

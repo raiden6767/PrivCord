@@ -73,7 +73,7 @@ describe('shapeState on a real engine snapshot', () => {
     expect(ann.trust).toBe('verified');
     expect(ann.conn).toBe('connected');
     expect(ann.path?.kind).toBe('direct-lan');
-    expect(ann.status).toBe('Connected · Direct, same network');
+    expect(ann.status).toBe('Connected · Direct, peer to peer');
     expect(ann.direct).toBe(true);
     expect(ann.last?.text).toBe('hello from the hosted engine');
   });

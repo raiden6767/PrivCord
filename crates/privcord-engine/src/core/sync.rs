@@ -78,6 +78,9 @@ const MAX_PENDING_OPS: usize = 100_000;
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
 const MANUAL_CHECK_MS: i64 = 30_000;
+// The receiver can have a different wall clock. Only the current challenge
+// can confirm a request. Keep the local send and retry deadlines unchanged.
+const CHECK_CLOCK_TOLERANCE_MS: u64 = 5 * 60_000;
 /// The transport can accept a put before a relay stores it. Advertise the new head separately.
 const HELLO_AFTER_PUT_MS: i64 = 3 * 1000;
 /// Retry known gaps without waiting for the periodic hello.
@@ -1972,17 +1975,17 @@ impl Core {
                 else {
                     return;
                 };
-                let sent_at = payload
-                    .get("sent_at")
-                    .and_then(Value::as_i64)
-                    .filter(|at| *at >= 0 && *at <= now.saturating_add(MANUAL_CHECK_MS));
+                let issued = payload.get("sent_at").and_then(Value::as_i64);
+                let sent_at =
+                    issued.filter(|at| *at >= 0 && *at <= now.saturating_add(MANUAL_CHECK_MS));
                 let reply = self
                     .device_id
                     .as_deref()
                     .and_then(|id| payload.get("replies")?.get(id)?.as_str());
                 self.remember_sync_summary(device, &theirs, sent_at, reply);
                 if payload.get("check").and_then(Value::as_bool) == Some(true)
-                    && sent_at.is_some_and(|at| now.saturating_sub(at) <= MANUAL_CHECK_MS)
+                    && issued
+                        .is_some_and(|at| at >= 0 && now.abs_diff(at) <= CHECK_CLOCK_TOLERANCE_MS)
                 {
                     if let Some(sync) = self.sync.as_mut() {
                         if let Some(id) = payload

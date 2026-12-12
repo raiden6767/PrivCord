@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { encodeBlob, type SealedBlob } from '@duochat/protocol';
 import { HostedEngine, type EngineBridge } from '../engineBridge';
 import type { PeerTransportHandlers } from '../p2p';
@@ -309,4 +309,234 @@ describe('HostedRuntime relays', () => {
     expect(t.hub.stopped).toBe(true);
     t.runtime.stop();
   });
+});
+
+describe('connection replacement', () => {
+  it('releases an unsent offer so the next dial can run immediately', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      const invoke = t.bridge.invoke;
+      t.bridge.invoke = async (command, args) => {
+        if (command === 'send_signal') throw new Error('NoRoute');
+        return invoke(command, args);
+      };
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(t.transports[0]!.closed).toBe(true);
+      t.bridge.invoke = invoke;
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(sentSignals(t.calls)).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('does not leave listeners attached when stopped during startup', async () => {
+    const t = setup();
+    const attaching = t.runtime.attach();
+    t.runtime.stop();
+    await attaching;
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      expect(t.hub.onBlob).toBeNull();
+    } finally { t.runtime.stop(); }
+  });
+
+  it('keeps a working channel on a duplicate ready or dial event', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      await t.runtime.manualOffer('bbb');
+      const original = t.transports[0]!;
+      original.isOpen = true;
+      original.handlers.onOpen();
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Ready', sdp: null } });
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(original.closed).toBe(false);
+      expect(t.transports).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  for (const ok of [true, false]) {
+    it(`ignores a delayed buffer result (${ok}) and callbacks from a replaced transport`, async () => {
+      const t = setup();
+      await t.runtime.attach();
+      try {
+        await t.runtime.manualOffer('bbb');
+        const old = t.transports[0]!;
+        old.isOpen = true;
+        let finish!: (result: boolean) => void;
+        old.drain = () => new Promise<boolean>((resolve) => { finish = resolve; });
+        t.emit('frame', { peer: 'bbb', frame: 'stale' });
+        await t.runtime.manualOffer('bbb');
+        old.handlers.onOpen();
+        old.handlers.onFrame('old data');
+        finish(ok);
+        await flush();
+        expect(t.transports[1]!.closed).toBe(false);
+        expect(old.sent).toEqual([]);
+        expect(t.calls.filter((c) => ['link_up', 'frame_received', 'link_down'].includes(c.command))).toEqual([]);
+      } finally { t.runtime.stop(); }
+    });
+  }
+
+  it('does not publish an answer from a superseded negotiation', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      for (const sdp of ['first', 'second']) {
+        t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp } });
+      }
+      await flush();
+      expect(sentSignals(t.calls)).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('uses a live status event over an older initial relay status', async () => {
+    let finish!: (online: boolean) => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const t = setup({}, { nativeSignaling: () => new Promise<boolean>((resolve) => { finish = resolve; started(); }) });
+    const attached = t.runtime.attach();
+    await ready;
+    t.emit('signal-status', { online: true });
+    finish(false);
+    await attached;
+    try { expect(t.runtime.signalingStatus()).toBe('online'); }
+    finally { t.runtime.stop(); }
+  });
+});
+
+describe('Bluetooth and relay recovery', () => {
+  function radio() {
+    const network = { bluetooth: true };
+    const links: { open: () => void; closed: boolean }[] = [];
+    const t = setup(network, {
+      createBle: async (handlers) => {
+        const link = {
+          isOpen: false, closed: false,
+          open() { this.isOpen = true; handlers.onOpen(); },
+          async connect() {},
+          sendText: () => true,
+          close() { this.closed = true; this.isOpen = false; handlers.onClose(); },
+        };
+        links.push(link);
+        return link;
+      },
+    });
+    const invoke = t.bridge.invoke;
+    t.bridge.invoke = async (command, args) => command === 'ble_secret' ? 'ab'.repeat(32) : invoke(command, args);
+    return { ...t, network, links };
+  }
+
+  it('ignores a late Bluetooth open when WebRTC won the race', async () => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      await t.runtime.manualOffer('bbb');
+      t.transports[0]!.isOpen = true;
+      t.transports[0]!.handlers.onOpen();
+      t.links[0]!.open();
+      await flush();
+      expect(t.links[0]!.closed).toBe(true);
+      expect(t.calls.filter((c) => c.command === 'link_up').map((c) => c.args.path)).toEqual(['unknown']);
+      await t.runtime.connectBluetooth('ccc');
+    } finally { t.runtime.stop(); }
+  });
+
+  it('keeps a Bluetooth link when an automatic offer arrives late', async () => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      t.links[0]!.open();
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp: 'OLD' } });
+      await flush();
+      expect(t.transports).toHaveLength(0);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('releases the scan slot after the engine rejects a Bluetooth link', async () => {
+    const t = radio();
+    const invoke = t.bridge.invoke;
+    t.bridge.invoke = async (command, args) => {
+      if (command === 'link_up') throw new Error('registration failed');
+      return invoke(command, args);
+    };
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      t.links[0]!.open();
+      await flush();
+      expect(t.links[0]!.closed).toBe(true);
+      await t.runtime.connectBluetooth('ccc');
+    } finally { t.runtime.stop(); }
+  });
+
+  it('notices a relay drop and recovery inside one polling interval', async () => {
+    const t = setup({}, { nativeSignaling: async () => true });
+    const statuses: boolean[] = [];
+    t.bridge.signalStatus = async (online) => { statuses.push(online); };
+    await t.runtime.attach();
+    try {
+      t.emit('signal-status', { online: false });
+      t.emit('signal-status', { online: true });
+      await flush();
+      expect(statuses).toEqual([true, false, true]);
+      expect(t.calls.filter((c) => c.command === 'reset_dial_backoff')).toHaveLength(2);
+    } finally { t.runtime.stop(); }
+  });
+});
+
+it('keeps a slow internet offer through repeated ready signals and retries after timeout', async () => {
+  let now = 0;
+  const t = setup({}, { now: () => now });
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe', { mailbox: 'mb' });
+    t.hub.state = 'online';
+    const dial = () => t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+    dial();
+    await flush();
+    for (now of [9_000, 18_000, 27_000]) {
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Ready', sdp: null } });
+      dial();
+      await flush();
+    }
+    expect(t.transports).toHaveLength(1);
+    expect(t.transports[0]!.closed).toBe(false);
+    now = 36_000;
+    dial();
+    await flush();
+    expect(t.transports).toHaveLength(2);
+    expect(t.transports[0]!.closed).toBe(true);
+  } finally { t.runtime.stop(); }
+});
+
+it('rechecks missing route statistics once the internet connection settles', async () => {
+  const t = setup();
+  await t.runtime.attach();
+  vi.useFakeTimers();
+  try {
+    await t.runtime.manualOffer('bbb');
+    const link = t.transports[0]!;
+    link.isOpen = true;
+    const stats = new Map([
+      ['pair', { id: 'pair', type: 'candidate-pair', nominated: true, state: 'succeeded', localCandidateId: 'a', remoteCandidateId: 'b' }],
+      ['a', { id: 'a', candidateType: 'srflx' }],
+      ['b', { id: 'b', candidateType: 'host' }],
+    ]);
+    const getStats = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(stats);
+    link.getStats = getStats;
+    link.handlers.onOpen();
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(getStats).toHaveBeenCalledTimes(2);
+    expect(t.calls.filter((c) => c.command === 'set_link_path').at(-1)?.args.path).toBe('direct_nat');
+  } finally { vi.useRealTimers(); t.runtime.stop(); }
 });
