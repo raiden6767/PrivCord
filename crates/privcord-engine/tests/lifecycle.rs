@@ -2258,3 +2258,91 @@ fn deleted_message_does_not_send_a_queued_read_receipt() {
         privcord_domain::message::DeliveryState::Delivered
     );
 }
+
+#[test]
+fn manual_retry_resends_a_lost_direct_frame_immediately() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "lost", None).unwrap();
+    assert!(!a.transport.drain().is_empty());
+    a.core.retry_message(&id).unwrap();
+    pump(&mut a, &mut b);
+    assert_eq!(
+        state_of_message(&a, &id),
+        privcord_domain::message::DeliveryState::Delivered
+    );
+}
+
+#[test]
+fn manual_retry_resends_a_lost_relay_message_immediately() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    a.transport.set_signaling(true);
+    a.core.set_store_forward(true).unwrap();
+    let id = a.core.send_message(&b.uid, "lost", None).unwrap();
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+    a.core.retry_message(&id).unwrap();
+    a.core.tick();
+    assert!(!put_blobs(&a).is_empty());
+}
+
+#[test]
+fn scheduled_send_survives_a_failed_write_without_duplicates() {
+    for n in 1..=5 {
+        let clock = FakeClock::at(1_700_000_000_000);
+        let mut a = node("alice", &clock);
+        a.core
+            .schedule_message(a.uid.as_str(), false, "once", 1_700_000_000_000)
+            .unwrap();
+        a.storage.fail_apply_at(n);
+        a.core.tick();
+        a.storage.fail_apply_at(0);
+        let mut a = restart(a, "restart");
+        a.core.tick();
+        assert_eq!(
+            a.storage.messages().unwrap().len(),
+            1,
+            "failure at write {n}"
+        );
+        assert!(a.core.scheduled().is_empty());
+    }
+}
+
+#[test]
+fn a_clock_correction_during_restart_cannot_strand_queued_messages() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "waiting", None).unwrap();
+    clock.advance(-3_600_000);
+    let mut a = restart(a, "restart");
+    connect(&mut a, &mut b);
+    assert_eq!(
+        state_of_message(&a, &id),
+        privcord_domain::message::DeliveryState::Delivered
+    );
+}
+
+#[test]
+fn unreadable_schedule_is_never_overwritten_or_reported_cancelled() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let key = "scheduled.v1";
+    let damaged = b"[{".to_vec();
+    a.storage
+        .apply(&[privcord_ports::StorageOp::SetKv {
+            key: key.into(),
+            value: damaged.clone(),
+        }])
+        .unwrap();
+    assert!(a.core.cancel_scheduled("pending").is_err());
+    assert!(a
+        .core
+        .schedule_message(a.uid.as_str(), false, "new", 1_700_000_000_000)
+        .is_err());
+    assert_eq!(a.storage.kv(key).unwrap(), Some(damaged));
+}

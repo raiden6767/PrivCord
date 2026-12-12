@@ -79,6 +79,11 @@ const MAX_OWED_READS: usize = 500;
 const SEEN_SAVE_EVERY_MS: i64 = 20_000;
 
 impl SealedState {
+    pub(super) fn reset_message_retry(&mut self, id: &MessageId) {
+        self.relayed.retain(|(m, _), _| m != id);
+        self.meshed.retain(|(m, _), _| m != id);
+    }
+
     // Preserve elapsed retry time and attempt counts across a backward clock step.
     pub(super) fn adjust_retry_clock(&mut self, delta: i64) {
         for (at, _) in self.relayed.values_mut() {
