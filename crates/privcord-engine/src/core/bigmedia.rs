@@ -34,6 +34,7 @@ const HASH_STEP: usize = 1 << 20;
 const STALL_MS: i64 = 30_000;
 /// A file asked for this many times in a row without a single new byte backs off for an hour.
 const MAX_STALLS: u32 = 40;
+const SLOW_MS: i64 = 15 * 60_000;
 /// A file whose staged bytes fail the hash this often is given up on.
 const MAX_BAD: u32 = 3;
 
@@ -62,6 +63,7 @@ pub(super) struct BigState {
     loaded: bool,
     /// The open request per file: when it was sent and the byte it runs to.
     asked: HashMap<String, (i64, u64)>,
+    hashes: HashMap<String, (u64, String)>,
     source: HashMap<String, UserId>,
     /// Requests in a row that brought nothing.
     stalls: HashMap<String, u32>,
@@ -100,6 +102,7 @@ impl BigState {
 
     pub(super) fn forget_requests(&mut self) {
         self.asked.clear();
+        self.stalls.clear();
     }
 }
 
@@ -119,8 +122,26 @@ impl Core {
         if !is_big(size) {
             return None;
         }
-        let sha = self.stored_hash(id, size)?;
+        let sha = self.cached_hash(id, size)?;
         Some(json!({ "sha": sha, "size": size }))
+    }
+
+    /// [`Self::stored_hash`], remembered: a big file is read through once, not at every sync or request.
+    fn cached_hash(&mut self, id: &MessageId, size: u64) -> Option<String> {
+        if let Some((s, sha)) = self.media.big.hashes.get(id.as_str()) {
+            if *s == size {
+                return Some(sha.clone());
+            }
+        }
+        let sha = self.stored_hash(id, size)?;
+        if self.media.big.hashes.len() >= 64 {
+            self.media.big.hashes.clear();
+        }
+        self.media
+            .big
+            .hashes
+            .insert(id.to_string(), (size, sha.clone()));
+        Some(sha)
     }
 
     /// The SHA-256 of a stored file, read a piece at a time.
@@ -254,7 +275,7 @@ impl Core {
                 self.media
                     .big
                     .retry_after
-                    .insert(id, now.saturating_add(3_600_000));
+                    .insert(id, now.saturating_add(SLOW_MS));
                 continue;
             }
             let whole = self
@@ -309,12 +330,15 @@ impl Core {
         ) else {
             return;
         };
-        let Ok(Some(info)) = self.ports.storage.file_info(&id) else {
-            return;
+        let info = match self.ports.storage.file_info(&id) {
+            Ok(Some(info)) if is_big(info.size) => info,
+            // This device does not have the file: say so, so the asker turns to another device at once.
+            Ok(_) => {
+                self.send_secure(peer, &json!({ "v": 1, "kind": "media_big_none", "id": id }));
+                return;
+            }
+            Err(_) => return,
         };
-        if !is_big(info.size) {
-            return;
-        }
         let mut at = at;
         for _ in 0..WINDOW {
             if at >= info.size {
@@ -334,6 +358,17 @@ impl Core {
                 return;
             }
             at += n as u64;
+        }
+    }
+
+    /// The device asked does not hold the file: ask another one at the next tick.
+    pub(super) fn on_media_big_none(&mut self, peer: &UserId, frame: &Value) {
+        let Some(id) = frame.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if self.media.big.source.get(id) == Some(peer) && self.media.big.asked.remove(id).is_some()
+        {
+            *self.media.big.stalls.entry(id.to_owned()).or_default() += 1;
         }
     }
 
@@ -501,9 +536,11 @@ impl Core {
     /// What a device of ours that holds a big file tells another that asked for it by message id.
     pub(super) fn big_have(&mut self, id: &MessageId) -> Option<Value> {
         let info = self.ports.storage.file_info(id).ok()??;
-        let sha = is_big(info.size)
-            .then(|| self.stored_hash(id, info.size))
-            .flatten()?;
+        let sha = if is_big(info.size) {
+            self.cached_hash(id, info.size)?
+        } else {
+            return None;
+        };
         Some(json!({
             "t": "media-have", "id": id, "big": { "sha": sha, "size": info.size }, "name": info.name, "mime": info.mime,
         }))

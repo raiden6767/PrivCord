@@ -547,11 +547,17 @@ pub(super) struct SyncState {
     /// Authenticated cursors that the other devices have actually reported applying.
     remote_summaries: BTreeMap<String, Summary>,
     report_times: BTreeMap<String, i64>,
+    /// The newest `sent_at` seen per device (that device's clock), to drop a replayed older hello.
+    report_order: BTreeMap<String, i64>,
     manual_check_at: Option<i64>,
     check_retry_at: Option<i64>,
     check_id: String,
     replies: BTreeMap<String, String>,
     pub(super) confirmed_checks: BTreeMap<String, String>,
+    /// Devices whose hellos carried the check fields (an older build's do not, so it can never answer a check).
+    capable: BTreeSet<String>,
+    /// The last check request each device asked of us, so a relay replay does not make us answer it again.
+    answered_checks: BTreeMap<String, String>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
     background_batch_at: Option<i64>,
@@ -794,11 +800,14 @@ impl Core {
             pending_answers: BTreeMap::new(),
             remote_summaries: BTreeMap::new(),
             report_times: BTreeMap::new(),
+            report_order: BTreeMap::new(),
             manual_check_at: None,
             check_retry_at: None,
             check_id: String::new(),
             replies: BTreeMap::new(),
             confirmed_checks: BTreeMap::new(),
+            capable: BTreeSet::new(),
+            answered_checks: BTreeMap::new(),
             pushed,
             background_batch_at: None,
             group_counts,
@@ -1290,30 +1299,33 @@ impl Core {
         ok
     }
 
-    /// Whether each known device reported the same durably applied chat history.
+    /// Whether each active device of the account reported the same durably applied chat history. A device that has
+    /// not reported at all counts as not matched (it is not left out of the count).
     pub(super) fn device_sync_confirmations(&self) -> BTreeMap<&str, bool> {
-        let Some(sync) = self
-            .sync
-            .as_ref()
-            .filter(|s| !s.remote_summaries.is_empty())
-        else {
+        let (Some(sync), Some(list), Some(me)) = (
+            self.sync.as_ref(),
+            self.device_list.as_ref(),
+            self.device_id.as_deref(),
+        ) else {
             return BTreeMap::new();
         };
         let ours = sync.replica.summary();
         let mut locally_complete = None;
-        sync.remote_summaries
-            .iter()
-            .map(|(device, theirs)| {
-                let confirmed = ours == *theirs
-                    && *locally_complete.get_or_insert_with(|| {
-                        !self.sync_projection_pending()
-                            && !self.waiting_for_key()
-                            && sync.pending_items.is_empty()
-                            && self.ports.storage.kv(KV_PENDING).is_ok_and(|pending| {
-                                pending.as_deref().is_none_or(|bytes| bytes == b"[]")
-                            })
-                    });
-                (device.as_str(), confirmed)
+        list.active()
+            .filter(|d| d.id != me)
+            .map(|d| {
+                let confirmed = sync.remote_summaries.get(&d.id).is_some_and(|theirs| {
+                    ours == *theirs
+                        && *locally_complete.get_or_insert_with(|| {
+                            !self.sync_projection_pending()
+                                && !self.waiting_for_key()
+                                && sync.pending_items.is_empty()
+                                && self.ports.storage.kv(KV_PENDING).is_ok_and(|pending| {
+                                    pending.as_deref().is_none_or(|bytes| bytes == b"[]")
+                                })
+                        })
+                });
+                (d.id.as_str(), confirmed)
             })
             .collect()
     }
@@ -1330,7 +1342,9 @@ impl Core {
         reported: &Summary,
         sent_at: Option<i64>,
         reply: Option<&str>,
+        capable: bool,
     ) {
+        let received = self.now();
         let Some(sync) = self.sync.as_mut() else {
             return;
         };
@@ -1358,19 +1372,25 @@ impl Core {
             sync.quick_hellos = 0;
             if sent_at.is_none() {
                 sync.report_times.remove(device);
+                sync.report_order.remove(device);
             }
         }
         let newer = sent_at.is_some_and(|at| {
             if sync
-                .report_times
+                .report_order
                 .get(device)
                 .is_some_and(|last| at <= *last)
             {
                 return false;
             }
-            sync.report_times.insert(device.to_owned(), at);
+            // Ordered by the sender's own clock, shown by ours: two clocks need not agree.
+            sync.report_order.insert(device.to_owned(), at);
+            sync.report_times.insert(device.to_owned(), received);
             true
         });
+        if capable {
+            sync.capable.insert(device.to_owned());
+        }
         let answered = !sync.check_id.is_empty()
             && reply == Some(sync.check_id.as_str())
             && sync.confirmed_checks.get(device) != Some(&sync.check_id);
@@ -1588,6 +1608,23 @@ impl Core {
             let peers = self.own_other_devices();
             if let Some(s) = self.sync.as_mut() {
                 let due = s.check_retry_at.take().unwrap_or(now);
+                // An older build never answers a check. Once the wait is over, its matching history stands in for the
+                // answer, so the status does not stay on "still waiting" for a device that cannot reply.
+                let ours = s.replica.summary();
+                let check = s.check_id.clone();
+                let mut stood_in = false;
+                for id in peers.iter().filter_map(Self::device_of) {
+                    if !s.capable.contains(id)
+                        && s.remote_summaries.get(id) == Some(&ours)
+                        && s.confirmed_checks.get(id) != Some(&check)
+                    {
+                        s.confirmed_checks.insert(id.to_owned(), check.clone());
+                        stood_in = true;
+                    }
+                }
+                if stood_in {
+                    self.hub.publish(EngineEvent::SettingsChanged);
+                }
                 if now.saturating_sub(due) < 15_000
                     && peers
                         .iter()
@@ -1729,6 +1766,7 @@ impl Core {
                         &theirs,
                         Some(now),
                         frame.get("reply").and_then(Value::as_str),
+                        frame.get("reply").is_some(),
                     );
                 }
                 let Some(s) = self.sync.as_ref() else { return };
@@ -1982,7 +2020,13 @@ impl Core {
                     .device_id
                     .as_deref()
                     .and_then(|id| payload.get("replies")?.get(id)?.as_str());
-                self.remember_sync_summary(device, &theirs, sent_at, reply);
+                self.remember_sync_summary(
+                    device,
+                    &theirs,
+                    sent_at,
+                    reply,
+                    payload.get("replies").is_some(),
+                );
                 if payload.get("check").and_then(Value::as_bool) == Some(true)
                     && issued
                         .is_some_and(|at| at >= 0 && now.abs_diff(at) <= CHECK_CLOCK_TOLERANCE_MS)
@@ -1992,11 +2036,17 @@ impl Core {
                             .get("request_id")
                             .and_then(Value::as_str)
                             .filter(|id| id.len() == 32)
+                            .filter(|id| {
+                                sync.answered_checks.get(device).map(String::as_str) != Some(*id)
+                            })
                         {
+                            sync.answered_checks
+                                .insert(device.to_owned(), id.to_owned());
                             sync.replies.insert(device.to_owned(), id.to_owned());
+                            let due = now.max(sync.last_hello.saturating_add(HELLO_AFTER_PUT_MS));
+                            sync.hello_due_at =
+                                Some(sync.hello_due_at.map_or(due, |at| at.min(due)));
                         }
-                        let due = now.max(sync.last_hello.saturating_add(HELLO_AFTER_PUT_MS));
-                        sync.hello_due_at = Some(sync.hello_due_at.map_or(due, |at| at.min(due)));
                     }
                 }
                 // A relay drain can include both an old summary and that device's current one.

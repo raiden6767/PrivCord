@@ -38,9 +38,11 @@ export function DropSendDialog({
         setBusy(false);
         return;
       }
-      const r = big
-        ? await engine.sendBigFile!(convId, file, undefined, { onProgress: (sent, total) => setStaging({ name: file.name, sent, total }) })
-        : await engine.sendFile(convId, { name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+      // A file that cannot be read (moved or deleted after the drop) must end as an error, not leave the buttons disabled.
+      const r = await (big
+        ? engine.sendBigFile!(convId, file, undefined, { onProgress: (sent, total) => setStaging({ name: file.name, sent, total }) })
+        : (async () => engine.sendFile(convId, { name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) }))()
+      ).catch(() => ({ ok: false as const, error: 'could not be read or sent.' }));
       setStaging(null);
       if (!r.ok) {
         setError(`${file.name}: ${r.error}`);

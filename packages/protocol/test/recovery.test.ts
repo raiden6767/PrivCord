@@ -92,6 +92,13 @@ describe('12-word recovery phrase', () => {
     expect(generateRecoveryPhrase()).not.toBe(generateRecoveryPhrase());
   });
 
+  it('accepts a phrase pasted with line breaks or extra spaces, and derives the same seed', async () => {
+    const phrase = generateRecoveryPhrase();
+    const messy = `  ${phrase.split(' ').join('\n')}\t `;
+    expect(validateRecoveryPhrase(messy).ok).toBe(true);
+    expect(hex(await deriveSeed(messy))).toBe(hex(await deriveSeed(phrase)));
+  });
+
   it('rejects wrong word count', () => {
     const phrase = generateRecoveryPhrase();
     const words = phrase.split(' ');

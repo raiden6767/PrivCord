@@ -145,6 +145,11 @@ impl Core {
         self.invites.hellos.contains_key(person)
     }
 
+    /// A blob that could not be handled yet counts as new again when it is replayed (see `handle_own_blob`).
+    pub(super) fn forget_seen_blob(&mut self, id: &str) {
+        self.invites.seen.forget(id);
+    }
+
     pub(super) fn invite_progress(&self) -> Option<String> {
         self.invites.answer.as_ref()?.progress.map(str::to_owned)
     }
@@ -654,7 +659,9 @@ impl Core {
                 .as_ref()
                 .is_some_and(|a| a.uid == uid && a.progress.is_none())
             {
-                payload["receipt"] = serde_json::Value::Bool(true);
+                if let Some(fields) = payload.as_object_mut() {
+                    fields.insert("receipt".into(), serde_json::Value::Bool(true));
+                }
             }
             self.diag("invite", "asking to be added back", uid.as_str());
             if let Ok(blob) = self.seal_to(&uid, &payload) {

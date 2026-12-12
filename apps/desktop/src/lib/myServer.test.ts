@@ -186,6 +186,20 @@ describe('server identity', () => {
       .rejects.toMatchObject({ kind: 'identity-changed' });
   });
 
+  it('a pinned relay stays in use when only a refresh failed', async () => {
+    setIdentityChecker(checker);
+    const saved = { base: 'https://203.0.113.7:8787', token: 'tok', name: 'r', key: KEY_A };
+    const good = identified({ key: KEY_A, token: 'tok' });
+    const { info } = await discover(saved.base, saved.token, good.fetch, Date.now(), KEY_A);
+    const down: FetchLike = async () => {
+      throw new Error('offline');
+    };
+    const failed = await refresh(saved, info, down, Date.now());
+    expect(failed.error).not.toBeNull();
+    const net = overlay(DEFAULT_NETWORK_CONFIG, [{ saved, info: failed }]);
+    expect(net.signaling.some((x) => x.kind === 'relay' && x.url.includes('203.0.113.7'))).toBe(true);
+  });
+
   it('a refresh that finds a different server marks it changed and nothing of it is used', async () => {
     setIdentityChecker(checker);
     const saved = { base: 'https://203.0.113.7:8787', token: 'tok', name: '203.0.113.7:8787', key: KEY_A };

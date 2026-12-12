@@ -212,6 +212,13 @@ impl SeenSet {
         }
     }
 
+    /// Lets `id` count as new again (a message that could not be handled yet must get another chance when it is replayed).
+    pub fn forget(&mut self, id: &str) {
+        if self.set.remove(id) {
+            self.order.retain(|o| o != id);
+        }
+    }
+
     /// True the first time `id` is offered.
     pub fn first_time(&mut self, id: &str) -> bool {
         if !self.set.insert(id.to_owned()) {

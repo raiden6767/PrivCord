@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal } from './Modal';
 import type { ChatEngineApi } from '../lib/engineApi';
 import type { ChatState } from '../lib/chatTypes';

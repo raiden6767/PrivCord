@@ -1,4 +1,12 @@
 {
+  "reliability-sweep": [
+    {
+      "title": "Big files and device checks recover on their own",
+      "areas": ["android", "windows", "linux"],
+      "changed": "A big file is now asked for from each of your other devices in turn, and a device that does not have it says so at once. A file that nobody could send is asked for again later instead of being dropped until you restart. Sync checks work when two devices' clocks differ, count every linked device, and finish even if the answer arrives late or the other device runs an older version. Friend requests are noticed as soon as they are accepted, and the transfers list keeps every unfinished transfer.",
+      "why": "Files and devices that were stuck waiting now carry on without a restart, and the status shown matches what is really happening."
+    }
+  ],
   "download-links-and-source": [
     {
       "title": "Find the right PrivCord installer",

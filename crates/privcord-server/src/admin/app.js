@@ -131,7 +131,7 @@
 
   // ---------- sign in / out ----------
   function signOut(message) {
-    token = ''; me = null; clearInterval(timer);
+    token = ''; me = null; clearInterval(timer); clearInterval(liveTimer);
     if (session) session.removeItem('pc-admin-token');
     $('app').hidden = true; $('who').hidden = true; $('login').hidden = false;
     const err = $('loginError'); err.hidden = !message; err.textContent = message || '';

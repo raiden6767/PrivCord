@@ -189,6 +189,16 @@ describe('app-wide kill switch executor', () => {
     expect(last.finishedAt).not.toBeNull();
   });
 
+  it('a finished report left behind does not make the next wipe skip its steps', async () => {
+    const backend = makeBackend();
+    await runAppKillSwitch(backend.deps);
+    backend.clearedAll = false;
+    backend.destroyedSchema = false;
+    await runAppKillSwitch(backend.deps);
+    expect(backend.clearedAll).toBe(true);
+    expect(backend.destroyedSchema).toBe(true);
+  });
+
   it('never claims a conversation content erase for the app-wide run', async () => {
     const backend = makeBackend();
     await runAppKillSwitch(backend.deps);

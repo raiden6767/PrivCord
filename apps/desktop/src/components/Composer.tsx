@@ -134,10 +134,11 @@ export function Composer({
       for (const file of files.slice(0, 5)) {
         const abort = new AbortController();
         stagingAbort.current = abort;
+        // A file that cannot be read (moved or deleted since it was picked) must show a message, not vanish.
         const result = await onSendFile(file, {
           signal: abort.signal,
           onProgress: (sent, total) => setStaging(total > 0 ? { name: file.name, sent, total } : null),
-        });
+        }).catch(() => ({ ok: false as const, error: `Could not read ${file.name}. Check that it is still there and try again.` }));
         setStaging(null);
         stagingAbort.current = null;
         if (abort.signal.aborted) return;
