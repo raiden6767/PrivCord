@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { encodeBlob, type SealedBlob } from '@duochat/protocol';
 import { HostedEngine, type EngineBridge } from '../engineBridge';
 import type { PeerTransportHandlers } from '../p2p';
@@ -492,4 +492,51 @@ describe('Bluetooth and relay recovery', () => {
       expect(t.calls.filter((c) => c.command === 'reset_dial_backoff')).toHaveLength(2);
     } finally { t.runtime.stop(); }
   });
+});
+
+it('keeps a slow internet offer through repeated ready signals and retries after timeout', async () => {
+  let now = 0;
+  const t = setup({}, { now: () => now });
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe', { mailbox: 'mb' });
+    t.hub.state = 'online';
+    const dial = () => t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+    dial();
+    await flush();
+    for (now of [9_000, 18_000, 27_000]) {
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Ready', sdp: null } });
+      dial();
+      await flush();
+    }
+    expect(t.transports).toHaveLength(1);
+    expect(t.transports[0]!.closed).toBe(false);
+    now = 36_000;
+    dial();
+    await flush();
+    expect(t.transports).toHaveLength(2);
+    expect(t.transports[0]!.closed).toBe(true);
+  } finally { t.runtime.stop(); }
+});
+
+it('rechecks missing route statistics once the internet connection settles', async () => {
+  const t = setup();
+  await t.runtime.attach();
+  vi.useFakeTimers();
+  try {
+    await t.runtime.manualOffer('bbb');
+    const link = t.transports[0]!;
+    link.isOpen = true;
+    const stats = new Map([
+      ['pair', { id: 'pair', type: 'candidate-pair', nominated: true, state: 'succeeded', localCandidateId: 'a', remoteCandidateId: 'b' }],
+      ['a', { id: 'a', candidateType: 'srflx' }],
+      ['b', { id: 'b', candidateType: 'host' }],
+    ]);
+    const getStats = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(stats);
+    link.getStats = getStats;
+    link.handlers.onOpen();
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(getStats).toHaveBeenCalledTimes(2);
+    expect(t.calls.filter((c) => c.command === 'set_link_path').at(-1)?.args.path).toBe('direct_nat');
+  } finally { vi.useRealTimers(); t.runtime.stop(); }
 });

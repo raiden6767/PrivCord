@@ -677,7 +677,7 @@ class RustChatEngine(
         // Tor mode: never a direct connection (it would show this phone's address); messages go through the relays.
         if (networkConfig().torMode) return
         if (hubStatus() != SignalingStatus.ONLINE) return
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         val existing = links[peer]
         if (existing?.isOpen == true || bleLinks[peer]?.isOpen == true) return
         if (existing != null && now - (dialStartedAt[peer] ?: 0L) < OFFER_TIMEOUT_MS) return
@@ -801,9 +801,9 @@ class RustChatEngine(
                 if (links[peer]?.isOpen == true || bleLinks[peer]?.isOpen == true) return
                 io { runCatching { engine?.resetDialBackoff(peer) } }
                 val ex = links[peer]
-                val busy = ex != null && !ex.isOpen && System.currentTimeMillis() - (dialStartedAt[peer] ?: 0L) < READY_GUARD_MS
+                val busy = ex != null && !ex.isOpen && android.os.SystemClock.elapsedRealtime() - (dialStartedAt[peer] ?: 0L) < OFFER_TIMEOUT_MS
                 if (isInitiator(peer) && !busy) {
-                    dialStartedAt[peer] = System.currentTimeMillis()
+                    dialStartedAt[peer] = android.os.SystemClock.elapsedRealtime()
                     offer(peer)
                 }
             }
@@ -1891,11 +1891,11 @@ class RustChatEngine(
     }
 
     private companion object {
-        const val OFFER_TIMEOUT_MS = 25_000L
+        // Two 12-second ICE gathers plus signaling and connectivity checks.
+        const val OFFER_TIMEOUT_MS = 35_000L
         const val LOOKUP_WAIT_MS = 42_000L
         const val PUT_WAIT_MS = 30_000L
         const val PUT_RETRY_MS = 100L
-        const val READY_GUARD_MS = 8_000L
         const val MANUAL_PREFIX = "RUST1:"
         const val BLE_SEARCH_MS = 30_000L
         // Android's shared scan throttle can wait 30 seconds before letting a new scan start.

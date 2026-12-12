@@ -75,8 +75,9 @@ export interface RuntimeOptions {
   nativeSignaling?: () => Promise<boolean>;
 }
 
-const OFFER_TIMEOUT_MS = 25_000;
-const READY_GUARD_MS = 8_000;
+// Both peers may gather candidates for 12 seconds each. Leave time for
+// signaling and connectivity checks before replacing a pending offer.
+const OFFER_TIMEOUT_MS = 35_000;
 const PUT_WAIT_MS = 30_000;
 const PUT_RETRY_MS = 100;
 
@@ -470,6 +471,10 @@ export class HostedRuntime {
     return this.signalingStatus() === 'online';
   }
 
+  private dialClock(): number {
+    return this.o.now?.() ?? performance.now();
+  }
+
   private async dial(peer: string, initiator: boolean): Promise<void> {
     if (this.stopped) return;
     const network = this.o.network();
@@ -485,7 +490,7 @@ export class HostedRuntime {
       return;
     }
     const existing = this.links.get(peer);
-    const now = this.now();
+    const now = this.dialClock();
     if (existing && !existing.transport.isOpen && now - existing.startedAt < OFFER_TIMEOUT_MS) return;
     this.attempts.set(peer, (this.attempts.get(peer) ?? 0) + 1);
     if (initiator) await this.offer(peer);
@@ -519,7 +524,7 @@ export class HostedRuntime {
     const rtc = this.o.rtcConfig();
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
     mine = transport;
-    const link: Link = { transport, startedAt: this.now(), outbound: [], writing: false, closing: false, manual: false };
+    const link: Link = { transport, startedAt: this.dialClock(), outbound: [], writing: false, closing: false, manual: false };
     this.links.set(peer, link);
     return link;
   }
@@ -548,7 +553,7 @@ export class HostedRuntime {
       // They are online right now: forget the retry delay for this friend and offer without waiting.
       void this.o.engine.call('reset_dial_backoff', { peer }).catch(() => undefined);
       const existing = this.links.get(peer);
-      const busy = existing && !existing.transport.isOpen && this.now() - existing.startedAt < READY_GUARD_MS;
+      const busy = existing && !existing.transport.isOpen && this.dialClock() - existing.startedAt < OFFER_TIMEOUT_MS;
       if (this.isInitiator(peer) && !busy) await this.offer(peer);
     } else if (kind === 'Offer' && sdp) {
       const link = this.newLink(peer);
@@ -591,7 +596,7 @@ export class HostedRuntime {
     void this.measurePath(peer, link);
   }
 
-  private async measurePath(peer: string, link: Link): Promise<void> {
+  private async measurePath(peer: string, link: Link, retry = true): Promise<void> {
     try {
       const stats = await link.transport.getStats();
       if (this.links.get(peer) !== link) return;
@@ -599,6 +604,11 @@ export class HostedRuntime {
       const path = pair ? classifyPath(pair.local, pair.remote) : classifyPath('unknown', 'unknown');
       await this.o.engine.call('set_link_path', { peer, path: PATH_NAMES[path.kind] ?? 'unknown' });
       this.o.changed();
+      if (retry && path.kind === 'unknown') {
+        await sleep(1500);
+        if (this.links.get(peer) === link) await this.measurePath(peer, link, false);
+        return;
+      }
     } catch {
       // The path stays "unknown"; the link itself works.
     }
