@@ -210,6 +210,23 @@ class MyServerTest {
     }
 
     @Test
+    fun `a pinned relay stays in use when only a refresh failed`() {
+        MyServer.checker = checker
+        try {
+            val (saved, info) = MyServer.discover("r.example.com", "tok", identified(keyA).fetch, 1000, keyA)
+            val failed = MyServer.refresh(saved, info, { _, _ -> throw java.io.IOException("offline") }, 2000)
+            assertNotNull(failed.error)
+            val merged = MyServer.overlay(NetworkConfig(), listOf(saved to failed), 3000)
+            assertTrue(merged.signaling.contains(SignalingConfig.Relay(saved.relayUrl())))
+            // Not for ever: a server not proved for the recheck period is left out.
+            val stale = MyServer.overlay(NetworkConfig(), listOf(saved to failed), 1000 + MyServer.RECHECK_MS)
+            assertFalse(stale.signaling.contains(SignalingConfig.Relay(saved.relayUrl())))
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
     fun `a refresh that finds a different server marks it changed and nothing of it is used`() {
         MyServer.checker = checker
         try {
