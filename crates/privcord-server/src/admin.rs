@@ -391,9 +391,16 @@ impl AdminState {
                 .iter_mut()
                 .find(|a| a.id == id)
                 .ok_or("no such admin")?;
-        a.hash = hash;
+        let (old_hash, old_created) = (std::mem::replace(&mut a.hash, hash), a.created);
         a.created = now;
-        self.save(&mut g)?;
+        if let Err(e) = self.save(&mut g) {
+            // The new token was never shown: keep the old one working instead of locking this admin out until a restart.
+            if let Some(a) = g.0.admins.iter_mut().find(|a| a.id == id) {
+                a.hash = old_hash;
+                a.created = old_created;
+            }
+            return Err(e);
+        }
         Ok(secret)
     }
 
