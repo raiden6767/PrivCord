@@ -9,7 +9,7 @@ use super::Core;
 use privcord_domain::{
     files::FileOffer,
     limits::{FILE_CHUNK_BYTES, PROTOCOL_VERSION},
-    MessageId, UserId,
+    ConversationId, MessageId, UserId,
 };
 use privcord_ports::StorageOp;
 use serde_json::{json, Value};
@@ -69,6 +69,13 @@ impl Core {
 
     /// Saves what a transfer has so far: the new whole segments and the tail, in one batch with the list of checkpoints.
     pub(super) fn save_partial(&mut self, peer: &UserId, id: &MessageId) {
+        let Some(offer) = self.peers.get(peer).and_then(|p| p.files.active_offer(id)) else {
+            return;
+        };
+        let owner = offer
+            .group_id
+            .clone()
+            .unwrap_or_else(|| Self::person_of(peer).as_str().to_owned());
         // A file staged in the database is its own checkpoint: only how far it got is written down.
         if let Some((sha, size, chunks)) = self
             .peers
@@ -78,7 +85,7 @@ impl Core {
             let key = id.as_str().to_owned();
             let mut ops = vec![StorageOp::SetKv {
                 key: head_key(&key),
-                value: json!({ "sha256": sha, "size": size, "segments": 0, "staged": chunks, "at": self.now() })
+                value: json!({ "chat": owner, "sha256": sha, "size": size, "segments": 0, "staged": chunks, "at": self.now() })
                     .to_string()
                     .into_bytes(),
             }];
@@ -148,7 +155,7 @@ impl Core {
         });
         ops.push(StorageOp::SetKv {
             key: head_key(&key),
-            value: json!({ "sha256": sha, "size": size, "segments": whole })
+            value: json!({ "chat": owner, "sha256": sha, "size": size, "segments": whole, "at": self.now() })
                 .to_string()
                 .into_bytes(),
         });
@@ -284,6 +291,37 @@ impl Core {
             value: serde_json::to_vec(&ids).unwrap_or_default(),
         });
         let _ = self.ports.storage.apply(&ops);
+    }
+
+    /// Older checkpoints have no owner. Erase those conservatively on a wipe.
+    pub(super) fn cancel_chat_transfers(&mut self, conv: &ConversationId) {
+        let key = conv.storage_key();
+        for (addr, p) in &mut self.peers {
+            let person = Self::person_of(addr);
+            for id in p.files.active_ids() {
+                if p.files.active_offer(&id).is_some_and(|offer| {
+                    offer.group_id.as_deref().unwrap_or(person.as_str()) == key
+                }) {
+                    p.files.abort(&id);
+                    let _ = self.ports.storage.part_drop(&id);
+                }
+            }
+        }
+        for id in self.part_ids() {
+            let head = self.kv_json::<Value>(&head_key(&id));
+            if head
+                .as_ref()
+                .and_then(|h| h.get("chat"))
+                .and_then(Value::as_str)
+                .is_some_and(|owner| owner != key)
+            {
+                continue;
+            }
+            if let Ok(id) = MessageId::new(id) {
+                let _ = self.ports.storage.part_drop(&id);
+                self.drop_partial(&id);
+            }
+        }
     }
 
     /// Forgets every checkpoint (erasing messages or files, cancelling transfers).

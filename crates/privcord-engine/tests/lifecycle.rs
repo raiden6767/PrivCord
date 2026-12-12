@@ -828,6 +828,9 @@ fn a_read_receipt_that_cannot_be_sent_yet_is_kept_and_sent_when_a_route_appears(
     clock.advance(20_000);
     b.core.tick();
     assert!(put_blobs(&b).is_empty(), "and not again");
+    let mut b = restart(b, "bob restarted");
+    b.core.tick();
+    assert!(put_blobs(&b).is_empty(), "already sent before restart");
 }
 
 #[test]
@@ -2222,4 +2225,36 @@ fn clock_rollback_preserves_the_relay_retry_interval() {
     clock.advance(60_000);
     a.core.tick();
     assert!(!put_blobs(&a).is_empty());
+}
+
+#[test]
+fn clearing_a_chat_cancels_offline_read_receipts() {
+    let (_, a, mut b, _) = relayed_and_received();
+    b.transport.set_signaling(false);
+    b.core.mark_read(&a.uid).unwrap();
+    let mut b = restart(b, "offline restart");
+    b.core
+        .kill_switch_conversation(ConversationId::Direct(a.uid.clone()), false);
+    let mut b = restart(b, "online restart");
+    b.transport.set_signaling(true);
+    b.core.tick();
+    assert!(put_blobs(&b).is_empty());
+}
+
+#[test]
+fn deleted_message_does_not_send_a_queued_read_receipt() {
+    let (_, mut a, mut b, id) = relayed_and_received();
+    b.transport.set_signaling(false);
+    b.core.mark_read(&a.uid).unwrap();
+    b.core.delete_message(&id, false).unwrap();
+    let mut b = restart(b, "after deletion");
+    b.transport.set_signaling(true);
+    b.core.tick();
+    for (mailbox, blob, _) in put_blobs(&b) {
+        a.core.signal_blob(&mailbox, &blob);
+    }
+    assert_eq!(
+        state_of_message(&a, &id),
+        privcord_domain::message::DeliveryState::Delivered
+    );
 }

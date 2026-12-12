@@ -235,6 +235,15 @@ impl Core {
         }
     }
 
+    pub(super) fn forget_owed_reads(&mut self, peer: &UserId) {
+        self.load_owed_reads();
+        let before = self.sealed.owed_reads.len();
+        self.sealed.owed_reads.retain(|(p, _, _)| p != peer);
+        if self.sealed.owed_reads.len() != before {
+            self.save_owed_reads();
+        }
+    }
+
     /// Try the read receipts that are still owed (every few seconds, while any are).
     fn tick_owed_reads(&mut self) {
         self.load_owed_reads();
@@ -244,15 +253,22 @@ impl Core {
         }
         self.sealed.owed_try_at = now + OWED_RETRY_MS;
         let rows = std::mem::take(&mut self.sealed.owed_reads);
+        let before = rows.len();
         let mut left = Vec::new();
         for (peer, id, at) in rows {
+            // A single message may have been deleted locally or by another
+            // device while we were offline. Never revive its receipt.
+            if self.deleted.contains(&id)
+                || !self.messages.meta(&id).is_some_and(|m| m.sender_id == peer)
+            {
+                continue;
+            }
             if !self.send_read_receipt(&peer, &id, at) {
                 left.push((peer, id, at));
             }
         }
-        let changed = left.len() != self.sealed.owed_reads.len();
         self.sealed.owed_reads = left;
-        if changed || !self.sealed.owed_reads.is_empty() {
+        if self.sealed.owed_reads.len() != before {
             self.save_owed_reads();
         }
     }

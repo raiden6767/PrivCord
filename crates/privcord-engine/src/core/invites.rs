@@ -1173,6 +1173,8 @@ impl Core {
         self.forget_contact_devices(uid);
         self.forget_keys_of_person(uid);
         self.forget_person_state(uid);
+        self.forget_owed_reads(uid);
+        self.cancel_chat_transfers(&ConversationId::Direct(uid.clone()));
         // They know our private inbox: move to a new one and tell everyone else.
         self.rotate_inbox();
         let addrs: Vec<UserId> = self
