@@ -4776,7 +4776,11 @@ fn one_side_removing_a_friend_and_adding_them_again_while_the_other_never_remove
 /// Ann shares her code; Ben enters it; Ann never enters Ben's code (she only accepts his request). They chat, then each app is
 /// closed and opened again (what a person does when they go back to the main menu or close the app). Reported on real phones:
 /// the connection broke until the person who had not entered a code entered it.
-fn one_sided_pair_after(restart_ann: bool, restart_ben: bool) -> (Vec<String>, Vec<String>) {
+fn one_sided_pair_after(
+    restart_ann: bool,
+    restart_ben: bool,
+    words: bool,
+) -> (Vec<String>, Vec<String>) {
     let clock = FakeClock::at(1_700_000_000_000);
     let mut relay = Relay::default();
     let (sa, ka) = (MemoryStorage::new(), MemorySecureStore::new());
@@ -4792,12 +4796,26 @@ fn one_sided_pair_after(restart_ann: bool, restart_ben: bool) -> (Vec<String>, V
     ann.core.set_store_forward(true).unwrap();
     ben.core.set_store_forward(true).unwrap();
     // Ben enters Ann's code. Ann does not enter Ben's: she accepts the request that arrives.
-    ben.core
-        .accept_invite(&ann.core.own_card(Some("Ann")).unwrap())
-        .unwrap();
+    if words {
+        let (phrase, _) = ann.core.create_invite().unwrap();
+        ann.online(&mut relay);
+        ben.core.preview_invite(&phrase).unwrap();
+        ben.online(&mut relay);
+        ben.core.accept_invite(&phrase).unwrap();
+    } else {
+        ben.core
+            .accept_invite(&ann.core.own_card(Some("Ann")).unwrap())
+            .unwrap();
+    }
     for _ in 0..6 {
         ann.online(&mut relay);
         ben.online(&mut relay);
+    }
+    if words {
+        assert_eq!(
+            ben.core.prefs().invite_progress.as_deref(),
+            Some("received")
+        );
     }
     ann.core.accept_request(&ben_uid).unwrap();
     for _ in 0..8 {
@@ -4871,7 +4889,7 @@ fn when_only_one_person_entered_the_code_the_connection_survives_either_app_bein
         (false, true, "Ben reopened"),
         (true, true, "both reopened"),
     ] {
-        let (ann, ben) = one_sided_pair_after(ra, rb);
+        let (ann, ben) = one_sided_pair_after(ra, rb, false);
         assert!(
             ben.contains(&"after the restart, from Ann".to_owned()),
             "{who}: Ben got Ann's message: {ben:?}"
@@ -4880,6 +4898,15 @@ fn when_only_one_person_entered_the_code_the_connection_survives_either_app_bein
             ann.contains(&"after the restart, from Ben".to_owned()),
             "{who}: Ann got Ben's message: {ann:?}"
         );
+    }
+}
+
+#[test]
+fn six_word_receipt_preserves_delivery_after_restart() {
+    for (a, b) in [(true, false), (false, true), (true, true)] {
+        let (ann, ben) = one_sided_pair_after(a, b, true);
+        assert!(ann.contains(&"after the restart, from Ben".to_owned()));
+        assert!(ben.contains(&"after the restart, from Ann".to_owned()));
     }
 }
 

@@ -55,6 +55,8 @@ fn is_mailbox_name(m: &str) -> bool {
 pub(super) struct TheirKeys {
     standing: PeerKey,
     onetime: Vec<PeerKey>,
+    // A relay can replay a key bundle after restart. Never refill recently consumed keys from it.
+    spent: std::collections::VecDeque<String>,
     /// Their app opens the anonymous envelope (protocol v3), so what we post to a relay for them can be wrapped in one.
     anon: bool,
     /// The private inbox they listen on (see `Core::own_inbox_mailbox`), if they told us.
@@ -102,7 +104,7 @@ impl KeyState {
             .map(|(u, t)| {
                 (
                     u.to_string(),
-                    json!({ "standing": t.standing.to_value(), "onetime": t.onetime.iter().map(PeerKey::to_value).collect::<Vec<_>>(), "anon": t.anon, "inbox": t.inbox, "dev": t.dev, "ig": t.ig }),
+                    json!({ "standing": t.standing.to_value(), "spent": t.spent, "onetime": t.onetime.iter().map(PeerKey::to_value).collect::<Vec<_>>(), "anon": t.anon, "inbox": t.inbox, "dev": t.dev, "ig": t.ig }),
                 )
             })
             .collect();
@@ -176,6 +178,15 @@ impl KeyState {
                 state.theirs.insert(
                     uid,
                     TheirKeys {
+                        spent: t
+                            .get("spent")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .take(MAX_ISSUED_PER_PEER)
+                            .map(str::to_owned)
+                            .collect(),
                         standing,
                         onetime,
                         anon,
@@ -352,7 +363,7 @@ impl Core {
         let Some(standing) = frame.get("standing").and_then(PeerKey::from_value) else {
             return;
         };
-        let onetime: Vec<PeerKey> = frame
+        let mut onetime: Vec<PeerKey> = frame
             .get("onetime")
             .and_then(Value::as_array)
             .map(|a| {
@@ -391,9 +402,18 @@ impl Core {
                 return;
             }
         }
+        let spent = self
+            .keys
+            .theirs
+            .remove(&address)
+            .map(|keys| keys.spent)
+            .unwrap_or_default();
+        let mut unique = std::collections::BTreeSet::new();
+        onetime.retain(|key| !spent.contains(&key.id) && unique.insert(key.id.clone()));
         self.keys.theirs.insert(
             address,
             TheirKeys {
+                spent,
                 standing,
                 onetime,
                 anon,
@@ -572,7 +592,14 @@ impl Core {
     ) -> Result<SealedBlob, ErrorCode> {
         let one_time = payload.get("t").and_then(Value::as_str) == Some("msg");
         let key = match self.keys.theirs.get_mut(peer) {
-            Some(t) if one_time && !t.onetime.is_empty() => Some(t.onetime.remove(0)),
+            Some(t) if one_time && !t.onetime.is_empty() => {
+                let used = t.onetime.remove(0);
+                if t.spent.len() >= MAX_ISSUED_PER_PEER {
+                    t.spent.pop_front();
+                }
+                t.spent.push_back(used.id.clone());
+                Some(used)
+            }
             Some(t) => Some(t.standing.clone()),
             None => None,
         };

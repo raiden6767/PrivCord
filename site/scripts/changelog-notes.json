@@ -1,4 +1,12 @@
 {
+  "restart-delivery": [
+    {
+      "title": "Messages arrive after you reopen PrivCord",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord remembers which delivery keys it has already used and keeps friend request receipts separate from connection setup.",
+      "why": "After a restart, an old connection update could prevent your friend from receiving your next message."
+    }
+  ],
   "connection-checks-and-recovery": [
     {
       "title": "A clearer answer when you sync",

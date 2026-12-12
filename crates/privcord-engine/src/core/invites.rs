@@ -637,7 +637,15 @@ impl Core {
             let Ok(card) = self.own_card(self.display_name.clone().as_deref()) else {
                 continue;
             };
-            let payload = serde_json::json!({ "t": "hello", "card": card });
+            let mut payload = serde_json::json!({ "t": "hello", "card": card });
+            if self
+                .invites
+                .answer
+                .as_ref()
+                .is_some_and(|a| a.uid == uid && a.progress.is_none())
+            {
+                payload["receipt"] = serde_json::Value::Bool(true);
+            }
             self.diag("invite", "asking to be added back", uid.as_str());
             if let Ok(blob) = self.seal_to(&uid, &payload) {
                 if let Some(answer) = self.invites.answer.as_mut().filter(|a| a.uid == uid) {
@@ -701,21 +709,23 @@ impl Core {
         };
         let uid = contact.uid.clone();
         // Acknowledge the authenticated request independently of the user's decision.
-        let receipt = serde_json::json!({"t":"invite_received", "iv":blob.iv});
-        if let Ok(ack) = privcord_crypto::seal::seal(
-            identity,
-            &uid,
-            &contact.card.dh,
-            &receipt,
-            &mut *self.ports.entropy,
-        ) {
-            let mailbox = privcord_crypto::seal::mailbox_for(uid.as_str());
-            let _ = self.ports.transport.signal_put(
-                &mailbox,
-                &ack.encode(),
-                PutKind::Sig,
-                LIVE_TTL_SEC,
-            );
+        if payload.get("receipt").and_then(serde_json::Value::as_bool) == Some(true) {
+            let receipt = serde_json::json!({"t":"invite_received", "iv":blob.iv});
+            if let Ok(ack) = privcord_crypto::seal::seal(
+                identity,
+                &uid,
+                &contact.card.dh,
+                &receipt,
+                &mut *self.ports.entropy,
+            ) {
+                let mailbox = privcord_crypto::seal::mailbox_for(uid.as_str());
+                let _ = self.ports.transport.signal_put(
+                    &mailbox,
+                    &ack.encode(),
+                    PutKind::Sig,
+                    LIVE_TTL_SEC,
+                );
+            }
         }
         let new = !self.invites.requests.contains_key(&uid);
         self.invites.requests.insert(

@@ -473,6 +473,13 @@ impl Core {
             );
             return;
         }
+        // An invitation receipt proves delivery only. It cannot select a route for later traffic.
+        if payload.get("t").and_then(Value::as_str) == Some("invite_received") {
+            if let Some(iv) = payload.get("iv").and_then(Value::as_str) {
+                self.invite_received(&Self::person_of(&from), iv);
+            }
+            return;
+        }
         self.note_devices(&from, &Value::Object(payload.clone()));
         // From another device of ours: only connection setup and keys (sync and files have their own paths).
         if self.is_own_person(&from)
@@ -492,11 +499,6 @@ impl Core {
         let kind = text("t").unwrap_or("?").to_owned();
         self.diag("relay", "received", &format!("t={kind} from={from}"));
         match text("t") {
-            Some("invite_received") => {
-                if let Some(iv) = text("iv") {
-                    self.invite_received(&Self::person_of(&from), iv);
-                }
-            }
             Some("ready") => {
                 // They are online and waiting: if we dial, do it now.
                 self.reset_dial_backoff(Some(&from));
