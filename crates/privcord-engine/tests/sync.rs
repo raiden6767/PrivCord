@@ -5180,6 +5180,13 @@ fn a_file_too_big_for_the_relay_goes_to_the_other_device_over_a_direct_link() {
         .link_up(&phone_addr, ConnectionPath::DirectLan)
         .unwrap();
     pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    // Pause after sending the request but before the first window arrives.
+    laptop.core.tick();
+    laptop.core.set_bulk_allowed(false);
+    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    assert!(laptop.core.file(&id).unwrap().is_none());
+    laptop.core.set_bulk_allowed(true);
+    // Resume immediately, without advancing the 30-second request timeout.
     for _ in 0..6 {
         phone.core.tick();
         laptop.core.tick();

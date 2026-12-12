@@ -302,6 +302,9 @@ impl Core {
                 "",
             );
         }
+        if !allowed {
+            self.media.big.forget_requests();
+        }
         self.media.bulk = allowed;
     }
 
@@ -421,7 +424,7 @@ impl Core {
         self.media
             .asked
             .retain(|(_, address)| address != peer.as_str());
-        self.media.big.forget_requests();
+        self.media.big.disconnected(peer);
     }
 
     /// A file message this device has no bytes for and knows no reference for (it arrived in the history of a device linked
