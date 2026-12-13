@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
@@ -2096,28 +2097,18 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                     )
                 }
             }
-        }
-        Spacer(Modifier.height(2.dp))
-        val shown = if (player != null) position else duration
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(playSize + gap))
-            Text(
-                if (shown > 0) "%d:%02d".format(shown / 60_000, (shown / 1000) % 60) else "Voice note \u00B7 ${formatBytes(size)}",
-                style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f),
-                modifier = Modifier.weight(1f),
-            )
-            // 1x -> 1.5x -> 2x -> 1x. ExoPlayer keeps the pitch when only the speed changes.
-            Surface(
-                onClick = {
-                    speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
-                    player?.setPlaybackSpeed(speed)
-                },
-                shape = CircleShape, color = color.copy(alpha = 0.16f), contentColor = color,
+            // 1x -> 1.5x -> 2x -> 1x, plain text with no background. ExoPlayer keeps the pitch when only the speed changes.
+            Box(
+                Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp).clip(CircleShape)
+                    .clickable(onClickLabel = "Change playback speed") {
+                        speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
+                        player?.setPlaybackSpeed(speed)
+                    },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelMedium, color = color.copy(alpha = 0.85f),
                 )
             }
         }
