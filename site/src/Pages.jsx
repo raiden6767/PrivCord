@@ -340,7 +340,7 @@ export function DownloadOptions({ repo, active }) {
   return (
     <div className="dl">
       {DOWNLOADS.map(({ tag, icon, requirement, files }) => (
-        <article className="dl-row" key={tag} aria-label={tag}>
+        <article className="dl-row" id={`get-${tag}`} tabIndex={-1} key={tag} aria-label={tag}>
           <div className="dl-head">
             <h3><Icon d={P[icon]} />{tag}</h3>
             {builds[tag] && <span className="dl-build">Build {builds[tag]}</span>}
@@ -375,7 +375,7 @@ export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
           <div className="fgrid">
             <article className="fcard plain"><h3>Windows</h3><p>The installer is not code-signed yet, so Windows SmartScreen will warn you. Choose <em>More info</em>, then <em>Run anyway</em>.</p></article>
             <article className="fcard plain"><h3>Android</h3><p>You need to allow installing from the app or browser you downloaded it with. The public APK is for 64-bit ARM phones running Android 8.0 or newer.</p></article>
-            <article className="fcard plain"><h3>First run</h3><p>The app makes your 12 recovery words. Write them down before you continue: they are the only way back to your account.</p></article>
+            <article className="fcard plain"><h3>First run</h3><p>Write down your 12 recovery words and keep them somewhere private. You’ll need them to restore your identity.</p></article>
             <article className="fcard plain"><h3>Linux</h3><p>Install the package for your distro using its package manager. The <a href={`${repo}/releases/tag/Linux`}>Linux release page</a> has commands and checksums.</p></article>
             <article className="fcard plain"><h3>Server</h3><p>Follow the <Go to="server">server setup guide</Go> to host the relay and connect your devices.</p></article>
             <article className="fcard plain"><h3>Where files come from</h3><p>Only from the GitHub releases page of the project. We do not distribute it anywhere else, so treat other download sites with suspicion.</p></article>

@@ -9,14 +9,14 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import DotGrid from './rb/DotGrid.jsx';
 import ScrollVelocity from './rb/ScrollVelocity.jsx';
-import ScrollReveal from './rb/ScrollReveal.jsx';
+import { Film } from './Film.jsx';
 import ScrollFloat from './rb/ScrollFloat.jsx';
 import SpotlightCard from './rb/SpotlightCard.jsx';
 import ClickSpark from './rb/ClickSpark.jsx';
 import AnimatedContent from './rb/AnimatedContent.jsx';
 import FadeContent from './rb/FadeContent.jsx';
 
-const REPO = 'https://github.com/__REPO__';
+const REPO = import.meta.env.DEV ? 'https://github.com/raiden6767/PrivCord' : 'https://github.com/__REPO__';
 function useReducedMotion() {
   const [r, setR] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
@@ -121,6 +121,24 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
     mainRef.current?.focus({ preventScroll: true });
   }, [route]);
+  const menu = useRef(null);
+  useEffect(() => {
+    function dismiss(event) {
+      if (!menu.current?.open) return;
+      if (event.key === 'Escape') {
+        menu.current.open = false;
+        menu.current.querySelector('summary').focus();
+      } else if (event.type === 'pointerdown' && !menu.current.contains(event.target)) {
+        menu.current.open = false;
+      }
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', dismiss);
+    };
+  }, []);
   const heroRef = useRef(null);
   const dlRef = useRef(null);
   const heroOn = useOnScreen(heroRef, route);
@@ -138,9 +156,9 @@ export default function App() {
               {NAV.map(([to, t]) => <Go key={to} to={to} aria-current={route === to ? 'page' : undefined}>{t}</Go>)}
               <Go className="btn primary small" to="download">Download</Go>
             </nav>
-            <details className="mnav" key={route}>
+            <details className="mnav" ref={menu} key={route}>
               <summary aria-label="Menu"><span aria-hidden="true">Menu</span></summary>
-              <div className="mnav-panel">
+              <div className="mnav-panel" onClick={() => { menu.current.open = false; }}>
                 {[['home', 'Home'], ...NAV, ['download', 'Download']].map(([to, t]) => <Go key={to} to={to} aria-current={route === to ? 'page' : undefined}>{t}</Go>)}
               </div>
             </details>
@@ -160,16 +178,16 @@ export default function App() {
             )}
             <div className="wrap hero-grid">
               <div className="hero-copy">
-                <h1 className="display">Private chats. <mark>No phone number.</mark></h1>
-                <p className="lead">Send end-to-end encrypted messages, voice notes, and files. Add friends with a QR code or six words, and take your chats from your phone to your computer.</p>
+                <h1 className="display">Private chats.<mark>No sign-up.</mark></h1>
+                <p className="lead">Scan a QR code or share six words to start an encrypted chat. No phone number or email required.</p>
                 <div className="cta">
                   <Go className="btn primary" to="download">Download PrivCord</Go>
-                  <Go className="btn ghost" to="how">How it works</Go>
+                  <Film asset={asset} />
                 </div>
                 <ul className="hero-platforms" aria-label="Available platforms">
-                  <li><Icon d={P.ph} />Android</li>
-                  <li><Icon d={P.mon} />Windows</li>
-                  <li><Icon d={P.laptop} />Linux</li>
+                  <li><button type="button" aria-label="Find Android downloads" onClick={() => document.getElementById("get-Android").focus()}><Icon d={P.ph} />Android</button></li>
+                  <li><button type="button" aria-label="Find Windows downloads" onClick={() => document.getElementById("get-Windows").focus()}><Icon d={P.mon} />Windows</button></li>
+                  <li><button type="button" aria-label="Find Linux downloads" onClick={() => document.getElementById("get-Linux").focus()}><Icon d={P.laptop} />Linux</button></li>
                 </ul>
               </div>
               <div className="hero-screens">
@@ -195,13 +213,8 @@ export default function App() {
 {/* ---------- statement on paper ---------- */}
           <section className="statement">
             <div className="wrap narrow">
-              {reduce ? (
-                <p className="big">Your messages go from your device straight to your friend's. There is no company in the middle, no phone number to hand over, and no account to lose.</p>
-              ) : (
-                <ScrollReveal baseOpacity={0.14} enableBlur blurStrength={6} baseRotation={2} textClassName="big" containerClassName="statement-box">
-                  Your messages go from your device straight to your friend's. There is no company in the middle, no phone number to hand over, and no account to lose.
-                </ScrollReveal>
-              )}
+              <p className="big">Your device encrypts each message before it leaves. Even when a relay helps deliver it, the relay can’t read it.</p>
+              <Go className="more" to="how">How messages travel →</Go>
             </div>
           </section>
 
@@ -209,8 +222,8 @@ export default function App() {
           <section id="features" className="features">
             <div className="wrap">
               <div className="sec-head">
-                {reduce ? <h2>Everything a chat app needs, nothing that watches you</h2> : <ScrollFloat containerClassName="sf" textClassName="sf-text" splitBy="words" stagger={0.06}>Everything a chat app needs, nothing that watches you</ScrollFloat>}
-                <p className="sub">Built for people who want private conversations without handing over an identity.</p>
+                {reduce ? <h2>Inside PrivCord</h2> : <ScrollFloat containerClassName="sf" textClassName="sf-text" splitBy="words" stagger={0.06}>Inside PrivCord</ScrollFloat>}
+                <p className="sub">Send voice notes, share files and pick up conversations across devices.</p>
               </div>
               <div className="bento">
                 {FEATURES.map((f, n) => (

@@ -1,5 +1,49 @@
 {
-  "reliability-sweep": [
+  "homepage-demo": [
+    {
+      "title": "Watch PrivCord in action",
+      "areas": ["site"],
+      "changed": "The homepage now has a 92-second demo with captions, previews in the yellow theme and shortcuts to each platform’s downloads.",
+      "why": "You can see how to start a conversation before installing the app. The video only loads when you choose to watch it."
+    }
+  ],
+  "4e90d34": [
+    {
+      "title": "Checking themes and interrupted transfers",
+      "areas": ["android", "windows", "linux"],
+      "changed": "We updated the checks for finding color themes under Appearance and for switching devices when a file transfer stalls.",
+      "why": "These checks help catch problems before an update reaches you. No new download is needed for this change."
+    }
+  ],
+  "ec56fc7": [
+    {
+      "title": "Find everyday settings faster",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Settings are grouped by topic. Turn on advanced settings to see more connection and troubleshooting options. The logo now blinks when you open the app.",
+      "why": "You can change your theme or notifications without scrolling past controls you rarely use."
+    },
+    {
+      "title": "Pick up where you left off",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Chats show drafts and mentions. You can check what a delivery mark means, and wide Android screens can show the chat list beside a conversation.",
+      "why": "It’s easier to find unfinished replies and follow a conversation when you switch chats."
+    },
+    {
+      "title": "More options when you right-click a chat",
+      "areas": ["windows", "linux"],
+      "changed": "Right-click to pin, mute, mark as read, archive or clear a chat. Clearing asks for confirmation and keeps the connection.",
+      "why": "Opening the menu used to pin the chat immediately, even when you wanted a different action."
+    }
+  ],
+  "6228f0f": [
+    {
+      "title": "Keep chats moving when your connection changes",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord gives slow connections more time, retries interrupted deliveries and keeps active chats connected when your phone changes networks.",
+      "why": "Switching between Wi-Fi and mobile data could interrupt a chat or leave a message waiting."
+    }
+  ],
+  "573071d": [
     {
       "title": "Big files and device checks recover on their own",
       "areas": ["android", "windows", "linux"],
