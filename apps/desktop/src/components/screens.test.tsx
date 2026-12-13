@@ -502,6 +502,15 @@ it('keeps recovery visible and opens advanced settings only when enabled', async
   act(() => advanced.click());
   expect(tab('Diagnostics and storage')).toBeUndefined();
   expect(tab('Profile')?.getAttribute('aria-selected')).toBe('true');
+  act(() => tab('Appearance')!.click());
+  const press = (selector: string) => act(() => document.querySelector<HTMLButtonElement>(selector)!.click());
+  press('.palette-trigger');
+  press('.palette-pages button:last-child');
+  press('.palette-grid button');
+  expect(document.querySelector('.palette-grid')).toBeNull();
+  press('.palette-trigger');
+  expect(document.querySelector('.palette-pages')?.textContent).toContain('Page 2 of');
+  expect(document.querySelector('.palette-grid button')?.getAttribute('aria-pressed')).toBe('true');
 });
 
 it('routes Escape to the top dialog and respects required setup', () => {

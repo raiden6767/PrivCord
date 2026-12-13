@@ -1,4 +1,12 @@
 {
+  "settings-theme-browser": [
+    {
+      "title": "Browse every theme in Settings",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Settings groups everyday options together. Appearance now shows color previews, a total count and page controls. The PrivCord logo blinks twice when the app opens with animations enabled.",
+      "why": "You can see how many themes are available and return to your current choice without searching through a long list."
+    }
+  ],
   "homepage-demo": [
     {
       "title": "Watch PrivCord in action",

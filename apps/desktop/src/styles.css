@@ -3422,70 +3422,6 @@ input[type='checkbox'] {
   gap: 8px;
 }
 
-/* ---- colour theme picker ---- */
-.theme-picker {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  max-width: 380px;
-}
-
-.theme-picker-control {
-  position: relative;
-  flex: 0 1 200px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.theme-picker-control select {
-  width: 100%;
-  min-height: 40px;
-  padding-inline: 44px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.theme-picker-control select:hover {
-  border-color: var(--accent);
-}
-
-.theme-picker-control select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.theme-picker-swatch {
-  position: absolute;
-  inset-inline-start: 10px;
-  top: 50%;
-  display: flex;
-  width: 26px;
-  height: 14px;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.theme-picker-swatch span {
-  flex: 1;
-  background: var(--bg);
-}
-
-.theme-picker-swatch span:nth-child(2) {
-  background: var(--surface-strong);
-}
-
-.theme-picker-swatch span:last-child {
-  background: var(--accent-fill);
-}
-
 .chip-row {
   display: flex;
   flex-wrap: wrap;
@@ -3997,18 +3933,18 @@ input::placeholder {
   margin-bottom: 0;
 }
 
-.launch-mark { position: relative; width: 96px; height: 96px; }
+.launch-mark { position: relative; width: 144px; height: 144px; }
 .launch-mark svg { position: absolute; inset: 0; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .launch-mark { animation: launch-settle 850ms ease-out both; }
+  .launch-mark { animation: launch-settle 2150ms ease-out both; }
   .launch-mark g {
     transform-origin: 50% 40.234375%;
-    animation: launch-blink 325ms 240ms ease-in-out both;
+    animation: launch-blink 840ms ease-in-out 2 both;
   }
 }
 @keyframes launch-blink {
-  0%, 100% { transform: scaleY(1); }
-  32%, 46% { transform: scaleY(.18); }
+  0%, 49%, 100% { transform: scaleY(1); }
+  65%, 75% { transform: scaleY(.12); }
 }
 @keyframes launch-settle {
   0% { transform: scale(.92); }

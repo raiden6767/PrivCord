@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -312,13 +313,16 @@ open class ScreensRenderTest {
         compose.onNodeWithText("Midnight").assertDoesNotExist()
         compose.onNodeWithText("Accent color").assertExists()
         picker.performScrollTo().performClick()
-        compose.onNodeWithText("Midnight").performClick()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Page 2 of", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Previous themes").performClick()
+        compose.onNodeWithText("Midnight").performScrollTo().performClick()
         compose.onNodeWithText("Midnight").assertExists()
         compose.onNodeWithText("Accent color").assertDoesNotExist()
 
         picker.performScrollTo().performClick()
         compose.onNode(hasText("Midnight") and isSelected()).assertExists()
-        compose.onNodeWithText("PrivCord").performClick()
+        compose.onNodeWithText("PrivCord").performScrollTo().performClick()
         compose.onNodeWithText("Accent color").assertExists()
     }
 

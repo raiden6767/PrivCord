@@ -42,7 +42,7 @@ export default function App() {
   const [opening, setOpening] = useState(() => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
     if (!opening) return;
-    const timer = window.setTimeout(() => setOpening(false), 850);
+    const timer = window.setTimeout(() => setOpening(false), 2150);
     return () => window.clearTimeout(timer);
   }, [opening]);
 
@@ -50,8 +50,8 @@ export default function App() {
     return (
       <main className="loading-page" aria-label="Opening PrivCord">
         <div className="launch-mark" aria-hidden="true">
-          <BrandMark size={96} />
-          <svg viewBox="0 0 256 256" width="96" height="96">
+          <BrandMark size={144} />
+          <svg viewBox="0 0 256 256" width="144" height="144">
             <rect x="121" y="94" width="37" height="18" fill="#111315" />
             <g fill="#ffd33c">
               <circle cx="131" cy="103" r="4.8" />

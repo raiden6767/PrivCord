@@ -289,10 +289,16 @@ private fun RootScreen(viewModel: AppViewModel) {
     // Which screen is showing: the phase screens first, then the chat routes. Changing it animates (see Motion.kt).
     // The opening animation (LoadingScreen) always gets a moment to play, even when the engine is ready at once.
     var opened by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { kotlinx.coroutines.delay(850); opened = true }
+    LaunchedEffect(Unit) {
+        if (!opened) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) kotlinx.coroutines.delay(2150)
+            opened = true
+        }
+    }
     val screen = when {
-        locked -> "lock"
         !opened -> "loading"
+        locked -> "lock"
         state == null || state.phase == EnginePhase.STOPPED || state.phase == EnginePhase.STARTING -> "loading"
         state.phase == EnginePhase.NEEDS_IDENTITY -> "setup"
         state.phase == EnginePhase.ERROR -> "error"

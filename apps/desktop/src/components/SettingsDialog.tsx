@@ -4,7 +4,8 @@ import type { ChatState, DeviceInfo } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import type { AppSettings, ThemeMode } from '../lib/settings';
 import { ACCENTS } from '../lib/settings';
-import { DEFAULT_PALETTE, THEMES } from '../lib/themes';
+import { ThemeBrowser } from './ThemeBrowser';
+import { DEFAULT_PALETTE } from '../lib/themes';
 import { ensureNotificationPermission } from '../lib/notifications';
 import { config, isTauri } from '../config';
 import { Modal } from './Modal';
@@ -19,13 +20,18 @@ import { StorageByChat } from './StorageByChat';
 import { NO_PREFS } from '../lib/chatTypes';
 import { formatBytes } from '../lib/format';
 import { DeliveryHealth, DevicesStrip, DiagLogCard, SupportTools, WhatsNew } from './Insights';
-import { AlertIcon, CheckIcon, KeyIcon, TrashIcon } from './Icons';
+import { AlertIcon, CheckIcon, KeyIcon, TrashIcon, UserIcon, ShieldIcon, BellIcon, WifiIcon, InfoIcon, PaletteIcon, LaptopIcon, SettingsIcon, CloudIcon } from './Icons';
 import { MAX_LIVE_LINKS, MIN_BACKUP_PASSPHRASE, PANIC_PRESSES, PANIC_WINDOW_MS } from '../lib/limits';
 import { RECHECK_MS, supportsInAppUpdates } from '../lib/updates';
 import { useAppVersion } from '../lib/appVersion';
 import './settingsPage.css';
 
 export type SettingsSection = 'profile' | 'devices' | 'appearance' | 'notifications' | 'connection' | 'security' | 'backup' | 'about' | 'diagnostics';
+
+const sectionIcons = {
+  profile: UserIcon, appearance: PaletteIcon, notifications: BellIcon, connection: WifiIcon,
+  devices: LaptopIcon, security: ShieldIcon, diagnostics: SettingsIcon, backup: CloudIcon, about: InfoIcon,
+};
 
 /** `advanced` sections only show when the Advanced switch is on. The data you may want to delete lives under Privacy, first. */
 const SECTIONS: Array<{ id: SettingsSection; label: string; advanced?: boolean }> = [
@@ -292,12 +298,16 @@ export function SettingsDialog({
   onOpenClearChats: () => void;
   onOpenRecovery: () => void;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [displayName, setDisplayName] = useState(settings.displayName);
   const [saved, setSaved] = useState(false);
   const [linking, setLinking] = useState(false);
   const quiet = (state.prefs ?? NO_PREFS).quiet;
 
+  useEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0;
+  }, [section]);
   const adv = settings.advanced;
   // A link from elsewhere (a warning that says "open Connection") turns Advanced on so the page exists.
   const goTo = (id: SettingsSection) => {
@@ -352,22 +362,35 @@ export function SettingsDialog({
           </div>
         </div>
         <div className="tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
-          {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
-            <button
+          {SECTIONS.filter((item) => !item.advanced || adv).map((item) => {
+            const Icon = sectionIcons[item.id];
+            return <button
               key={item.id}
+              id={`tab-${item.id}`}
+              tabIndex={section === item.id ? 0 : -1}
+              onKeyDown={event => {
+                const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+                const index = tabs.indexOf(event.currentTarget);
+                const target = { ArrowDown: (index + 1) % tabs.length, ArrowUp: (index + tabs.length - 1) % tabs.length,
+                  Home: 0, End: tabs.length - 1 }[event.key];
+                if (target === undefined) return;
+                event.preventDefault();
+                tabs[target]?.focus();
+                tabs[target]?.click();
+              }}
               type="button"
               role="tab"
               aria-selected={section === item.id}
               className={`tab ${section === item.id ? 'active' : ''}`}
               onClick={() => setSection(item.id)}
             >
-              {item.label}
-            </button>
-          ))}
+              <Icon size={19} />{item.label}
+            </button>;
+          })}
         </div>
       </nav>
 
-      <div className="settings-content">
+      <div className="settings-content" ref={panel} role="tabpanel" aria-labelledby={`tab-${section}`}>
         <h3 className="settings-heading">{SECTIONS.find((x) => x.id === section)?.label}</h3>
         {section === 'profile' ? (
           <section className="settings-section">
@@ -444,16 +467,7 @@ export function SettingsDialog({
 
         {section === 'appearance' ? (
           <section className="settings-section">
-            <label className="theme-picker">
-              <span className="setting-label">Color theme</span>
-              <span className="theme-picker-control">
-                <span className="theme-picker-swatch" aria-hidden="true"><span /><span /><span /></span>
-                <select value={settings.palette} onChange={(event) => updateSettings({ palette: event.currentTarget.value })}>
-                  <option value={DEFAULT_PALETTE}>PrivCord</option>
-                  {THEMES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-                </select>
-              </span>
-            </label>
+            <ThemeBrowser settings={settings} onSelect={palette => updateSettings({ palette })} />
             {settings.palette === DEFAULT_PALETTE ? (
               <>
                 <div className="setting-block">

@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 /**
- * Opening the app: the logo takes over from the system's launch icon and blinks once while the encrypted data
+ * Opening the app: the logo takes over from the system's launch icon and blinks twice while the encrypted data
  * opens. The spinner and the words only appear if that takes a moment, so a quick start shows no flash of them.
  */
 @Composable
@@ -40,7 +40,7 @@ fun LoadingScreen(message: String) {
     val details = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
     androidx.compose.runtime.LaunchedEffect(Unit) { logo.animateTo(1f, Motion.pop()) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(700)
+        kotlinx.coroutines.delay(2400)
         details.animateTo(1f, androidx.compose.animation.core.tween(Motion.SMALL_IN, easing = Motion.Decelerate))
     }
     Box(
@@ -49,7 +49,7 @@ fun LoadingScreen(message: String) {
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.graphicsLayer {
                     // Visible from the first frame (no blank flash after the system's launch icon); it only grows.
@@ -58,10 +58,10 @@ fun LoadingScreen(message: String) {
                     scaleX = s
                     scaleY = s
                 },
-            ) { BlinkingMark(96) }
+            ) { BlinkingMark(144) }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.graphicsLayer {
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp).graphicsLayer {
                     alpha = details.value
                     translationY = (1f - details.value) * 8.dp.toPx()
                 },

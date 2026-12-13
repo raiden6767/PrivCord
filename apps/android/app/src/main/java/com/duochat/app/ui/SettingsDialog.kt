@@ -19,15 +19,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
@@ -150,8 +159,9 @@ fun SettingsDialog(
         val screen = LocalConfiguration.current
         val sidePad = (screen.screenWidthDp * 0.06f).dp.coerceIn(16.dp, 32.dp)
         val endRoom = (screen.screenHeightDp * 0.08f).dp.coerceAtLeast(48.dp)
-        val settingsScroll = rememberScrollState()
-        androidx.compose.runtime.LaunchedEffect(page) { settingsScroll.scrollTo(0) }
+        val menuScroll = rememberScrollState()
+        val detailScroll = rememberScrollState()
+        androidx.compose.runtime.LaunchedEffect(page) { detailScroll.scrollTo(0) }
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
@@ -164,48 +174,51 @@ fun SettingsDialog(
                 modifier = Modifier
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
-                    .verticalScroll(settingsScroll)
                     .padding(horizontal = sidePad, vertical = 12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (page != null) TextButton(onClick = { selectedPage = null }) { Text("Back") }
+                    if (page != null) IconButton(onClick = { selectedPage = null }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to settings")
+                    }
                     Text(
                         page?.label ?: "Settings",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = if (page == null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = "Close settings")
                     }
                 }
+                Column(
+                    Modifier.weight(1f).fillMaxWidth()
+                        .verticalScroll(if (page == null) menuScroll else detailScroll),
+                ) {
                 if (page == null) {
-                    OutlinedButton(
-                        onClick = { onDismiss(); onOpenNuke() },
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text("Erase everything…")
+                    TextButton(onClick = { onDismiss(); onOpenNuke() }) {
+                        Text("Erase everything…", color = MaterialTheme.colorScheme.error)
                     }
-                    Spacer(Modifier.height(16.dp))
-                    ToggleRow(
-                        title = "Show advanced settings",
-                        description = "Show connection, diagnostics and extra privacy controls.",
-                        checked = settings.advanced,
-                        onChange = { on -> onUpdateSettings { copy(advanced = on) } },
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    SettingsPage.entries.filter { advanced || !it.advanced }.forEach { item ->
-                        TextButton(onClick = { selectedPage = item }, modifier = Modifier.fillMaxWidth()) {
-                            Text(item.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            Text("›", style = MaterialTheme.typography.titleMedium)
+                    SettingsGroup(
+                        "Personal", listOf(SettingsPage.Profile, SettingsPage.Appearance, SettingsPage.Notifications),
+                    ) { selectedPage = it }
+                    SettingsGroup(
+                        "Data and devices", listOf(SettingsPage.Privacy, SettingsPage.Devices, SettingsPage.Backup),
+                    ) { selectedPage = it }
+                    SettingsGroup("PrivCord", listOf(SettingsPage.About)) { selectedPage = it }
+                    Spacer(Modifier.height(14.dp))
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            ToggleRow(
+                                title = "Show advanced settings",
+                                description = "Connection, diagnostics and extra privacy controls.",
+                                checked = settings.advanced,
+                                onChange = { on -> onUpdateSettings { copy(advanced = on) } },
+                            )
                         }
-                        HorizontalDivider()
                     }
-                    Spacer(Modifier.height(16.dp))
+                    if (advanced) SettingsGroup("Advanced", SettingsPage.entries.filter { it.advanced }) { selectedPage = it }
                 }
                 when (page) {
                     null -> Unit
@@ -897,22 +910,52 @@ fun SettingsDialog(
                 // This page is its own full-screen window, and on some phones the system does not report the navigation
                 // bar to it, so the last lines would sit under the bar. Room at the end that does not depend on that.
                 Spacer(Modifier.height(endRoom))
+                }
             }
           }
         }
     }
 }
 
-private enum class SettingsPage(val label: String, val advanced: Boolean = false) {
-    Profile("Profile"),
-    Appearance("Appearance"),
-    Notifications("Notifications"),
-    Privacy("Privacy and data"),
-    Devices("Linked devices"),
-    Backup("Backup"),
-    About("About and updates"),
-    Connection("Connection", advanced = true),
-    Diagnostics("Diagnostics and storage", advanced = true),
+private enum class SettingsPage(
+    val label: String, val icon: ImageVector, val hint: String, val advanced: Boolean = false,
+) {
+    Profile("Profile", Icons.Filled.Person, "Name and identity"),
+    Appearance("Appearance", Icons.Filled.Palette, "Colors and display"),
+    Notifications("Notifications", Icons.Filled.Notifications, "Alerts and previews"),
+    Privacy("Privacy and data", Icons.Filled.Shield, "App lock and local data"),
+    Devices("Linked devices", Icons.Filled.Devices, "Pair and sync your devices"),
+    Backup("Backup", Icons.Filled.Cloud, "Save and restore chats"),
+    About("About and updates", Icons.Filled.Info, "Version and update checks"),
+    Connection("Connection", Icons.Filled.Wifi, "Networks and servers", advanced = true),
+    Diagnostics("Diagnostics and storage", Icons.Filled.Build, "Troubleshooting and files", advanced = true),
+}
+
+@Composable
+private fun SettingsGroup(label: String, items: List<SettingsPage>, select: (SettingsPage) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Text(label, Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.labelLarge, color = accentInk())
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer)) {
+        items.forEachIndexed { index, item ->
+            if (index > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { select(item) }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(40.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(item.icon, null, Modifier.size(21.dp), tint = colors.onPrimaryContainer)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(item.label, style = MaterialTheme.typography.titleMedium)
+                    Text(item.hint, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 private fun signalingWords(s: com.duochat.app.signaling.SignalingStatus) = when (s) {
@@ -961,7 +1004,9 @@ internal fun ToggleRow(
     onChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
@@ -974,7 +1019,7 @@ internal fun ToggleRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             enabled = enabled,
         )
     }
@@ -1072,7 +1117,10 @@ private fun ThemePicker(palette: String, onSelect: (String) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Color theme", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.weight(1f)) {
+                Text("Color theme", style = MaterialTheme.typography.bodyMedium)
+                Text("${themeOptions.size} choices", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             ThemeSwatch(current.colors)
             Text(
                 current.name,
@@ -1082,26 +1130,78 @@ private fun ThemePicker(palette: String, onSelect: (String) -> Unit) {
             )
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
         }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 200.dp).heightIn(max = 320.dp),
+        if (expanded) {
+            ThemeBrowser(current, onDismiss = { expanded = false }) { id ->
+                expanded = false
+                onSelect(id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeBrowser(current: ThemeOption, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
+    val config = LocalConfiguration.current
+    val columns = if (config.screenWidthDp >= 360 * config.fontScale) 2 else 1
+    val rows = ((config.screenHeightDp - 220) / (88 * config.fontScale)).toInt().coerceIn(1, 4)
+    // Keep the first two choices together even in a short landscape window.
+    val count = (rows * columns).coerceAtLeast(2)
+    val pages = themeOptions.chunked(count)
+    var index by remember(count) { mutableStateOf(themeOptions.indexOf(current) / count) }
+    val colors = MaterialTheme.colorScheme
+    Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.padding(12.dp).widthIn(max = 560.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            color = colors.surfaceContainer,
         ) {
-            for (option in themeOptions) {
-                DropdownMenuItem(
-                    text = { Text(option.name) },
-                    leadingIcon = { ThemeSwatch(option.colors) },
-                    trailingIcon = {
-                        if (option.id == current.id) {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = accentInk())
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Themes (${themeOptions.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close themes") }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    IconButton(enabled = index > 0, onClick = { index-- }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous themes")
+                    }
+                    Text("Page ${index + 1} of ${pages.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    TextButton(enabled = index < pages.lastIndex, onClick = { index++ }) {
+                        Text("Next")
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                    }
+                }
+                androidx.compose.runtime.key(index) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pages[index].chunked(columns).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { option ->
+                                    val active = option.id == current.id
+                                    val outline = if (active) accentInk() else colors.outlineVariant
+                                    val tile = RoundedCornerShape(14.dp)
+                                    Column(
+                                        Modifier.weight(1f).clip(tile)
+                                            .background(if (active) colors.primaryContainer else colors.surface)
+                                            .border(if (active) 2.dp else 1.dp, outline, tile)
+                                            .clickable(role = Role.Button) { onSelect(option.id) }
+                                            .semantics { selected = active }
+                                            .padding(12.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            ThemeSwatch(option.colors)
+                                            Spacer(Modifier.weight(1f))
+                                            if (active) Icon(Icons.Filled.Check, "Selected", Modifier.size(18.dp), tint = accentInk())
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(option.name, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                if (row.size < columns) Spacer(Modifier.weight(1f))
+                            }
                         }
-                    },
-                    modifier = Modifier.semantics { selected = option.id == current.id },
-                    onClick = {
-                        expanded = false
-                        onSelect(option.id)
-                    },
-                )
+                    }
+                }
             }
         }
     }

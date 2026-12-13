@@ -209,8 +209,10 @@ private fun parseColor(value: String): Color = try {
 fun BlinkingMark(size: Int) {
     val openness = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        openness.animateTo(0.18f, androidx.compose.animation.core.tween(105, delayMillis = 240))
-        openness.animateTo(1f, androidx.compose.animation.core.tween(175, delayMillis = 45))
+        repeat(2) {
+            openness.animateTo(0.12f, androidx.compose.animation.core.tween(135, delayMillis = 410))
+            openness.animateTo(1f, androidx.compose.animation.core.tween(210, delayMillis = 85))
+        }
     }
     androidx.compose.foundation.layout.Box {
         BrandMark(size)
