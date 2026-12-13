@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -20,7 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,10 +60,14 @@ fun UpdateInstallButton(info: UpdateInfo, modifier: Modifier = Modifier) {
             onClick = {
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     message = "Allow installing apps from PrivCord on the next screen, then come back and tap Install again."
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }.onFailure {
+                        message = "Open Android Settings and allow PrivCord to install unknown apps, then try again."
+                    }
                 } else {
                     message = null
                     UpdateSignal.download.value = UpdateDownload(busy = true)
@@ -85,15 +92,15 @@ private fun DownloadPill(percent: Int) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f) },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary).align(Alignment.CenterStart))
+        Box(Modifier.height(4.dp).fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary).align(Alignment.BottomStart))
         Text(
-            "Downloading… $percent%",
+            "Downloading… ${percent.coerceIn(0, 100)}%",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -133,7 +140,8 @@ fun UpdateCheckRow(network: NetworkConfig) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            OutlinedButton(
+            Button(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = !checking,
                 onClick = {
                     checking = true
@@ -146,7 +154,11 @@ fun UpdateCheckRow(network: NetworkConfig) {
                         checking = false
                     }
                 },
-            ) { Text(if (checking) "Checking…" else "Check for updates now") }
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (checking) "Checking…" else "Check for updates now")
+            }
         }
         status?.let {
             Spacer(Modifier.height(6.dp))

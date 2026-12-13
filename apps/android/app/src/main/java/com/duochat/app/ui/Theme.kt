@@ -151,6 +151,7 @@ internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: 
         outline = step(if (dark) 0.22f else 0.18f),
         outlineVariant = step(if (dark) 0.12f else 0.09f),
         error = error,
+        onError = onColor(error),
         errorContainer = errorContainer,
         onErrorContainer = if (dark) Color(0xFFFFD7D2) else Color(0xFF5F1410),
     )

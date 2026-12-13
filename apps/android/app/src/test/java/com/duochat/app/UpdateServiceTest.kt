@@ -31,6 +31,7 @@ class UpdateServiceTest {
         UpdateSignal.download.value = UpdateDownload(busy = true)
         val service = start(intent("http://127.0.0.1:9/PrivCord.apk"))
         assertNotNull("startForeground() was not called", shadowOf(service).lastForegroundNotification)
+        service.onDestroy()
     }
 
     @Test fun itGoesForegroundEvenWithNothingToDownload() {
@@ -40,11 +41,24 @@ class UpdateServiceTest {
         assertFalse("the screen was left showing a download that never started", UpdateSignal.download.value.busy)
     }
 
+    @Test fun interruptedDownloadCanRestart() {
+        val request = intent("http://127.0.0.1:9/PrivCord.apk")
+        val first = start(request)
+        first.onDestroy()
+        assertFalse(UpdateSignal.download.value.busy)
+        val retry = start(request)
+        assertTrue(UpdateSignal.download.value.busy)
+        retry.onTimeout(1, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        assertFalse(UpdateSignal.download.value.busy)
+        retry.onDestroy()
+    }
+
     @Test fun aSecondStartWhileDownloadingDoesNotStopTheService() {
-        start(intent("http://127.0.0.1:9/PrivCord.apk"))
-        val second = start(intent("http://127.0.0.1:9/PrivCord.apk"))
+        val request = intent("http://127.0.0.1:9/PrivCord.apk")
+        val second = start(request)
+        second.onStartCommand(request, 0, 2)
         assertNotNull(shadowOf(second).lastForegroundNotification)
         assertFalse("a second tap stopped the service under the running download", shadowOf(second).isStoppedBySelf)
-        assertTrue(true)
+        second.onDestroy()
     }
 }

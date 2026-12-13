@@ -5,6 +5,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsEnabled
+import com.duochat.app.security.KillSwitchMode
+import com.duochat.app.security.KillSwitchReport
+import com.duochat.app.security.KillSwitchScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.duochat.app.data.AppSettings
 import com.duochat.app.data.ChatMessage
@@ -201,6 +207,28 @@ open class MoreScreensRenderTest {
 
     @Test fun nukeDialog() = snapshot {
         DuoChatTheme(AppSettings(theme = "dark")) { NukeDialog(onDismiss = {}, onRun = {}, report = null, onDone = {}) }
+    }
+
+    @Test fun eraseNeedsOneExplicitConfirmation() {
+        var requests = 0
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                NukeDialog(onDismiss = {}, onRun = { requests++ }, report = null, onDone = {})
+            }
+        }
+        org.junit.Assert.assertEquals(0, requests)
+        compose.onNodeWithText("Erase now").assertIsEnabled().performClick()
+        org.junit.Assert.assertEquals(1, requests)
+    }
+
+    @Test fun restoredReportDoesNotPromptToEraseAgain() {
+        val report = KillSwitchReport(KillSwitchScope.APPLICATION, KillSwitchMode.LOCAL_ONLY, 1L, 2L)
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                NukeDialog(onDismiss = {}, onRun = { error("Unexpected erase") }, report = report, onDone = {})
+            }
+        }
+        compose.onNodeWithText("Erase now").assertDoesNotExist()
     }
 
     @Test fun manualConnectDialog() = snapshot {

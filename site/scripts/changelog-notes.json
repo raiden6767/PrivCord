@@ -1,4 +1,12 @@
 {
+  "android-emergency-settings": [
+    {
+      "title": "Faster emergency erase and clearer update controls",
+      "areas": ["android"],
+      "changed": "Erase everything now has a dedicated row at the top of Settings. Tap Erase now once to confirm. The update button is easier to spot, and you can retry an interrupted download.",
+      "why": "In an emergency you can act quickly without scrolling through a checklist. The confirmation explains what stays on other devices."
+    }
+  ],
   "slow-upload-recovery": [
     {
       "title": "File transfers get more time on slow connections",

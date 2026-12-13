@@ -23,7 +23,9 @@ import kotlinx.coroutines.launch
  * a notification; when the installer needs the person's confirmation, [InstallResultReceiver] posts a tap-to-install one.
  */
 class UpdateService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Lifecycle events and screen state share the main thread. AppUpdater moves network I/O to IO.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var running = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,6 +43,7 @@ class UpdateService : Service() {
         } catch (_: Throwable) {
             // Refused: carry on as a plain download, which still works while the app stays open.
         }
+        if (running) return START_NOT_STICKY
         val info = intent?.let {
             UpdateInfo(
                 it.getIntExtra("code", 0), it.getStringExtra("name").orEmpty(),
@@ -55,7 +58,7 @@ class UpdateService : Service() {
         // One download at a time. This is the service's own flag: the screen sets UpdateSignal.download to busy before
         // it starts the service, so that cannot tell whether a download is really running. A second start while one
         // runs does nothing; the first keeps the service alive.
-        if (!running.compareAndSet(false, true)) return START_NOT_STICKY
+        running = true
         UpdateSignal.download.value = UpdateDownload(busy = true)
         val manager = getSystemService(NotificationManager::class.java)
         scope.launch {
@@ -64,15 +67,19 @@ class UpdateService : Service() {
             var result: Result<Unit> = Result.failure(IllegalStateException("The update failed."))
             for (attempt in 1..3) {
                 result = AppUpdater.install(applicationContext, info) { p ->
-                    UpdateSignal.download.value = UpdateDownload(busy = true, percent = p)
                     if (p != last) {
                         last = p
-                        manager?.notify(NOTIFICATION_ID, notification(p))
+                        launch {
+                            if (running) {
+                                UpdateSignal.download.value = UpdateDownload(busy = true, percent = p)
+                                runCatching { manager?.notify(NOTIFICATION_ID, notification(p)) }
+                            }
+                        }
                     }
                 }
                 val e = result.exceptionOrNull()
                 if (e == null || e is IllegalStateException) break // done, or the file itself is wrong: no point retrying
-                kotlinx.coroutines.delay(2_000L * attempt)
+                if (attempt < 3) kotlinx.coroutines.delay(2_000L * attempt)
             }
             result
                 .onSuccess {
@@ -81,7 +88,7 @@ class UpdateService : Service() {
                 .onFailure {
                     UpdateSignal.download.value = UpdateDownload(message = "The download was interrupted. Check your connection and tap Install again.")
                 }
-            running.set(false)
+            running = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -90,12 +97,18 @@ class UpdateService : Service() {
 
     /** Android 15 stops a "data sync" service after six hours a day and expects it to stop itself when told. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        running = false
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         UpdateSignal.download.value = UpdateDownload(message = "The download took too long. Tap Install to try again.")
         stopSelf()
     }
 
     override fun onDestroy() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        if (running) {
+            running = false
+            UpdateSignal.download.value = UpdateDownload(message = "Download stopped. Tap Install to try again.")
+        }
         super.onDestroy()
     }
 
@@ -118,7 +131,6 @@ class UpdateService : Service() {
     }
 
     companion object {
-        private val running = java.util.concurrent.atomic.AtomicBoolean(false)
         const val CHANNEL_ID = "privcord_updates"
         const val NOTIFICATION_ID = 9002
         const val READY_ID = 9003

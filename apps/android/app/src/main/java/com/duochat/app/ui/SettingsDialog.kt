@@ -45,7 +45,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -197,8 +198,24 @@ fun SettingsDialog(
                         .verticalScroll(if (page == null) menuScroll else detailScroll).sectionEntrance(page),
                 ) {
                 if (page == null) {
-                    TextButton(onClick = { onDismiss(); onOpenNuke() }) {
-                        Text("Erase everything…", color = MaterialTheme.colorScheme.error)
+                    val colors = MaterialTheme.colorScheme
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                            .background(colors.error.copy(alpha = 0.09f))
+                            .clickable(role = Role.Button) { onDismiss(); onOpenNuke() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(Modifier.size(40.dp).background(colors.error.copy(alpha = 0.14f), CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.DeleteForever, null, tint = colors.error)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Erase everything", style = MaterialTheme.typography.titleMedium, color = colors.error)
+                            Text("This phone only", style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.error)
                     }
                     SettingsGroup(
                         "Personal", listOf(SettingsPage.Profile, SettingsPage.Appearance, SettingsPage.Notifications),
@@ -364,10 +381,10 @@ fun SettingsDialog(
                                 android.app.TimePickerDialog(ctx, { _, h, m -> set(h * 60 + m) }, initial / 60, initial % 60, true).show()
                             }
                             WrapRow(8.dp) {
-                                OutlinedButton(onClick = { pick(quiet.from) { v -> onSetQuietHours(true, v, quiet.to) } }) {
+                                FilledTonalButton(onClick = { pick(quiet.from) { v -> onSetQuietHours(true, v, quiet.to) } }) {
                                     Text("From ${com.duochat.app.data.minutesLabel(quiet.from)}")
                                 }
-                                OutlinedButton(onClick = { pick(quiet.to) { v -> onSetQuietHours(true, quiet.from, v) } }) {
+                                FilledTonalButton(onClick = { pick(quiet.to) { v -> onSetQuietHours(true, quiet.from, v) } }) {
                                     Text("Until ${com.duochat.app.data.minutesLabel(quiet.to)}")
                                 }
                             }
@@ -380,7 +397,7 @@ fun SettingsDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            OutlinedButton(onClick = onRequestNotifications) {
+                            FilledTonalButton(onClick = onRequestNotifications) {
                                 Icon(
                                     Icons.Filled.Notifications,
                                     contentDescription = null,
@@ -399,10 +416,10 @@ fun SettingsDialog(
                         )
                         if (settings.keepRunning) {
                             val unrestricted = com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(bgContext)
-                            OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.askBatteryUnrestricted(bgContext) }) {
+                            FilledTonalButton(onClick = { com.duochat.app.notifications.BackgroundHelp.askBatteryUnrestricted(bgContext) }) {
                                 Text(if (unrestricted) "Battery: unrestricted ✓" else "Allow unrestricted battery use")
                             }
-                            OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.openMakerBackgroundSettings(bgContext) }) {
+                            FilledTonalButton(onClick = { com.duochat.app.notifications.BackgroundHelp.openMakerBackgroundSettings(bgContext) }) {
                                 Text("Allow autostart (phone settings)")
                             }
                         }
@@ -533,7 +550,7 @@ fun SettingsDialog(
                                 }
                             }
                         } else {
-                            OutlinedButton(onClick = { clearConfirm = true }) {
+                            FilledTonalButton(onClick = { clearConfirm = true }) {
                                 Text("Clear all messages")
                             }
                         }
@@ -637,7 +654,7 @@ fun SettingsDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = onOpenManual) {
+                        FilledTonalButton(onClick = onOpenManual) {
                             Text("Connect with a code (no internet)")
                         }
                         Spacer(Modifier.height(4.dp))

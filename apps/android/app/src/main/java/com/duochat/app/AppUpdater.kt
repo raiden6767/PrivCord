@@ -11,6 +11,7 @@ import com.duochat.app.data.AppUpdate
 import com.duochat.app.data.UpdateInfo
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -66,6 +67,7 @@ object AppUpdater {
                             while (true) {
                                 val n = input.read(buffer)
                                 if (n < 0) break
+                                coroutineContext.ensureActive()
                                 out.write(buffer, 0, n)
                                 digest.update(buffer, 0, n)
                                 done += n
@@ -79,6 +81,7 @@ object AppUpdater {
                     val result = Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName)
                     @SuppressLint("InlinedApi")
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                    coroutineContext.ensureActive()
                     session.commit(PendingIntent.getBroadcast(context, id, result, flags).intentSender)
                 }
             } catch (e: Throwable) {
