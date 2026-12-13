@@ -194,6 +194,11 @@ impl App {
     /// An address failed at something (a wrong token, a wrong proof): enough of those and it is blocked for a while.
     pub fn strike(&self, ip: std::net::IpAddr, why: &str) {
         let a = &self.cfg.abuse;
+        // Through a tunnel every visitor arrives from this machine's own address: blocking it locked every visitor
+        // out because of one.
+        if ip.is_loopback() && !self.cfg.tunnel.edge.trim().is_empty() {
+            return;
+        }
         if a.auto_block {
             self.guard
                 .strike(ip, why, a.block_strikes, a.block_minutes, now_ms());

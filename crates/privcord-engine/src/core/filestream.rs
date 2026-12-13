@@ -415,6 +415,10 @@ impl Core {
             self.expire_partials();
             // An upload nobody finished within six hours is given up.
             self.staging.retain(|_, at| now - *at < UPLOAD_TTL_MS);
+            // The big files being fetched are read from storage first: they are loaded lazily by the transfer tick,
+            // which does not run while bulk transfers wait (mobile data, low battery), and a sweep before it deleted
+            // a half-finished download.
+            self.load_big();
             // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
             let live: Vec<MessageId> = self
                 .peers

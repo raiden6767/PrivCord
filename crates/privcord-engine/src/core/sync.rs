@@ -71,6 +71,8 @@ const KIND_CONTACT: &str = "contact";
 const KIND_GROUP: &str = "group";
 /// Set once this install has put the history it had before sync into its log.
 const KV_BACKFILLED: &str = "sync.backfilled";
+/// Set while a long history is being put into the log in slices (see `backfill`); informational only.
+const KV_BACKFILL_PARTIAL: &str = "sync.backfill.partial";
 const KV_SAVED_PROJECTED: &str = "sync.projected.saved.v1";
 /// Existing installs may have marked history backfilled before contacts were included.
 const KV_CONTACTS_BACKFILLED: &str = "sync.backfilled.contacts.v1";
@@ -1168,6 +1170,10 @@ impl Core {
             writer.observe(sync.replica.clock, now);
             let entry = match writer.append(&sync.device, kind, body.clone(), now) {
                 Ok(entry) => entry,
+                // An item over the entry size limit can never be written. Waiting on it froze the log for good: every
+                // later change queued behind it until the queue was full and stored messages were refused. It is left
+                // out (the writer is unchanged by a refused append) and the rest goes on.
+                Err(privcord_crypto::CryptoError::TooLarge) => continue,
                 Err(_) => return false,
             };
             batch.push(StorageOp::SetKv {
@@ -2158,6 +2164,23 @@ impl Core {
                 value: serde_json::to_vec(&value).unwrap_or_default(),
             });
         }
+        // A long history goes into the log a slice at a time, each recorded before the next: pushed at once it went
+        // over the queue's limit, was refused without a word and the new device got no history at all. The history is
+        // only marked as done with the last slice, so a failure part-way starts again next time.
+        const SLICE: usize = 5_000;
+        let mut ops = ops;
+        while ops.len() > SLICE {
+            let rest = ops.split_off(SLICE);
+            let slice = std::mem::replace(&mut ops, rest);
+            if self
+                .recorder
+                .push_and_mark(slice, KV_BACKFILL_PARTIAL, b"1".to_vec())
+                .is_err()
+            {
+                return;
+            }
+            self.record();
+        }
         let _ = self
             .recorder
             .push_and_mark(ops, KV_BACKFILLED, b"1".to_vec());
@@ -2919,6 +2942,13 @@ impl Core {
             self.sync_storage_status(false);
             return false;
         }
+        // Messages another device deleted: their files are no longer fetched here.
+        let removed: Vec<MessageId> = touched
+            .iter()
+            .filter(|m| self.synced_message_removed(m))
+            .cloned()
+            .collect();
+        self.forget_media(&removed);
         let refreshed = if reload {
             self.reload_from_storage()
         } else {

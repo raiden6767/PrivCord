@@ -133,6 +133,8 @@ interface ChatEngineApi {
     suspend fun getFile(messageId: String): Pair<FileMeta, ByteArray>?
     suspend fun retry(messageId: String)
     suspend fun clearChat(conversationId: String)
+    /** Clears the messages of every chat, keeping the identity, friends and groups. */
+    suspend fun clearAllMessages(): Result<Unit>
     suspend fun clearLocalData()
     fun confirmManual()
     fun reloadNetwork()

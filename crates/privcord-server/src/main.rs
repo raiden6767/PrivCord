@@ -401,11 +401,13 @@ fn init(path: &std::path::Path, turn: bool, open: bool) -> Result<(), String> {
     } else {
         format!("\"{token}\"")
     };
-    std::fs::write(
+    // The file holds the access token: readable by the owner only, like every other secret the server writes.
+    privcord_server::fsutil::write_private_atomic(
         path,
         TEMPLATE
             .replace("TURN_ENABLED", if turn { "true" } else { "false" })
-            .replace("ACCESS_TOKENS", &tokens),
+            .replace("ACCESS_TOKENS", &tokens)
+            .as_bytes(),
     )
     .map_err(|e| format!("could not write {}: {e}", path.display()))?;
     println!("wrote {}.", path.display());

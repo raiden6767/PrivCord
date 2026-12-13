@@ -316,9 +316,12 @@ fn read_n(r: &mut impl Read, n: usize) -> Result<Vec<u8>, String> {
 
 /// A name that stays inside the folder it is unpacked into.
 fn safe(name: &str) -> bool {
+    // ':' too: on Windows "C:x" replaces the folder it is joined to (a drive-relative path), and "a:b" names an
+    // alternate data stream.
     !name.is_empty()
         && !name.contains('\\')
         && !name.contains('\0')
+        && !name.contains(':')
         && name
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != "..")

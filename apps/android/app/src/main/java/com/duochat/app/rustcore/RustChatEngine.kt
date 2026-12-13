@@ -1669,6 +1669,16 @@ class RustChatEngine(
         if (report?.complete != true) say("Could not delete all chat history. You can try again.")
     }
 
+    override suspend fun clearAllMessages(): Result<Unit> = runCatching {
+        // Settings > Your data promises to keep friends and groups: clear each chat as the per-chat clear does, never
+        // the emergency erase (that deletes the identity and every contact).
+        val s = state.value
+        val ids = (s.chats.map { it.id } + s.contacts.map { it.uid } + s.groups.map { it.groupId }).distinct()
+        val failed = ids.count { id -> call { wipeConversation(id, false) }.getOrNull()?.complete != true }
+        requestRefresh()
+        check(failed == 0) { "Could not clear $failed chat(s). You can try again." }
+    }
+
     override suspend fun clearLocalData() {
         // The engine says what it erased. A failure or an incomplete report used to be dropped here, so the identity and its
         // key were deleted and the person was told everything was gone. The engine goes on from the last finished step when

@@ -529,8 +529,8 @@ fun SettingsDialog(
                                             clearing = false
                                             clearConfirm = false
                                             clearStatus = result.fold(
-                                                onSuccess = { "Local data cleared." },
-                                                onFailure = { it.message ?: "Could not clear local data." },
+                                                onSuccess = { "All messages cleared." },
+                                                onFailure = { it.message ?: "Could not clear the messages." },
                                             )
                                         }
                                     },

@@ -136,9 +136,12 @@ fn init(
         .map_err(unavailable)?;
     conn.pragma_update(None, "synchronous", "FULL")
         .map_err(unavailable)?;
+    // Failing to run the check (a full disk, a busy or locked file) is not corruption: only a finished check that
+    // finds a problem is. The app sets a corrupt database aside and starts a new one, so a passing I/O error must not
+    // read as one.
     let check: String = conn
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
-        .map_err(|_| StorageError::Corrupt)?;
+        .map_err(unavailable)?;
     if check != "ok" {
         return Err(StorageError::Corrupt);
     }
@@ -315,11 +318,17 @@ impl SqliteStorage {
         let conn = Connection::open(path).map_err(unavailable)?;
         conn.pragma_update(None, "key", &*key_pragma(key))
             .map_err(unavailable)?;
-        // The first read is where a wrong key shows ("file is not a database").
+        // The first read is where a wrong key shows ("file is not a database"). Any other failure (a full disk, a busy
+        // file, no memory) is passing: it must not read as a wrong key, which makes the app set the database aside.
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
             r.get::<_, i64>(0)
         })
-        .map_err(|_| StorageError::Corrupt)?;
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::NotADatabase => {
+                StorageError::Corrupt
+            }
+            _ => StorageError::Unavailable,
+        })?;
         init(&conn, MIGRATIONS, Some(path))?;
         // Opened, migrated and checked: the pre-migration copies are no longer needed.
         remove_backups(path, false);

@@ -73,6 +73,8 @@ impl std::fmt::Debug for MemStore {
 }
 
 pub(super) const MAX_TOMBSTONES: usize = 500_000;
+/// The longest d-tag a deletion by address is remembered for (real ones are short identifiers).
+pub(super) const MAX_DTAG_BYTES: usize = 256;
 /// The most index entries one query looks at, however many events there are: a wide or hostile filter cannot hold the
 /// store's lock for long.
 pub(super) const MAX_SCAN: usize = 200_000;
@@ -213,7 +215,9 @@ impl Inner {
                     else {
                         continue;
                     };
-                    if pk != d.pubkey {
+                    // An address is kept as a key of the deletion table, which is limited by count only: a long
+                    // d-tag (up to an event's size) let one client fill memory and disk with these records.
+                    if pk != d.pubkey || dtag.len() > MAX_DTAG_BYTES {
                         continue;
                     }
                     let slot = (pk, kind, dtag.to_owned());

@@ -56,6 +56,7 @@ impl Core {
         self.reactions.remove(id);
         self.outbox.retain(|o| &o.message_id != id);
         self.deleted.insert(id.clone());
+        self.forget_media(std::slice::from_ref(id));
         self.hub.publish(EngineEvent::MessageChanged {
             message_id: id.clone(),
         });
@@ -79,6 +80,7 @@ impl Core {
             self.reactions.remove(id);
             self.deleted.remove(id);
             self.outbox.retain(|o| &o.message_id != id);
+            self.forget_media(std::slice::from_ref(id));
             self.hub.publish(EngineEvent::MessageRemoved {
                 message_id: id.clone(),
             });

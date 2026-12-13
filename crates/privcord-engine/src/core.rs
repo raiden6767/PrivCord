@@ -2699,7 +2699,12 @@ impl Core {
         self.require_live()?;
         let own = self.uid.clone().ok_or(ErrorCode::NoIdentity)?;
         let row = self.messages.meta(id).ok_or(ErrorCode::UnknownMessage)?;
-        if row.sender_id != own || row.delivery_state == DeliveryState::Read {
+        // A message deleted for everyone has no text left: the receiver drops it unanswered, so a retry would queue
+        // it for ever.
+        if row.sender_id != own
+            || row.delivery_state == DeliveryState::Read
+            || self.deleted.contains(id)
+        {
             return Err(ErrorCode::UnknownMessage);
         }
         let recipients: Vec<UserId> = match &row.conversation {

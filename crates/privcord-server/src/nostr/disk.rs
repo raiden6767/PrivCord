@@ -8,7 +8,7 @@
 
 use super::event::{hex, unhex, Event, Id};
 use super::filter::Filter;
-use super::store::{tag_keys, Put, MAX_COUNT, MAX_SCAN, MAX_TOMBSTONES};
+use super::store::{tag_keys, Put, MAX_COUNT, MAX_DTAG_BYTES, MAX_SCAN, MAX_TOMBSTONES};
 use crate::record::{Codec, Decoded};
 use redb::{
     Database, Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition,
@@ -265,7 +265,9 @@ impl W<'_> {
                     let (Ok(kind), Some(pk)) = (kind.parse::<u64>(), unhex::<32>(pk)) else {
                         continue;
                     };
-                    if pk != d.pubkey {
+                    // An address is kept as a key of the deletion table, which is limited by count only: a long
+                    // d-tag (up to an event's size) let one client fill memory and disk with these records.
+                    if pk != d.pubkey || dtag.len() > MAX_DTAG_BYTES {
                         continue;
                     }
                     let slot = (pk, kind, dtag.to_owned());

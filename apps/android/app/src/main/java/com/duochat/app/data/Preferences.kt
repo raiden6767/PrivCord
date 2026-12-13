@@ -88,6 +88,15 @@ class SettingsRepository(context: Context) {
         _settings.value = next
     }
 
+    /**
+     * Erase: forgets every setting on disk and in memory. Clearing only the file left the old values (name, servers and
+     * their passwords) live in this process, and the next [update] wrote them all back.
+     */
+    fun reset() = synchronized(SettingsRepository) {
+        prefs.edit().clear().commit()
+        _settings.value = AppSettings(network = AppConfig.defaultNetworkConfig())
+    }
+
     private fun save(s: AppSettings) {
         val sealed = runCatching { crypto?.encrypt(toJson(s).toString()) }.getOrNull() ?: return
         // The older plain-text keys go in the same write that stores the encrypted copy.
