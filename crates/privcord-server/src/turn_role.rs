@@ -105,6 +105,8 @@ pub struct Sessions {
 }
 
 const SESSION_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Addresses tracked at once: when that many are still active, a new one waits (spoofed sources cannot grow the table).
+const MAX_ADDRESSES: usize = 4096;
 
 impl Sessions {
     /// Whether `ip` may log in from `port` now: a port already in use always may (a refresh), a new one only while the
@@ -115,15 +117,19 @@ impl Sessions {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Addresses that went quiet are forgotten, so the table cannot grow without end.
-        if seen.len() > 4096 {
+        // An IPv6 visitor holds a whole /64: that counts as one address, not billions.
+        let group = crate::net::ip_group(ip);
+        if seen.len() >= MAX_ADDRESSES && !seen.contains_key(&group) {
             seen.retain(|_, ports| {
                 ports
                     .iter()
                     .any(|(_, at)| now.duration_since(*at) < SESSION_WINDOW)
             });
+            if seen.len() >= MAX_ADDRESSES {
+                return false;
+            }
         }
-        // An IPv6 visitor holds a whole /64: that counts as one address, not billions.
-        let ports = seen.entry(crate::net::ip_group(ip)).or_default();
+        let ports = seen.entry(group).or_default();
         ports.retain(|(_, at)| now.duration_since(*at) < SESSION_WINDOW);
         if let Some(entry) = ports.iter_mut().find(|(p, _)| *p == port) {
             entry.1 = now;
@@ -141,6 +147,24 @@ impl Sessions {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_table_stops_taking_new_addresses_when_full() {
+        let s = Sessions::default();
+        let now = std::time::Instant::now();
+        for i in 0..MAX_ADDRESSES {
+            let ip = std::net::Ipv4Addr::from(0x0a00_0000 + u32::try_from(i).unwrap());
+            assert!(s.admit(ip.into(), 1, now));
+        }
+        let known = std::net::Ipv4Addr::from(0x0a00_0000);
+        assert!(s.admit(known.into(), 2, now), "a known address still may");
+        assert!(!s.admit(std::net::Ipv4Addr::new(9, 9, 9, 9).into(), 1, now));
+        let later = now + SESSION_WINDOW + std::time::Duration::from_secs(1);
+        assert!(
+            s.admit(std::net::Ipv4Addr::new(9, 9, 9, 9).into(), 1, later),
+            "quiet ones are forgotten"
+        );
+    }
 
     #[test]
     fn a_credential_works_until_it_expires_and_only_with_its_own_name() {
@@ -381,21 +405,21 @@ pub mod server {
             if self.usage.over_cap() {
                 return Err(turn::Error::Other("traffic allowance used up".into()));
             }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            // The name is checked before a session slot is taken, so junk logins cannot fill an address's slots.
+            let password = match self.users.get(username) {
+                Some(p) => p.clone(),
+                None => password_if_valid(&self.secret, username, now)
+                    .ok_or_else(|| turn::Error::Other("unknown or expired user".into()))?,
+            };
             if !self.sessions.admit(src.ip(), src.port(), Instant::now()) {
                 return Err(turn::Error::Other(
                     "too many sessions from this address".into(),
                 ));
             }
-            if let Some(password) = self.users.get(username) {
-                return Ok(generate_auth_key(username, realm, password));
-            }
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            match password_if_valid(&self.secret, username, now) {
-                Some(password) => Ok(generate_auth_key(username, realm, &password)),
-                None => Err(turn::Error::Other("unknown or expired user".into())),
-            }
+            Ok(generate_auth_key(username, realm, &password))
         }
     }
 

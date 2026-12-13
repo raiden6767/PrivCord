@@ -884,18 +884,20 @@ impl DiskStore {
             let since = f.since.unwrap_or(i64::MIN);
             let until = f.until.unwrap_or(i64::MAX);
             if since <= until {
+                // One budget for the whole filter, so repeating a value cannot multiply the scan.
+                let mut steps = 0;
                 for prefix in prefixes {
+                    if steps >= MAX_SCAN {
+                        break;
+                    }
                     let lo = key(&prefix, since, &[0; 32]);
                     let hi = key(&prefix, until, &[0xff; 32]);
                     let mut taken = 0;
-                    for (steps, item) in index
-                        .range(lo.as_slice()..=hi.as_slice())?
-                        .rev()
-                        .enumerate()
-                    {
+                    for item in index.range(lo.as_slice()..=hi.as_slice())?.rev() {
                         if steps >= MAX_SCAN {
                             break;
                         }
+                        steps += 1;
                         let Some(id) = id_of(item?.0.value()) else {
                             continue;
                         };

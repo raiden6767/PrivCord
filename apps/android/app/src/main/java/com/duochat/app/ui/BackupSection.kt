@@ -30,6 +30,9 @@ import kotlinx.coroutines.withContext
 /** Backup passphrases: at least this long (the engine refuses shorter ones too). */
 private const val MIN_PASS = 12
 
+// The backup waiting for the file picker: kept outside the composition, which is rebuilt if the phone rotates meanwhile.
+private var pendingBackupText: String? = null
+
 /**
  * Encrypted backup of chats, groups, photos and files to a file you choose, and automatic weekly backups to a folder.
  * For a one-off backup the passphrase is never stored; for automatic ones it is kept on the phone, Keystore-encrypted.
@@ -42,11 +45,14 @@ fun BackupSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pass by remember { mutableStateOf("") }
-    var pendingText by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
-        val text = pendingText; pendingText = null
-        if (uri != null && text != null) scope.launch {
+        val text = pendingBackupText; pendingBackupText = null
+        if (uri != null && text == null) {
+            // The app was restarted while the picker was open: remove the empty file it made.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            status = "Backup not saved. Try again."
+        } else if (uri != null && text != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") }.isSuccess
             }
@@ -77,7 +83,7 @@ fun BackupSection(
         Spacer(Modifier.height(8.dp))
         Row {
             OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = {
-                onExport(pass) { r -> r.onSuccess { pendingText = it; saver.launch("privcord-backup.txt") }.onFailure { status = it.message ?: "Could not create the backup." } }
+                onExport(pass) { r -> r.onSuccess { pendingBackupText = it; saver.launch("privcord-backup.txt") }.onFailure { status = it.message ?: "Could not create the backup." } }
             }) { Text("Save backup") }
             Spacer(Modifier.width(8.dp))
             OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { opener.launch(arrayOf("*/*")) }) { Text("Restore") }

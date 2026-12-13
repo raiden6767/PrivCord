@@ -42,6 +42,7 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
   const [name, setName] = useState(settings.displayName);
   const [phrase, setPhrase] = useState('');
   const [passphrase, setPassphrase] = useState('');
+  const [passphrase2, setPassphrase2] = useState('');
   const [askPassphrase, setAskPassphrase] = useState(false);
   const [written, setWritten] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -55,6 +56,8 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
   const words = useMemo(() => (phrase ? phrase.split(' ') : []), [phrase]);
   const steps = step === 'restore' ? RESTORE_STEPS : CREATE_STEPS;
   const at = Math.max(0, steps.findIndex((s) => s.id === step));
+  // A new passphrase is typed twice: a typo in a masked field would lock the person out for good.
+  const passMismatch = passphrase !== '' && passphrase !== passphrase2;
 
   // A new screen takes keyboard focus at its heading, so a screen reader reads it and Tab starts from its content.
   useEffect(() => {
@@ -107,6 +110,10 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
       answers[1].trim().toLowerCase() === words[b]?.toLowerCase();
     if (!ok) {
       setError('One of those is not right. Look at your twelve words and try again.');
+      return;
+    }
+    if (passMismatch) {
+      setError('The two passphrases are not the same. Go back and type them again.');
       return;
     }
     void finish(phrase, passphrase);
@@ -216,6 +223,22 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
               autoComplete="new-password"
               onChange={(e) => setPassphrase(e.target.value)}
             />
+            {passphrase ? (
+              <>
+                <label className="fr-field" htmlFor="fr-pass2">Repeat passphrase</label>
+                <input
+                  id="fr-pass2"
+                  type="password"
+                  className="fr-input"
+                  value={passphrase2}
+                  autoComplete="new-password"
+                  onChange={(e) => setPassphrase2(e.target.value)}
+                />
+                <p className="fr-error" role="alert">
+                  {passMismatch && passphrase2 ? 'The two passphrases are not the same.' : ''}
+                </p>
+              </>
+            ) : null}
             <p className="fr-help">
               If you add one, you will need these words and this exact passphrase to come back. Skip it unless you know you want it.
             </p>
@@ -226,7 +249,7 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
           I have written them down
         </label>
         <div className="fr-actions">
-          <button type="button" className="fr-btn fr-main" disabled={!written} onClick={() => go('check')}>
+          <button type="button" className="fr-btn fr-main" disabled={!written || passMismatch} onClick={() => go('check')}>
             Continue
           </button>
           <button

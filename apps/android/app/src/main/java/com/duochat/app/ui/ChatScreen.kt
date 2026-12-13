@@ -1476,8 +1476,17 @@ private fun Composer(
     var recordStart by remember { mutableStateOf(0L) }
     // The recorder stops by itself at its 5-minute limit; it is then sent as it is (see below).
     var recordLimitHit by remember { mutableStateOf(false) }
+    val sendVoiceNote by androidx.compose.runtime.rememberUpdatedState(onSendBigFile)
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { runCatching { recorder?.stop() }; recorder?.release(); recordFile?.delete() }
+        onDispose {
+            val r = recorder; val f = recordFile
+            val ok = runCatching { r?.stop() }.isSuccess || recordLimitHit
+            r?.release()
+            // Turning the phone rebuilds the screen: a note being recorded is sent as it is instead of being lost.
+            val rotating = (context as? android.app.Activity)?.isChangingConfigurations == true
+            if (r != null && f != null && ok && rotating && f.length() > 0) sendVoiceNote("voice-note.m4a", "audio/mp4", f) { }
+            else f?.delete()
+        }
     }
     fun startRecording() {
         runCatching {

@@ -4,7 +4,7 @@ import {
   validateRecoveryPhrase,
   REQUIRED_WORDS,
 } from '@duochat/protocol';
-import { createIdentityFromPhrase } from '../lib/identity';
+import { createIdentityFromPhrase, phraseIsOtherAccount } from '../lib/identity';
 import { Modal } from './Modal';
 import {
   AlertIcon,
@@ -57,6 +57,8 @@ export function RecoveryDialog({
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
+  // Set once the phrase turned out to belong to another account; a second press then restores it anyway.
+  const [confirmOther, setConfirmOther] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -66,6 +68,7 @@ export function RecoveryDialog({
     setRestoreError(null);
     setRestoreSuccess(null);
     setRestoring(false);
+    setConfirmOther(false);
     setStep('generate');
     setVerifyError(null);
     setCopied(false);
@@ -114,6 +117,10 @@ export function RecoveryDialog({
 
     setRestoring(true);
     try {
+      if (!confirmOther && (await phraseIsOtherAccount(restorePhrase, restorePassphrase))) {
+        setConfirmOther(true);
+        return;
+      }
       const fingerprint = await createIdentityFromPhrase(restorePhrase, restorePassphrase);
       setRestoreSuccess(`Identity restored. Fingerprint: ${fingerprint.slice(0, 16)}…`);
       window.setTimeout(() => onIdentityReady?.(), 900);
@@ -336,7 +343,10 @@ export function RecoveryDialog({
                 rows={3}
                 placeholder="abandon ability able about above absent absorb abstract absurd abuse access accident"
                 value={restorePhrase}
-                onChange={(e) => setRestorePhrase(e.target.value)}
+                onChange={(e) => {
+                  setRestorePhrase(e.target.value);
+                  setConfirmOther(false);
+                }}
                 style={{ fontFamily: 'var(--font-mono)', fontSize: '0.95rem' }}
               />
             </div>
@@ -351,7 +361,10 @@ export function RecoveryDialog({
                 className="text-input"
                 placeholder="Leave blank if none was used"
                 value={restorePassphrase}
-                onChange={(e) => setRestorePassphrase(e.target.value)}
+                onChange={(e) => {
+                  setRestorePassphrase(e.target.value);
+                  setConfirmOther(false);
+                }}
               />
             </div>
 
@@ -369,6 +382,16 @@ export function RecoveryDialog({
               </div>
             )}
 
+            {confirmOther && (
+              <div className="banner error" role="alert" style={{ marginBottom: '16px' }}>
+                <AlertIcon size={16} />
+                <span>
+                  This phrase belongs to a different account. Restoring it erases every chat, friend and file on this
+                  computer. Check the words and the passphrase. Press the button again only if you are sure.
+                </span>
+              </div>
+            )}
+
             {restoreSuccess && (
               <div className="banner success" style={{ marginBottom: '16px' }}>
                 <CheckIcon size={16} />
@@ -377,20 +400,21 @@ export function RecoveryDialog({
             )}
 
             <div className="modal-actions" style={{ display: 'flex', justifyContent: 'space-between' }}>
+              {/* No "new phrase" here: this dialog opens inside an account, and a new phrase would erase it. */}
+              <span />
               <button
                 type="button"
-                className="button ghost"
-                onClick={() => setCurrentMode('backup')}
-              >
-                Create a new phrase instead
-              </button>
-              <button
-                type="button"
-                className="button primary"
+                className={confirmOther ? 'button danger' : 'button primary'}
                 onClick={handleRestore}
                 disabled={restoring || !restorePhrase.trim()}
               >
-                {restoring ? <LoaderIcon size={16} className="spin" /> : 'Restore Identity'}
+                {restoring ? (
+                  <LoaderIcon size={16} className="spin" />
+                ) : confirmOther ? (
+                  'Erase this computer and restore'
+                ) : (
+                  'Restore Identity'
+                )}
               </button>
             </div>
           </div>

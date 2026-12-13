@@ -35,6 +35,9 @@ object EngineHost {
     private var replies = 0
     private var runnerOwner: Any? = null
     private var activeChecks = 0
+    // A rotation or a quick trip out of the app closes the screen for a moment: the engine waits before it stops.
+    @Volatile private var idleStop: Job? = null
+    private const val SCREEN_GRACE_MS = 60_000L
 
     fun startRunner(app: Application, owner: Any) {
         runnerOwner = owner
@@ -61,14 +64,21 @@ object EngineHost {
     }
 
     fun screenOpened() {
+        idleStop?.cancel()
+        idleStop = null
         startedScreens++
         if (startedScreens == 1) BackgroundPolicy.setForeground(true)
     }
 
     fun screenClosed(app: Application) {
         startedScreens--
-        if (!screenStarted) BackgroundPolicy.setForeground(false)
-        stopIfIdle(app)
+        if (screenStarted) return
+        BackgroundPolicy.setForeground(false)
+        idleStop?.cancel()
+        idleStop = shutdownScope.launch {
+            delay(SCREEN_GRACE_MS)
+            withContext(Dispatchers.Main.immediate) { stopIfIdle(app) }
+        }
     }
 
     fun stopIfIdle(app: Application) {
@@ -149,7 +159,7 @@ object EngineHost {
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
-                if (screenStarted || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
+                if (screenStarted || idleStop?.isActive == true || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },

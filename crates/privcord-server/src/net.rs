@@ -778,13 +778,18 @@ async fn management(
             );
         }
     }
-    let mut hosts: Vec<String> = headers
-        .get("host")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
+    // The caller picks the Host header, so it would let a token made for another server be replayed here: with a
+    // relay_url set, only its host counts.
+    let hosts: Vec<String> = crate::nostr::nip98::host_and_path(&app.cfg.nostr.relay_url)
+        .map(|(h, _)| h)
+        .or_else(|| {
+            headers
+                .get("host")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        })
         .into_iter()
         .collect();
-    hosts.extend(crate::nostr::nip98::host_and_path(&app.cfg.nostr.relay_url).map(|(h, _)| h));
     let auth = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())

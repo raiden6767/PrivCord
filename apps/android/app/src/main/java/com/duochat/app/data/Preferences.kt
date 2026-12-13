@@ -83,6 +83,11 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     fun update(patch: AppSettings.() -> AppSettings) = synchronized(SettingsRepository) {
+        // The stored copy could not be read at start (a Keystore hiccup): read it again before anything is written over it.
+        if (loadFailed) {
+            val sealed = prefs.getString(SEALED, null)
+            if (sealed == null) loadFailed = false else open(sealed)?.let { _settings.value = it }
+        }
         val next = _settings.value.patch()
         save(next)
         _settings.value = next
@@ -94,10 +99,12 @@ class SettingsRepository(context: Context) {
      */
     fun reset() = synchronized(SettingsRepository) {
         prefs.edit().clear().commit()
+        loadFailed = false
         _settings.value = AppSettings(network = AppConfig.defaultNetworkConfig())
     }
 
     private fun save(s: AppSettings) {
+        if (loadFailed) return
         val sealed = runCatching { crypto?.encrypt(toJson(s).toString()) }.getOrNull() ?: return
         // The older plain-text keys go in the same write that stores the encrypted copy.
         prefs.edit().clear().putString(SEALED, sealed).apply()
@@ -120,14 +127,29 @@ class SettingsRepository(context: Context) {
     private fun load(): AppSettings {
         val sealed = prefs.getString(SEALED, null)
         if (sealed != null) {
-            val opened = runCatching { crypto?.decrypt(sealed) }.getOrNull()
-            val parsed = opened?.let { runCatching { fromJson(JSONObject(it)) }.getOrNull() }
+            val parsed = open(sealed) ?: if (loadFailed) open(sealed) else null
             return parsed ?: AppSettings(network = AppConfig.defaultNetworkConfig())
         }
         // An older version kept each setting as plain text: read them once and keep them encrypted from now on.
         val legacy = loadLegacy()
         save(legacy)
         return legacy
+    }
+
+    /**
+     * Null when the stored copy cannot be read. [loadFailed] is set when trying again later could still read it (the
+     * Keystore was not ready), so it is not written over; a wrong key or a broken copy can never be read again.
+     */
+    private fun open(sealed: String): AppSettings? = try {
+        val text = crypto?.decrypt(sealed)
+        loadFailed = text == null
+        text?.let { runCatching { fromJson(JSONObject(it)) }.getOrNull() }
+    } catch (wrongKey: javax.crypto.AEADBadTagException) {
+        loadFailed = false
+        null
+    } catch (error: Throwable) {
+        loadFailed = true
+        null
     }
 
     private fun fromJson(o: JSONObject): AppSettings {
@@ -191,6 +213,7 @@ class SettingsRepository(context: Context) {
     private companion object {
         const val SEALED = "sealed"
         @Volatile var shared: MutableStateFlow<AppSettings>? = null
+        @Volatile var loadFailed = false
     }
 
 }

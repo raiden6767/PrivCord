@@ -125,7 +125,7 @@ fun SettingsDialog(
     var displayName by remember { mutableStateOf(settings.displayName) }
     var nameStatus by remember { mutableStateOf<String?>(null) }
     val advanced = settings.advanced
-    var selectedPage by remember { mutableStateOf<SettingsPage?>(null) }
+    var selectedPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val page = selectedPage?.takeIf { advanced || !it.advanced }
     var stunText by remember { mutableStateOf(settings.network.stun.joinToString("\n")) }
     val firstTurn = settings.network.turn.firstOrNull()

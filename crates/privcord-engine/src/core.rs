@@ -2380,6 +2380,9 @@ impl Core {
         } else {
             Ok(())
         };
+        if changed {
+            self.prune_group_outbox(result.changed.iter().chain(result.left.iter()));
+        }
         for nc in &result.new_contacts {
             let (Ok(text), Ok(introducer)) =
                 (nc.card.encode(), UserId::new(nc.introduced_by.as_str()))
@@ -2409,6 +2412,77 @@ impl Core {
         }
         self.release_pending_group();
         saved
+    }
+
+    /// Stop owing group messages to people who are no longer in the group (to anyone, once we are out): otherwise they
+    /// stay queued and are sent again for ever. A message nobody is owed any more counts as delivered if someone has
+    /// answered for it, as the last acknowledgement would have made it.
+    fn prune_group_outbox<'a>(&mut self, groups: impl Iterator<Item = &'a String>) {
+        let own = self.uid.as_ref().map(|u| u.as_str().to_owned());
+        let mut gone: Vec<(MessageId, UserId)> = Vec::new();
+        for gid in groups {
+            let Some(state) = self.groups.as_ref().and_then(|g| g.state(gid)) else {
+                continue;
+            };
+            let we_are_in = own.as_ref().is_some_and(|o| state.members.contains_key(o));
+            for o in &self.outbox {
+                let in_group = matches!(
+                    self.messages.meta(&o.message_id).map(|m| &m.conversation),
+                    Some(ConversationId::Group(g)) if g.as_str() == gid.as_str()
+                );
+                if in_group
+                    && (!we_are_in || !state.members.contains_key(o.recipient.as_str()))
+                    && !gone.contains(&(o.message_id.clone(), o.recipient.clone()))
+                {
+                    gone.push((o.message_id.clone(), o.recipient.clone()));
+                }
+            }
+        }
+        if gone.is_empty() {
+            return;
+        }
+        let ops: Vec<StorageOp> = gone
+            .iter()
+            .map(|(id, r)| StorageOp::RemoveOutbox {
+                message_id: id.clone(),
+                recipient: r.clone(),
+            })
+            .collect();
+        if self.ports.storage.apply(&ops).is_err() {
+            return;
+        }
+        self.outbox
+            .retain(|o| !gone.contains(&(o.message_id.clone(), o.recipient.clone())));
+        let ids: BTreeSet<MessageId> = gone.into_iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if self.outbox.iter().any(|o| o.message_id == id)
+                || self.message_receipts(&id).is_empty()
+            {
+                continue;
+            }
+            let Some(current) = self.messages.meta(&id).map(|m| m.delivery_state) else {
+                continue;
+            };
+            let next = DeliveryState::highest(current, DeliveryState::Delivered);
+            if next == current
+                || self
+                    .ports
+                    .storage
+                    .apply(&[StorageOp::SetDelivery {
+                        id: id.clone(),
+                        state: next,
+                        read_at: None,
+                    }])
+                    .is_err()
+            {
+                continue;
+            }
+            self.messages.set_delivery(&id, next, None);
+            self.hub.publish(EngineEvent::MessageStatusChanged {
+                message_id: id,
+                status: next,
+            });
+        }
     }
 
     /// Forget the retry delay for every member of these groups we have no link to, and ask for the dials at once.
@@ -2709,6 +2783,15 @@ impl Core {
         }
         let recipients: Vec<UserId> = match &row.conversation {
             ConversationId::Direct(p) => vec![p.clone()],
+            // Out of the group: there is nobody left to send it to.
+            ConversationId::Group(g)
+                if !self
+                    .groups
+                    .as_ref()
+                    .is_some_and(|gr| gr.is_member(g.as_str(), own.as_str())) =>
+            {
+                return Err(ErrorCode::NoSuchGroup);
+            }
             ConversationId::Group(g) => self
                 .groups
                 .as_ref()

@@ -356,6 +356,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!_sendingShare.value) SharedDraft.read(intent)?.let { _sharedDraft.value = it }
     }
 
+    private val _notificationChat = MutableStateFlow<String?>(null)
+
+    /** The chat of a tapped notification, waiting for the screen to open it. */
+    internal val notificationChat = _notificationChat.asStateFlow()
+
+    internal fun receiveNotification(intent: Intent) {
+        val uri = intent.data ?: return
+        if (uri.scheme != "privcord" || uri.authority != "notification") return
+        uri.lastPathSegment?.takeIf { it.startsWith("chat:") }?.let { _notificationChat.value = it.removePrefix("chat:") }
+    }
+
+    internal fun notificationChatOpened() {
+        _notificationChat.value = null
+    }
+
     internal fun dismissShare() {
         if (!_sendingShare.value) _sharedDraft.value = null
     }

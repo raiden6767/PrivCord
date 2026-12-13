@@ -9,7 +9,7 @@
 
 use privcord_crypto::{
     card::ContactCard,
-    group::{sign_group_event, AddStatus, EventType, GroupLog, NewEvent},
+    group::{sign_group_event, AddStatus, EventType, GroupLog, NewEvent, MAX_EVENTS_PER_ACTOR},
     identity::Identity,
     rng::SeededEntropy,
 };
@@ -37,6 +37,11 @@ fn strings(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Scenarios whose last event this log refuses to store, where the TypeScript one stored it without effect.
+fn refused(label: &str) -> bool {
+    matches!(label, "outsider" | "forged")
+}
+
 /// Replay `events` and compare with the TypeScript trace.
 fn check(group_id: &str, events: &[Value], expected: &Value, label: &str) {
     let mut log = GroupLog::new(group_id);
@@ -44,11 +49,15 @@ fn check(group_id: &str, events: &[Value], expected: &Value, label: &str) {
         let status = log.add(ev);
         let step = &expected["steps"][i];
         let id = ev["eventId"].as_str().unwrap();
-        assert_eq!(
-            status.as_str(),
-            step["status"].as_str().unwrap(),
-            "{label} step {i} status"
-        );
+        // The TypeScript log stored events nobody could have signed (an outsider's, a forged signature) without effect;
+        // this one refuses to store them, so a member cannot fill the log with them.
+        let ts_status = step["status"].as_str().unwrap();
+        let want = if refused(label) && i + 1 == events.len() {
+            "invalid"
+        } else {
+            ts_status
+        };
+        assert_eq!(status.as_str(), want, "{label} step {i} status");
         assert_eq!(
             log.is_effective(id),
             step["effective"].as_bool().unwrap(),
@@ -65,15 +74,24 @@ fn check(group_id: &str, events: &[Value], expected: &Value, label: &str) {
             "{label} step {i} name"
         );
     }
+    let last = events
+        .last()
+        .map(|e| e["eventId"].as_str().unwrap().to_owned());
+    let mut order = strings(&expected["order"]);
+    if refused(label) {
+        order.retain(|id| Some(id) != last.as_ref());
+    }
     assert_eq!(
         log.all()
             .iter()
             .map(|e| e.event_id.clone())
             .collect::<Vec<_>>(),
-        strings(&expected["order"]),
+        order,
         "{label} order"
     );
-    assert_eq!(log.heads(), strings(&expected["heads"]), "{label} heads");
+    if !refused(label) {
+        assert_eq!(log.heads(), strings(&expected["heads"]), "{label} heads");
+    }
     assert_eq!(roster(&log), strings(&expected["roster"]), "{label} roster");
     let effective: Vec<String> = log
         .all()
@@ -330,10 +348,10 @@ fn tampering_missing_parents_and_foreign_groups_are_refused() {
     forged_sig["sig"] = create["sig"].clone();
     assert_eq!(
         log.add(&forged_sig),
-        AddStatus::Applied,
-        "stored, but a bad signature has no effect"
+        AddStatus::Invalid,
+        "a bad signature is not even stored"
     );
-    assert!(!log.is_effective(good["eventId"].as_str().unwrap()));
+    assert!(!log.has(good["eventId"].as_str().unwrap()));
     assert_eq!(log.state().unwrap().members.len(), 1);
     // The broken copy came first, but it must not shadow the genuine event: the real one still takes effect, and a
     // broken copy arriving after it changes nothing.
@@ -528,4 +546,92 @@ fn a_device_on_the_members_list_changes_the_group_and_a_removed_one_stops_at_its
     assert!(fresh.is_effective(add_bob["eventId"].as_str().unwrap()));
     assert!(!fresh.is_effective(&backdated_id));
     assert_eq!(roster(&fresh), roster(&log));
+}
+
+#[test]
+fn a_member_cannot_fill_the_log_and_lock_the_admin_out() {
+    let (admin, admin_card, admin_uid) = person(0);
+    let (bob, bob_card, bob_uid) = person(1);
+    let create = event(
+        &admin,
+        "",
+        EventType::Create,
+        &admin_uid,
+        1000,
+        &[],
+        None,
+        Some(&admin_card),
+        Some("G"),
+    );
+    let gid = create["groupId"].as_str().unwrap().to_owned();
+    let mut log = GroupLog::new(&gid);
+    log.add(&create);
+    let add = event(
+        &admin,
+        &gid,
+        EventType::Add,
+        &admin_uid,
+        1100,
+        std::slice::from_ref(&gid),
+        Some(&bob_uid),
+        Some(&bob_card),
+        None,
+    );
+    assert_eq!(log.add(&add), AddStatus::Applied);
+    let add_id = add["eventId"].as_str().unwrap().to_owned();
+    // An event Bob signs in Ann's name is not stored at all.
+    let forged = event(
+        &bob,
+        &gid,
+        EventType::Rename,
+        &admin_uid,
+        1150,
+        std::slice::from_ref(&add_id),
+        None,
+        None,
+        Some("x"),
+    );
+    assert_eq!(log.add(&forged), AddStatus::Invalid);
+    // Bob's own junk (a member may not rename) is stored without effect, up to his share of the log.
+    for i in 0..MAX_EVENTS_PER_ACTOR {
+        let junk = event(
+            &bob,
+            &gid,
+            EventType::Rename,
+            &bob_uid,
+            1200 + i as i64,
+            std::slice::from_ref(&add_id),
+            None,
+            None,
+            Some("x"),
+        );
+        assert_eq!(log.add(&junk), AddStatus::Applied, "junk {i}");
+    }
+    let more = event(
+        &bob,
+        &gid,
+        EventType::Rename,
+        &bob_uid,
+        9000,
+        std::slice::from_ref(&add_id),
+        None,
+        None,
+        Some("x"),
+    );
+    assert_eq!(log.add(&more), AddStatus::Invalid);
+    // The admin still has room to remove him.
+    let remove = event(
+        &admin,
+        &gid,
+        EventType::Remove,
+        &admin_uid,
+        9100,
+        &log.build_on(),
+        Some(&bob_uid),
+        None,
+        None,
+    );
+    assert_eq!(log.add(&remove), AddStatus::Applied);
+    assert!(log.is_effective(remove["eventId"].as_str().unwrap()));
+    assert_eq!(roster(&log), vec![admin_uid]);
 }
