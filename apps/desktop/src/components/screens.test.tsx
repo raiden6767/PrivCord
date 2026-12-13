@@ -109,6 +109,31 @@ it('opens erase confirmation from the first Settings tab', async () => {
   expect(engine.calls.clearLocalData).toBeUndefined();
 });
 
+it('clears removal secrets on cancel and never schedules removal with a partial phrase', async () => {
+  const state = baseState({ devices: [
+    { id: 'one', name: 'This PC', addedAt: 1, thisDevice: true },
+    { id: 'two', name: 'Phone', addedAt: 2, thisDevice: false },
+  ] });
+  await show(state, { engine: fakeEngine(state, { requestDeviceRemoval: async () => undefined }) });
+  await click(byLabel('Settings'));
+  const button = (label: string) => qa('[role="dialog"] button').find(el => el.textContent?.trim() === label);
+  await vi.waitFor(() => expect(button('Linked devices')).toBeDefined());
+  await click(button('Linked devices'));
+  await click(button('Remove…'));
+  const fields = () => document.querySelectorAll<HTMLInputElement>('.device-remove input[type="password"]');
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'one\ntwo' } });
+  act(() => { fields()[0]!.dispatchEvent(paste); });
+  expect(fields()[0]!.value).toBe('one two');
+  await type(fields()[1]!, 'example');
+  expect(button('Remove in 24 hours')?.hasAttribute('disabled')).toBe(true);
+  expect(button('Remove now')?.hasAttribute('disabled')).toBe(true);
+  await click(button('Cancel'));
+  await click(button('Remove…'));
+  expect(Array.from(fields(), field => field.value)).toEqual(['', '']);
+  expect(button('Remove in 24 hours')?.hasAttribute('disabled')).toBe(false);
+});
+
 it('requests a catch-up from Settings > Linked devices', async () => {
   const state = baseState({ devices: [
     { id: 'one', name: 'This PC', addedAt: 1, thisDevice: true },
@@ -145,6 +170,16 @@ it('requests a catch-up from Settings > Linked devices', async () => {
     });
     expect(document.body.textContent).toContain('Chat history matched on active devices only.');
     expect(document.body.textContent).not.toContain('Still waiting for confirmation');
+    // A new phone can already have a report from background sync. It was never checked by this request.
+    engine.push({
+      devices: [...state.devices!.map(d => ({ ...d, syncConfirmed: true })),
+        { id: 'four', name: 'New phone', addedAt: 4, thisDevice: false, syncConfirmed: true }],
+      prefs: { ...NO_PREFS, confirmedChecks: { two: 'late', four: 'existing' } },
+    });
+    expect(document.body.textContent).not.toContain('Chat history matched on ');
+    expect(document.body.textContent).not.toContain('Checking linked devices');
+    engine.push({ devices: state.devices!.map(d => ({ ...d, stale: !d.thisDevice })) });
+    expect(document.body.textContent).toContain('No active linked devices');
   } finally {
     vi.useRealTimers();
   }

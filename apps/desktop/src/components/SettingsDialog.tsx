@@ -436,7 +436,7 @@ export function SettingsDialog({
             {state.devices && state.devices.length > 0 ? (
               <ul className="device-list" aria-label="Your devices">
                 {state.devices.map((d) => (
-                  <DeviceRow key={d.id} device={d} engine={engine} checkedAt={state.prefs?.syncCheckedAt?.[d.id]} />
+                  <DeviceRow key={JSON.stringify([d.id, d.removalAt, d.thisDevice])} device={d} engine={engine} checkedAt={state.prefs?.syncCheckedAt?.[d.id]} />
                 ))}
               </ul>
             ) : (
@@ -784,13 +784,25 @@ function SyncNow({ request, devices, reports = {} }: {
   devices: DeviceInfo[];
   reports?: Record<string, string>;
 }) {
+  const linked = devices.filter((d) => !d.thisDevice);
+  const targets = linked.filter((d) => !d.stale && d.removalAt == null);
+  if (!targets.length) return <p role="status">No active linked devices. Check the device list below.</p>;
+  // A report from a device outside the original request must never count toward its result.
+  return <SyncAttempt key={JSON.stringify(targets.map(d => d.id).sort())}
+    targets={targets} allActive={targets.length === linked.length} request={request} reports={reports} />;
+}
+
+function SyncAttempt({ targets, allActive, request, reports }: {
+  targets: DeviceInfo[];
+  allActive: boolean;
+  request: () => Promise<void>;
+  reports: Record<string, string>;
+}) {
   const [baseline, setBaseline] = useState<Record<string, string> | null>(null);
   const [expired, setExpired] = useState(false);
   const [failed, setFailed] = useState(false);
   const generation = useRef(0);
-  const linked = devices.filter((d) => !d.thisDevice);
-  const targets = linked.filter((d) => !d.stale && !d.removalAt);
-  const matched = baseline !== null && targets.length > 0 && targets.every(
+  const matched = baseline !== null && targets.every(
     (d) => d.syncConfirmed === true && !!reports[d.id] && reports[d.id] !== baseline[d.id],
   );
   // Keep listening after timeout. A new attempt replaces the old baseline.
@@ -801,12 +813,12 @@ function SyncNow({ request, devices, reports = {} }: {
   }, [baseline]);
   const status = failed ? 'Could not request sync. Try again.'
     : !baseline ? ''
-    : matched ? (targets.length === linked.length ? 'Chat history matched on all linked devices.' : 'Chat history matched on active devices only.')
+    : matched ? (allActive ? 'Chat history matched on all linked devices.' : 'Chat history matched on active devices only.')
     : expired ? 'Still waiting for confirmation. Open PrivCord on your other devices and check for updates.'
     : 'Checking linked devices…';
   return (
     <div className="button-row">
-      <button type="button" className="button secondary" disabled={(!!baseline && !expired && !matched) || targets.length === 0} onClick={() => {
+      <button type="button" className="button secondary" disabled={!!baseline && !expired && !matched} onClick={() => {
         const attempt = ++generation.current;
         setBaseline({ ...reports });
         setExpired(false);

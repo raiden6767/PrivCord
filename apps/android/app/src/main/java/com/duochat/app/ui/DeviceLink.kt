@@ -60,7 +60,7 @@ fun DevicesSection(
     var removing by remember { mutableStateOf<DeviceInfo?>(null) }
     Text(
         if (state.holdsAccountKey) {
-            "Your chats stay in step on every device you link, with no server in between. Your account key stays on this phone."
+            "Linked devices exchange encrypted updates when they can connect. Your account key stays on this phone."
         } else {
             "This device was linked to your account. Linking more devices is done from the device that holds your account key."
         },
@@ -73,10 +73,12 @@ fun DevicesSection(
     }
     if (state.devices.size > 1) {
         val targets = state.devices.filter { !it.thisDevice && !it.stale && it.removalAt == null }
-        var checking by remember { mutableStateOf<Map<String, String>?>(null) }
-        var attempt by remember { mutableStateOf(0) }
-        var expired by remember { mutableStateOf(false) }
-        var failed by remember { mutableStateOf(false) }
+        // A changed set of peers needs a fresh baseline, including after a device returns.
+        val targetIds = targets.map { it.id }.toSet()
+        var checking by remember(targetIds) { mutableStateOf<Map<String, String>?>(null) }
+        var attempt by remember(targetIds) { mutableStateOf(0) }
+        var expired by remember(targetIds) { mutableStateOf(false) }
+        var failed by remember(targetIds) { mutableStateOf(false) }
         val baseline = checking
         val matched = baseline != null && targets.isNotEmpty() && targets.all { device ->
             device.syncConfirmed == true &&
@@ -88,6 +90,7 @@ fun DevicesSection(
             expired = true
         }
         val syncStatus = when {
+            targets.isEmpty() -> "No active linked devices. Check the device list below."
             failed -> "Could not request sync. Try again."
             baseline == null -> null
             matched && targets.size == state.devices.count { !it.thisDevice } -> "Chat history matched on all linked devices."
@@ -213,10 +216,17 @@ private fun RemoveDeviceDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                DuoTextField(
+                androidx.compose.material3.OutlinedTextField(
                     value = phrase,
-                    onValueChange = { phrase = it },
-                    label = { Text("Recovery phrase (optional)") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    ),
+                    onValueChange = {
+                        phrase = it
+                        if (it.isBlank()) passphrase = ""
+                    },
+                    label = { Text("Recovery phrase (12 words, optional)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (phrase.isNotBlank()) {
@@ -235,10 +245,11 @@ private fun RemoveDeviceDialog(
             }
         },
         confirmButton = {
-            val withPhrase = phrase.trim().split(Regex("\\s+")).size >= 12
+            val withPhrase = phrase.isNotBlank()
+            val words = phrase.trim().split(Regex("\\s+"))
             Button(
-                enabled = !busy,
-                onClick = { run(if (withPhrase) DeviceRemoval.Now(device.id, phrase, passphrase) else DeviceRemoval.Request(device.id)) },
+                enabled = !busy && (!withPhrase || words.size == 12),
+                onClick = { run(if (withPhrase) DeviceRemoval.Now(device.id, words.joinToString(" "), passphrase) else DeviceRemoval.Request(device.id)) },
             ) { Text(if (withPhrase) "Remove now" else "Remove in 24 hours") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Cancel") } },

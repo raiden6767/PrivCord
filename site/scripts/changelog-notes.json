@@ -1,4 +1,12 @@
 {
+  "linked-checks-removal": [
+    {
+      "title": "Clearer sync checks and safer device removal",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync now resets when the list of active devices changes. Recovery words are hidden as you type, and an incomplete phrase cannot start a removal. Cancel clears the removal form.",
+      "why": "An older reply could make a new device look checked. Typing part of a recovery phrase could also leave the wrong removal option available."
+    }
+  ],
   "settings-theme-browser": [
     {
       "title": "Browse every theme in Settings",

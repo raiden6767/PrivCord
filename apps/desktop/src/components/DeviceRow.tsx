@@ -18,14 +18,19 @@ export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; e
   const [error, setError] = useState<string | null>(null);
   const canRemove = !device.thisDevice && !!engine?.requestDeviceRemoval;
 
+  const close = () => {
+    setOpen(false);
+    setPhrase('');
+    setPassphrase('');
+    setError(null);
+  };
+
   const run = async (action: () => Promise<void> | undefined) => {
     setBusy(true);
     setError(null);
     try {
       await action();
-      setOpen(false);
-      setPhrase('');
-      setPassphrase('');
+      close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -86,12 +91,12 @@ export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; e
             <button
               type="button"
               className="button danger"
-              disabled={busy}
+              disabled={busy || !!phrase.trim() || !!passphrase}
               onClick={() => void run(() => engine?.requestDeviceRemoval?.(device.id))}
             >
               Remove in 24 hours
             </button>
-            <button type="button" className="button ghost" disabled={busy} onClick={() => setOpen(false)}>
+            <button type="button" className="button ghost" disabled={busy} onClick={close}>
               Cancel
             </button>
           </div>
@@ -100,12 +105,21 @@ export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; e
             others. To remove it right away, enter your recovery phrase (it is not kept).
           </p>
           <label className="field">
-            <span className="small">Recovery phrase</span>
-            <textarea
-              rows={2}
+            <span className="small">Recovery phrase (12 words)</span>
+            <input
+              type="password"
               value={phrase}
               autoComplete="off"
               spellCheck={false}
+              onPaste={(event) => {
+                // Password inputs silently join words separated by line breaks.
+                const text = event.clipboardData.getData('text/plain');
+                if (!/[\r\n]/.test(text)) return;
+                event.preventDefault();
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                setPhrase(phrase.slice(0, selectionStart ?? phrase.length) +
+                  text.replace(/\s+/g, ' ') + phrase.slice(selectionEnd ?? phrase.length));
+              }}
               onChange={(e) => setPhrase(e.target.value)}
             />
           </label>
@@ -122,8 +136,8 @@ export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; e
             <button
               type="button"
               className="button danger"
-              disabled={busy || phrase.trim().split(/\s+/).length < 12}
-              onClick={() => void run(() => engine?.removeDeviceNow?.(device.id, phrase.trim(), passphrase))}
+              disabled={busy || phrase.trim().split(/\s+/).length !== 12 || !engine?.removeDeviceNow}
+              onClick={() => void run(() => engine?.removeDeviceNow?.(device.id, phrase.trim().replace(/\s+/g, ' '), passphrase))}
             >
               Remove now
             </button>
