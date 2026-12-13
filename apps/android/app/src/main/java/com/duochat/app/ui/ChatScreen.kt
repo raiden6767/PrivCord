@@ -1430,7 +1430,8 @@ private fun Composer(
     /** A big file being copied for sending: its name, and how far the copy is (or -1 when the size is not known). */
     var preparing by remember { mutableStateOf<Pair<String, Float>?>(null) }
     var cancelPreparing by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        com.duochat.app.engine.Diag.log("ui", "attach: picker returned", "count=${uris.size} authority=${uris.firstOrNull()?.authority}")
         scope.launch {
             for (uri in uris.take(5)) {
                 cancelPreparing = false
@@ -1447,6 +1448,7 @@ private fun Composer(
                 val file = read.getOrNull()
                 if (file == null) {
                     error = read.exceptionOrNull()?.message ?: "Could not read that file."
+                    com.duochat.app.engine.Diag.log("ui", "attach: could not read", read.exceptionOrNull()?.javaClass?.simpleName ?: "")
                     return@launch
                 }
                 var failure: String? = null
@@ -1636,7 +1638,7 @@ private fun Composer(
                 ) {
                 // The clip sits centred on the first line (a one-line field is 56 dp tall) and stays there as text grows.
                 if (!isChannel) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { picker.launch("*/*") }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 2 GB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
