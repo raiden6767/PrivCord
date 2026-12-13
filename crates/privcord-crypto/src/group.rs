@@ -377,6 +377,10 @@ pub struct GroupLog {
     sig_cache: HashMap<(String, String), bool>,
     current: Option<GroupState>,
     valid: BTreeSet<String>,
+    /// Set while saved or imported events are put back (`restore`): those are kept as they were stored, signed or not,
+    /// so a legacy group whose events no longer verify can still be offered to be made again. Only events that arrive
+    /// from others go through the signature and room checks of `admit`.
+    restoring: bool,
 }
 
 impl GroupLog {
@@ -388,7 +392,17 @@ impl GroupLog {
             sig_cache: HashMap::new(),
             current: None,
             valid: BTreeSet::new(),
+            restoring: false,
         }
+    }
+
+    /// Puts back an event that was saved here before (or comes from a backup): as `add`, without the checks on who signed
+    /// it and how many events its actor has. The fold still ignores what does not verify.
+    pub fn restore(&mut self, event: &Value) -> AddStatus {
+        self.restoring = true;
+        let status = self.add(event);
+        self.restoring = false;
+        status
     }
 
     pub fn len(&self) -> usize {
@@ -552,6 +566,9 @@ impl GroupLog {
     /// have room. Checked only once the dependencies are here, because the actor's card is among them: an honest author
     /// always builds on the event that added them.
     fn admit(&mut self, e: &GroupEvent) -> bool {
+        if self.restoring {
+            return self.events.len() < MAX_EVENTS_PER_GROUP;
+        }
         let card = if e.kind == EventType::Create {
             e.card.clone().filter(|c| card_is_valid(c, &e.actor))
         } else {

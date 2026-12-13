@@ -315,7 +315,7 @@ impl GroupCoordinator {
         for (group_id, events) in saved {
             let mut log = GroupLog::new(group_id);
             for e in events {
-                let _ = log.add(e);
+                let _ = log.restore(e);
             }
             self.logs.insert(group_id.clone(), log);
         }

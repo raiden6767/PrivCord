@@ -141,7 +141,7 @@ pub fn import(
         let mut log = GroupLog::new(id);
         let mut applied = 0usize;
         for e in events {
-            if matches!(log.add(e), privcord_crypto::group::AddStatus::Applied) {
+            if matches!(log.restore(e), privcord_crypto::group::AddStatus::Applied) {
                 applied += 1;
             }
         }
