@@ -561,9 +561,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_source_yields_to_the_next_device_and_unrelated_disconnects_do_not_interrupt_it() {
-        let a = UserId::new("a".repeat(64)).unwrap();
-        let b = UserId::new("b".repeat(64)).unwrap();
+    fn a_stalled_source_yields_to_the_next_device_and_unrelated_disconnects_do_not_interrupt_it(
+    ) -> Result<(), String> {
+        let a = UserId::new("a".repeat(64)).map_err(|err| format!("{err:?}"))?;
+        let b = UserId::new("b".repeat(64)).map_err(|err| format!("{err:?}"))?;
         let mut state = BigState::default();
         state.source.insert("file".into(), a.clone());
         state.stalls.insert("file".into(), 1);
@@ -580,5 +581,6 @@ mod tests {
         assert_eq!(ready[0], b);
         state.disconnected(&b);
         assert!(state.asked.is_empty());
+        Ok(())
     }
 }

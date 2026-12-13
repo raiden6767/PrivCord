@@ -307,6 +307,7 @@ open class ScreensRenderTest {
             }
         }
 
+        compose.onNodeWithText("Appearance").performScrollTo().performClick()
         val picker = compose.onNodeWithText("Color theme")
         compose.onNodeWithText("Midnight").assertDoesNotExist()
         compose.onNodeWithText("Accent color").assertExists()
