@@ -1,4 +1,12 @@
 {
+  "slow-upload-recovery": [
+    {
+      "title": "File transfers get more time on slow connections",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Desktop keeps sending while data is moving and stops waiting when you disconnect. Android checks less often when a transfer stalls.",
+      "why": "A slow upload could cut off a working chat. Waiting more efficiently also saves work when mobile reception drops."
+    }
+  ],
   "idle-network-power": [
     {
       "title": "Relay-only mode takes effect in open chats",

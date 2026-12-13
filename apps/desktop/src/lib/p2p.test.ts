@@ -9,7 +9,8 @@ class FakePeer {
   localDescription = { sdp: 'v=0' };
   oniceconnectionstatechange?: () => void;
   onconnectionstatechange?: () => void;
-  createDataChannel() { return { close() {}, readyState: 'open' }; }
+  channel = Object.assign(new EventTarget(), { close() {}, readyState: 'open', bufferedAmount: 0 });
+  createDataChannel() { return this.channel; }
   async createOffer() { return this.localDescription; }
   async setLocalDescription() {}
   close() {}
@@ -66,4 +67,33 @@ it('handles ICE failure even if the browser never reports a connection state cha
   expect(onClose).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(9_000);
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('keeps waiting for slow uploads while the buffer is shrinking', async () => {
+  const { transport, peer } = await setup();
+  peer.channel.bufferedAmount = 200;
+  const ready = transport.drain(100, 1000);
+  peer.channel.bufferedAmount = 150;
+  vi.advanceTimersByTime(1000);
+  peer.channel.bufferedAmount = 20;
+  peer.channel.dispatchEvent(new Event('bufferedamountlow'));
+  expect(await ready).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('stops waiting when an upload makes no further progress', async () => {
+  const { transport, peer } = await setup();
+  peer.channel.bufferedAmount = 200;
+  const ready = transport.drain(100, 1000);
+  vi.advanceTimersByTime(1000);
+  expect(await ready).toBe(false);
+});
+
+it('releases pending sends on local close without a browser close event', async () => {
+  const { transport, peer } = await setup();
+  peer.channel.bufferedAmount = 200;
+  const ready = transport.drain(100, 1000);
+  transport.close();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(await ready).toBe(false);
 });

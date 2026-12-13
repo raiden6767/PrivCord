@@ -15,6 +15,7 @@ const ICE_GATHER_TIMEOUT_MS = 12_000;
 const DISCONNECT_GRACE_MS = 8_000;
 
 export class PeerTransport {
+  private readonly pendingDrains = new Set<() => void>();
   private disconnectTimer?: number;
   readonly kind = 'webrtc' as const;
   private pc: RTCPeerConnection | null = null;
@@ -89,6 +90,7 @@ export class PeerTransport {
     channel.bufferedAmountLowThreshold = highWater / 4;
     return new Promise<boolean>((resolve) => {
       const done = (ok: boolean) => {
+        this.pendingDrains.delete(onClose);
         window.clearTimeout(timer);
         channel.removeEventListener('bufferedamountlow', onLow);
         channel.removeEventListener('close', onClose);
@@ -96,7 +98,18 @@ export class PeerTransport {
       };
       const onLow = () => done(channel.readyState === 'open');
       const onClose = () => done(false);
-      const timer = window.setTimeout(() => done(false), timeoutMs);
+      // A slow connection can take longer than one timeout to drain a full buffer.
+      let previous = channel.bufferedAmount;
+      const check = () => {
+        if (channel.readyState !== 'open' || channel !== this.channel) return done(false);
+        const level = channel.bufferedAmount;
+        if (level <= highWater) return done(true);
+        if (level >= previous) return done(false);
+        previous = level;
+        timer = window.setTimeout(check, timeoutMs);
+      };
+      let timer = window.setTimeout(check, timeoutMs);
+      this.pendingDrains.add(onClose);
       channel.addEventListener('bufferedamountlow', onLow);
       channel.addEventListener('close', onClose);
     });
@@ -127,6 +140,7 @@ export class PeerTransport {
 
   close(): void {
     this.closedByUs = true;
+    for (const cancel of this.pendingDrains) cancel();
     this.clearDisconnectTimer();
     if (this.channel) {
       this.channel.onopen = null;

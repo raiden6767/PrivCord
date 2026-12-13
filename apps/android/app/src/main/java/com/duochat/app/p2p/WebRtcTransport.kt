@@ -107,6 +107,7 @@ class WebRtcTransport(
     override suspend fun awaitWritable(): Boolean {
         val channel = dataChannel ?: return false
         var lastLevel = Long.MAX_VALUE
+        var pollMs = 15L
         var lastProgressAt = android.os.SystemClock.elapsedRealtime()
         while (true) {
             // Detach under the same lock in close(), before disposing native resources.
@@ -116,10 +117,16 @@ class WebRtcTransport(
             }
             if (level <= HIGH_WATER_BYTES) return true
             val now = android.os.SystemClock.elapsedRealtime()
-            if (level < lastLevel) lastProgressAt = now
+            if (level < lastLevel) {
+                lastProgressAt = now
+                pollMs = 15L
+            } else {
+                // Avoid waking 66 times per second while the network is stalled.
+                pollMs = minOf(250L, pollMs * 2)
+            }
             lastLevel = level
             if (now - lastProgressAt > STALL_LIMIT_MS) return false
-            kotlinx.coroutines.delay(15)
+            kotlinx.coroutines.delay(pollMs)
         }
     }
 
