@@ -13,7 +13,7 @@ held. What was found, and what was done:
 - A sealed blob longer than we ever produce (64 KB) is refused before it is decoded, so a hostile relay cannot make us decode huge ones.
 - Linking a new device by typing or scanning the first device's code: the new device now holds the grant until the person taps "They match" (desktop and Android). Before, the first grant to arrive was taken, so someone who photographed the QR could race the real device.
 - An old "keys" message replayed by a relay can no longer set a friend's inbox back: a message from the same install with an older inbox generation than we hold is ignored.
-- The Android recovery-phrase screen blocks screenshots, screen recording and the recent-apps preview whatever the setting says.
+- The Android recovery-phrase screen allows screenshots, screen recording and the recent-apps preview (the words can be captured), unless Block screenshots is on in settings.
 - A later batch of one-time keys sent through a relay is 5 keys, not 10, so it fits in the anonymous envelope instead of going out with sender and recipient visible (the first batch to a friend is still plain: we do not yet have their key to wrap it with).
 - Files kept on a device are capped at 2 GiB in total: a contact's new file offers are declined past that (not covered by a test).
 - The relay no longer deletes on request (anyone who could work out a mailbox name from a contact card could wipe what was waiting there). The current apps never asked for deletes; stored messages leave by expiry, and `del` is answered "ok" and ignored so older clients carry on.

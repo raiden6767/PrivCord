@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
@@ -1430,7 +1431,8 @@ private fun Composer(
     /** A big file being copied for sending: its name, and how far the copy is (or -1 when the size is not known). */
     var preparing by remember { mutableStateOf<Pair<String, Float>?>(null) }
     var cancelPreparing by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        com.duochat.app.engine.Diag.log("ui", "attach: picker returned", "count=${uris.size} authority=${uris.firstOrNull()?.authority}")
         scope.launch {
             for (uri in uris.take(5)) {
                 cancelPreparing = false
@@ -1447,6 +1449,7 @@ private fun Composer(
                 val file = read.getOrNull()
                 if (file == null) {
                     error = read.exceptionOrNull()?.message ?: "Could not read that file."
+                    com.duochat.app.engine.Diag.log("ui", "attach: could not read", read.exceptionOrNull()?.javaClass?.simpleName ?: "")
                     return@launch
                 }
                 var failure: String? = null
@@ -1636,11 +1639,13 @@ private fun Composer(
                 ) {
                 // The clip sits centred on the first line (a one-line field is 56 dp tall) and stays there as text grows.
                 if (!isChannel) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { picker.launch("*/*") }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 2 GB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                androidx.compose.material3.TextField(
+                // A plain field with its own padding: the stock TextField adds 16 dp before the text, which left a wide gap after the clip.
+                val fieldSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                androidx.compose.foundation.text.BasicTextField(
                     value = text,
                     onValueChange = {
                         if (countCodePoints(it) <= MAX_TEXT_LENGTH + 200) {
@@ -1648,23 +1653,36 @@ private fun Composer(
                             if (error != null) error = null
                         }
                     },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(field),
-                    placeholder = { Text(if (connected) "Message" else "Message (sent when you connect)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp).focusRequester(field),
                     maxLines = 6,
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Send,
                         capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
                     ),
                     keyboardActions = KeyboardActions(onSend = { send() }),
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    colors = androidx.compose.material3.TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    interactionSource = fieldSource,
+                    decorationBox = { inner ->
+                        androidx.compose.material3.TextFieldDefaults.DecorationBox(
+                            value = text,
+                            innerTextField = inner,
+                            enabled = true,
+                            singleLine = false,
+                            visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+                            interactionSource = fieldSource,
+                            placeholder = { Text(if (connected) "Message" else "Message (sent when you connect)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            contentPadding = PaddingValues(start = 4.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
+                            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                    },
                 )
                 if (!isChannel && text.isNotBlank()) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { quickTimes { list -> if (list.isEmpty()) pickTimeAndSchedule() else quickChoices = list } }, enabled = canSend, modifier = Modifier.size(48.dp)) {
@@ -1919,7 +1937,7 @@ private fun decodeUpright(bytes: ByteArray, maxSide: Int): androidx.compose.ui.g
     return android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).asImageBitmap()
 }
 
-private const val WAVE_BARS = 48
+private const val WAVE_BARS = 32
 
 /** Bar heights by message id, so a bubble scrolled back into view does not decode its voice note again. */
 private val waveformCache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
@@ -2021,9 +2039,10 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             p.play()
         }
     }
-    val playSize = 48.dp
-    val gap = 10.dp
-    Column(Modifier.widthIn(min = 200.dp)) {
+    val playSize = 40.dp
+    val gap = 8.dp
+    // A fixed, compact width: the waveform used to fill whatever room the bubble allowed, so the bubble grew to four fifths of the row.
+    Column(Modifier.width(216.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
                 onClick = { toggle() }, enabled = file != null, shape = CircleShape,
@@ -2041,7 +2060,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             }
             Spacer(Modifier.width(gap))
             val bars = peaks
-            val timeline = Modifier.weight(1f).height(48.dp)
+            val timeline = Modifier.weight(1f).height(playSize)
                 .pointerInput(file) {
                     if (file != null) detectTapGestures { point ->
                         if (this.size.width > 0) seekToFraction(point.x / this.size.width)
@@ -2056,7 +2075,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 }
             Box(modifier = timeline, contentAlignment = Alignment.Center) {
                 if (bars != null) {
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                         val played = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
                         val slot = this.size.width / bars.size
                         val barWidth = slot * 0.6f
@@ -2078,28 +2097,18 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                     )
                 }
             }
-        }
-        Spacer(Modifier.height(4.dp))
-        val shown = if (player != null) position else duration
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(playSize + gap))
-            Text(
-                if (shown > 0) "%d:%02d".format(shown / 60_000, (shown / 1000) % 60) else "Voice note \u00B7 ${formatBytes(size)}",
-                style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f),
-                modifier = Modifier.weight(1f),
-            )
-            // 1x -> 1.5x -> 2x -> 1x. ExoPlayer keeps the pitch when only the speed changes.
-            Surface(
-                onClick = {
-                    speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
-                    player?.setPlaybackSpeed(speed)
-                },
-                shape = CircleShape, color = color.copy(alpha = 0.16f), contentColor = color,
+            // 1x -> 1.5x -> 2x -> 1x, plain text with no background. ExoPlayer keeps the pitch when only the speed changes.
+            Box(
+                Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp).clip(CircleShape)
+                    .clickable(onClickLabel = "Change playback speed") {
+                        speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
+                        player?.setPlaybackSpeed(speed)
+                    },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium, color = color.copy(alpha = 0.85f),
                 )
             }
         }
