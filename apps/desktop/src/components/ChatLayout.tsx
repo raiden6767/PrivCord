@@ -115,6 +115,10 @@ export function ChatLayout({
   const [manualUid, setManualUid] = useState('');
   const [verifyUid, setVerifyUid] = useState<string | null>(null);
   const [replying, setReplying] = useState<UiMessage | null>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const [clearTarget, setClearTarget] = useState<string | null>(null);
+  const [clearState, setClearState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [mentionsOnly, setMentionsOnly] = useState(false);
   // The details column of a chat (wide windows only; on narrow ones the info button opens the dialog). Remembered per device.
   const [panelOpen, setPanelOpen] = useState(() => {
@@ -517,7 +521,7 @@ export function ChatLayout({
                 onClick={() => open(row.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  engine?.togglePin?.(row.id);
+                  setActionsFor(row.id);
                 }}
               >
                 <Avatar name={row.name} size={46} online={row.online} group={row.isGroup} />
@@ -529,6 +533,8 @@ export function ChatLayout({
                     {row.at ? <span className="muted small chat-row-time">{formatTime(row.at)}</span> : null}
                   </span>
                   <span className="chat-row-bottom">
+                    {row.unread > 0 && state.messages[row.id]?.filter(m => !m.own).slice(-row.unread).some(m => m.mentionsMe) ? <strong className="chat-cue" aria-label="Mention">@</strong> : null}
+                    <DraftCue id={row.id} engine={engine} revision={state.draftRevision} />
                     <span className="muted small chat-row-preview">{row.preview}</span>
                     {row.unread > 0 ? <span className="unread-dot" aria-label={`${row.unread} unread`}>{row.unread}</span> : null}
                   </span>
@@ -733,6 +739,7 @@ export function ChatLayout({
             ) : null}
 
             <MessageList
+              scrollPositions={scrollPositions.current}
               convId={selected ?? ''}
               messages={messages}
               earlier={(selected && state.earlier?.[selected]) || 0}
@@ -741,10 +748,10 @@ export function ChatLayout({
               canReply={channel === null}
               onMute={channel ? (uid) => engine?.muteSender(uid) : undefined}
               empty={
-                isSelf ? 'Save a note or file to find it on your linked devices.' : group
-                  ? 'Say hello. Messages here are end-to-end encrypted and kept only on your computers.'
+                isSelf ? 'Save a note or file to find it on your linked devices.' : channel ? 'Start the conversation by posting a message.' : group
+                  ? 'Say hello to the group.'
                   : person?.conn === 'connected'
-                    ? 'Say hello. Messages here are end-to-end encrypted and kept only on your computers.'
+                    ? 'Send a message to start the conversation.'
                     : 'Messages you write now are sent as soon as they are online.'
               }
               onRetry={(id) => void engine?.retry(id)}
@@ -953,6 +960,43 @@ export function ChatLayout({
         }}
         onRemoved={() => setSelected(null)}
       />
+      {clearTarget && engine?.clearConversation && (
+        <Modal open title="Clear chat history?" onClose={() => { if (clearState !== 'busy') setClearTarget(null); }}>
+          <p>This removes messages from {rows.find(row => row.id === clearTarget)?.name ?? 'this chat'} on this device. You stay connected. This cannot be undone.</p>
+          {clearState === 'failed' && <p role="alert">Some messages may remain. Try again.</p>}
+          <div className="chat-actions">
+            <button className="button secondary" disabled={clearState === 'busy'} onClick={() => setClearTarget(null)}>Cancel</button>
+            <button className="button danger" disabled={clearState === 'busy'} onClick={async () => {
+              if (!engine.clearConversation) return;
+              setClearState('busy');
+              try {
+                await engine.clearConversation(clearTarget);
+                setClearTarget(null);
+                setClearState('idle');
+              } catch { setClearState('failed'); }
+            }}>{clearState === 'busy' ? 'Clearing…' : 'Clear history'}</button>
+          </div>
+        </Modal>
+      )}
+      {actionsFor && (
+        <Modal open onClose={() => setActionsFor(null)} title={rows.find(row => row.id === actionsFor)?.name ?? 'Chat actions'}>
+          <div className="chat-actions">
+            <button className="button secondary" onClick={() => { engine?.togglePin?.(actionsFor); setActionsFor(null); }}>{prefs.pins.includes(actionsFor) ? 'Unpin' : 'Pin'}</button>
+            {actionsFor !== state.uid && <button className="button secondary" onClick={() => {
+              engine?.setMuteUntil?.(actionsFor, (prefs.muteUntil[actionsFor] ?? 0) > Date.now() ? 0 : MUTE_FOREVER);
+              setActionsFor(null);
+            }}>{(prefs.muteUntil[actionsFor] ?? 0) > Date.now() ? 'Unmute' : 'Mute'}</button>}
+            <button className="button secondary" disabled={!engine?.markOpenConversation || !rows.find(row => row.id === actionsFor)?.unread}
+              onClick={() => { engine?.markOpenConversation?.(actionsFor); setActionsFor(null); }}>Mark as read</button>
+            <button className="button secondary" onClick={() => { engine?.setArchived?.(actionsFor, !showArchived); setActionsFor(null); }}>{showArchived ? 'Unarchive' : 'Archive'}</button>
+            {engine?.clearConversation && <button className="button secondary" onClick={() => {
+              setClearState('idle');
+              setClearTarget(actionsFor);
+              setActionsFor(null);
+            }}>Clear chat history</button>}
+          </div>
+        </Modal>
+      )}
       <CommandPalette open={dialog === 'palette'} onClose={() => setDialog(null)} items={paletteItems} />
       <ManualConnectDialog open={dialog === 'manual'} onClose={() => setDialog(null)} engine={engine} state={state} uid={manualUid} />
       {dialog === 'settings' ? (
@@ -1004,4 +1048,16 @@ function muteChoices(now = Date.now()): { label: string; until: number }[] {
     { label: 'Mute until tomorrow', until: tomorrow.getTime() },
     { label: 'Mute until I turn it on', until: MUTE_FOREVER },
   ];
+}
+
+function DraftCue({ id, engine, revision }: { id: string; engine: ChatEngineApi | null; revision?: number }) {
+  const [present, setPresent] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void engine?.chatTool?.<string>('draft', id).then(text => {
+      if (active) setPresent(typeof text === 'string' && !!text.trim());
+    }, () => { if (active) setPresent(false); });
+    return () => { active = false; };
+  }, [id, engine, revision]);
+  return present ? <strong className="chat-cue">Draft</strong> : null;
 }

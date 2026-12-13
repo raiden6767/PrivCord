@@ -25,18 +25,19 @@ import { RECHECK_MS, supportsInAppUpdates } from '../lib/updates';
 import { useAppVersion } from '../lib/appVersion';
 import './settingsPage.css';
 
-export type SettingsSection = 'profile' | 'devices' | 'appearance' | 'notifications' | 'connection' | 'security' | 'backup' | 'about';
+export type SettingsSection = 'profile' | 'devices' | 'appearance' | 'notifications' | 'connection' | 'security' | 'backup' | 'about' | 'diagnostics';
 
 /** `advanced` sections only show when the Advanced switch is on. The data you may want to delete lives under Privacy, first. */
 const SECTIONS: Array<{ id: SettingsSection; label: string; advanced?: boolean }> = [
   { id: 'profile', label: 'Profile' },
-  { id: 'security', label: 'Privacy' },
+  { id: 'security', label: 'Privacy and data' },
   { id: 'appearance', label: 'Appearance' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'backup', label: 'Backup' },
-  { id: 'devices', label: 'Devices' },
+  { id: 'devices', label: 'Linked devices' },
+  { id: 'about', label: 'About and updates' },
   { id: 'connection', label: 'Connection', advanced: true },
-  { id: 'about', label: 'About' },
+  { id: 'diagnostics', label: 'Diagnostics and storage', advanced: true },
 ];
 const isAdvancedSection = (id: SettingsSection) => SECTIONS.some((x) => x.id === id && x.advanced);
 
@@ -330,20 +331,6 @@ export function SettingsDialog({
           <AlertIcon size={15} />
           Erase everything…
         </button>
-        <div className="tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
-          {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={section === item.id}
-              className={`tab ${section === item.id ? 'active' : ''}`}
-              onClick={() => setSection(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
         <div className="adv-row">
           <button
             type="button"
@@ -361,8 +348,22 @@ export function SettingsDialog({
           </button>
           <div>
             <strong>Show advanced settings</strong>
-            <p className="muted small" id="adv-hint">Connection options and diagnostics.</p>
+            <p className="muted small" id="adv-hint">Connection, diagnostics and extra privacy controls.</p>
           </div>
+        </div>
+        <div className="tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+          {SECTIONS.filter((item) => !item.advanced || adv).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={section === item.id}
+              className={`tab ${section === item.id ? 'active' : ''}`}
+              onClick={() => setSection(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </nav>
 
@@ -631,6 +632,8 @@ export function SettingsDialog({
               checked={settings.panicWipe}
               onChange={(value) => updateSettings({ panicWipe: value })}
             />
+              </>
+            ) : null}
             <div className="card-box">
               <div className="card-title">
                 <KeyIcon size={18} />
@@ -651,8 +654,6 @@ export function SettingsDialog({
                 Restore from phrase
               </button>
             </div>
-              </>
-            ) : null}
           </section>
         ) : null}
 
@@ -678,12 +679,6 @@ export function SettingsDialog({
               </div>
             ) : null}
             <WhatsNew engine={engine} />
-            {adv ? (
-              <>
-                <DiagLogCard engine={engine} />
-                <StorageByChat state={state} engine={engine} />
-              </>
-            ) : null}
             <p>
               <strong>PrivCord</strong> · {isTauri() ? `version ${appVersion}` : 'development build'}
             </p>
@@ -697,8 +692,14 @@ export function SettingsDialog({
                 {config.about.authorLinkLabel}
               </a>
             </p>
-            {adv ? (
-            <details className="advanced" open>
+          </section>
+        ) : null}
+
+        {adv && section === 'diagnostics' ? (
+          <section className="settings-section">
+                <DiagLogCard engine={engine} />
+                <StorageByChat state={state} engine={engine} />
+            <details className="advanced">
               <summary>Technical details</summary>
               <SupportTools engine={engine} />
             {state.usage ? (
@@ -740,7 +741,6 @@ export function SettingsDialog({
               </div>
             </dl>
             </details>
-            ) : null}
           </section>
         ) : null}
       </div>

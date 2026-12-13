@@ -157,7 +157,7 @@ fun AddFriendScreen(
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             when (state.prefs.inviteProgress) {
-                                "received" -> Text("Request received. Waiting for ${answer.name} to accept.")
+                                "received" -> Text("${answer.name} received your request. They can accept it in PrivCord.")
                                 "accepted" -> Text("Request accepted. You’re connected.")
                                 "expired" -> Text("Request expired. Ask for a new invite.")
                                 else -> when (answer.state) {

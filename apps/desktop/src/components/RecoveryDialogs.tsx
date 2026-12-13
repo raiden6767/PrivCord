@@ -297,13 +297,13 @@ export function RecoveryDialog({
             )}
 
             {step === 'confirmed' && (
-              <div className="recovery-step" style={{ textAlign: 'center', padding: '20px 0' }}>
-                <div style={{ display: 'inline-flex', alignSelf: 'center', padding: '16px', borderRadius: '50%', background: 'var(--color-success-bg, #059669)', color: '#fff', marginBottom: '16px' }}>
+              <div className="recovery-step recovery-confirmed">
+                <div className="recovery-confirmed-icon" aria-hidden="true">
                   <CheckIcon size={36} />
                 </div>
                 <h3>Identity created</h3>
                 <p className="muted" style={{ maxWidth: '420px', margin: '0 auto 20px auto' }}>
-                  Your cryptographic identity has been securely created and backed up. Remember: PrivCord never stores your recovery phrase in plaintext or on any server.
+                  Keep your recovery phrase somewhere safe. You’ll need it to restore your identity.
                 </p>
                 <button
                   type="button"

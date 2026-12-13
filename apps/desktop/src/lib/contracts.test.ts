@@ -55,7 +55,7 @@ describe('engine and screens agree', () => {
   it('the Settings sections both apps share keep the same names', () => {
     const desktop = text([join(root, 'apps/desktop/src/components/SettingsDialog.tsx')]);
     const android = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/SettingsDialog.kt')]);
-    for (const name of ['Profile', 'Appearance', 'Notifications', 'Backup', 'Devices', 'Connection']) {
+    for (const name of ['Profile', 'Appearance', 'Notifications', 'Backup', 'Linked devices', 'Privacy and data', 'About and updates', 'Connection', 'Diagnostics and storage']) {
       expect(desktop, `desktop has no "${name}" section`).toContain(`label: '${name}'`);
       expect(android, `Android has no "${name}" section`).toContain(`"${name}"`);
     }
@@ -89,7 +89,7 @@ describe('engine and screens agree', () => {
     const ui = join(root, 'apps/android/app/src/main/java/com/duochat/app/ui');
     const kt = text([join(ui, 'ChatScreen.kt'), join(ui, 'HomeScreen.kt')]);
     const tsx = text(['MessageList.tsx', 'ChatLayout.tsx'].map((f) => join(root, 'apps/desktop/src/components', f)));
-    for (const phrase of ['Not delivered · Retry', 'Say hello', 'Nothing matches', 'end-to-end encrypted and kept only on']) {
+    for (const phrase of ['Not delivered · Retry', 'No messages yet', 'Nothing matches', 'Send a message to start the conversation.']) {
       expect(tsx, `desktop is missing "${phrase}"`).toContain(phrase);
       expect(kt, `Android is missing "${phrase}"`).toContain(phrase);
     }

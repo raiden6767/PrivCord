@@ -104,10 +104,10 @@ export function AddFriendDialog({
       {done ? (
         <div className="verify-panel">
           <CheckIcon size={22} />
-          <h3>{done.name} was added</h3>
+          <h3>{progress === 'accepted' ? `Connected with ${done.name}` : `Invite for ${done.name}`}</h3>
           {answer?.uid === done.uid && progress ? (
             <p role="status">{progress === 'accepted' ? 'Request accepted. You’re connected.'
-              : progress === 'received' ? 'Request received. Waiting for acceptance.'
+              : progress === 'received' ? 'Your friend received the request. They can accept it in PrivCord.'
               : 'Request expired. Ask for a new invite.'}</p>
           ) : !answer || answer.status === 'sending' ? (
             <p className="muted" role="status">

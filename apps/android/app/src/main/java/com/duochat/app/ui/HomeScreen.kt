@@ -2,6 +2,7 @@ package com.duochat.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -119,6 +120,8 @@ fun HomeScreen(
     onMarkRead: (String) -> Unit = {},
     onSetArchived: (String, Boolean) -> Unit = { _, _ -> },
     onClearChat: (String) -> Unit = {},
+    draftTool: (suspend (String, String, String) -> Result<String>)? = null,
+    selectedId: String? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
@@ -259,7 +262,13 @@ fun HomeScreen(
                     ) {
                         val isPinned = chat.id in pinned
                         val isMuted = (state.prefs.muteUntil[chat.id] ?: 0L) > System.currentTimeMillis()
-                        ChatRow(chat, pinned = isPinned, silent = isMuted || chat.id in silentChats,
+                        val hasDraft by produceState(false, chat.id, state.draftRevision) {
+                            val raw = draftTool?.invoke("draft", chat.id, "")?.getOrNull()
+                            value = raw != null && runCatching { (org.json.JSONArray("[$raw]").opt(0) as? String)?.isNotBlank() == true }.getOrDefault(false)
+                        }
+                        val mentioned = chat.unread > 0 && state.messages[chat.id].orEmpty()
+                            .asReversed().asSequence().filter { it.senderId != state.uid }.take(chat.unread).any { it.mentionsMe }
+                        ChatRow(chat, selected = selectedId == chat.id, hasDraft = hasDraft, mentioned = mentioned, pinned = isPinned, silent = isMuted || chat.id in silentChats,
                             muted = isMuted, onLongClick = { menuChat = chat.id }) { onOpenChat(chat) }
                         DropdownMenu(expanded = menuChat == chat.id, onDismissRequest = { menuChat = null }) {
                             if (chat.id != state.uid) {
@@ -544,10 +553,10 @@ private fun SheetAction(icon: ImageVector, title: String, detail: String, enable
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(chat: ChatSummary, pinned: Boolean, silent: Boolean, muted: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun ChatRow(chat: ChatSummary, selected: Boolean, hasDraft: Boolean, mentioned: Boolean, pinned: Boolean, silent: Boolean, muted: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
     val unread = chat.unread > 0
     Row(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent).fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClickLabel = "Chat options", onLongClick = onLongClick)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -586,6 +595,13 @@ private fun ChatRow(chat: ChatSummary, pinned: Boolean, silent: Boolean, muted: 
             }
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mentioned || hasDraft) {
+                    Text(
+                        listOfNotNull(if (mentioned) "@" else null, if (hasDraft) "Draft" else null).joinToString(" "),
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
                     chat.lastText ?: chat.subtitle,
                     style = MaterialTheme.typography.bodyMedium,

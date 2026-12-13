@@ -115,6 +115,8 @@ fun SettingsDialog(
     var displayName by remember { mutableStateOf(settings.displayName) }
     var nameStatus by remember { mutableStateOf<String?>(null) }
     val advanced = settings.advanced
+    var selectedPage by remember { mutableStateOf<SettingsPage?>(null) }
+    val page = selectedPage?.takeIf { advanced || !it.advanced }
     var stunText by remember { mutableStateOf(settings.network.stun.joinToString("\n")) }
     val firstTurn = settings.network.turn.firstOrNull()
     var turnUrls by remember { mutableStateOf(firstTurn?.urls?.joinToString("\n").orEmpty()) }
@@ -135,7 +137,7 @@ fun SettingsDialog(
 
     // A full page, not a floating box: settings are long, and a page reads calmer than a card over the chats.
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (page == null) onDismiss() else selectedPage = null },
         properties = androidx.compose.ui.window.DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -148,6 +150,8 @@ fun SettingsDialog(
         val screen = LocalConfiguration.current
         val sidePad = (screen.screenWidthDp * 0.06f).dp.coerceIn(16.dp, 32.dp)
         val endRoom = (screen.screenHeightDp * 0.08f).dp.coerceAtLeast(48.dp)
+        val settingsScroll = rememberScrollState()
+        androidx.compose.runtime.LaunchedEffect(page) { settingsScroll.scrollTo(0) }
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
@@ -160,15 +164,16 @@ fun SettingsDialog(
                 modifier = Modifier
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(settingsScroll)
                     .padding(horizontal = sidePad, vertical = 12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (page != null) TextButton(onClick = { selectedPage = null }) { Text("Back") }
                     Text(
-                        "Settings",
+                        page?.label ?: "Settings",
                         style = MaterialTheme.typography.headlineLarge,
                         modifier = Modifier.weight(1f),
                     )
@@ -176,727 +181,719 @@ fun SettingsDialog(
                         Icon(Icons.Filled.Close, contentDescription = "Close settings")
                     }
                 }
-                OutlinedButton(
-                    onClick = { onDismiss(); onOpenNuke() },
-                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) {
-                    Text("Erase everything…")
-                }
-                Spacer(Modifier.height(16.dp))
-                // Who you are, at the top: the name friends see, on a card with your avatar.
-                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        InitialsAvatar(settings.displayName.ifBlank { "You" }, 56)
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            settings.displayName.ifBlank { "No name yet" },
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                ToggleRow(
-                    title = "Show advanced settings",
-                    description = "Connection options, Bluetooth mesh and diagnostics.",
-                    checked = settings.advanced,
-                    onChange = { on -> onUpdateSettings { copy(advanced = on) } },
-                )
-                Spacer(Modifier.height(12.dp))
-
-                SectionTitle("Devices")
-                val devicesLine by androidx.compose.runtime.produceState<String?>(null, state.devices) {
-                    value = com.duochat.app.data.parseDevicesLine(insight("devices_summary", com.duochat.app.data.devicesInput(state.devices)))
-                }
-                devicesLine?.let {
-                    DevicesStrip(it)
-                    Spacer(Modifier.height(10.dp))
-                }
-                DevicesSection(state, onLinkNew = { onCancelDeviceLink(); linking = true }, onRemoval = onDeviceRemoval, onSyncNow = onSyncNow)
-                if (linking) {
-                    LinkHostDialog(
-                        state = state,
-                        onStart = onStartDeviceLink,
-                        onScanned = onHostScannedLink,
-                        onConfirm = onConfirmDeviceLink,
-                        onCancel = onCancelDeviceLink,
-                        onClose = { linking = false },
-                    )
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                SectionTitle("Notifications")
-                val healthCtx = LocalContext.current
-                val healthPermission = androidx.core.app.NotificationManagerCompat.from(healthCtx).areNotificationsEnabled()
-                val healthBattery = com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(healthCtx)
-                val healthMinute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
-                val healthQuietNow = com.duochat.app.data.inQuietNow(state.prefs.quiet, healthMinute)
-                val healthMuted = com.duochat.app.data.activeMutes(state.prefs.muteUntil)
-                val healthSignaling = when (state.signaling) {
-                    com.duochat.app.signaling.SignalingStatus.IDLE -> "unconfigured"
-                    com.duochat.app.signaling.SignalingStatus.CONNECTING -> "connecting"
-                    com.duochat.app.signaling.SignalingStatus.ONLINE -> "online"
-                    com.duochat.app.signaling.SignalingStatus.ERROR -> "offline"
-                }
-                val healthJson by androidx.compose.runtime.produceState(
-                    "{}", healthSignaling, settings.notificationsEnabled, healthPermission, healthBattery, settings.keepRunning, healthQuietNow, healthMuted,
-                ) {
-                    value = insight(
-                        "health",
-                        com.duochat.app.data.healthInput(
-                            healthSignaling, settings.notificationsEnabled, healthPermission, healthBattery, settings.keepRunning, healthQuietNow, healthMuted,
+                if (page == null) {
+                    OutlinedButton(
+                        onClick = { onDismiss(); onOpenNuke() },
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
                         ),
-                    )
-                }
-                com.duochat.app.data.parseHealth(healthJson)?.let { h ->
-                    DeliveryHealthCard(h, onFix = { fix -> com.duochat.app.notifications.BackgroundHelp.openFix(healthCtx, fix) })
-                    Spacer(Modifier.height(10.dp))
-                }
-                ToggleRow(
-                    "Message notifications",
-                    "Show a system notification for new messages.",
-                    settings.notificationsEnabled,
-                ) { onUpdateSettings { copy(notificationsEnabled = it) } }
-                ToggleRow(
-                    "Message previews",
-                    "Include message text in notifications. Turn off for privacy.",
-                    settings.notificationPreviews,
-                    enabled = settings.notificationsEnabled,
-                ) { onUpdateSettings { copy(notificationPreviews = it) } }
-                val quiet = state.prefs.quiet
-                ToggleRow(
-                    "Quiet hours",
-                    "No notifications between these times, on all your devices. Messages still arrive and wait in the chat.",
-                    quiet.enabled,
-                    enabled = settings.notificationsEnabled,
-                ) { onSetQuietHours(it, quiet.from, quiet.to) }
-                if (quiet.enabled && settings.notificationsEnabled) {
-                    val ctx = LocalContext.current
-                    fun pick(initial: Int, set: (Int) -> Unit) {
-                        android.app.TimePickerDialog(ctx, { _, h, m -> set(h * 60 + m) }, initial / 60, initial % 60, true).show()
+                    ) {
+                        Text("Erase everything…")
                     }
-                    WrapRow(8.dp) {
-                        OutlinedButton(onClick = { pick(quiet.from) { v -> onSetQuietHours(true, v, quiet.to) } }) {
-                            Text("From ${com.duochat.app.data.minutesLabel(quiet.from)}")
-                        }
-                        OutlinedButton(onClick = { pick(quiet.to) { v -> onSetQuietHours(true, quiet.from, v) } }) {
-                            Text("Until ${com.duochat.app.data.minutesLabel(quiet.to)}")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                if (healthPermission) {
-                    Text(
-                        "Android allows PrivCord to show notifications.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    OutlinedButton(onClick = onRequestNotifications) {
-                        Icon(
-                            Icons.Filled.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Allow notifications")
-                    }
-                }
-                val bgContext = LocalContext.current
-                BatteryAndDelivery(settings, onUpdateSettings, wakeMailboxes)
-                Text(
-                    "With store-and-forward on, encrypted messages can wait on the relay for up to 7 days.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (settings.keepRunning) {
-                    val unrestricted = com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(bgContext)
-                    OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.askBatteryUnrestricted(bgContext) }) {
-                        Text(if (unrestricted) "Battery: unrestricted ✓" else "Allow unrestricted battery use")
-                    }
-                    OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.openMakerBackgroundSettings(bgContext) }) {
-                        Text("Allow autostart (phone settings)")
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-SectionTitle("Security")
-                val staleCount = state.devices.count { it.stale }
-                val checkupJson by androidx.compose.runtime.produceState(
-                    "[]", settings.appLock, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), settings.notificationPreviews,
-                    settings.groupOnly, settings.panicWipe, staleCount,
-                ) {
-                    value = insight(
-                        "checkup",
-                        com.duochat.app.data.checkupInput(
-                            settings.appLock, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), !settings.notificationPreviews,
-                            settings.groupOnly, settings.panicWipe, staleCount,
-                        ),
-                    )
-                }
-                PrivacyCheckupCard(
-                    items = com.duochat.app.data.parseCheckup(checkupJson),
-                    canTurnOn = setOf("lock", "previews", "grouponly", "panic"),
-                    onTurnOn = { id ->
-                        onUpdateSettings {
-                            when (id) {
-                                "lock" -> copy(appLock = true)
-                                "previews" -> copy(notificationPreviews = false)
-                                "grouponly" -> copy(groupOnly = true)
-                                "panic" -> copy(panicWipe = true)
-                                else -> this
-                            }
-                        }
-                    },
-                )
-                Spacer(Modifier.height(12.dp))
-                val appContext = LocalContext.current
-                val lockAvailable = remember { com.duochat.app.security.AppLock.available(appContext) }
-                ToggleRow(
-                    title = "Lock with fingerprint, face or screen lock",
-                    description = if (lockAvailable) {
-                        "Ask for it every time PrivCord opens, and again after it has been out of sight for ${com.duochat.app.security.AppLock.GRACE_MS / 1000} seconds. It keeps other people who pick up your phone out; it does not replace the encryption of your chats."
-                    } else {
-                        "Not available: set a screen lock (PIN, pattern or password) or a fingerprint in your phone's settings first."
-                    },
-                    checked = settings.appLock && lockAvailable,
-                    enabled = lockAvailable,
-                    onChange = { value ->
-                        if (value) {
-                            onUpdateSettings { copy(appLock = true) }
-                        } else {
-                            // Turning it off needs the same proof as opening the app.
-                            // Inside a Dialog the context is a ContextThemeWrapper, not the activity: unwrap it. With no
-                            // activity there is no prompt, so the lock stays on (never turned off without proof).
-                            val activity = generateSequence(appContext) { (it as? android.content.ContextWrapper)?.baseContext }
-                                .firstNotNullOfOrNull { it as? androidx.fragment.app.FragmentActivity }
-                            if (activity != null) {
-                                com.duochat.app.security.AppLock.prompt(activity, "Turn off app lock") { ok, _ ->
-                                    if (ok) onUpdateSettings { copy(appLock = false) }
-                                }
-                            }
-                        }
-                    },
-                )
-                Spacer(Modifier.height(10.dp))
-                ToggleRow(
-                    "Hide the app from screenshots and the app switcher",
-                    "Screenshots, screen recordings and the recent-apps preview show a blank screen. Applies to your chats, on every device you link.",
-                    state.prefs.secureScreen,
-                ) { on -> onSetSecureScreen(on) }
-                Spacer(Modifier.height(10.dp))
-                ToggleRow(
-                    "Sync files and voice messages",
-                    "Copies photos, files and voice messages to linked devices. Turning this off pauses future transfers; existing copies stay on each device.",
-                    state.prefs.syncMedia,
-                ) { on -> onSetSyncMedia(on) }
-                Spacer(Modifier.height(14.dp))
-                if (advanced) {
-                ToggleRow(
-                    title = "Stay group-only with people I meet in groups",
-                    description = "You still read and reply in the groups you share, but nobody you only know through a group can message you directly, and you cannot message them, unless you swap invites yourselves.",
-                    checked = settings.groupOnly,
-                    onChange = { value -> onUpdateSettings { copy(groupOnly = value) } },
-                )
-                Spacer(Modifier.height(10.dp))
-ToggleRow(
-                    "Panic wipe",
-                    "Tap the \"Chats\" title on the home screen three times quickly and everything on this phone is erased at once, with no confirmation. Your 12 recovery words are the only way back, so keep them somewhere safe first.",
-                    settings.panicWipe,
-                ) { on -> onUpdateSettings { copy(panicWipe = on) } }
-                                }
-                Spacer(Modifier.height(20.dp))
-
-                SectionTitle("Backup")
-                BackupSection({ pass, done -> onExportBackup(pass) { r -> if (r.isSuccess) onUpdateSettings { copy(lastBackupAt = System.currentTimeMillis()) }; done(r) } }, onImportBackup)
-                Spacer(Modifier.height(20.dp))
-
-SectionTitle("Updates")
-                ToggleRow(
-                    "Check for updates",
-                    "Looks for a new version when the app starts, when you come back to it, and about every ${com.duochat.app.data.AppUpdate.RECHECK_MS / 3_600_000} hours while it is open, and offers to install it. This contacts GitHub, which can see your IP address, so it stays off while Hide my IP or Tor mode is on.",
-                    settings.updateChecks,
-                ) { onUpdateSettings { copy(updateChecks = it) } }
-                UpdateCheckRow(settings.network)
-                Spacer(Modifier.height(20.dp))
-
-                SectionTitle("Profile")
-                Text(
-                    "There are no accounts. Your identity is a key that lives on this phone. " +
-                        "Friends see this name on your invite and in groups.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                DuoTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it.take(40) },
-                    label = { Text("Your name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        onUpdateSettings { copy(displayName = displayName.trim()) }
-                        nameStatus = "Saved. New invites and groups use this name."
-                    },
-                    enabled = displayName.trim() != settings.displayName,
-                ) {
-                    Text("Save name")
-                }
-                nameStatus?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                SectionTitle("Appearance")
-                ThemePicker(settings.palette) { palette ->
-                    onUpdateSettings { copy(palette = palette) }
-                }
-                if (settings.palette == CLASSIC_PALETTE) {
-                    Spacer(Modifier.height(12.dp))
-                    WrapRow(8.dp) {
-                        ChoiceChip("System", settings.theme == "system") {
-                            onUpdateSettings { copy(theme = "system") }
-                        }
-                        ChoiceChip("Dark", settings.theme == "dark") {
-                            onUpdateSettings { copy(theme = "dark") }
-                        }
-                        ChoiceChip("Light", settings.theme == "light") {
-                            onUpdateSettings { copy(theme = "light") }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Accent color",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    WrapRow(4.dp) {
-                        for ((label, value) in ACCENTS) {
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(parseColor(value))
-                                    .border(
-                                        width = if (settings.accent == value) 3.dp else 1.dp,
-                                        color = if (settings.accent == value) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.outline
-                                        },
-                                        shape = CircleShape,
-                                    )
-                                    .clickable { onUpdateSettings { copy(accent = value) } },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (settings.accent == value) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = label,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                SectionTitle("Connection")
-                if (fileTransferTool != null) FileTransferSettings(fileTransferTool)
-                Text(
-                    "Friends reconnect automatically whenever you are both online. Nothing here needs changing for that to work.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                // The same words, in the same order, as the Windows app's Connection page.
-                Text(
-                    when (state.signaling) {
-                        com.duochat.app.signaling.SignalingStatus.ONLINE -> "Online. Friends can find you."
-                        com.duochat.app.signaling.SignalingStatus.CONNECTING -> "Connecting…"
-                        com.duochat.app.signaling.SignalingStatus.IDLE -> "No connection service is on. Only Bluetooth and open connections work."
-                        com.duochat.app.signaling.SignalingStatus.ERROR -> "Could not reach the connection service. Retrying."
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    "${state.linkCount} of ${state.contacts.size} friends connected" +
-                        if (state.queuedCount > 0) " · ${state.queuedCount} message${if (state.queuedCount == 1) "" else "s"} waiting" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                if (advanced) {
-                    Spacer(Modifier.height(8.dp))
-                val hostsJson by androidx.compose.runtime.produceState("[]", settings.network, settings.updateChecks) {
-                    value = insight("hosts", com.duochat.app.data.hostsInput(settings.network, settings.updateChecks))
-                }
-                NetworkHostsCard(com.duochat.app.data.parseHosts(hostsJson))
-                Spacer(Modifier.height(8.dp))
-                DetailRow("Your ID", state.uid.take(16) + "…", monospace = true)
-                Text(
-                    "PrivCord stays connected to at most 30 friends at once; beyond that the rest connect when others drop.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = onOpenManual) {
-                    Text("Connect with a code (no internet)")
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "There is no server to introduce your devices. One of you creates a code, " +
-                        "the other pastes it and sends back a reply code. Once connected, " +
-                        "messages go straight between your devices.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-
-                    Spacer(Modifier.height(14.dp))
-                    BluetoothBlock(state.bluetooth)
-                    Spacer(Modifier.height(14.dp))
-                    val meshContext = LocalContext.current
-                    val meshPermission = androidx.activity.compose.rememberLauncherForActivityResult(
-                        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
-                    ) { if (BlePermissions.granted(meshContext)) onUpdateSettings { copy(mesh = true) } }
+                    Spacer(Modifier.height(16.dp))
                     ToggleRow(
-                        title = "Bluetooth mesh (relay for nearby phones)",
-                        description = "Relay messages through nearby PrivCord phones without internet. Uses more battery and makes your phone visible as a nearby PrivCord device." +
-                            if (settings.mesh) " Nearby phones linked: ${state.meshLinks}." else "",
-                        checked = settings.mesh,
-                        onChange = { on ->
-                            if (!on) onUpdateSettings { copy(mesh = false) }
-                            else if (BlePermissions.granted(meshContext)) onUpdateSettings { copy(mesh = true) }
-                            else meshPermission.launch(BlePermissions.required())
-                        },
+                        title = "Show advanced settings",
+                        description = "Show connection, diagnostics and extra privacy controls.",
+                        checked = settings.advanced,
+                        onChange = { on -> onUpdateSettings { copy(advanced = on) } },
                     )
-                    Spacer(Modifier.height(14.dp))
-                    MyServerBlock(settings, onUpdateSettings)
-                    Spacer(Modifier.height(14.dp))
-                    SectionTitle("Communication Mode")
-                Text("How PrivCord reaches your friends. Automatic tries Bluetooth when someone is close and the internet otherwise.", style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(4.dp))
-                WrapRow(6.dp) {
-                    ChoiceChip("Automatic", settings.network.transportMode == com.duochat.app.data.TransportMode.AUTOMATIC) {
-                        onUpdateSettings { copy(network = network.copy(transportMode = com.duochat.app.data.TransportMode.AUTOMATIC)) }
-                    }
-                    ChoiceChip("Bluetooth only", settings.network.transportMode == com.duochat.app.data.TransportMode.BLUETOOTH_ONLY) {
-                        onUpdateSettings { copy(network = network.copy(transportMode = com.duochat.app.data.TransportMode.BLUETOOTH_ONLY)) }
-                    }
-                    ChoiceChip("Internet only", settings.network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
-                        onUpdateSettings { copy(network = network.copy(transportMode = com.duochat.app.data.TransportMode.INTERNET_ONLY)) }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                SectionTitle("Network")
-                Text(
-                    "STUN only tells your device its public address; no messages pass through " +
-                        "it. TURN relays your already end-to-end encrypted connection when no " +
-                        "direct path exists (strict NAT or firewalls). Both are optional. " +
-                        "Changes apply to the next connection.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = nostrText,
-                    onValueChange = { nostrText = it },
-                    label = { Text("Signaling: Nostr relays (finds your friend; one per line)") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = relayText,
-                    onValueChange = { relayText = it },
-                    label = { Text("Signaling: your own PrivCord relay (one per line)") },
-                    minLines = 1,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "Signaling status: ${signalingWords(state.signaling)}. Leave both empty to use connection codes only. " +
-                        "Use wss:// addresses (Android blocks plain ws://). Signaling only carries sealed, signed " +
-                        "connection setup, never messages.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = stunText,
-                    onValueChange = { stunText = it },
-                    label = { Text("STUN servers (one per line, stun:host:port)") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = "",
-                    onValueChange = { pasted ->
-                        com.duochat.app.data.TurnShare.parse(pasted)?.let { t ->
-                            turnUrls = t.urls.joinToString("\n"); turnUser = t.username; turnSecret = t.credential
+                    Spacer(Modifier.height(12.dp))
+                    SettingsPage.entries.filter { advanced || !it.advanced }.forEach { item ->
+                        TextButton(onClick = { selectedPage = item }, modifier = Modifier.fillMaxWidth()) {
+                            Text(item.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Text("›", style = MaterialTheme.typography.titleMedium)
                         }
-                    },
-                    label = { Text("Paste a relay setup line (PRIVCORD-TURN1:…)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = turnUrls,
-                    onValueChange = { turnUrls = it },
-                    label = { Text("TURN URLs (turn:host:port or turns:…)") },
-                    minLines = 1,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = turnUser,
-                    onValueChange = { turnUser = it },
-                    label = { Text("TURN username") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                DuoTextField(
-                    value = turnSecret,
-                    onValueChange = { turnSecret = it },
-                    label = { Text("TURN password") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (com.duochat.app.p2p.hasBuiltinTurn) ToggleRow(
-                    "PrivCord relay when a direct link fails",
-                    "Some networks block direct connections. The relay then passes the encrypted traffic on; it cannot read it.",
-                    settings.network.builtinTurn,
-                ) { onUpdateSettings { copy(network = network.copy(builtinTurn = it)) } }
-                // Two levels of hiding this phone's address: from friends (a TURN relay carries every link), or from
-                // everyone (Tor; slower, no live links).
-                val turnAvailable = settings.network.hasTurn
-                ToggleRow(
-                    "Hide my IP address from friends",
-                    if (turnAvailable) {
-                        "Every connection goes through a relay (TURN), so friends only ever see the relay's address. " +
-                            "A little slower. The relay sees your address, not your messages."
-                    } else {
-                        "Needs a relay (TURN) server, and none is set up. Add one below, or use Private mode (Tor), which needs none."
-                    },
-                    settings.network.forceRelay && turnAvailable,
-                    enabled = turnAvailable && !settings.network.torMode,
-                ) { onUpdateSettings { copy(network = network.copy(forceRelay = it)) } }
-                ToggleRow(
-                    "Private mode (Tor): hide my IP from everyone",
-                    "Messages go only through Tor and the relays, so neither friends nor relays learn this phone's " +
-                        "address. Needs the free Orbot app running. Messages take a few seconds; live connections " +
-                        "and sending files are off. Bluetooth still works.",
-                    settings.network.torMode,
-                ) { onUpdateSettings { copy(network = network.copy(torMode = it)) } }
-                ToggleRow(
-                    "Store-and-forward (messages while your friend is offline)",
-                    "Sends each message, encrypted for your friend, to the relays above so it arrives when they come " +
-                        "online. On by default, so messages and new friends arrive even when the two phones are never online together. Each message is sealed to a one-time key your friend's device erases after opening it, " +
-                        "so a stolen phone cannot open it later; when those keys run out a standing key (replaced weekly) is used. " +
-                        "The relays see that a sealed message for a mailbox arrived, not what it says.",
-                    settings.network.storeForward,
-                ) { onUpdateSettings { copy(network = network.copy(storeForward = it)) } }
-                ToggleRow(
-                    "Connect automatically over Bluetooth",
-                    "Look for nearby friends after you allow Bluetooth in a chat.",
-                    settings.network.bluetooth,
-                ) { onUpdateSettings { copy(network = network.copy(bluetooth = it)) } }
-                Spacer(Modifier.height(4.dp))
-                WrapRow(8.dp) {
-                    Button(
-                        onClick = {
-                            val urls = NetworkConfig.parseTurnUrls(turnUrls)
-                            val hasTurnInput = turnUrls.isNotBlank() || turnUser.isNotBlank() || turnSecret.isNotBlank()
-                            val nostrLines = nostrText.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
-                            val relayLines = relayText.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
-                            val badWs = (nostrLines + relayLines).firstOrNull { !NetworkConfig.isWsUrl(it) }
-                            if (badWs != null) {
-                                networkStatus = "Not a ws:// or wss:// address: $badWs"
-                            } else if (hasTurnInput && (urls.isEmpty() || turnUser.isBlank() || turnSecret.isBlank())) {
-                                networkStatus = "TURN needs at least one turn:/turns: URL, a username and a credential."
-                            } else {
-                                val turn = if (urls.isEmpty()) {
-                                    emptyList()
-                                } else {
-                                    listOf(TurnServer(urls, turnUser.trim(), turnSecret))
-                                }
-                                onUpdateSettings {
-                                    copy(
-                                        network = network.copy(
-                                            stun = NetworkConfig.parseStunList(stunText),
-                                            turn = turn,
-                                            signaling = buildList {
-                                                if (nostrLines.isNotEmpty()) add(SignalingConfig.Nostr(nostrLines))
-                                                relayLines.forEach { add(SignalingConfig.Relay(it)) }
-                                            },
-                                        ),
-                                    )
-                                }
-                                networkStatus = "Saved. Applies to the next connection."
-                            }
-                        },
-                    ) {
-                        Text("Save network settings")
+                        HorizontalDivider()
                     }
-                    TextButton(
-                        onClick = {
-                            val defaults = AppConfig.defaultNetworkConfig()
-                            onUpdateSettings { copy(network = defaults) }
-                            stunText = defaults.stun.joinToString("\n")
-                            nostrText = defaults.signaling.filterIsInstance<SignalingConfig.Nostr>().flatMap { it.relays }.joinToString("\n")
-                            relayText = ""
-                            turnUrls = defaults.turn.firstOrNull()?.urls?.joinToString("\n").orEmpty()
-                            turnUser = defaults.turn.firstOrNull()?.username.orEmpty()
-                            turnSecret = defaults.turn.firstOrNull()?.credential.orEmpty()
-                            networkStatus = "Defaults restored."
-                        },
-                    ) {
-                        Text("Reset to defaults")
-                    }
+                    Spacer(Modifier.height(16.dp))
                 }
-                networkStatus?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    "The default STUN server is a public Cloudflare server (a third " +
-                        "party, which sees this phone's address when a connection starts). Clear the list to " +
-                        "disable STUN; then only same-network connections work.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                // Destructive things, last: each one asks before it does anything.
-                // The things you may want to delete come first, so they are never a long scroll away.
-                SectionTitle("Your data")
-                Text(
-                    "Messages are encrypted on this phone with a key in the Android Keystore and travel straight between " +
-                        "phones; no server can read or keep them. Deleting here never touches your friends' phones.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                if (clearConfirm) {
-                    WrapRow(8.dp) {
+                when (page) {
+                    null -> Unit
+                    SettingsPage.Profile -> {
+                        Text(
+                            "There are no accounts. Your identity is a key that lives on this phone. " +
+                                "Friends see this name on your invite and in groups.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DuoTextField(
+                            value = displayName,
+                            onValueChange = { displayName = it.take(40) },
+                            label = { Text("Your name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = {
-                                clearing = true
-                                onClearLocalData { result ->
-                                    clearing = false
-                                    clearConfirm = false
-                                    clearStatus = result.fold(
-                                        onSuccess = { "Local data cleared." },
-                                        onFailure = { it.message ?: "Could not clear local data." },
-                                    )
-                                }
+                                onUpdateSettings { copy(displayName = displayName.trim()) }
+                                nameStatus = "Saved. New invites and groups use this name."
                             },
-                            enabled = !clearing,
+                            enabled = displayName.trim() != settings.displayName,
                         ) {
-                            if (clearing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp,
+                            Text("Save name")
+                        }
+                        nameStatus?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    SettingsPage.Appearance -> {
+                        ThemePicker(settings.palette) { palette ->
+                            onUpdateSettings { copy(palette = palette) }
+                        }
+                        if (settings.palette == CLASSIC_PALETTE) {
+                            Spacer(Modifier.height(12.dp))
+                            WrapRow(8.dp) {
+                                ChoiceChip("System", settings.theme == "system") {
+                                    onUpdateSettings { copy(theme = "system") }
+                                }
+                                ChoiceChip("Dark", settings.theme == "dark") {
+                                    onUpdateSettings { copy(theme = "dark") }
+                                }
+                                ChoiceChip("Light", settings.theme == "light") {
+                                    onUpdateSettings { copy(theme = "light") }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "Accent color",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            WrapRow(4.dp) {
+                                for ((label, value) in ACCENTS) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(parseColor(value))
+                                            .border(
+                                                width = if (settings.accent == value) 3.dp else 1.dp,
+                                                color = if (settings.accent == value) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                },
+                                                shape = CircleShape,
+                                            )
+                                            .clickable { onUpdateSettings { copy(accent = value) } },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (settings.accent == value) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = label,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    SettingsPage.Notifications -> {
+                        val healthCtx = LocalContext.current
+                        val healthPermission = androidx.core.app.NotificationManagerCompat.from(healthCtx).areNotificationsEnabled()
+                        val healthBattery = com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(healthCtx)
+                        val healthMinute = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
+                        val healthQuietNow = com.duochat.app.data.inQuietNow(state.prefs.quiet, healthMinute)
+                        val healthMuted = com.duochat.app.data.activeMutes(state.prefs.muteUntil)
+                        val healthSignaling = when (state.signaling) {
+                            com.duochat.app.signaling.SignalingStatus.IDLE -> "unconfigured"
+                            com.duochat.app.signaling.SignalingStatus.CONNECTING -> "connecting"
+                            com.duochat.app.signaling.SignalingStatus.ONLINE -> "online"
+                            com.duochat.app.signaling.SignalingStatus.ERROR -> "offline"
+                        }
+                        val healthJson by androidx.compose.runtime.produceState(
+                            "{}", healthSignaling, settings.notificationsEnabled, healthPermission, healthBattery, settings.keepRunning, healthQuietNow, healthMuted,
+                        ) {
+                            value = insight(
+                                "health",
+                                com.duochat.app.data.healthInput(
+                                    healthSignaling, settings.notificationsEnabled, healthPermission, healthBattery, settings.keepRunning, healthQuietNow, healthMuted,
+                                ),
+                            )
+                        }
+                        com.duochat.app.data.parseHealth(healthJson)?.let { h ->
+                            DeliveryHealthCard(h, onFix = { fix -> com.duochat.app.notifications.BackgroundHelp.openFix(healthCtx, fix) })
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        ToggleRow(
+                            "Message notifications",
+                            "Show a system notification for new messages.",
+                            settings.notificationsEnabled,
+                        ) { onUpdateSettings { copy(notificationsEnabled = it) } }
+                        ToggleRow(
+                            "Message previews",
+                            "Include message text in notifications. Turn off for privacy.",
+                            settings.notificationPreviews,
+                            enabled = settings.notificationsEnabled,
+                        ) { onUpdateSettings { copy(notificationPreviews = it) } }
+                        val quiet = state.prefs.quiet
+                        ToggleRow(
+                            "Quiet hours",
+                            "No notifications between these times, on all your devices. Messages still arrive and wait in the chat.",
+                            quiet.enabled,
+                            enabled = settings.notificationsEnabled,
+                        ) { onSetQuietHours(it, quiet.from, quiet.to) }
+                        if (quiet.enabled && settings.notificationsEnabled) {
+                            val ctx = LocalContext.current
+                            fun pick(initial: Int, set: (Int) -> Unit) {
+                                android.app.TimePickerDialog(ctx, { _, h, m -> set(h * 60 + m) }, initial / 60, initial % 60, true).show()
+                            }
+                            WrapRow(8.dp) {
+                                OutlinedButton(onClick = { pick(quiet.from) { v -> onSetQuietHours(true, v, quiet.to) } }) {
+                                    Text("From ${com.duochat.app.data.minutesLabel(quiet.from)}")
+                                }
+                                OutlinedButton(onClick = { pick(quiet.to) { v -> onSetQuietHours(true, quiet.from, v) } }) {
+                                    Text("Until ${com.duochat.app.data.minutesLabel(quiet.to)}")
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (healthPermission) {
+                            Text(
+                                "Android allows PrivCord to show notifications.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            OutlinedButton(onClick = onRequestNotifications) {
+                                Icon(
+                                    Icons.Filled.Notifications,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
+                                Text("Allow notifications")
                             }
-                            Text("Yes, clear all messages")
                         }
-                        TextButton(onClick = { clearConfirm = false }) {
-                            Text("Cancel")
+                        val bgContext = LocalContext.current
+                        BatteryAndDelivery(settings, onUpdateSettings, wakeMailboxes)
+                        Text(
+                            "With store-and-forward on, encrypted messages can wait on the relay for up to 7 days.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (settings.keepRunning) {
+                            val unrestricted = com.duochat.app.notifications.BackgroundHelp.batteryUnrestricted(bgContext)
+                            OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.askBatteryUnrestricted(bgContext) }) {
+                                Text(if (unrestricted) "Battery: unrestricted ✓" else "Allow unrestricted battery use")
+                            }
+                            OutlinedButton(onClick = { com.duochat.app.notifications.BackgroundHelp.openMakerBackgroundSettings(bgContext) }) {
+                                Text("Allow autostart (phone settings)")
+                            }
                         }
-                    }
-                } else {
-                    OutlinedButton(onClick = { clearConfirm = true }) {
-                        Text("Clear all messages")
-                    }
-                }
-                clearStatus?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
 
-                if (advanced) {
-val storageJson by androidx.compose.runtime.produceState("[]", state.messages) { value = storageByChatJson() }
-                StorageByChatCard(
-                    rows = com.duochat.app.data.parseStorage(storageJson) { id ->
-                        state.contacts.firstOrNull { it.uid == id }?.name ?: state.groups.firstOrNull { it.groupId == id }?.name
-                            ?: state.channels.firstOrNull { it.id == id }?.let { "# ${it.name}" } ?: "Chat"
-                    },
-                    onDeleteFiles = onDeleteMessages,
-                )
-                Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    SettingsPage.Privacy -> {
+                        val staleCount = state.devices.count { it.stale }
+                        val checkupJson by androidx.compose.runtime.produceState(
+                            "[]", settings.appLock, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), settings.notificationPreviews,
+                            settings.groupOnly, settings.panicWipe, staleCount,
+                        ) {
+                            value = insight(
+                                "checkup",
+                                com.duochat.app.data.checkupInput(
+                                    settings.appLock, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), !settings.notificationPreviews,
+                                    settings.groupOnly, settings.panicWipe, staleCount,
+                                ),
+                            )
+                        }
+                        PrivacyCheckupCard(
+                            items = com.duochat.app.data.parseCheckup(checkupJson),
+                            canTurnOn = setOf("lock", "previews", "grouponly", "panic"),
+                            onTurnOn = { id ->
+                                onUpdateSettings {
+                                    when (id) {
+                                        "lock" -> copy(appLock = true)
+                                        "previews" -> copy(notificationPreviews = false)
+                                        "grouponly" -> copy(groupOnly = true)
+                                        "panic" -> copy(panicWipe = true)
+                                        else -> this
+                                    }
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        val appContext = LocalContext.current
+                        val lockAvailable = remember { com.duochat.app.security.AppLock.available(appContext) }
+                        ToggleRow(
+                            title = "Lock with fingerprint, face or screen lock",
+                            description = if (lockAvailable) {
+                                "Ask for it every time PrivCord opens, and again after it has been out of sight for ${com.duochat.app.security.AppLock.GRACE_MS / 1000} seconds. It keeps other people who pick up your phone out; it does not replace the encryption of your chats."
+                            } else {
+                                "Not available: set a screen lock (PIN, pattern or password) or a fingerprint in your phone's settings first."
+                            },
+                            checked = settings.appLock && lockAvailable,
+                            enabled = lockAvailable,
+                            onChange = { value ->
+                                if (value) {
+                                    onUpdateSettings { copy(appLock = true) }
+                                } else {
+                                    // Turning it off needs the same proof as opening the app.
+                                    // Inside a Dialog the context is a ContextThemeWrapper, not the activity: unwrap it. With no
+                                    // activity there is no prompt, so the lock stays on (never turned off without proof).
+                                    val activity = generateSequence(appContext) { (it as? android.content.ContextWrapper)?.baseContext }
+                                        .firstNotNullOfOrNull { it as? androidx.fragment.app.FragmentActivity }
+                                    if (activity != null) {
+                                        com.duochat.app.security.AppLock.prompt(activity, "Turn off app lock") { ok, _ ->
+                                            if (ok) onUpdateSettings { copy(appLock = false) }
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        ToggleRow(
+                            "Hide the app from screenshots and the app switcher",
+                            "Screenshots, screen recordings and the recent-apps preview show a blank screen. Applies to your chats, on every device you link.",
+                            state.prefs.secureScreen,
+                        ) { on -> onSetSecureScreen(on) }
+                        Spacer(Modifier.height(10.dp))
+                        ToggleRow(
+                            "Sync files and voice messages",
+                            "Copies photos, files and voice messages to linked devices. Turning this off pauses future transfers; existing copies stay on each device.",
+                            state.prefs.syncMedia,
+                        ) { on -> onSetSyncMedia(on) }
+                        Spacer(Modifier.height(14.dp))
+                        if (advanced) {
+                        ToggleRow(
+                            title = "Stay group-only with people I meet in groups",
+                            description = "You still read and reply in the groups you share, but nobody you only know through a group can message you directly, and you cannot message them, unless you swap invites yourselves.",
+                            checked = settings.groupOnly,
+                            onChange = { value -> onUpdateSettings { copy(groupOnly = value) } },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        ToggleRow(
+                            "Panic wipe",
+                            "Tap the \"Chats\" title on the home screen three times quickly and everything on this phone is erased at once, with no confirmation. Your 12 recovery words are the only way back, so keep them somewhere safe first.",
+                            settings.panicWipe,
+                        ) { on -> onUpdateSettings { copy(panicWipe = on) } }
+                                        }
+                        Spacer(Modifier.height(20.dp))
 
-SectionTitle("Diagnostic log")
-                DiagLogSection(status = diagStatus, export = diagExport, clear = onDiagClear, setEnabled = onSetDiagEnabled)
-                Spacer(Modifier.height(20.dp))
+                        SectionTitle("Your data")
+                        Text(
+                            "Clear messages from this phone while keeping your friends and groups. Copies on your friends’ devices stay there.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (clearConfirm) {
+                            WrapRow(8.dp) {
+                                Button(
+                                    onClick = {
+                                        clearing = true
+                                        onClearLocalData { result ->
+                                            clearing = false
+                                            clearConfirm = false
+                                            clearStatus = result.fold(
+                                                onSuccess = { "Local data cleared." },
+                                                onFailure = { it.message ?: "Could not clear local data." },
+                                            )
+                                        }
+                                    },
+                                    enabled = !clearing,
+                                ) {
+                                    if (clearing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text("Yes, clear all messages")
+                                }
+                                TextButton(onClick = { clearConfirm = false }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        } else {
+                            OutlinedButton(onClick = { clearConfirm = true }) {
+                                Text("Clear all messages")
+                            }
+                        }
+                        clearStatus?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    SettingsPage.Devices -> {
+                        if (fileTransferTool != null) FileTransferSettings(fileTransferTool)
+                        val devicesLine by androidx.compose.runtime.produceState<String?>(null, state.devices) {
+                            value = com.duochat.app.data.parseDevicesLine(insight("devices_summary", com.duochat.app.data.devicesInput(state.devices)))
+                        }
+                        devicesLine?.let {
+                            DevicesStrip(it)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        DevicesSection(state, onLinkNew = { onCancelDeviceLink(); linking = true }, onRemoval = onDeviceRemoval, onSyncNow = onSyncNow)
+                        if (linking) {
+                            LinkHostDialog(
+                                state = state,
+                                onStart = onStartDeviceLink,
+                                onScanned = onHostScannedLink,
+                                onConfirm = onConfirmDeviceLink,
+                                onCancel = onCancelDeviceLink,
+                                onClose = { linking = false },
+                            )
+                        }
 
-                }
-SectionTitle("About PrivCord")
-                Text(
-                    "Private messaging for friends and groups, with no accounts and no server.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Spacer(Modifier.height(6.dp))
-                DetailRow("Version", com.duochat.app.BuildConfig.VERSION_NAME)
-                DetailRow("Created by", AppConfig.CREATED_BY)
-                DetailRow("License", AppConfig.LICENSE_SHORT)
-                if (advanced) {
-                Text("On this phone", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                DetailRow("Messages", state.usage.messages.toString())
-                DetailRow("Friends", state.usage.contacts.toString())
-                DetailRow("Files and photos", "${state.usage.files} · " + android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, state.usage.fileBytes))
-                if (state.usage.syncEntries > 0) DetailRow("Kept for syncing your devices", "${state.usage.syncEntries} entries")
-                Spacer(Modifier.height(10.dp))
-                DetailRow("Platform", "Android · Kotlin/Compose")
-                DetailRow("Rust core", com.duochat.app.RustCore.status)
-                val context = androidx.compose.ui.platform.LocalContext.current
-                val probe by androidx.compose.runtime.produceState("running…") {
-                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        com.duochat.app.rustcore.RustEngineProbe.run(context)
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    SettingsPage.Backup -> {
+                        BackupSection({ pass, done -> onExportBackup(pass) { r -> if (r.isSuccess) onUpdateSettings { copy(lastBackupAt = System.currentTimeMillis()) }; done(r) } }, onImportBackup)
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    SettingsPage.About -> {
+                        SectionTitle("Updates")
+                        ToggleRow(
+                            "Check for updates",
+                            "Looks for a new version when the app starts, when you come back to it, and about every ${com.duochat.app.data.AppUpdate.RECHECK_MS / 3_600_000} hours while it is open, and offers to install it. This contacts GitHub, which can see your IP address, so it stays off while Hide my IP or Tor mode is on.",
+                            settings.updateChecks,
+                        ) { onUpdateSettings { copy(updateChecks = it) } }
+                        UpdateCheckRow(settings.network)
+                        Spacer(Modifier.height(20.dp))
+
+                        SectionTitle("About PrivCord")
+                        Text(
+                            "Private messaging for friends and groups, with no accounts and no server.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        DetailRow("Version", com.duochat.app.BuildConfig.VERSION_NAME)
+                        DetailRow("Created by", AppConfig.CREATED_BY)
+                        DetailRow("License", AppConfig.LICENSE_SHORT)
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Connections use a challenge-response identity proof, and you can compare a safety " +
+                                "number with a friend. No accounts and no analytics.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    SettingsPage.Connection -> {
+                        Text(
+                            "Friends reconnect automatically whenever you are both online. Nothing here needs changing for that to work.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        // The same words, in the same order, as the Windows app's Connection page.
+                        Text(
+                            when (state.signaling) {
+                                com.duochat.app.signaling.SignalingStatus.ONLINE -> "Online. Friends can find you."
+                                com.duochat.app.signaling.SignalingStatus.CONNECTING -> "Connecting…"
+                                com.duochat.app.signaling.SignalingStatus.IDLE -> "No connection service is on. Only Bluetooth and open connections work."
+                                com.duochat.app.signaling.SignalingStatus.ERROR -> "Could not reach the connection service. Retrying."
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            "${state.linkCount} of ${state.contacts.size} friends connected" +
+                                if (state.queuedCount > 0) " · ${state.queuedCount} message${if (state.queuedCount == 1) "" else "s"} waiting" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val hostsJson by androidx.compose.runtime.produceState("[]", settings.network, settings.updateChecks) {
+                            value = insight("hosts", com.duochat.app.data.hostsInput(settings.network, settings.updateChecks))
+                        }
+                        NetworkHostsCard(com.duochat.app.data.parseHosts(hostsJson))
+                        Spacer(Modifier.height(8.dp))
+                        DetailRow("Your ID", state.uid.take(16) + "…", monospace = true)
+                        Text(
+                            "PrivCord stays connected to at most 30 friends at once; beyond that the rest connect when others drop.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = onOpenManual) {
+                            Text("Connect with a code (no internet)")
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "There is no server to introduce your devices. One of you creates a code, " +
+                                "the other pastes it and sends back a reply code. Once connected, " +
+                                "messages go straight between your devices.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+
+                            Spacer(Modifier.height(14.dp))
+                            BluetoothBlock(state.bluetooth)
+                            Spacer(Modifier.height(14.dp))
+                            val meshContext = LocalContext.current
+                            val meshPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+                                androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+                            ) { if (BlePermissions.granted(meshContext)) onUpdateSettings { copy(mesh = true) } }
+                            ToggleRow(
+                                title = "Bluetooth mesh (relay for nearby phones)",
+                                description = "Relay messages through nearby PrivCord phones without internet. Uses more battery and makes your phone visible as a nearby PrivCord device." +
+                                    if (settings.mesh) " Nearby phones linked: ${state.meshLinks}." else "",
+                                checked = settings.mesh,
+                                onChange = { on ->
+                                    if (!on) onUpdateSettings { copy(mesh = false) }
+                                    else if (BlePermissions.granted(meshContext)) onUpdateSettings { copy(mesh = true) }
+                                    else meshPermission.launch(BlePermissions.required())
+                                },
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            MyServerBlock(settings, onUpdateSettings)
+                            Spacer(Modifier.height(14.dp))
+                            SectionTitle("Communication Mode")
+                        Text("How PrivCord reaches your friends. Automatic tries Bluetooth when someone is close and the internet otherwise.", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(4.dp))
+                        WrapRow(6.dp) {
+                            ChoiceChip("Automatic", settings.network.transportMode == com.duochat.app.data.TransportMode.AUTOMATIC) {
+                                onUpdateSettings { copy(network = network.copy(transportMode = com.duochat.app.data.TransportMode.AUTOMATIC)) }
+                            }
+                            ChoiceChip("Bluetooth only", settings.network.transportMode == com.duochat.app.data.TransportMode.BLUETOOTH_ONLY) {
+                                onUpdateSettings { copy(network = network.copy(transportMode = com.duochat.app.data.TransportMode.BLUETOOTH_ONLY)) }
+                            }
+                            ChoiceChip("Internet only", settings.network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
+                                onUpdateSettings { copy(network = network.copy(transportMode = com.duochat.app.data.TransportMode.INTERNET_ONLY)) }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SectionTitle("Network")
+                        Text(
+                            "STUN only tells your device its public address; no messages pass through " +
+                                "it. TURN relays your already end-to-end encrypted connection when no " +
+                                "direct path exists (strict NAT or firewalls). Both are optional. " +
+                                "Changes apply to the next connection.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = nostrText,
+                            onValueChange = { nostrText = it },
+                            label = { Text("Signaling: Nostr relays (finds your friend; one per line)") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = relayText,
+                            onValueChange = { relayText = it },
+                            label = { Text("Signaling: your own PrivCord relay (one per line)") },
+                            minLines = 1,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "Signaling status: ${signalingWords(state.signaling)}. Leave both empty to use connection codes only. " +
+                                "Use wss:// addresses (Android blocks plain ws://). Signaling only carries sealed, signed " +
+                                "connection setup, never messages.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = stunText,
+                            onValueChange = { stunText = it },
+                            label = { Text("STUN servers (one per line, stun:host:port)") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = "",
+                            onValueChange = { pasted ->
+                                com.duochat.app.data.TurnShare.parse(pasted)?.let { t ->
+                                    turnUrls = t.urls.joinToString("\n"); turnUser = t.username; turnSecret = t.credential
+                                }
+                            },
+                            label = { Text("Paste a relay setup line (PRIVCORD-TURN1:…)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = turnUrls,
+                            onValueChange = { turnUrls = it },
+                            label = { Text("TURN URLs (turn:host:port or turns:…)") },
+                            minLines = 1,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = turnUser,
+                            onValueChange = { turnUser = it },
+                            label = { Text("TURN username") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DuoTextField(
+                            value = turnSecret,
+                            onValueChange = { turnSecret = it },
+                            label = { Text("TURN password") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (com.duochat.app.p2p.hasBuiltinTurn) ToggleRow(
+                            "PrivCord relay when a direct link fails",
+                            "Some networks block direct connections. The relay then passes the encrypted traffic on; it cannot read it.",
+                            settings.network.builtinTurn,
+                        ) { onUpdateSettings { copy(network = network.copy(builtinTurn = it)) } }
+                        // Two levels of hiding this phone's address: from friends (a TURN relay carries every link), or from
+                        // everyone (Tor; slower, no live links).
+                        val turnAvailable = settings.network.hasTurn
+                        ToggleRow(
+                            "Hide my IP address from friends",
+                            if (turnAvailable) {
+                                "Every connection goes through a relay (TURN), so friends only ever see the relay's address. " +
+                                    "A little slower. The relay sees your address, not your messages."
+                            } else {
+                                "Needs a relay (TURN) server, and none is set up. Add one below, or use Private mode (Tor), which needs none."
+                            },
+                            settings.network.forceRelay && turnAvailable,
+                            enabled = turnAvailable && !settings.network.torMode,
+                        ) { onUpdateSettings { copy(network = network.copy(forceRelay = it)) } }
+                        ToggleRow(
+                            "Private mode (Tor): hide my IP from everyone",
+                            "Messages go only through Tor and the relays, so neither friends nor relays learn this phone's " +
+                                "address. Needs the free Orbot app running. Messages take a few seconds; live connections " +
+                                "and sending files are off. Bluetooth still works.",
+                            settings.network.torMode,
+                        ) { onUpdateSettings { copy(network = network.copy(torMode = it)) } }
+                        ToggleRow(
+                            "Store-and-forward (messages while your friend is offline)",
+                            "Sends each message, encrypted for your friend, to the relays above so it arrives when they come " +
+                                "online. On by default, so messages and new friends arrive even when the two phones are never online together. Each message is sealed to a one-time key your friend's device erases after opening it, " +
+                                "so a stolen phone cannot open it later; when those keys run out a standing key (replaced weekly) is used. " +
+                                "The relays see that a sealed message for a mailbox arrived, not what it says.",
+                            settings.network.storeForward,
+                        ) { onUpdateSettings { copy(network = network.copy(storeForward = it)) } }
+                        ToggleRow(
+                            "Connect automatically over Bluetooth",
+                            "Look for nearby friends after you allow Bluetooth in a chat.",
+                            settings.network.bluetooth,
+                        ) { onUpdateSettings { copy(network = network.copy(bluetooth = it)) } }
+                        Spacer(Modifier.height(4.dp))
+                        WrapRow(8.dp) {
+                            Button(
+                                onClick = {
+                                    val urls = NetworkConfig.parseTurnUrls(turnUrls)
+                                    val hasTurnInput = turnUrls.isNotBlank() || turnUser.isNotBlank() || turnSecret.isNotBlank()
+                                    val nostrLines = nostrText.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+                                    val relayLines = relayText.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+                                    val badWs = (nostrLines + relayLines).firstOrNull { !NetworkConfig.isWsUrl(it) }
+                                    if (badWs != null) {
+                                        networkStatus = "Not a ws:// or wss:// address: $badWs"
+                                    } else if (hasTurnInput && (urls.isEmpty() || turnUser.isBlank() || turnSecret.isBlank())) {
+                                        networkStatus = "TURN needs at least one turn:/turns: URL, a username and a credential."
+                                    } else {
+                                        val turn = if (urls.isEmpty()) {
+                                            emptyList()
+                                        } else {
+                                            listOf(TurnServer(urls, turnUser.trim(), turnSecret))
+                                        }
+                                        onUpdateSettings {
+                                            copy(
+                                                network = network.copy(
+                                                    stun = NetworkConfig.parseStunList(stunText),
+                                                    turn = turn,
+                                                    signaling = buildList {
+                                                        if (nostrLines.isNotEmpty()) add(SignalingConfig.Nostr(nostrLines))
+                                                        relayLines.forEach { add(SignalingConfig.Relay(it)) }
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                        networkStatus = "Saved. Applies to the next connection."
+                                    }
+                                },
+                            ) {
+                                Text("Save network settings")
+                            }
+                            TextButton(
+                                onClick = {
+                                    val defaults = AppConfig.defaultNetworkConfig()
+                                    onUpdateSettings { copy(network = defaults) }
+                                    stunText = defaults.stun.joinToString("\n")
+                                    nostrText = defaults.signaling.filterIsInstance<SignalingConfig.Nostr>().flatMap { it.relays }.joinToString("\n")
+                                    relayText = ""
+                                    turnUrls = defaults.turn.firstOrNull()?.urls?.joinToString("\n").orEmpty()
+                                    turnUser = defaults.turn.firstOrNull()?.username.orEmpty()
+                                    turnSecret = defaults.turn.firstOrNull()?.credential.orEmpty()
+                                    networkStatus = "Defaults restored."
+                                },
+                            ) {
+                                Text("Reset to defaults")
+                            }
+                        }
+                        networkStatus?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            "The default STUN server is a public Cloudflare server (a third " +
+                                "party, which sees this phone's address when a connection starts). Clear the list to " +
+                                "disable STUN; then only same-network connections work.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    SettingsPage.Diagnostics -> {
+                        Text("On this phone", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        DetailRow("Messages", state.usage.messages.toString())
+                        DetailRow("Friends", state.usage.contacts.toString())
+                        DetailRow("Files and photos", "${state.usage.files} · " + android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, state.usage.fileBytes))
+                        if (state.usage.syncEntries > 0) DetailRow("Kept for syncing your devices", "${state.usage.syncEntries} entries")
+                        Spacer(Modifier.height(10.dp))
+                        DetailRow("Platform", "Android · Kotlin/Compose")
+                        DetailRow("Rust core", com.duochat.app.RustCore.status)
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val probe by androidx.compose.runtime.produceState("running…") {
+                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                com.duochat.app.rustcore.RustEngineProbe.run(context)
+                            }
+                        }
+                        DetailRow("Rust engine", probe)
+                        Spacer(Modifier.height(12.dp))
+                        AboutTools(settings.network, insight, diagnosticsJson, selfTestJson)
+                        Spacer(Modifier.height(12.dp))
+                        phoneTestTools()
+
+                        val storageJson by androidx.compose.runtime.produceState("[]", state.messages) { value = storageByChatJson() }
+                        StorageByChatCard(
+                            rows = com.duochat.app.data.parseStorage(storageJson) { id ->
+                                state.contacts.firstOrNull { it.uid == id }?.name ?: state.groups.firstOrNull { it.groupId == id }?.name
+                                    ?: state.channels.firstOrNull { it.id == id }?.let { "# ${it.name}" } ?: "Chat"
+                            },
+                            onDeleteFiles = onDeleteMessages,
+                        )
+                        Spacer(Modifier.height(20.dp))
+
+                        SectionTitle("Diagnostic log")
+                        DiagLogSection(status = diagStatus, export = diagExport, clear = onDiagClear, setEnabled = onSetDiagEnabled)
+                        Spacer(Modifier.height(20.dp))
+
                     }
                 }
-                DetailRow("Rust engine", probe)
-                    Spacer(Modifier.height(12.dp))
-                    AboutTools(settings.network, insight, diagnosticsJson, selfTestJson)
-                    Spacer(Modifier.height(12.dp))
-                    phoneTestTools()
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Connections use a challenge-response identity proof, and you can compare a safety " +
-                        "number with a friend. No accounts and no analytics.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 // This page is its own full-screen window, and on some phones the system does not report the navigation
                 // bar to it, so the last lines would sit under the bar. Room at the end that does not depend on that.
                 Spacer(Modifier.height(endRoom))
@@ -904,6 +901,18 @@ SectionTitle("About PrivCord")
           }
         }
     }
+}
+
+private enum class SettingsPage(val label: String, val advanced: Boolean = false) {
+    Profile("Profile"),
+    Appearance("Appearance"),
+    Notifications("Notifications"),
+    Privacy("Privacy and data"),
+    Devices("Linked devices"),
+    Backup("Backup"),
+    About("About and updates"),
+    Connection("Connection", advanced = true),
+    Diagnostics("Diagnostics and storage", advanced = true),
 }
 
 private fun signalingWords(s: com.duochat.app.signaling.SignalingStatus) = when (s) {

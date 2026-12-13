@@ -204,6 +204,35 @@ private fun parseColor(value: String): Color = try {
     Color(0xFFFFE500)
 }
 
+/** Only redraw the eyes, in the original 256-unit artwork coordinates. */
+@Composable
+fun BlinkingMark(size: Int) {
+    val openness = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        openness.animateTo(0.18f, androidx.compose.animation.core.tween(105, delayMillis = 240))
+        openness.animateTo(1f, androidx.compose.animation.core.tween(175, delayMillis = 45))
+    }
+    androidx.compose.foundation.layout.Box {
+        BrandMark(size)
+        androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.size(size.dp)) {
+            val unit = this.size.width / 256f
+            drawRect(
+                Color(0xFF111315),
+                topLeft = androidx.compose.ui.geometry.Offset(121f * unit, 94f * unit),
+                size = androidx.compose.ui.geometry.Size(37f * unit, 18f * unit),
+            )
+            val halfHeight = 4.8f * openness.value * unit
+            for (x in listOf(131f, 148.5f)) {
+                drawOval(
+                    Color(0xFFFFD33C),
+                    topLeft = androidx.compose.ui.geometry.Offset((x - 4.8f) * unit, 103f * unit - halfHeight),
+                    size = androidx.compose.ui.geometry.Size(9.6f * unit, 2f * halfHeight),
+                )
+            }
+        }
+    }
+}
+
 /** The app's icon, wherever the app shows its mark (onboarding, lock and loading screens). */
 @Composable
 fun BrandMark(size: Int = 56) {

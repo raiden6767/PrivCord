@@ -318,6 +318,39 @@ private fun RootScreen(viewModel: AppViewModel) {
     }
     val back = { route = HOME }
 
+    val chatList: @Composable () -> Unit = {
+        if (state != null && !locked) {
+            HomeScreen(
+                draftTool = viewModel::chatTool,
+                selectedId = openChatId,
+                state = state,
+                onOpenChat = { route = "chat:${it.id}" },
+                pinned = state.prefs.pins,
+                archived = state.prefs.archived,
+                onTogglePin = viewModel::togglePin,
+                onMuteUntil = viewModel::setMuteUntil,
+                onMarkRead = viewModel::markChatRead,
+                onSetArchived = viewModel::setArchived,
+                onClearChat = viewModel::clearChat,
+                silentChats = state.prefs.silentChats,
+                onAddFriend = { route = "add" },
+                onNewGroup = { route = "newgroup" },
+                onChannels = { channelsOpen = true },
+                onOpenSettings = { settingsOpen = true },
+                onClearNotice = viewModel::clearNotice,
+                onSearch = viewModel::search,
+                onPanic = if (settings.panicWipe) ({ panic = true; nukeOpen = true }) else null,
+                onOpenConversation = { route = "chat:$it" },
+                onRecreateGroup = { old -> viewModel.recreateLegacyGroup(old) { r -> r.onSuccess { route = "chat:$it" } } },
+                onDismissOldGroup = viewModel::dismissLegacyGroup,
+                whatsNew = whatsNew,
+                onDismissWhatsNew = { viewModel.updateSettings { copy(lastSeenVersion = AppConfig.APP_VERSION) } },
+            )
+        }
+    }
+    val viewport = androidx.compose.ui.platform.LocalConfiguration.current
+    val split = viewport.screenWidthDp >= 840 && viewport.fontScale <= 1.4f
+    val chatPositions = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     androidx.compose.animation.AnimatedContent(
         targetState = screen,
         transitionSpec = { screenTransition() },
@@ -328,7 +361,7 @@ private fun RootScreen(viewModel: AppViewModel) {
         // A tablet or desktop-sized window: the screens keep a phone-sized column in the middle, because a line of
         // text 1,000 dp wide is hard to read and chat bubbles end up a screen apart. Phones are narrower than this.
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        androidx.compose.foundation.layout.Box(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
+        androidx.compose.foundation.layout.Box(Modifier.widthIn(max = if (split && shown.startsWith("chat:")) 1160.dp else 720.dp).fillMaxHeight()) {
         when {
         shown == "lock" -> com.duochat.app.ui.LockScreen(onUnlocked = viewModel::unlock)
 
@@ -400,79 +433,65 @@ private fun RootScreen(viewModel: AppViewModel) {
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalSaveFile provides { id: String, dest: java.io.File -> viewModel.saveFile(id, dest) },
                     ) {
-                    ChatScreen(
-                        state = state,
-                        conversationId = openChatId,
-                        chatTool = viewModel::chatTool,
-                        queueChatTool = viewModel::queueChatTool,
-                        muteUntil = state.prefs.muteUntil[openChatId] ?: 0L,
-                        silent = openChatId in state.prefs.silentChats,
-                        onSetSilent = { on -> viewModel.setSilent(openChatId, on) },
-                        loadReceipts = viewModel::messageReceiptsJson,
-                        archived = openChatId in state.prefs.archived,
-                        onBack = back,
-                        onSend = { text, replyToId, done -> viewModel.send(openChatId, text, replyToId, done) },
-                        onSchedule = { text, at, done -> viewModel.scheduleMessage(openChatId, text, at, done) },
-                        onCancelScheduled = viewModel::cancelScheduled,
-                        onSendFile = { name, mime, bytes, replyToId, done -> viewModel.sendFile(openChatId, name, mime, bytes, replyToId, done) },
-                        onSendBigFile = { name, mime, file, replyToId, done -> viewModel.sendBigFile(openChatId, name, mime, file, replyToId, done) },
-                        loadFile = { id -> viewModel.getFile(id) },
-                        onRetry = viewModel::retry,
-                        onClearNotice = viewModel::clearNotice,
-                        onOpenDetails = { if (isGroup) route = "group:$openChatId" else friendDialog = openChatId },
-                        onVerify = { friendDialog = openChatId },
-                        onMuteUntil = { until -> viewModel.setMuteUntil(openChatId, until) },
-                        onSetArchived = { a -> viewModel.setArchived(openChatId, a); if (a) route = HOME },
-                        quickTimes = viewModel::quickSendTimes,
-                        onClearChat = { viewModel.clearChat(openChatId) },
-                        onLeaveChannel = { viewModel.leaveChannel(openChatId); route = HOME },
-                        onMuteSender = viewModel::muteSender,
-                        onDeleteMessage = viewModel::deleteMessage,
-                        onLoadEarlier = { viewModel.loadEarlier(openChatId) },
-                        onReact = viewModel::react,
-                        onEnableStoreForward = { viewModel.updateSettings { copy(network = network.copy(storeForward = true)) } },
-                        onOpenConnectionSettings = { settingsOpen = true },
-                        insight = viewModel::insight,
-                        onConnectBluetooth = {
-                            if (settings.network.transportMode == TransportMode.INTERNET_ONLY) {
-                                bluetoothNotice("Connection mode is set to Internet only.")
-                            } else if (pendingBluetoothChat == null) {
-                                if (AndroidBleEnvironment(context).availability() == BleAvailability.NEEDS_PERMISSION) {
-                                    pendingBluetoothChat = openChatId
-                                    bluetoothPermission.launch(BlePermissions.required())
-                                } else {
-                                    continueBluetooth(openChatId)
+                        androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+                            if (split) {
+                                androidx.compose.foundation.layout.Box(Modifier.widthIn(min = 320.dp, max = 320.dp).fillMaxHeight()) {
+                                    chatList()
                                 }
+                                androidx.compose.material3.VerticalDivider()
                             }
-                        },
-                    )
+                            chatPositions.SaveableStateProvider(openChatId) {
+                                ChatScreen(
+                                    state = state,
+                                    conversationId = openChatId,
+                                    chatTool = viewModel::chatTool,
+                                    queueChatTool = viewModel::queueChatTool,
+                                    muteUntil = state.prefs.muteUntil[openChatId] ?: 0L,
+                                    silent = openChatId in state.prefs.silentChats,
+                                    onSetSilent = { on -> viewModel.setSilent(openChatId, on) },
+                                    loadReceipts = viewModel::messageReceiptsJson,
+                                    archived = openChatId in state.prefs.archived,
+                                    onBack = back,
+                                    onSend = { text, replyToId, done -> viewModel.send(openChatId, text, replyToId, done) },
+                                    onSchedule = { text, at, done -> viewModel.scheduleMessage(openChatId, text, at, done) },
+                                    onCancelScheduled = viewModel::cancelScheduled,
+                                    onSendFile = { name, mime, bytes, replyToId, done -> viewModel.sendFile(openChatId, name, mime, bytes, replyToId, done) },
+                                    onSendBigFile = { name, mime, file, replyToId, done -> viewModel.sendBigFile(openChatId, name, mime, file, replyToId, done) },
+                                    loadFile = { id -> viewModel.getFile(id) },
+                                    onRetry = viewModel::retry,
+                                    onClearNotice = viewModel::clearNotice,
+                                    onOpenDetails = { if (isGroup) route = "group:$openChatId" else friendDialog = openChatId },
+                                    onVerify = { friendDialog = openChatId },
+                                    onMuteUntil = { until -> viewModel.setMuteUntil(openChatId, until) },
+                                    onSetArchived = { a -> viewModel.setArchived(openChatId, a); if (a) route = HOME },
+                                    quickTimes = viewModel::quickSendTimes,
+                                    onClearChat = { viewModel.clearChat(openChatId) },
+                                    onLeaveChannel = { viewModel.leaveChannel(openChatId); route = HOME },
+                                    onMuteSender = viewModel::muteSender,
+                                    onDeleteMessage = viewModel::deleteMessage,
+                                    onLoadEarlier = { viewModel.loadEarlier(openChatId) },
+                                    onReact = viewModel::react,
+                                    onEnableStoreForward = { viewModel.updateSettings { copy(network = network.copy(storeForward = true)) } },
+                                    onOpenConnectionSettings = { settingsOpen = true },
+                                    insight = viewModel::insight,
+                                    onConnectBluetooth = {
+                                        if (settings.network.transportMode == TransportMode.INTERNET_ONLY) {
+                                            bluetoothNotice("Connection mode is set to Internet only.")
+                                        } else if (pendingBluetoothChat == null) {
+                                            if (AndroidBleEnvironment(context).availability() == BleAvailability.NEEDS_PERMISSION) {
+                                                pendingBluetoothChat = openChatId
+                                                bluetoothPermission.launch(BlePermissions.required())
+                                            } else {
+                                                continueBluetooth(openChatId)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
-
-                else -> HomeScreen(
-                    state = state,
-                    onOpenChat = { route = "chat:${it.id}" },
-                    pinned = state.prefs.pins,
-                    archived = state.prefs.archived,
-                    onTogglePin = viewModel::togglePin,
-                    onMuteUntil = viewModel::setMuteUntil,
-                    onMarkRead = viewModel::markChatRead,
-                    onSetArchived = viewModel::setArchived,
-                    onClearChat = viewModel::clearChat,
-                    silentChats = state.prefs.silentChats,
-                    onAddFriend = { route = "add" },
-                    onNewGroup = { route = "newgroup" },
-                    onChannels = { channelsOpen = true },
-                    onOpenSettings = { settingsOpen = true },
-                    onClearNotice = viewModel::clearNotice,
-                    onSearch = viewModel::search,
-                    onPanic = if (settings.panicWipe) ({ panic = true; nukeOpen = true }) else null,
-                    onOpenConversation = { route = "chat:$it" },
-                    onRecreateGroup = { old -> viewModel.recreateLegacyGroup(old) { r -> r.onSuccess { route = "chat:$it" } } },
-                    onDismissOldGroup = viewModel::dismissLegacyGroup,
-                    whatsNew = whatsNew,
-                    onDismissWhatsNew = { viewModel.updateSettings { copy(lastSeenVersion = AppConfig.APP_VERSION) } },
-                )
+                else -> chatList()
             }
         }
         }

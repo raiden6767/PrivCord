@@ -599,7 +599,7 @@ private fun MessageList(
     val initialIds = remember(convId) { messages.mapTo(HashSet()) { it.messageId } }
     val lastId = messages.lastOrNull()?.messageId
     // True while the view follows the newest message. Dragging away turns it off; coming back to the bottom turns it on.
-    var pinned by remember(convId) { mutableStateOf(true) }
+    var pinned by remember(convId) { mutableStateOf(listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) }
     var unseen by remember(convId) { mutableStateOf(0) }
     var lastSeenId by remember(convId) { mutableStateOf<String?>(null) }
     val atBottom by remember(listState) {
@@ -650,10 +650,10 @@ private fun MessageList(
                     )
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("Say hello", style = MaterialTheme.typography.titleLarge)
+                Text("No messages yet", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Messages here are end-to-end encrypted and kept only on your phones.",
+                    "Send a message to start the conversation.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.widthIn(max = 300.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1179,13 +1179,20 @@ private fun FileContent(
         if (progress != null) {
             val safe = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
             val percent = (safe * 100).toInt()
-            Box(Modifier.padding(top = 6.dp).size(36.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LinearProgressIndicator(
                     progress = { safe },
-                    modifier = Modifier.fillMaxSize().semantics { contentDescription = "Transfer $percent percent" },
-                    color = color, trackColor = color.copy(alpha = 0.2f), strokeWidth = 3.dp,
+                    modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape)
+                        .semantics { contentDescription = "Transfer progress" },
+                    color = color,
+                    trackColor = color.copy(alpha = 0.2f),
+                    drawStopIndicator = {},
                 )
-                Text("$percent", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = color)
+                Text("$percent%", style = MaterialTheme.typography.labelSmall, color = color)
             }
         }
     }
@@ -1272,17 +1279,27 @@ private fun PhotoViewer(
 
 @Composable
 private fun DeliveryIndicator(state: DeliveryState, ink: Color, onRetry: () -> Unit) {
-    val color = ink.copy(alpha = 0.8f)
-    when (state) {
-        DeliveryState.FAILED -> Icon(
-            Icons.Filled.ErrorOutline, contentDescription = "Not delivered. Tap to retry.",
-            tint = ink, modifier = Modifier.clickable(onClick = onRetry).padding(6.dp).size(16.dp),
-        )
-        DeliveryState.QUEUED -> Icon(Icons.Filled.Schedule, contentDescription = "Waiting for a connection to send", tint = color, modifier = Modifier.size(14.dp))
-        DeliveryState.SENT -> Icon(Icons.Filled.Check, contentDescription = "Sent", tint = color, modifier = Modifier.size(14.dp))
-        DeliveryState.DELIVERED -> Icon(Icons.Filled.Check, contentDescription = "Delivered to at least one of their devices", tint = color, modifier = Modifier.size(15.dp))
-        DeliveryState.READ -> Icon(Icons.Filled.DoneAll, contentDescription = "Read on at least one of their devices", tint = ink, modifier = Modifier.size(15.dp))
+    val context = LocalContext.current
+    val label = when (state) {
+        DeliveryState.QUEUED -> "Waiting for a connection. PrivCord will retry automatically."
+        DeliveryState.SENT -> "Sent. Waiting for delivery confirmation."
+        DeliveryState.DELIVERED -> "Delivered to at least one of their devices"
+        DeliveryState.READ -> "Read on at least one of their devices"
+        DeliveryState.FAILED -> "Not delivered. Tap to retry."
     }
+    val icon = when (state) {
+        DeliveryState.QUEUED -> Icons.Filled.Schedule
+        DeliveryState.FAILED -> Icons.Filled.ErrorOutline
+        DeliveryState.READ -> Icons.Filled.DoneAll
+        else -> Icons.Filled.Check
+    }
+    Icon(
+        icon, contentDescription = label, tint = ink,
+        modifier = Modifier.clickable {
+            if (state == DeliveryState.FAILED) onRetry()
+            else Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+        }.padding(5.dp).size(16.dp),
+    )
 }
 
 @Composable
@@ -2004,7 +2021,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             p.play()
         }
     }
-    val playSize = 44.dp
+    val playSize = 48.dp
     val gap = 10.dp
     Column(Modifier.widthIn(min = 200.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2082,7 +2099,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 Text(
                     (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
                     style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 )
             }
         }

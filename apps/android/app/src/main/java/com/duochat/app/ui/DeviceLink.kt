@@ -275,7 +275,7 @@ fun LinkHostDialog(
     val finished = link != null && link.stage != "code"
     AlertDialog(
         onDismissRequest = { if (!finished) onCancel(); onClose() },
-        title = { Text("Link a new device") },
+        title = { Text(if (finished) "Device linking" else if (link?.stage == "code") "Check the digits" else "Link a new device") },
         text = {
             Column {
                 when {
@@ -316,7 +316,7 @@ fun LinkHostDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    scanned -> Text("Waiting for the new device…")
+                    scanned -> Text("Waiting for the new device. Keep PrivCord open on both screens.")
                     else -> {
                         Text("On the new device, choose \"Link to a device I already use\". It shows a code. Scan it with this phone.")
                         Spacer(Modifier.height(12.dp))
@@ -469,7 +469,7 @@ fun LinkJoinContent(
             TextButton(onClick = { joined = false; onCancel() }) { Text("They don't match, cancel") }
         }
         joined -> {
-            Text("Waiting for your other device…")
+            Text("Waiting for your other device. Open PrivCord there to continue.")
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = { joined = false; onCancel() }) { Text("Cancel") }
         }
@@ -551,7 +551,7 @@ private fun Digits(code: String) {
 }
 
 private fun endText(link: DeviceLinkState?, host: Boolean): String = when (link?.stage) {
-    "done" -> if (host) "${link.name ?: "The new device"} is linked." else "Linked. Your chats are on their way."
+    "done" -> if (host) "${link.name ?: "The new device"} is linked. Keep both devices open while chat history syncs." else "Device linked. Keep both devices open while chat history syncs."
     "expired" -> "The code expired. Start again."
     "cancelled" -> "Linking was cancelled."
     else -> "Linking did not work. Start again."

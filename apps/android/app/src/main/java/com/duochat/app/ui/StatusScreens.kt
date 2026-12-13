@@ -22,9 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
@@ -33,7 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 /**
- * Opening the app: the logo takes over from the system's launch icon and grows into place and breathes gently while the encrypted data
+ * Opening the app: the logo takes over from the system's launch icon and blinks once while the encrypted data
  * opens. The spinner and the words only appear if that takes a moment, so a quick start shows no flash of them.
  */
 @Composable
@@ -45,13 +43,6 @@ fun LoadingScreen(message: String) {
         kotlinx.coroutines.delay(700)
         details.animateTo(1f, androidx.compose.animation.core.tween(Motion.SMALL_IN, easing = Motion.Decelerate))
     }
-    val breathe by androidx.compose.animation.core.rememberInfiniteTransition(label = "breathe").animateFloat(
-        initialValue = 1f, targetValue = 1.045f, label = "breathe",
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(1300, easing = Motion.Standard),
-            androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-    )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -63,11 +54,11 @@ fun LoadingScreen(message: String) {
                 Modifier.graphicsLayer {
                     // Visible from the first frame (no blank flash after the system's launch icon); it only grows.
                     val p = logo.value
-                    val s = (0.8f + 0.2f * p) * breathe
+                    val s = 0.92f + 0.08f * p
                     scaleX = s
                     scaleY = s
                 },
-            ) { BrandMark(96) }
+            ) { BlinkingMark(96) }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {

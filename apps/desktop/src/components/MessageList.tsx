@@ -10,6 +10,7 @@ import {
   AlertIcon,
   CheckCheckIcon,
   CheckIcon,
+  ChatIcon,
   ClockIcon,
   CopyIcon,
   DownloadIcon,
@@ -31,7 +32,7 @@ function ProgressRing({ value }: { value: number }) {
   const r = 14;
   const c = 2 * Math.PI * r;
   return (
-    <div className="progress-ring" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Transfer progress">
+    <div className="progress-ring" title={`Transfer progress: ${pct}%`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Transfer progress">
       <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
         <circle className="progress-ring-track" cx="18" cy="18" r={r} />
         <circle className="progress-ring-arc" cx="18" cy="18" r={r} strokeDasharray={`${(c * pct) / 100} ${c}`} transform="rotate(-90 18 18)" />
@@ -107,7 +108,7 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
   };
   const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
   return (
-    <div className="audio-row">
+    <div className={peaks ? "audio-row audio-row-waveform" : "audio-row"}>
       <audio
         ref={ref}
         className="file-audio"
@@ -138,7 +139,7 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
         <>
           <button
             type="button"
-            className="icon-button subtle"
+            className="icon-button subtle audio-play"
             aria-label={playing ? `Pause ${label}` : `Play ${label}`}
             onClick={() => (playing ? ref.current?.pause() : void ref.current?.play())}
           >
@@ -169,7 +170,7 @@ function AudioPlayer({ src, blob, label, id }: { src: string; blob: Blob; label:
             }}
           >
             {peaks.map((p, i) => (
-              <span key={i} className={i < played ? 'on' : ''} style={{ height: `${Math.max(12, Math.round(p * 100))}%` }} />
+              <span key={i} className={i < played ? 'on' : ''} style={{ height: `${Math.max(3, Math.round(p * 28))}px` }} />
             ))}
           </div>
           <span className="audio-time">{time(position)} / {time(duration)}</span>
@@ -378,10 +379,12 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
 }
 
 function DeliveryIndicator({
+  onInspect,
   state,
   onRetry,
   detail,
 }: {
+  onInspect?: () => void;
   state: DeliveryState;
   onRetry: () => void;
   detail?: string;
@@ -417,14 +420,15 @@ function DeliveryIndicator({
       <CheckCheckIcon size={14} className={state === 'READ' ? 'read' : undefined} />
     );
   return (
-    <span className="delivery-indicator" title={titles[state]} aria-label={titles[state]}>
+    <button type="button" className="delivery-indicator inspect-status" onClick={onInspect} title={titles[state]} aria-label={titles[state]}>
       {icon}
-    </span>
+    </button>
   );
 }
 
 export function MessageList({
   convId,
+  scrollPositions,
   messages,
   isGroup,
   empty,
@@ -444,6 +448,7 @@ export function MessageList({
   onLoadEarlier,
 }: {
   convId: string;
+  scrollPositions?: Map<string, number>;
   /** Older messages of this chat that are not loaded yet, and a way to load another page of them. */
   earlier?: number;
   onLoadEarlier?: () => Promise<void>;
@@ -495,7 +500,7 @@ export function MessageList({
   function jumpTo(id: string) {
     const el = scrollRef.current?.querySelector(`[data-mid="${CSS.escape(id)}"]`);
     if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     el.classList.add('flash');
     window.setTimeout(() => el.classList.remove('flash'), 1400);
   }
@@ -535,12 +540,15 @@ export function MessageList({
     if (element) element.scrollTo({ top: element.scrollHeight, behavior });
   }
 
-  // A new conversation opens at the newest message.
+  // Restore the reader’s position unless a search result takes precedence.
   useLayoutEffect(() => {
-    pinnedRef.current = true;
-    lastIdRef.current = undefined;
+    const element = scrollRef.current;
+    const saved = scrollPositions?.get(convId);
+    pinnedRef.current = saved === undefined;
+    lastIdRef.current = messages.at(-1)?.messageId;
     setUnseen(0);
-    toBottom();
+    if (element && saved !== undefined) element.scrollTop = saved;
+    else toBottom();
   }, [convId]);
 
   // New messages: follow them while pinned (or when we sent it); otherwise count them for the jump button.
@@ -573,6 +581,8 @@ export function MessageList({
     const element = scrollRef.current;
     if (!element) return;
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    if (distance > 120) scrollPositions?.set(convId, element.scrollTop);
+    else scrollPositions?.delete(convId);
     if (distance < 40) {
       pinnedRef.current = true;
       setUnseen(0);
@@ -590,6 +600,8 @@ export function MessageList({
     return (
       <div className="message-scroll empty" ref={scrollRef}>
         <div className="empty-state small">
+          <span className="conversation-empty-icon" aria-hidden="true"><ChatIcon size={26} /></span>
+          <h2>No messages yet</h2>
           <p>{empty}</p>
         </div>
       </div>
@@ -737,6 +749,7 @@ export function MessageList({
                     <span className="bubble-time">{formatTime(message.clientCreatedAt)}</span>
                     {own && showDelivery ? (
                       <DeliveryIndicator
+                        onInspect={() => onDetails?.(message)}
                         state={message.tick}
                         detail={
                           isGroup && message.total > 1

@@ -368,7 +368,7 @@ export class HostedChatEngine implements ChatEngineApi {
     void this.chatTool('dial_policy', this.visible ? this.active ?? '' : '', 'false').catch(() => undefined);
   }
 
-  private markOpenConversation(conversation: string): void {
+  markOpenConversation(conversation: string): void {
     void this.engine.call('mark_conversation_read', { conversation })
       .then(() => this.scheduleRefresh()).catch(() => undefined);
   }
@@ -1134,6 +1134,14 @@ export class HostedChatEngine implements ChatEngineApi {
     } finally {
       this.clearing = false;
     }
+  }
+
+  async clearConversation(conversation: string): Promise<void> {
+    const report = await this.engine.call<{ complete: boolean }>('wipe_conversation', {
+      conversation, erase_session: false,
+    });
+    await this.refresh();
+    if (!report?.complete) throw new Error('Chat history was only partially cleared.');
   }
 
   async clearLocalChat(): Promise<void> {

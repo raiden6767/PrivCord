@@ -1,7 +1,17 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftIcon, XIcon } from './Icons';
 import { diag, plainTitle } from '../lib/diag';
+
+const DialogDepth = createContext(0);
+
+function topDialog() {
+  let top: HTMLElement | undefined;
+  for (const dialog of document.querySelectorAll<HTMLElement>('.modal[data-dialog-depth]')) {
+    if (!top || Number(dialog.dataset.dialogDepth) >= Number(top.dataset.dialogDepth)) top = dialog;
+  }
+  return top;
+}
 
 export function Modal({
   open,
@@ -29,12 +39,15 @@ export function Modal({
   /** A full-window page (Settings) instead of a dialog over the app: no click-outside close, Esc and the Back button close it. */
   page?: boolean;
 }) {
+  const depth = useContext(DialogDepth);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<Element | null>(null);
   // Callers often pass a new onClose on every render; keeping it in a ref stops the effect below (which moves focus to
   // the first control) from running again on each keystroke.
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
 
   useEffect(() => {
     if (!open) return;
@@ -47,11 +60,14 @@ export function Modal({
           'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
         ) ?? [],
       );
-    (dialog?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();
+    if (topDialog() === dialog) {
+      (dialog?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();
+    }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || topDialog() !== dialog) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        closeRef.current();
+        if (dismissibleRef.current) closeRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -79,9 +95,10 @@ export function Modal({
 
   return createPortal(
     <div
+      style={depth > 0 ? { zIndex: 100 + depth } : undefined}
       className={`modal-backdrop ${page ? 'page' : ''}`}
       onMouseDown={(event) => {
-        if (!page && event.target === event.currentTarget) onClose();
+        if (dismissible && !page && event.target === event.currentTarget) onClose();
       }}
     >
       <div
@@ -89,6 +106,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        data-dialog-depth={depth}
         ref={dialogRef}
       >
         <header className="modal-header">
@@ -107,7 +125,7 @@ export function Modal({
             </button>
           ) : null}
         </header>
-        <div className="modal-body">{children}</div>
+        <div className="modal-body"><DialogDepth.Provider value={depth + 1}>{children}</DialogDepth.Provider></div>
         {footer ? <footer className="modal-footer">{footer}</footer> : null}
       </div>
     </div>,

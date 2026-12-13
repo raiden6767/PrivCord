@@ -4,10 +4,12 @@
  * (which ran the TypeScript engine in real browsers); what the engine itself does is tested in crates/ and by
  * `hosted/e2e.test.ts` (the page's engine adapter against two real Rust engine processes).
  */
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatLayout } from './ChatLayout';
+import { Modal } from './Modal';
+import { SettingsDialog } from './SettingsDialog';
 import { AddFriendDialog } from './AddFriendDialog';
 import { QuickSend } from './QuickSend';
 import { parseSettings } from '../lib/settings';
@@ -107,14 +109,14 @@ it('opens erase confirmation from the first Settings tab', async () => {
   expect(engine.calls.clearLocalData).toBeUndefined();
 });
 
-it('requests a catch-up from Settings > Devices', async () => {
+it('requests a catch-up from Settings > Linked devices', async () => {
   const state = baseState({ devices: [
     { id: 'one', name: 'This PC', addedAt: 1, thisDevice: true },
     { id: 'two', name: 'Phone', addedAt: 2, thisDevice: false },
   ] });
   const engine = await show(state, { engine: fakeEngine(state, { syncNow: async () => undefined }) });
   await click(byLabel('Settings'));
-  const tab = () => qa('[aria-label="Settings sections"] [role="tab"]').find((el) => el.textContent?.trim() === 'Devices');
+  const tab = () => qa('[aria-label="Settings sections"] [role="tab"]').find((el) => el.textContent?.trim() === 'Linked devices');
   await vi.waitFor(() => expect(tab()).toBeDefined());
   await click(tab());
   const button = qa('[role="dialog"] button').find((el) => el.textContent?.trim() === 'Sync now');
@@ -470,4 +472,75 @@ it('unloads a distant attachment and reloads it when it returns to view', async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('keeps recovery visible and opens advanced settings only when enabled', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const currentRoot = createRoot(host);
+  root = currentRoot;
+  const noop = () => {};
+  const state = baseState();
+  function Screen() {
+    const [prefs, setPrefs] = useState({ ...settings, advanced: false });
+    return <SettingsDialog open initialSection="security" state={state} engine={null}
+      settings={prefs} updateSettings={(patch) => setPrefs((current) => ({ ...current, ...patch }))}
+      onClose={noop} onOpenNuke={noop} onOpenClearChats={noop} onOpenRecovery={noop} />;
+  }
+
+  await act(async () => currentRoot.render(<Screen />));
+  const tab = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    .find((button) => button.textContent?.trim() === label);
+  const advanced = document.querySelector<HTMLButtonElement>('[aria-label="Show advanced settings"]')!;
+  expect(document.body.textContent).toContain('Restore from phrase');
+  expect(tab('Diagnostics and storage')).toBeUndefined();
+
+  act(() => advanced.click());
+  act(() => tab('Diagnostics and storage')!.click());
+  expect(tab('Diagnostics and storage')?.getAttribute('aria-selected')).toBe('true');
+
+  act(() => advanced.click());
+  expect(tab('Diagnostics and storage')).toBeUndefined();
+  expect(tab('Profile')?.getAttribute('aria-selected')).toBe('true');
+});
+
+it('routes Escape to the top dialog and respects required setup', () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const currentRoot = createRoot(host);
+  root = currentRoot;
+  const parentClose = vi.fn();
+  const childClose = vi.fn();
+  const render = (dismissible: boolean) => act(() => currentRoot.render(
+    <Modal open title="Settings" onClose={parentClose}>
+      <Modal open title="Identity setup" onClose={childClose} dismissible={dismissible}>
+        <button type="button">Continue</button>
+      </Modal>
+    </Modal>,
+  ));
+  const escape = () => act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+
+  render(false);
+  escape();
+  expect(childClose).not.toHaveBeenCalled();
+  expect(parentClose).not.toHaveBeenCalled();
+  render(true);
+  escape();
+  expect(childClose).toHaveBeenCalledOnce();
+  expect(parentClose).not.toHaveBeenCalled();
+});
+
+it('only clears the selected chat after confirmation and never pins on right-click', async () => {
+  const state = baseState({ contacts: [contact('ann', 'Ann'), contact('ben', 'Ben')] });
+  const togglePin = vi.fn();
+  const clearConversation = vi.fn(async (_id: string) => {});
+  await show(state, { engine: fakeEngine(state, { togglePin, clearConversation }) });
+  await act(async () => {
+    chatRow('Ann')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  });
+  expect(togglePin).not.toHaveBeenCalled();
+  await click(qa('button').find(b => b.textContent === 'Clear chat history'));
+  expect(clearConversation).not.toHaveBeenCalled();
+  await click(qa('button').find(b => b.textContent === 'Clear history'));
+  expect(clearConversation).toHaveBeenCalledExactlyOnceWith('ann');
 });

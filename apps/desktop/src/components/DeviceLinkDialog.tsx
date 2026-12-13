@@ -126,6 +126,7 @@ export function DeviceLinkDialog({
 
   return (
     <Modal open={open} onClose={close} title={mode === 'host' ? 'Link a new device' : 'Link to your other device'}>
+      {!ended && <p className="link-step" role="status">{stage === 'matched' ? '3 of 3 · Confirm the link' : stage === 'code' || stage === 'enter-code' || stage === 'wrong-code' ? '2 of 3 · Check the digits' : '1 of 3 · Pair your devices'}</p>}
       {error ? (
         <p className="status-text error" role="alert">
           <AlertIcon size={15} /> {error}
@@ -134,7 +135,7 @@ export function DeviceLinkDialog({
 
       {ended === 'done' ? (
         <p className="status-text">
-          <CheckIcon size={15} /> {mode === 'host' ? `${link?.name ?? 'The new device'} is linked.` : 'Linked. Your chats are on their way.'}
+          <CheckIcon size={15} /> {mode === 'host' ? `${link?.name ?? 'The new device'} is linked. Keep both devices open while chat history syncs.` : 'Device linked. Keep both devices open while chat history syncs.'}
         </p>
       ) : ended ? (
         <p className="status-text error" role="alert">

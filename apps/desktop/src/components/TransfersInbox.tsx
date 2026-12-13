@@ -54,7 +54,8 @@ export function TransfersInbox({ engine, state, close, openChat }: {
     void Promise.resolve().then(action).catch(() => setError('Could not update that transfer.')).finally(() => setBusy(null));
   }
   return (
-    <Modal open onClose={close} title="Transfers">
+    <Modal open onClose={close} title="Transfers" className="transfers-modal">
+      {!loaded && !loadFailed && !displayed.size ? <p role="status" className="muted small">Loading transfers…</p> : null}
       {!displayed.size && loaded ? <p className="muted small">No file transfers yet.</p> : null}
       {loadFailed ? <p role="alert" className="error-text small">Could not load transfers.</p> : null}
       {error ? <p role="alert" className="error-text small">{error}</p> : null}
@@ -63,10 +64,13 @@ export function TransfersInbox({ engine, state, close, openChat }: {
           const pct = progress.get(file.id);
           return (
             <li key={file.id}>
-              <div>
-                <button type="button" className="button ghost small" onClick={() => openChat(file.conversation)}>{file.name}</button>
+              <div className="transfer-info">
+                <button type="button" className="button ghost small transfer-name" onClick={() => openChat(file.conversation)}>{file.name}</button>
                 <p className="muted small">{labels[file.state] ?? file.state}</p>
-                {pct !== undefined && (file.state === 'sending' || file.state === 'receiving') ? <progress aria-label="Transfer progress" value={pct} max={1} /> : null}
+                {pct !== undefined && (file.state === 'sending' || file.state === 'receiving') ? <div className="transfer-progress">
+                  <progress aria-label={`Transfer progress for ${file.name}`} value={pct} max={1} />
+                  <span aria-hidden="true">{Math.round(Math.max(0, Math.min(1, pct)) * 100)}%</span>
+                </div> : null}
               </div>
               {file.outgoing && file.state !== 'complete' && file.state !== 'wifi' ? (
                 <button type="button" className="button secondary small" disabled={busy !== null} onClick={() => act(file)}>

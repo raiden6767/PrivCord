@@ -59,7 +59,7 @@ fun LockScreen(onUnlocked: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            BrandMark(72)
+            BlinkingMark(72)
             Spacer(Modifier.height(28.dp))
             Text("Welcome back", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(8.dp))

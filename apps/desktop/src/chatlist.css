@@ -157,7 +157,7 @@
 
 /* ---------- Message box: a tonal field (attach, text, send later) with one round button beside it, as on the phone ---------- */
 .composer-shell {
-  padding: 8px 20px 16px;
+  padding: 8px 20px max(16px, env(safe-area-inset-bottom));
 }
 .composer {
   align-items: flex-end;
@@ -260,7 +260,7 @@
 
 @media (max-width: 720px) {
   .composer-shell {
-    padding: 6px 10px 10px;
+    padding: 6px 10px max(12px, env(safe-area-inset-bottom));
   }
 }
 
@@ -314,4 +314,47 @@
 [data-theme='dark'] .avatar {
   background: var(--tonal-strong);
   color: var(--text);
+}
+
+/* Shared cues stay readable on each theme's selected and unselected rows. */
+.chat-cue, .link-step {
+  color: var(--text);
+  background: var(--tonal-strong);
+  font-size: .8rem;
+  font-weight: 650;
+  padding: .18em .55em;
+  border-radius: .55rem;
+  width: fit-content;
+}
+.chat-row.active .chat-cue { background: var(--surface); }
+.chat-row .chat-row-pin { color: var(--text-soft); }
+.chat-actions { display: grid; gap: 8px; }
+.chat-actions .button { justify-content: flex-start; min-height: 44px; }
+.delivery-indicator.inspect-status {
+  min-width: 28px;
+  min-height: 28px;
+  justify-content: center;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.delivery-indicator.inspect-status .read { color: inherit; filter: none; }
+.delivery-indicator.inspect-status:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+:is(.modal, .chat-panel, .sidebar) :is(button, a, [role="slider"]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.modal-header > div, .chat-header > div { min-width: 0; overflow-wrap: anywhere; }
+.modal-footer { flex-wrap: wrap; }
+@media (min-width: 1100px) {
+  .app-shell:not(.with-details) { grid-template-columns: clamp(292px, 24vw, 370px) minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
