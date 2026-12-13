@@ -454,11 +454,12 @@ async fn the_administrators_rules_are_enforced() {
         unreachable!()
     };
     assert!(c.publish(&mine(&allowed, 1)).await.0);
-    assert!(c
-        .publish(&make(&allowed, 1, now(), vec![], "no work"))
-        .await
-        .1
-        .starts_with("pow"));
+    // An event without work: one id in 256 starts with a zero byte by chance and would pass, so take one that does not.
+    let lazy = (0u64..)
+        .map(|n| make(&allowed, 1, now(), vec![], &format!("no work {n}")))
+        .find(|e| unhex(e["id"].as_str().unwrap())[0] != 0)
+        .unwrap();
+    assert!(c.publish(&lazy).await.1.starts_with("pow"));
     assert!(c.publish(&mine(&allowed, 7)).await.1.starts_with("blocked"));
     assert!(c.publish(&mine(&blocked, 1)).await.1.starts_with("blocked"));
     assert!(c
