@@ -1642,7 +1642,9 @@ private fun Composer(
                         Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 2 GB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                androidx.compose.material3.TextField(
+                // A plain field with its own padding: the stock TextField adds 16 dp before the text, which left a wide gap after the clip.
+                val fieldSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                androidx.compose.foundation.text.BasicTextField(
                     value = text,
                     onValueChange = {
                         if (countCodePoints(it) <= MAX_TEXT_LENGTH + 200) {
@@ -1650,23 +1652,36 @@ private fun Composer(
                             if (error != null) error = null
                         }
                     },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(field),
-                    placeholder = { Text(if (connected) "Message" else "Message (sent when you connect)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp).focusRequester(field),
                     maxLines = 6,
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Send,
                         capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
                     ),
                     keyboardActions = KeyboardActions(onSend = { send() }),
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    colors = androidx.compose.material3.TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    interactionSource = fieldSource,
+                    decorationBox = { inner ->
+                        androidx.compose.material3.TextFieldDefaults.DecorationBox(
+                            value = text,
+                            innerTextField = inner,
+                            enabled = true,
+                            singleLine = false,
+                            visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+                            interactionSource = fieldSource,
+                            placeholder = { Text(if (connected) "Message" else "Message (sent when you connect)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            contentPadding = PaddingValues(start = 4.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
+                            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                    },
                 )
                 if (!isChannel && text.isNotBlank()) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { quickTimes { list -> if (list.isEmpty()) pickTimeAndSchedule() else quickChoices = list } }, enabled = canSend, modifier = Modifier.size(48.dp)) {
@@ -1921,7 +1936,7 @@ private fun decodeUpright(bytes: ByteArray, maxSide: Int): androidx.compose.ui.g
     return android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).asImageBitmap()
 }
 
-private const val WAVE_BARS = 48
+private const val WAVE_BARS = 32
 
 /** Bar heights by message id, so a bubble scrolled back into view does not decode its voice note again. */
 private val waveformCache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
@@ -2023,9 +2038,10 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             p.play()
         }
     }
-    val playSize = 48.dp
-    val gap = 10.dp
-    Column(Modifier.widthIn(min = 200.dp)) {
+    val playSize = 40.dp
+    val gap = 8.dp
+    // A fixed, compact width: the waveform used to fill whatever room the bubble allowed, so the bubble grew to four fifths of the row.
+    Column(Modifier.width(216.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
                 onClick = { toggle() }, enabled = file != null, shape = CircleShape,
@@ -2043,7 +2059,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
             }
             Spacer(Modifier.width(gap))
             val bars = peaks
-            val timeline = Modifier.weight(1f).height(48.dp)
+            val timeline = Modifier.weight(1f).height(playSize)
                 .pointerInput(file) {
                     if (file != null) detectTapGestures { point ->
                         if (this.size.width > 0) seekToFraction(point.x / this.size.width)
@@ -2058,7 +2074,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 }
             Box(modifier = timeline, contentAlignment = Alignment.Center) {
                 if (bars != null) {
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                         val played = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
                         val slot = this.size.width / bars.size
                         val barWidth = slot * 0.6f
@@ -2081,7 +2097,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         val shown = if (player != null) position else duration
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(playSize + gap))
@@ -2101,7 +2117,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 Text(
                     (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
                     style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             }
         }
