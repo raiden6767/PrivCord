@@ -5,6 +5,29 @@ import org.junit.Test
 
 class ManualSessionTest {
     @Test
+    fun rejectedAnswerCanRetryButOverlappingRepliesCannotReplaceTheCard() {
+        val session = ManualSession<String>(null)
+        session.beginAnswer("first")
+        check(runCatching { session.beginAnswer("second") }.isFailure)
+        assertEquals("first", session.peerCard)
+        session.rejectAnswer()
+        session.beginAnswer("retry")
+        assertEquals("retry", session.peerCard)
+    }
+
+    @Test
+    fun responderRejectsRepliesAndOnlyOneConfirmationCanRun() {
+        val session = ManualSession<String>("friend")
+        check(runCatching { session.beginAnswer("other") }.isFailure)
+        check(session.beginConfirmation())
+        check(!session.beginConfirmation())
+        session.retryConfirmation()
+        check(session.beginConfirmation())
+        session.bind("friend", {}, { _, _ -> })
+        check(!session.beginConfirmation())
+    }
+
+    @Test
     fun confirmedConnectionsKeepSeparatePeersAndOrderedFrames() {
         val first = ManualSession<String>("one")
         val second = ManualSession<String>("two")

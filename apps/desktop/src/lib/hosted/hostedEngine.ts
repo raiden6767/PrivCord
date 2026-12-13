@@ -109,6 +109,7 @@ function fromBase64(text: string): Uint8Array {
 export class HostedChatEngine implements ChatEngineApi {
   private readonly engine: HostedEngine;
   private runtime: HostedRuntime | null = null;
+  private manualGeneration = 0;
   private snapshot: DesktopSnapshot | null = null;
   private revision: string | null = null;
   private clearing = false;
@@ -1079,21 +1080,30 @@ export class HostedChatEngine implements ChatEngineApi {
   async createManualOffer(uid: string): Promise<string> {
     if (!this.runtime) throw new Error('The engine is not ready yet.');
     if (!this.state.contacts.some((c) => c.uid === uid)) throw new Error('Add this friend first.');
+    this.manualGeneration++;
     return this.encodeManual('offer', await this.runtime.manualOffer(uid));
   }
 
   async applyManualAnswer(code: string): Promise<void> {
+    const runtime = this.runtime;
+    if (!runtime) throw new Error('The engine is not ready yet.');
+    const generation = this.manualGeneration;
     const { from, sdp } = await this.decodeManual(code, 'answer');
-    await this.runtime?.manualApply(from, sdp);
+    if (generation !== this.manualGeneration || runtime !== this.runtime) throw new Error('This connection attempt ended.');
+    await runtime.manualApply(from, sdp);
   }
 
   async acceptManualOffer(code: string): Promise<string> {
+    const runtime = this.runtime;
+    if (!runtime) throw new Error('The engine is not ready yet.');
+    const generation = ++this.manualGeneration;
     const { from, sdp } = await this.decodeManual(code, 'offer');
-    if (!this.runtime) throw new Error('The engine is not ready yet.');
-    return this.encodeManual('answer', await this.runtime.manualAccept(from, sdp));
+    if (generation !== this.manualGeneration || runtime !== this.runtime) throw new Error('This connection attempt ended.');
+    return this.encodeManual('answer', await runtime.manualAccept(from, sdp));
   }
 
   cancelManual(): void {
+    this.manualGeneration++;
     this.runtime?.cancelManual();
   }
 

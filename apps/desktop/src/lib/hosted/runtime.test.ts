@@ -660,3 +660,44 @@ it('does not refresh transfer UI on every frame of a large upload', async () => 
     expect(updates).toBeLessThanOrEqual(102);
   } finally { t.runtime.stop(); }
 });
+
+it('does not apply pasted answers to automatic offers or to manual responders', async () => {
+  const t = setup();
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe', { mailbox: 'mb' });
+    t.hub.state = 'online';
+    t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+    await flush();
+    const automatic = vi.spyOn(t.transports[0]!, 'applyAnswer');
+    await expect(t.runtime.manualApply('bbb', 'wrong')).rejects.toThrow(/offer/i);
+    expect(automatic).not.toHaveBeenCalled();
+    await t.runtime.manualAccept('ccc', 'their offer');
+    await expect(t.runtime.manualApply('ccc', 'wrong')).rejects.toThrow(/offer/i);
+  } finally { t.runtime.stop(); }
+});
+
+it('allows retry after a rejected answer but never submits the same offer twice', async () => {
+  const t = setup();
+  try {
+    await t.runtime.manualOffer('bbb');
+    const apply = vi.spyOn(t.transports[0]!, 'applyAnswer').mockRejectedValueOnce(new Error('bad reply'));
+    await expect(t.runtime.manualApply('bbb', 'bad')).rejects.toThrow('bad reply');
+    const pending = t.runtime.manualApply('bbb', 'good');
+    await expect(t.runtime.manualApply('bbb', 'duplicate')).rejects.toThrow();
+    await pending;
+    await expect(t.runtime.manualApply('bbb', 'another')).rejects.toThrow();
+    expect(apply).toHaveBeenCalledTimes(2);
+  } finally { t.runtime.stop(); }
+});
+
+it('rejects cancelled replies and does not recreate a transport after shutdown', async () => {
+  const t = setup();
+  await t.runtime.manualOffer('bbb');
+  const pending = t.runtime.manualApply('bbb', 'answer');
+  t.runtime.cancelManual();
+  await expect(pending).rejects.toThrow(/ended/);
+  t.runtime.stop();
+  await expect(t.runtime.manualOffer('bbb')).rejects.toThrow();
+  expect(t.transports).toHaveLength(1);
+});

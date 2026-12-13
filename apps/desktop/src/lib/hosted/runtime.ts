@@ -88,6 +88,7 @@ interface Link {
   incomingOffer?: string;
   localAnswer?: string;
   applyingAnswer?: boolean;
+  awaitingManualAnswer?: boolean;
   /** Frames the engine wants sent, in order. */
   outbound: string[];
   writing: boolean;
@@ -386,6 +387,7 @@ export class HostedRuntime {
     try {
       const offer = await link.transport.createOffer();
       if (this.links.get(peer) !== link) throw new Error('This connection attempt ended.');
+      link.awaitingManualAnswer = true;
       return offer;
     } catch (error) {
       if (this.links.get(peer) === link) this.closeLink(peer, false);
@@ -410,8 +412,15 @@ export class HostedRuntime {
   /** The friend's answer to our offer. */
   async manualApply(peer: string, sdp: string): Promise<void> {
     const link = this.links.get(peer);
-    if (!link) throw new Error('There is no offer waiting for that friend. Start again from "Make an offer".');
-    await link.transport.applyAnswer(sdp);
+    if (!link?.manual || !link.awaitingManualAnswer || link.transport.isOpen) throw new Error('There is no offer waiting for that friend. Start again from "Make an offer".');
+    link.awaitingManualAnswer = false;
+    try {
+      await link.transport.applyAnswer(sdp);
+      if (this.links.get(peer) !== link) throw new Error('This connection attempt ended.');
+    } catch (error) {
+      if (this.links.get(peer) === link) link.awaitingManualAnswer = true;
+      throw error;
+    }
   }
 
   cancelManual(): void {
@@ -522,6 +531,7 @@ export class HostedRuntime {
   }
 
   private newLink(peer: string): Link {
+    if (this.stopped) throw new Error('The engine is not ready yet.');
     // Private mode: a WebRTC connection would go around Tor and show our address, so there are none.
     if (this.ble.get(peer)?.isOpen) throw new Error('This friend is already connected over Bluetooth.');
     if (this.o.network().torMode) throw new Error('Direct connections are off in private mode (Tor).');

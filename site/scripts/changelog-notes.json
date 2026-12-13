@@ -1,4 +1,12 @@
 {
+  "manual-code-retries": [
+    {
+      "title": "More reliable connections with manual codes",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord checks that a reply belongs to a waiting manual connection. Android also waits for a safety number before asking you to confirm.",
+      "why": "Pasting a reply twice or cancelling while a code was being checked could interrupt a connection or leave you waiting."
+    }
+  ],
   "android-emergency-settings": [
     {
       "title": "Faster emergency erase and clearer update controls",

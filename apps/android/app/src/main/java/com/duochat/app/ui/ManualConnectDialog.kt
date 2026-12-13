@@ -417,8 +417,8 @@ fun ManualConnectDialog(
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onConfirmPeer,
-                    enabled = state.manual.trust == PeerTrust.UNVERIFIED ||
-                        state.manual.trust == PeerTrust.VERIFIED,
+                    enabled = !safety.isNullOrBlank() && (state.manual.trust == PeerTrust.UNVERIFIED ||
+                        state.manual.trust == PeerTrust.VERIFIED),
                 ) {
                     Icon(
                         Icons.Filled.Shield,

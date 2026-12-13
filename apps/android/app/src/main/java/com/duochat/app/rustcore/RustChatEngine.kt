@@ -1842,6 +1842,7 @@ class RustChatEngine(
         )
         val old = manual
         manual = session
+        _state.update { it.copy(manual = ManualState()) }
         old?.transport?.close()
         return session
     }
@@ -1850,11 +1851,16 @@ class RustChatEngine(
         val card = session.peerCard ?: return
         val preview = call { previewInvite(card) }.getOrNull()
         if (manual !== session) return
+        if (preview == null || preview.safetyNumber.isBlank()) {
+            cancelManual()
+            say("Could not verify the connection code. Exchange fresh codes and try again.")
+            return
+        }
         _state.update {
             it.copy(
                 manual = ManualState(
                     p2pState = P2PState.CONNECTED, connected = true, trust = PeerTrust.UNVERIFIED,
-                    safetyNumber = preview?.safetyNumber, peerName = preview?.name,
+                    safetyNumber = preview.safetyNumber, peerName = preview.name,
                 ),
             )
         }
@@ -1872,10 +1878,17 @@ class RustChatEngine(
     }
 
     override suspend fun applyManualAnswer(code: String) {
-        val (sdp, card) = decodeCode(code, "answer")
         val session = manual ?: throw IllegalStateException("Create an offer before pasting an answer.")
-        session.peerCard = card
-        session.transport.applyAnswer(sdp)
+        val (sdp, card) = decodeCode(code, "answer")
+        check(manual === session) { "Offer cancelled." }
+        session.beginAnswer(card)
+        try {
+            session.transport.applyAnswer(sdp)
+        } catch (e: Exception) {
+            session.rejectAnswer()
+            throw e
+        }
+        check(manual === session || session.bound != null) { "Offer cancelled." }
     }
 
     override suspend fun acceptManualOffer(code: String): String {
@@ -1897,10 +1910,18 @@ class RustChatEngine(
             if (manual !== session) return@launch
             val card = session.peerCard ?: return@launch
             val t = session.transport
-            if (!t.isOpen) return@launch
-            val uid = call { acceptInvite(card) }.getOrElse { say(it.message ?: "Could not add them."); return@launch }
+            if (!t.isOpen || _state.value.manual.safetyNumber.isNullOrBlank() || !session.beginConfirmation()) return@launch
+            val uid = call { acceptInvite(card) }.getOrElse {
+                session.retryConfirmation()
+                say(it.message ?: "Could not add them.")
+                return@launch
+            }
             if (manual !== session || !t.isOpen) return@launch
-            call { setChecked(uid, true) }
+            call { setChecked(uid, true) }.getOrElse {
+                session.retryConfirmation()
+                say("Could not save verification. Try confirming again.")
+                return@launch
+            }
             if (manual !== session || !t.isOpen) return@launch
             stopSender(uid)
             links.put(uid, t)?.close()
