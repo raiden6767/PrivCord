@@ -67,7 +67,7 @@ rule(r"protocol/src/recovery/index\.ts", "Re-exports", "n/a", "Tooling", RETIRED
 rule(r"desktop/src/lib/(p2p|network|ble|bleLink)(\.test)?\.ts", "WebRTC peer connection and BLE link on the desktop", "Transport adapters (stay); link policy moves to engine", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/bleFraming(\.test)?\.ts", "BLE chunk framing and rotating tags", "domain::ble, crypto::ble", "Domain", PORTED, "M7/M8", "docs/ble-vectors.json: chunking, every reassembly error, 64 KiB, tags")
 rule(r"desktop/src/lib/(secureStore|sealedSettings)(\.test)?\.ts", "Secure storage and at-rest encryption helpers", "SecureStore adapter (Tauri keyring)", "Adapter", ADAPTER, "Stays")
-rule(r"desktop/src/lib/identity\.ts", "Identity load and create", "crypto::identity + engine", "Engine", PORTED, "M7")
+rule(r"desktop/src/lib/identity(\.test)?\.ts", "Identity load and create", "crypto::identity + engine", "Engine", PORTED, "M7")
 rule(r"desktop/src/lib/insightInputs(\.test)?\.ts", "Shapes app state into inputs of the engine insights (signaling words, quiet-now, unread sum, window title)", "UI glue (stays); the rules live in engine::insights", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/myServer(Loop|\.test)?\.ts", "\"Use my server\": finds a PrivCord server from one address, reads its relay and STUN/TURN, refreshes the short-lived TURN login", "UI/settings glue (stays); the server side is crates/privcord-server", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/connectionStage(\.test)?\.ts", "Words and steps for how far one friend's connection has got, from facts the engine reports", "UI wording (stays); the facts come from the engine", "UI", UI, "Stays")
