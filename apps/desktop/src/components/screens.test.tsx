@@ -509,7 +509,7 @@ it('unloads a distant attachment and reloads it when it returns to view', async 
   }
 });
 
-it('keeps recovery visible and opens advanced settings only when enabled', async () => {
+it('keeps recovery visible and always lists the advanced sections', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const currentRoot = createRoot(host);
@@ -517,7 +517,7 @@ it('keeps recovery visible and opens advanced settings only when enabled', async
   const noop = () => {};
   const state = baseState();
   function Screen() {
-    const [prefs, setPrefs] = useState({ ...settings, advanced: false });
+    const [prefs, setPrefs] = useState({ ...settings });
     return <SettingsDialog open initialSection="security" state={state} engine={null}
       settings={prefs} updateSettings={(patch) => setPrefs((current) => ({ ...current, ...patch }))}
       onClose={noop} onOpenNuke={noop} onOpenClearChats={noop} onOpenRecovery={noop} />;
@@ -526,17 +526,11 @@ it('keeps recovery visible and opens advanced settings only when enabled', async
   await act(async () => currentRoot.render(<Screen />));
   const tab = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
     .find((button) => button.textContent?.trim() === label);
-  const advanced = document.querySelector<HTMLButtonElement>('[aria-label="Show advanced settings"]')!;
   expect(document.body.textContent).toContain('Restore from phrase');
-  expect(tab('Diagnostics and storage')).toBeUndefined();
+  expect(document.querySelector('[aria-label="Show advanced settings"]')).toBeNull();
 
-  act(() => advanced.click());
   act(() => tab('Diagnostics and storage')!.click());
   expect(tab('Diagnostics and storage')?.getAttribute('aria-selected')).toBe('true');
-
-  act(() => advanced.click());
-  expect(tab('Diagnostics and storage')).toBeUndefined();
-  expect(tab('Profile')?.getAttribute('aria-selected')).toBe('true');
   act(() => tab('Appearance')!.click());
   const press = (selector: string) => act(() => document.querySelector<HTMLButtonElement>(selector)!.click());
   press('.palette-trigger');

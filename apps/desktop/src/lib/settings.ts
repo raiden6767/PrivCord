@@ -27,8 +27,6 @@ export interface AppSettings {
   updateSnoozedUntil: number;
   /** The build "Later" put off: a newer build is offered at once. */
   updateSnoozedFor: number;
-  /** Show the advanced options in Settings (beginners see the short list). */
-  advanced: boolean;
 }
 
 export const ACCENTS = [
@@ -53,7 +51,6 @@ const DEFAULTS: AppSettings = {
   updateChecks: true,
   updateSnoozedUntil: 0,
   updateSnoozedFor: 0,
-  advanced: false,
 };
 
 export function parseSettings(raw: string | null): AppSettings {
@@ -87,7 +84,6 @@ export function parseSettings(raw: string | null): AppSettings {
         typeof parsed.updateSnoozedUntil === 'number' && Number.isFinite(parsed.updateSnoozedUntil) ? parsed.updateSnoozedUntil : DEFAULTS.updateSnoozedUntil,
       updateSnoozedFor:
         typeof parsed.updateSnoozedFor === 'number' && Number.isFinite(parsed.updateSnoozedFor) ? parsed.updateSnoozedFor : DEFAULTS.updateSnoozedFor,
-      advanced: typeof parsed.advanced === 'boolean' ? parsed.advanced : DEFAULTS.advanced,
       displayName:
         typeof parsed.displayName === 'string'
           ? parsed.displayName.trim().slice(0, 40)

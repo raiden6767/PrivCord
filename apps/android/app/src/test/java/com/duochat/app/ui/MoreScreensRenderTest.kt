@@ -197,10 +197,10 @@ open class MoreScreensRenderTest {
     }
 
     @Test fun settingsAllDefaultsDark() = snapshot { settings(AppSettings(theme = "dark")) }
-    @Test fun settingsAdvancedDark() = snapshot { settings(AppSettings(theme = "dark", advanced = true)) }
-    @Test fun settingsPanicAndLockOff() = snapshot { settings(AppSettings(theme = "light", advanced = true, panicWipe = true, appLock = false)) }
+    @Test fun settingsAdvancedDark() = snapshot { settings(AppSettings(theme = "dark")) }
+    @Test fun settingsPanicAndLockOff() = snapshot { settings(AppSettings(theme = "light", panicWipe = true, appLock = false)) }
     @Test fun settingsWithManyDevicesAndRequests() = snapshot {
-        settings(AppSettings(theme = "dark", advanced = true), base.copy(requests = listOf(InviteRequest("r", "Someone", "1 2 3"))))
+        settings(AppSettings(theme = "dark"), base.copy(requests = listOf(InviteRequest("r", "Someone", "1 2 3"))))
     }
 
     // ---- dialogs ----
