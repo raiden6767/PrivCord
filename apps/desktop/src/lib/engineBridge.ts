@@ -101,12 +101,11 @@ export class HostedEngine {
   }
 
   /** Queue a call that must stay in order with the other inbound calls, retrying while the engine is busy. */
-  private ordered(command: string, args: Record<string, unknown>): Promise<void> {
+  private ordered(command: string, args: Record<string, unknown>): Promise<unknown> {
     const run = async () => {
       for (let tries = 0; ; tries += 1) {
         try {
-          await this.bridge.invoke(command, args);
-          return;
+          return await this.bridge.invoke(command, args);
         } catch (error) {
           if (!isBusy(error) || tries >= BUSY_GIVE_UP_TRIES) throw error;
           await sleep(BUSY_RETRY_MS);
@@ -115,24 +114,26 @@ export class HostedEngine {
     };
     const next = this.inbound.then(run, run);
     // A failed call must not stop the ones behind it.
-    this.inbound = next.catch(() => undefined);
+    this.inbound = next.then(() => undefined, () => undefined);
     return next;
   }
 
-  linkUp(peer: string, path: PathName, kind: LinkKindName): Promise<void> {
-    return this.ordered('link_up', { peer, path, kind });
+  /** Rejects when the shell ignored it (its LAN socket to `peer` is up): the caller must close that link, not count it up. */
+  async linkUp(peer: string, path: PathName, kind: LinkKindName): Promise<void> {
+    const result = await this.ordered('link_up', { peer, path, kind });
+    if ((result as { ignored?: boolean } | null)?.ignored) throw new Error('link ignored: a LAN link to this friend is up');
   }
 
-  linkDown(peer: string): Promise<void> {
-    return this.ordered('link_down', { peer });
+  async linkDown(peer: string): Promise<void> {
+    await this.ordered('link_down', { peer });
   }
 
-  frameReceived(peer: string, frame: string): Promise<void> {
-    return this.ordered('frame_received', { peer, frame });
+  async frameReceived(peer: string, frame: string): Promise<void> {
+    await this.ordered('frame_received', { peer, frame });
   }
 
-  signalBlob(mailbox: string, blob: string): Promise<void> {
-    return this.ordered('signal_blob', { mailbox, blob });
+  async signalBlob(mailbox: string, blob: string): Promise<void> {
+    await this.ordered('signal_blob', { mailbox, blob });
   }
 
   sendRecipients(): Promise<import('./quickSend').SendTarget[]> {

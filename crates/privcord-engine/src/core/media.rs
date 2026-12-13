@@ -39,6 +39,9 @@ const ASK_LINK_AGAIN_MS: i64 = 30 * 60 * 1000;
 const FIRST_ASK_AFTER_MS: i64 = 5 * 60 * 1000;
 /// How long the pieces wait on the relay (its longest).
 const MEDIA_TTL_SEC: u32 = 7 * 24 * 3600;
+/// The largest piece sent over Bluetooth: after both encryption layers it stays well under the 64 KiB BLE message
+/// limit. A file whose sealed chunks (fixed at 32 KiB) are bigger is not served over Bluetooth; it goes by the relay.
+pub(super) const BLE_PIECE_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Wanted {
@@ -817,6 +820,9 @@ impl Core {
             return;
         };
         if sealed.reference.root != r.root {
+            return;
+        }
+        if self.on_bluetooth(peer) && sealed.chunks.iter().any(|c| c.len() > BLE_PIECE_BYTES) {
             return;
         }
         let codec = privcord_domain::codec::encode;

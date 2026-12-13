@@ -112,11 +112,11 @@ impl Core {
     /// device has its own and the account's is no use to it) and this device's, once the account has several devices.
     pub(super) fn own_mailboxes(&self) -> Vec<String> {
         let mut out = Vec::new();
-        let gen = self.inbox_generation();
-        // Older generations stay listened to for a while: a friend who has not heard of the new one yet still posts there.
+        // Older generations stay listened to while a friend may not have heard of the new one yet: they still post there.
+        let gens = self.inbox_generations_held();
         let inboxes = |a: &UserId| -> Vec<String> {
-            (gen.saturating_sub(2)..=gen)
-                .filter_map(|g| self.own_inbox_mailbox_gen(a, g))
+            gens.iter()
+                .filter_map(|g| self.own_inbox_mailbox_gen(a, *g))
                 .collect()
         };
         if let (Some(uid), true) = (&self.uid, self.identity.is_some()) {
@@ -623,7 +623,7 @@ impl Core {
                 ) else {
                     return;
                 };
-                let frame = match text("g") {
+                let mut frame = match text("g") {
                     Some(g) => {
                         json!({ "v": 1, "kind": "gmsg", "groupId": g, "messageId": id, "text": body, "clientCreatedAt": at })
                     }
@@ -631,6 +631,15 @@ impl Core {
                         json!({ "v": 1, "kind": "message", "messageId": id, "clientMessageId": id, "senderId": person.as_str(), "text": body, "clientCreatedAt": at })
                     }
                 };
+                // The quoted message, when it is a reply (older apps send none): a malformed one is dropped, not the message.
+                if let (Some(r), Some(o)) = (
+                    payload
+                        .get("r")
+                        .and_then(privcord_domain::message::ReplyRef::from_value),
+                    frame.as_object_mut(),
+                ) {
+                    o.insert("replyTo".into(), json!(r));
+                }
                 self.relay_inbound = true;
                 if text("g").is_some() {
                     self.on_group_message(&from, &frame);
@@ -764,10 +773,12 @@ impl Core {
                 let Some(whole) = self.message(&entry.message_id) else {
                     continue;
                 };
-                vec![
-                    json!({ "t": "msg", "id": whole.message.message_id, "text": whole.message.text,
-                    "at": whole.message.client_created_at, "g": g.as_str() }),
-                ]
+                let mut payload = json!({ "t": "msg", "id": whole.message.message_id, "text": whole.message.text,
+                    "at": whole.message.client_created_at, "g": g.as_str() });
+                if let (Some(r), Some(o)) = (&whole.message.reply_to, payload.as_object_mut()) {
+                    o.insert("r".into(), json!(r));
+                }
+                vec![payload]
             } else {
                 // A file (voice note, photo, anything): its offer and every chunk, each sealed to the member, in order.
                 // Both helpers get the same sealed copies; the member keeps the first of each and skips repeats.
@@ -897,6 +908,9 @@ impl Core {
                 (&row.conversation, payload.as_object_mut())
             {
                 o.insert("g".into(), json!(g.as_str()));
+            }
+            if let (Some(r), Some(o)) = (&row.message.reply_to, payload.as_object_mut()) {
+                o.insert("r".into(), json!(r));
             }
             let was_queued = row.message.delivery_state == DeliveryState::Queued;
             let key = (entry.message_id.clone(), entry.recipient.clone());

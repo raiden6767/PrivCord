@@ -127,9 +127,17 @@ fn init(
     migrations: &[&str],
     backup_of: Option<&Path>,
 ) -> Result<(), StorageError> {
+    // Lets `reclaim` give freed pages back to the file system. Only takes effect on a database with no tables yet (a
+    // new one); an older database keeps reusing its free pages instead (a full VACUUM at open could need twice the
+    // database's size on a nearly full disk and stall the start, so it is not done).
+    conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")
+        .map_err(unavailable)?;
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(unavailable)?;
     conn.pragma_update(None, "journal_mode", "WAL")
+        .map_err(unavailable)?;
+    // After a checkpoint the write-ahead log is cut back to this size instead of keeping its largest size forever.
+    conn.pragma_update(None, "journal_size_limit", WAL_LIMIT)
         .map_err(unavailable)?;
     // Deleted rows are overwritten, not just unlinked, so an erase leaves nothing readable in the free pages.
     conn.pragma_update(None, "secure_delete", true)
@@ -163,7 +171,12 @@ fn init(
             );
             conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
                 .map_err(unavailable)?;
-            std::fs::copy(path, path.with_file_name(name)).map_err(unavailable)?;
+            // The copy is a safety net, not a condition: without room for it (or when copying fails part way) the
+            // partial copy goes and the migration runs without it (each step is its own transaction anyway).
+            let bak = path.with_file_name(name);
+            if !has_room(path, file_len(path)) || std::fs::copy(path, &bak).is_err() {
+                let _ = std::fs::remove_file(&bak);
+            }
         }
         for (i, sql) in migrations
             .iter()
@@ -216,7 +229,30 @@ fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
 /// old journal files and pre-migration copies, which may hold readable pages, are removed.
 fn encrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<(), StorageError> {
     let tmp = sibling(path, ".encrypting");
-    let _ = std::fs::remove_file(&tmp);
+    let drop_tmp = || {
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(sibling(&tmp, suffix));
+        }
+    };
+    drop_tmp();
+    // A copy that cannot be finished (a full disk) must not stay behind: it would hold part of the messages, and the
+    // next start would try (and fail) again with even less room.
+    let made = write_encrypted_copy(path, &tmp, key);
+    if made.is_err() {
+        drop_tmp();
+    }
+    made?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        drop_tmp();
+        unavailable(e)
+    })?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(sibling(path, suffix));
+    }
+    Ok(())
+}
+
+fn write_encrypted_copy(path: &Path, tmp: &Path, key: &[u8; 32]) -> Result<(), StorageError> {
     {
         let conn = Connection::open(path).map_err(unavailable)?;
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -224,12 +260,19 @@ fn encrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<(), StorageError> {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(unavailable)?;
+        // Only start when the copy fits (the encrypted copy is about the size of the checkpointed file).
+        if !has_room(path, file_len(path)) {
+            return Err(StorageError::Unavailable);
+        }
         let target = tmp.to_str().ok_or(StorageError::Unavailable)?;
         conn.execute(
             "ATTACH DATABASE ?1 AS encrypted KEY ?2",
             rusqlite::params![target, &*key_pragma(key)],
         )
         .map_err(unavailable)?;
+        // Set before the export creates any table, so the encrypted database can give freed pages back.
+        conn.execute_batch("PRAGMA encrypted.auto_vacuum = INCREMENTAL")
+            .map_err(unavailable)?;
         conn.query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(()))
             .map_err(unavailable)?;
         conn.execute_batch(&format!("PRAGMA encrypted.user_version = {version}"))
@@ -237,11 +280,44 @@ fn encrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<(), StorageError> {
         conn.execute_batch("DETACH DATABASE encrypted")
             .map_err(unavailable)?;
     }
-    std::fs::rename(&tmp, path).map_err(unavailable)?;
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let _ = std::fs::remove_file(sibling(path, suffix));
-    }
     Ok(())
+}
+
+/// The cap on the write-ahead log once checkpointed (bytes).
+const WAL_LIMIT: i64 = 64 << 20;
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len())
+}
+
+/// Bytes free on the file system that holds `path` (`None` if it cannot be told).
+fn available_space(path: &Path) -> Option<u64> {
+    let dir = path.parent()?;
+    fs4::available_space(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    })
+    .ok()
+}
+
+/// Is there room for `bytes` more, with a margin left for the database's own writes? An unknown answer counts as yes
+/// (the write then fails cleanly if there is not).
+fn has_room(path: &Path, bytes: u64) -> bool {
+    available_space(path).is_none_or(|free| free > bytes.saturating_add(16 << 20))
+}
+
+/// Give space back after a large delete: free pages are returned to the file system (where the database was made with
+/// incremental auto-vacuum) and the write-ahead log is emptied and cut back. Best effort: the delete itself has already
+/// committed, and on a full disk this may fail and is simply tried again after the next delete.
+fn reclaim(conn: &Connection) {
+    // Each step frees one page, so the statement is run to its end (a single step would free one page only).
+    if let Ok(mut stmt) = conn.prepare("PRAGMA incremental_vacuum") {
+        if let Ok(mut rows) = stmt.query([]) {
+            while let Ok(Some(_)) = rows.next() {}
+        }
+    }
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
 }
 
 /// Remove pre-migration copies: before the database is opened only the unencrypted ones (an interruption between
@@ -898,7 +974,16 @@ impl Storage for SqliteStorage {
             // On any error the transaction is dropped without commit, which rolls back every earlier op in the batch.
             apply_op(&tx, op)?;
         }
-        tx.commit().map_err(unavailable)
+        tx.commit().map_err(unavailable)?;
+        if batch.iter().any(|op| {
+            matches!(
+                op,
+                StorageOp::Erase(_) | StorageOp::DeleteMessage(_) | StorageOp::Tombstone(_)
+            )
+        }) {
+            reclaim(&conn);
+        }
+        Ok(())
     }
 
     fn contacts(&self) -> Result<Vec<StoredContact>, StorageError> {
@@ -1112,13 +1197,7 @@ impl Storage for SqliteStorage {
 
     fn free_bytes(&self) -> Option<u64> {
         let conn = self.conn.lock().ok()?;
-        let dir = std::path::Path::new(conn.path()?).parent()?.to_path_buf();
-        let dir = if dir.as_os_str().is_empty() {
-            ".".into()
-        } else {
-            dir
-        };
-        fs4::available_space(dir).ok()
+        available_space(Path::new(conn.path()?))
     }
 
     fn part_write(
@@ -1135,6 +1214,18 @@ impl Storage for SqliteStorage {
             return Err(StorageError::Rejected);
         }
         let conn = self.lock();
+        // A file already stored under this id owns its chunks: a late piece must not reset them.
+        let committed: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT size FROM files WHERE message_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        if matches!(committed, Some(Some(_))) {
+            return Err(StorageError::Rejected);
+        }
         let have: Option<i64> = conn
             .query_row(
                 "SELECT size FROM file_stage WHERE message_id = ?1",
@@ -1197,8 +1288,9 @@ impl Storage for SqliteStorage {
              AND message_id NOT IN (SELECT message_id FROM files WHERE size IS NOT NULL)",
             params![id.as_str()],
         )
-        .map(|_| ())
-        .map_err(unavailable)
+        .map_err(unavailable)?;
+        reclaim(&conn);
+        Ok(())
     }
 
     fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError> {
@@ -1225,8 +1317,9 @@ impl Storage for SqliteStorage {
              AND message_id NOT IN (SELECT message_id FROM files WHERE size IS NOT NULL)",
             [],
         )
-        .map(|_| ())
-        .map_err(unavailable)
+        .map_err(unavailable)?;
+        reclaim(&conn);
+        Ok(())
     }
 
     fn reactions(&self) -> Result<Vec<StoredReaction>, StorageError> {

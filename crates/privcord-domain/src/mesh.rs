@@ -92,6 +92,9 @@ pub struct MeshOptions {
     /// link, not per sender name: the name inside a message is not verified by relays, so anyone could use up another
     /// person's allowance by writing it into junk.
     pub per_sender_per_minute: usize,
+    /// New messages taken per minute from all links together. Link ids are radio addresses, which a stranger can change
+    /// on every connection to get a fresh per-link allowance; this caps what that buys. Default: five full links.
+    pub per_node_per_minute: usize,
     pub seen_capacity: usize,
     pub carry_ms: u64,
     pub carry_capacity: usize,
@@ -101,6 +104,7 @@ impl Default for MeshOptions {
     fn default() -> Self {
         Self {
             per_sender_per_minute: 60,
+            per_node_per_minute: 300,
             seen_capacity: 4000,
             carry_ms: MESH_CARRY_MS,
             carry_capacity: 300,
@@ -142,6 +146,7 @@ pub struct MeshNode {
     carried: Vec<(String, Carried)>,
     sender_window: HashMap<String, Vec<u64>>,
     sender_order: VecDeque<String>,
+    node_window: VecDeque<u64>,
     options: MeshOptions,
 }
 
@@ -160,6 +165,7 @@ impl MeshNode {
             carried: Vec::new(),
             sender_window: HashMap::new(),
             sender_order: VecDeque::new(),
+            node_window: VecDeque::new(),
             options,
         }
     }
@@ -315,8 +321,19 @@ impl MeshNode {
             .retain(|(_, c)| now_ms.saturating_sub(c.stored_at) <= carry);
     }
 
-    /// At most `per_sender_per_minute` new messages from one sender are passed on; the rest are ignored.
+    /// At most `per_sender_per_minute` new messages from one sender, and `per_node_per_minute` from all of them, are
+    /// passed on; the rest are ignored.
     fn allow_sender(&mut self, from: &str, now_ms: u64) -> bool {
+        while self
+            .node_window
+            .front()
+            .is_some_and(|t| now_ms.saturating_sub(*t) >= 60_000)
+        {
+            self.node_window.pop_front();
+        }
+        if self.node_window.len() >= self.options.per_node_per_minute {
+            return false;
+        }
         let limit = self.options.per_sender_per_minute;
         let window = self.sender_window.entry(from.to_owned()).or_default();
         window.retain(|t| now_ms.saturating_sub(*t) < 60_000);
@@ -324,6 +341,7 @@ impl MeshNode {
             return false;
         }
         window.push(now_ms);
+        self.node_window.push_back(now_ms);
         if !self.sender_order.iter().any(|s| s == from) {
             self.sender_order.push_back(from.to_owned());
         }

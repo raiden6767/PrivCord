@@ -8,7 +8,9 @@
 
 use super::event::{hex, unhex, Event, Id};
 use super::filter::Filter;
-use super::store::{tag_keys, Put, MAX_COUNT, MAX_DTAG_BYTES, MAX_SCAN, MAX_TOMBSTONES};
+use super::store::{
+    tag_keys, Put, MAX_COUNT, MAX_DTAG_BYTES, MAX_PENDING, MAX_SCAN, MAX_TOMBSTONES,
+};
 use crate::record::{Codec, Decoded};
 use redb::{
     Database, Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition,
@@ -40,6 +42,12 @@ const DELETED: Def = TableDefinition::new("deleted");
 const DELETED_ADDRS: Def = TableDefinition::new("deleted_addrs");
 const BANNED: Def = TableDefinition::new("banned");
 const VANISHED: Def = TableDefinition::new("vanished");
+/// Deletions and requests to vanish whose target is not here (anybody can name anything), kept apart from the real ones
+/// and bounded, the oldest forgotten first: a letter (e, a, v) and the key the real table would use, to the entry's place
+/// in line and a time.
+const PENDING: Def = TableDefinition::new("pending_deletions");
+/// Place in line to the key in `PENDING`.
+const PENDING_ORDER: Def = TableDefinition::new("pending_order");
 const META: Def = TableDefinition::new("meta");
 
 const LABEL: &str = "nostr-events";
@@ -47,6 +55,12 @@ const LABEL: &str = "nostr-events";
 /// Times sort as unsigned numbers: flip the sign bit.
 fn t8(t: i64) -> [u8; 8] {
     ((t as u64) ^ (1 << 63)).to_be_bytes()
+}
+
+fn untime(b: &[u8]) -> Option<i64> {
+    <[u8; 8]>::try_from(b)
+        .ok()
+        .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64)
 }
 
 fn k8(v: u64) -> [u8; 8] {
@@ -144,6 +158,8 @@ struct W<'a> {
     deleted_addrs: T<'a>,
     banned: T<'a>,
     vanished: T<'a>,
+    pending: T<'a>,
+    pending_order: T<'a>,
     meta: T<'a>,
     codec: &'a Codec,
     totals: Totals,
@@ -232,12 +248,64 @@ impl W<'_> {
         Ok(Some(e))
     }
 
-    fn tombstone(&mut self, id: &Id, by: &Id) -> R<()> {
-        if usize::try_from(self.deleted.len()?).unwrap_or(usize::MAX) < MAX_TOMBSTONES {
-            let mut k = id.to_vec();
-            k.extend_from_slice(by);
-            self.deleted.insert(k.as_slice(), [].as_slice())?;
+    /// Records a deletion: `real` when the asker's own event was here and is now gone.
+    fn tombstone(&mut self, id: &Id, by: &Id, real: bool) -> R<()> {
+        let mut k = id.to_vec();
+        k.extend_from_slice(by);
+        if self.deleted.get(k.as_slice())?.is_some() {
+            return Ok(());
         }
+        if real && usize::try_from(self.deleted.len()?).unwrap_or(usize::MAX) < MAX_TOMBSTONES {
+            self.deleted.insert(k.as_slice(), [].as_slice())?;
+            return Ok(());
+        }
+        self.put_pending(b'e', &k, i64::MIN)
+    }
+
+    /// The time a pending entry (see `PENDING`) holds, if there is one.
+    fn pending_until(&self, letter: u8, k: &[u8]) -> R<Option<i64>> {
+        let pk = [&[letter][..], k].concat();
+        Ok(self
+            .pending
+            .get(pk.as_slice())?
+            .and_then(|g| g.value().get(8..16).and_then(untime)))
+    }
+
+    /// Adds a pending entry, or raises its time; the oldest go first when there is no room.
+    fn put_pending(&mut self, letter: u8, k: &[u8], until: i64) -> R<()> {
+        let pk = [&[letter][..], k].concat();
+        let old = self.pending.get(pk.as_slice())?.map(|g| g.value().to_vec());
+        let (place, until) = match old {
+            Some(v) => (
+                v.get(..8).unwrap_or_default().to_vec(),
+                v.get(8..16)
+                    .and_then(untime)
+                    .map_or(until, |t| t.max(until)),
+            ),
+            None => {
+                while usize::try_from(self.pending.len()?).unwrap_or(usize::MAX) >= MAX_PENDING {
+                    let Some(gone) = self
+                        .pending_order
+                        .pop_first()?
+                        .map(|(_, v)| v.value().to_vec())
+                    else {
+                        break;
+                    };
+                    self.pending.remove(gone.as_slice())?;
+                }
+                let next = self
+                    .pending_order
+                    .last()?
+                    .and_then(|(k, _)| <[u8; 8]>::try_from(k.value()).ok())
+                    .map_or(0, |b| u64::from_be_bytes(b).wrapping_add(1))
+                    .to_be_bytes();
+                self.pending_order.insert(next.as_slice(), pk.as_slice())?;
+                (next.to_vec(), until)
+            }
+        };
+        let mut v = place;
+        v.extend_from_slice(&t8(until));
+        self.pending.insert(pk.as_slice(), v.as_slice())?;
         Ok(())
     }
 
@@ -248,12 +316,17 @@ impl W<'_> {
             match (t.first().map(String::as_str), t.get(1)) {
                 (Some("e"), Some(id)) => {
                     let Some(id) = unhex::<32>(id) else { continue };
-                    if let Some(e) = self.get(&id)? {
-                        if e.pubkey == d.pubkey && e.kind != 5 {
-                            self.remove(&id)?;
+                    // Somebody else's event: the entry could never refuse anything. A deletion stays.
+                    match self.get(&id)?.map(|e| (e.pubkey == d.pubkey, e.kind)) {
+                        Some((false, _)) => {}
+                        Some((true, kind)) => {
+                            if kind != 5 {
+                                self.remove(&id)?;
+                            }
+                            self.tombstone(&id, &d.pubkey, true)?;
                         }
+                        None => self.tombstone(&id, &d.pubkey, false)?,
                     }
-                    self.tombstone(&id, &d.pubkey)?;
                 }
                 (Some("a"), Some(addr)) => {
                     let mut parts = addr.splitn(3, ':');
@@ -284,7 +357,9 @@ impl W<'_> {
                     let known = self.deleted_addrs.get(sk.as_slice())?.is_some();
                     let room = usize::try_from(self.deleted_addrs.len()?).unwrap_or(usize::MAX)
                         < MAX_TOMBSTONES;
-                    if room || known {
+                    if !known && (held.is_none() || !room) {
+                        self.put_pending(b'a', &sk, d.created_at)?;
+                    } else {
                         let until = self
                             .deleted_addrs
                             .get(sk.as_slice())?
@@ -305,7 +380,17 @@ impl W<'_> {
     /// to them; older events of theirs that arrive later are refused.
     fn vanish(&mut self, req: &Event) -> R<()> {
         let known = self.vanished.get(req.pubkey.as_slice())?.is_some();
-        if known || usize::try_from(self.vanished.len()?).unwrap_or(usize::MAX) < MAX_TOMBSTONES {
+        let had = {
+            let lo = key(&req.pubkey, i64::MIN, &[0; 32]);
+            let hi = key(&req.pubkey, i64::MAX, &[0xff; 32]);
+            self.by_author
+                .range(lo.as_slice()..=hi.as_slice())?
+                .next()
+                .is_some()
+        };
+        if !known && !had {
+            self.put_pending(b'v', &req.pubkey, req.created_at)?;
+        } else {
             let before = self
                 .vanished
                 .get(req.pubkey.as_slice())?
@@ -395,6 +480,8 @@ impl DiskStore {
                 DELETED_ADDRS,
                 BANNED,
                 VANISHED,
+                PENDING,
+                PENDING_ORDER,
                 META,
             ] {
                 let table = read.open_table(def)?;
@@ -469,6 +556,8 @@ impl DiskStore {
                 DELETED_ADDRS,
                 BANNED,
                 VANISHED,
+                PENDING,
+                PENDING_ORDER,
                 META,
             ] {
                 txn.open_table(def)?;
@@ -533,6 +622,8 @@ impl DiskStore {
             deleted_addrs: txn.open_table(DELETED_ADDRS)?,
             banned: txn.open_table(BANNED)?,
             vanished: txn.open_table(VANISHED)?,
+            pending: txn.open_table(PENDING)?,
+            pending_order: txn.open_table(PENDING_ORDER)?,
             meta: txn.open_table(META)?,
             codec: &self.codec,
             totals: Totals {
@@ -663,7 +754,10 @@ impl DiskStore {
         }
         let mut dk = e.id.to_vec();
         dk.extend_from_slice(&e.pubkey);
-        if w.banned.get(e.id.as_slice())?.is_some() || w.deleted.get(dk.as_slice())?.is_some() {
+        if w.banned.get(e.id.as_slice())?.is_some()
+            || w.deleted.get(dk.as_slice())?.is_some()
+            || w.pending_until(b'e', &dk)?.is_some()
+        {
             return Ok((Put::Deleted, false));
         }
         if e.kind != 62 {
@@ -671,7 +765,8 @@ impl DiskStore {
                 .vanished
                 .get(e.pubkey.as_slice())?
                 .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
-                .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
+                .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64)
+                .max(w.pending_until(b'v', &e.pubkey)?);
             if gone_until.is_some_and(|t| e.created_at <= t) {
                 return Ok((Put::Deleted, false));
             }
@@ -682,7 +777,8 @@ impl DiskStore {
                 .deleted_addrs
                 .get(sk.as_slice())?
                 .and_then(|g| <[u8; 8]>::try_from(g.value()).ok())
-                .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64);
+                .map(|b| (u64::from_be_bytes(b) ^ (1 << 63)) as i64)
+                .max(w.pending_until(b'a', &sk)?);
             if until.is_some_and(|t| e.created_at <= t) {
                 return Ok((Put::Deleted, false));
             }

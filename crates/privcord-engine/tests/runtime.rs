@@ -249,8 +249,15 @@ async fn a_file_goes_in_from_a_path_and_out_to_a_path_in_pieces() {
         .await
         .unwrap();
     let out = dir.join("out.bin");
+    // A file already there is replaced whole, through a temporary file that does not stay behind.
+    std::fs::write(&out, vec![7u8; 4_000_000]).unwrap();
     let (name, mime) = e.save_file_to(&id, &out).unwrap().expect("stored");
     assert_eq!(std::fs::read(&out).unwrap(), data);
+    assert!(std::fs::read_dir(&dir).unwrap().all(|f| !f
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".part")));
     assert!(!name.contains('/'), "{name}");
     assert_eq!(mime, "application/octet-stream");
 

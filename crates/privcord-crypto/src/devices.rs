@@ -199,7 +199,9 @@ impl DeviceList {
         let mut seen = std::collections::BTreeSet::new();
         for d in &self.devices {
             let id = device_id(&d.sign, &d.dh).map_err(|_| DeviceError::Malformed)?;
-            if id != d.id || !seen.insert(id) || d.name != clean_name(&d.name) {
+            let keys_ok = crate::identity::public_key_from_jwk(&d.sign).is_ok()
+                && crate::identity::public_key_from_jwk(&d.dh).is_ok();
+            if !keys_ok || id != d.id || !seen.insert(id) || d.name != clean_name(&d.name) {
                 return Err(DeviceError::Malformed);
             }
         }

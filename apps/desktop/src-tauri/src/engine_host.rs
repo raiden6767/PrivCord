@@ -649,12 +649,15 @@ pub async fn engine_erase(app: AppHandle, state: State<'_, EngineState>) -> Resu
 /// Give the engine the identity the page holds. `secrets_hex` is the signing scalar then the agreement scalar (32 bytes
 /// each), so nobody has to re-enter their recovery phrase. Says `false` when the engine already has exactly this identity.
 /// A *different* identity (the person restored another phrase) replaces the old one, and the old identity's chats, friends
-/// and groups are erased with it: they belong to someone else and must not mix with the new identity.
+/// and groups are erased with it: they belong to someone else and must not mix with the new identity. `uid` is the id the
+/// page derives from these keys: on a computer linked to an account on another device the credential store holds no
+/// identity (the account's public keys are in the database), so the database's account is compared with it instead.
 #[tauri::command]
 pub async fn engine_seed_identity(
     app: AppHandle,
     state: State<'_, EngineState>,
     secrets_hex: String,
+    uid: Option<String>,
 ) -> Result<bool, String> {
     let bytes = unhex(&secrets_hex).ok_or_else(|| "the identity is not valid hex".to_owned())?;
     if bytes.len() != 64 {
@@ -670,11 +673,61 @@ pub async fn engine_seed_identity(
             erase_engine_files(&dir)?;
             secure.delete_identity();
         }
-        None => {}
+        None => {
+            let linked = match uid {
+                Some(_) => database_uid(&app, &state).await,
+                None => None,
+            };
+            if linked.is_some() && linked != uid {
+                stop_engine(&state).await?;
+                let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+                erase_engine_files(&dir)?;
+            }
+        }
     }
     if secure.save_identity(bytes) {
         Ok(true)
     } else {
         Err("could not save the identity to the system credential store".to_owned())
     }
+}
+
+/// The account the engine's database holds (`own_uid`), asked of the running engine, or of one started just for this when
+/// none runs and a database exists. `None` when there is none or it cannot be read (the seed then goes on as before).
+async fn database_uid(app: &AppHandle, state: &State<'_, EngineState>) -> Option<String> {
+    let running = state.0.lock().ok()?.as_ref().map(|r| r.host.clone());
+    let snapshot = match running {
+        Some(host) => {
+            tauri::async_runtime::spawn_blocking(move || host.invoke("snapshot", &json!({})))
+                .await
+                .ok()?
+                .ok()?
+        }
+        None => {
+            let db = app.path().app_data_dir().ok()?.join("engine.db");
+            if !db.exists() {
+                return None;
+            }
+            let (a, b) = (app.clone(), app.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                let host = DesktopHost::start(
+                    &db.to_string_lossy(),
+                    "duo",
+                    Arc::new(KeyringSecure),
+                    Arc::new(PageTransport(a)),
+                    Arc::new(PageNotifier(b)),
+                )
+                .ok()?;
+                let snapshot = host.invoke("snapshot", &json!({})).ok();
+                host.shutdown();
+                snapshot
+            })
+            .await
+            .ok()??
+        }
+    };
+    snapshot
+        .get("own_uid")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }

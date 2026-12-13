@@ -117,7 +117,7 @@ class ManifestRulesTest {
         }
     }
 
-    @Test fun aRefusedForegroundStartTurnsTheRunnerOff() {
+    @Test fun aRefusedForegroundStartDoesNotCrashOrTurnTheRunnerOff() {
         val settings = SettingsRepository(app)
         val keepRunning = settings.settings.value.keepRunning
         settings.update { copy(keepRunning = true) }
@@ -128,7 +128,7 @@ class ManifestRulesTest {
         }
         try {
             DuoBackgroundService.start(refusingContext)
-            assertEquals(false, settings.settings.value.keepRunning)
+            assertEquals(true, settings.settings.value.keepRunning)
         } finally {
             settings.update { copy(keepRunning = keepRunning) }
         }

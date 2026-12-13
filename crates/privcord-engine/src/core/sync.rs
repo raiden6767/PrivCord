@@ -99,6 +99,11 @@ const GROUP_BATCH_BYTES: usize = 20 * 1024;
 const ANSWER_MAX: usize = 400;
 /// Leave room for padding, JSON and base64 expansion across both encryption layers of a direct link.
 const LINK_BATCH_BYTES: usize = 48 * 1024;
+/// Over Bluetooth a frame grows about 16/9 through the two encryption layers (padding to 4 KiB, base64 twice) and the
+/// result must stay under the BLE message limit (64 KiB), or the platform closes the link.
+const BLE_BATCH_BYTES: usize = 24 * 1024;
+/// One entry bigger than this cannot cross Bluetooth at all (pads past 32 KiB): it is left for the relay.
+const BLE_ENTRY_MAX: usize = 30 * 1024;
 
 // StorageOp's internally tagged representation cannot serialize primitive newtype variants such as
 // Tombstone(MessageId). The pending journal uses an adjacent tag so every operation is representable.
@@ -582,6 +587,8 @@ pub(super) struct SyncState {
     link_told: BTreeMap<String, String>,
     /// When this install last made a snapshot (a deletion asks for one, at most every few hours).
     pub(super) last_snapshot: i64,
+    /// When making a snapshot last failed (too big to seal, say): the next try waits `SNAPSHOT_RETRY_MS`.
+    pub(super) snapshot_failed_at: Option<i64>,
 }
 
 struct NoFiles;
@@ -822,6 +829,7 @@ impl Core {
             last_ask: i64::MIN / 2,
             link_told: BTreeMap::new(),
             last_snapshot: 0,
+            snapshot_failed_at: None,
         });
         if recover_journal {
             self.take_entries(Vec::new(), now);
@@ -1530,6 +1538,13 @@ impl Core {
         }
     }
 
+    /// The link to `peer` runs over Bluetooth, where frames must stay small (see `BLE_BATCH_BYTES`).
+    pub(super) fn on_bluetooth(&self, peer: &UserId) -> bool {
+        self.peers
+            .get(peer)
+            .is_some_and(|p| matches!(p.path, super::ConnectionPath::Bluetooth))
+    }
+
     fn direct_sync_allowed(&self, peer: &UserId) -> bool {
         self.internet_sync_allowed
             || self.peers.get(peer).is_some_and(|p| {
@@ -1808,12 +1823,23 @@ impl Core {
                         &json!({ "v": 1, "kind": "sync", "t": "base", "entry": entry }),
                     );
                 }
+                let ble = self.on_bluetooth(peer);
+                let limit = if ble {
+                    BLE_BATCH_BYTES
+                } else {
+                    LINK_BATCH_BYTES
+                };
                 let mut batch: Vec<Value> = Vec::new();
                 let mut size = 0;
+                let mut too_big = 0;
                 for e in missing {
                     let v = serde_json::to_value(&e).unwrap_or(Value::Null);
                     let n = v.to_string().len();
-                    if !batch.is_empty() && size + n > LINK_BATCH_BYTES {
+                    if ble && n > BLE_ENTRY_MAX {
+                        too_big += 1;
+                        continue;
+                    }
+                    if !batch.is_empty() && size + n > limit {
                         let entries = std::mem::take(&mut batch);
                         self.send_secure(
                             peer,
@@ -1828,6 +1854,13 @@ impl Core {
                     self.send_secure(
                         peer,
                         &json!({ "v": 1, "kind": "sync", "t": "entries", "entries": batch }),
+                    );
+                }
+                if too_big > 0 {
+                    self.diag(
+                        "sync",
+                        "entries too big for Bluetooth left for the relay",
+                        &too_big.to_string(),
                     );
                 }
                 if behind || frame.get("check").and_then(Value::as_bool) == Some(true) {

@@ -91,7 +91,7 @@ fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-fn read_pair(cert_file: &Path, key_file: &Path) -> Result<Arc<CertifiedKey>, String> {
+pub(crate) fn read_pair(cert_file: &Path, key_file: &Path) -> Result<Arc<CertifiedKey>, String> {
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_file)
         .map_err(|e| format!("could not read {}: {e}", cert_file.display()))?
         .collect::<Result<_, _>>()
@@ -164,10 +164,28 @@ impl Tls {
                 false,
             )
         };
-        let current = if cfg.acme && !(cert_file.exists() && key_file.exists()) {
-            placeholder(&cfg.domain)?
-        } else {
-            read_pair(&cert_file, &key_file)?
+        let current = match read_pair(&cert_file, &key_file) {
+            Ok(pair) => pair,
+            Err(e) if !cfg.acme => return Err(e),
+            Err(e) => {
+                // ACME: nothing issued yet, or a pair that does not load (a renewal cut short between the key and the
+                // certificate). Serve the placeholder and put the certificate aside, so the ACME task issues a new one at
+                // once instead of the server refusing to start.
+                if cert_file.exists() {
+                    let aside = cert_file.with_extension("crt.bad");
+                    eprintln!(
+                        "privcord-server: {e}; moving it to {} and getting a new certificate",
+                        aside.display()
+                    );
+                    if let Err(e) = std::fs::rename(&cert_file, &aside) {
+                        eprintln!(
+                            "privcord-server: could not move {}: {e}",
+                            cert_file.display()
+                        );
+                    }
+                }
+                placeholder(&cfg.domain)?
+            }
         };
         let resolver = Arc::new(Resolver {
             current: RwLock::new(current),

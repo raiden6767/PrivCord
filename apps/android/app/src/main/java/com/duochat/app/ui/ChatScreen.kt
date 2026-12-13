@@ -188,6 +188,10 @@ fun ChatScreen(
     onEnableStoreForward: () -> Unit = {},
     onOpenConnectionSettings: () -> Unit = {},
     insight: suspend (String, String) -> String = { _, _ -> "[]" },
+    attaching: AppViewModel.Attaching? = null,
+    onSendPicked: (List<Uri>, String?, () -> Unit) -> Unit = { _, _, _ -> },
+    onCancelAttach: () -> Unit = {},
+    onAttachErrorShown: (AppViewModel.Attaching) -> Unit = {},
 ) {
     val friend: ContactView? = state.contacts.firstOrNull { it.uid == conversationId }
     val group: GroupView? = state.groups.firstOrNull { it.groupId == conversationId }
@@ -342,6 +346,10 @@ fun ChatScreen(
                     },
                     onSendFile = { name, mime, bytes, done -> onSendFile(name, mime, bytes, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
                     onSendBigFile = { name, mime, file, done -> onSendBigFile(name, mime, file, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
+                    attaching = attaching?.takeIf { it.chatId == conversationId },
+                    onSendPicked = { uris -> onSendPicked(uris, replyingTo?.messageId) { replyingTo = null } },
+                    onCancelAttach = onCancelAttach,
+                    onAttachErrorShown = onAttachErrorShown,
                 )
             } else if (group != null) {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -810,11 +818,16 @@ private fun MessageBubble(
     // The file is written by the engine to a copy in the cache folder a piece at a time, then copied to where it is saved:
     // a big file is never held in memory. (Without the engine's help it is loaded whole, as before.)
     val saveFile = LocalSaveFile.current
-    var pendingSave by remember { mutableStateOf<java.io.File?>(null) }
+    // The copy's path is kept across a rebuilt screen (turning the phone, or the app restarted while the picker was open).
+    var pendingSave by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        val copy = pendingSave
+        val copy = pendingSave?.let { java.io.File(it) }?.takeIf { it.exists() }
         pendingSave = null
-        if (copy != null) scope.launch {
+        if (uri != null && copy == null) {
+            // Nothing to write any more: remove the empty file the picker made.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            Toast.makeText(context, "Not saved, try again", Toast.LENGTH_SHORT).show()
+        } else if (copy != null) scope.launch {
             val ok = uri != null && withContext(Dispatchers.IO) {
                 runCatching {
                     context.contentResolver.openOutputStream(uri)?.use { out -> copy.inputStream().use { it.copyTo(out, 1 shl 20) } } ?: error("no stream")
@@ -841,7 +854,7 @@ private fun MessageBubble(
                 return@launch
             }
             when (val result = saveToDevice(context, meta.name, meta.mime, copy)) {
-                null -> { pendingSave = copy; saveAs.launch(meta.name) }
+                null -> { pendingSave = copy.absolutePath; saveAs.launch(meta.name) }
                 else -> {
                     withContext(Dispatchers.IO) { copy.delete() }
                     Toast.makeText(
@@ -1089,7 +1102,19 @@ private fun FileContent(
                 val r = android.media.MediaMetadataRetriever()
                 try {
                     r.setDataSource(BytesMediaDataSource(f))
-                    r.getFrameAtTime(0)?.asImageBitmap()
+                    // A full-size frame of an 8K clip is over 100 MB and too large to draw: ask for (or shrink to) 1280 px.
+                    val frame = if (android.os.Build.VERSION.SDK_INT >= 27) {
+                        r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, POSTER_PX, POSTER_PX)
+                    } else {
+                        r.getFrameAtTime(0)?.let { full ->
+                            val scale = POSTER_PX.toFloat() / maxOf(full.width, full.height)
+                            if (scale >= 1f) full
+                            else android.graphics.Bitmap.createScaledBitmap(
+                                full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true,
+                            ).also { if (it !== full) full.recycle() }
+                        }
+                    }
+                    frame?.asImageBitmap()
                 } finally {
                     r.release()
                 }
@@ -1323,6 +1348,10 @@ private fun Composer(
     onSchedule: (String, Long, (Result<Unit>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     quickTimes: ((List<Pair<String, Long>>) -> Unit) -> Unit = { it(emptyList()) },
     onCancelScheduled: (String) -> Unit = {},
+    attaching: AppViewModel.Attaching? = null,
+    onSendPicked: (List<Uri>) -> Unit = {},
+    onCancelAttach: () -> Unit = {},
+    onAttachErrorShown: (AppViewModel.Attaching) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1429,43 +1458,20 @@ private fun Composer(
     }
 
     /** A big file being copied for sending: its name, and how far the copy is (or -1 when the size is not known). */
-    var preparing by remember { mutableStateOf<Pair<String, Float>?>(null) }
-    var cancelPreparing by remember { mutableStateOf(false) }
+    // The reading and sending run in the ViewModel, so turning the phone or going Back does not drop the remaining files.
+    val preparing = attaching?.let { a -> a.label?.let { it to a.fraction } }
+    LaunchedEffect(attaching) {
+        val shown = attaching
+        val message = shown?.error
+        if (shown != null && message != null) {
+            error = message
+            onAttachErrorShown(shown)
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         com.duochat.app.engine.Diag.log("ui", "attach: picker returned", "count=${uris.size} authority=${uris.firstOrNull()?.authority}")
-        scope.launch {
-            for (uri in uris.take(5)) {
-                cancelPreparing = false
-                val read = withContext(Dispatchers.IO) {
-                    runCatching {
-                        readPicked(context, uri, { done, total ->
-                            val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f
-                            preparing = (preparing?.first ?: "Preparing the file…") to fraction
-                        }, { cancelPreparing })
-                    }
-                }
-                preparing = null
-                if (cancelPreparing) { error = null; return@launch }
-                val file = read.getOrNull()
-                if (file == null) {
-                    error = read.exceptionOrNull()?.message ?: "Could not read that file."
-                    com.duochat.app.engine.Diag.log("ui", "attach: could not read", read.exceptionOrNull()?.javaClass?.simpleName ?: "")
-                    return@launch
-                }
-                var failure: String? = null
-                kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
-                    val big = file.file
-                    val done = { r: Result<Unit> -> failure = r.exceptionOrNull()?.message; cont.resume(Unit) { } }
-                    // The engine now copies it into its own store (no cancelling that part): an indeterminate bar says it is working.
-                    if (big != null) { preparing = "Adding ${file.name} to the chat…" to -1f; onSendBigFile(file.name, file.mime, big, done) }
-                    else onSendFile(file.name, file.mime, file.bytes, done)
-                }
-                preparing = null
-                if (failure != null) { error = failure; return@launch }
-            }
-            // Only the first five are taken at once: say so, instead of dropping the rest without a word.
-            error = if (uris.size > 5) "Sent the first 5 of ${uris.size} files. Pick the rest again." else null
-        }
+        error = null
+        if (uris.isNotEmpty()) onSendPicked(uris)
     }
 
     // Starting a reply (a swipe or the menu) puts the cursor in the field, ready to type.
@@ -1568,7 +1574,7 @@ private fun Composer(
                     } else {
                         LinearProgressIndicator(modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape))
                     }
-                    if (fraction >= 0f) TextButton(onClick = { cancelPreparing = true }) { Text("Cancel") }
+                    if (fraction >= 0f) TextButton(onClick = onCancelAttach) { Text("Cancel") }
                 }
             }
             var lastError by remember { mutableStateOf(error) }
@@ -1916,6 +1922,8 @@ private fun copyToCache(
 private const val PHOTO_READ_LIMIT = 48L * 1024 * 1024
 /** Photos, videos and recordings up to this size show themselves; a bigger one waits to be asked for. */
 private const val AUTO_PREVIEW_BYTES = 8 * 1024 * 1024
+/** Longest side of a video's poster frame. */
+private const val POSTER_PX = 1280
 /** The biggest photo, video or recording that is loaded into memory to be shown or played. */
 private const val MAX_INLINE_BYTES = 64 * 1024 * 1024
 /** Files over this are not put into a backup (it holds about 50 MB of files); they still reach your other devices. */

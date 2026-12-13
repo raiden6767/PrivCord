@@ -258,6 +258,16 @@ impl Core {
         let now = self.now();
         let ids: Vec<String> = self.media.big.files.keys().cloned().collect();
         for id in ids {
+            // Stored by another path (the friend's own transfer): nothing left to fetch.
+            if MessageId::new(id.as_str())
+                .ok()
+                .and_then(|mid| self.ports.storage.file_info(&mid).ok().flatten())
+                .is_some()
+            {
+                self.media.big.forget(&id);
+                self.save_big();
+                continue;
+            }
             if self
                 .media
                 .big
@@ -354,12 +364,20 @@ impl Core {
             }
             Err(_) => return,
         };
+        // The window covers the same bytes whatever the piece size (the asker waits for all of them); over Bluetooth
+        // the pieces are smaller so each frame fits the BLE limit. Receivers take any piece up to `PIECE`.
+        let piece_size = if self.on_bluetooth(peer) {
+            super::media::BLE_PIECE_BYTES
+        } else {
+            PIECE
+        };
         let mut at = at;
-        for _ in 0..WINDOW {
+        let window_end = at.saturating_add(WINDOW * PIECE as u64);
+        while at < window_end {
             if at >= info.size {
                 return;
             }
-            let n = PIECE.min(usize::try_from(info.size - at).unwrap_or(PIECE));
+            let n = piece_size.min(usize::try_from(info.size - at).unwrap_or(piece_size));
             let Ok(Some(bytes)) = self.ports.storage.file_read(&id, at, n) else {
                 return;
             };
@@ -419,6 +437,12 @@ impl Core {
         let Ok(mid) = MessageId::new(id) else {
             return;
         };
+        // Stored meanwhile (the friend's own transfer finished first): its rows are the file's now, so stop here.
+        if self.ports.storage.file_info(&mid).ok().flatten().is_some() {
+            self.media.big.forget(id);
+            self.save_big();
+            return;
+        }
         let end = at + data.len() as u64;
         if end > size
             || self

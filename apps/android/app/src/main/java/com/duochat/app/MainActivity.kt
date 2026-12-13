@@ -73,6 +73,9 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null) {
             chatModel.receiveShare(intent)
             if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) chatModel.receiveNotification(intent)
+        } else if (!savedInstanceState.getBoolean(SHARE_CONSUMED, true) && chatModel.sharedDraft.value == null) {
+            // The process was ended while the share dialog was open: the new ViewModel has no draft, so read it again.
+            chatModel.receiveShare(intent)
         }
         setContent {
             val viewModel = chatModel
@@ -83,6 +86,13 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // A share that was dismissed or sent (or partly sent, so nothing goes twice) is not offered again on restore.
+        val draft = chatModel.sharedDraft.value
+        outState.putBoolean(SHARE_CONSUMED, draft == null || draft.destination != null)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -112,6 +122,7 @@ class MainActivity : FragmentActivity() {
 // Where the user is, as plain text so it survives process death and rotation:
 // "home", "add", "newgroup", "chat:<id>" (friend or group chat), "group:<groupId>" (details).
 private const val HOME = "home"
+private const val SHARE_CONSUMED = "share_consumed"
 
 @Composable
 private fun RootScreen(viewModel: AppViewModel) {
@@ -121,6 +132,7 @@ private fun RootScreen(viewModel: AppViewModel) {
     val locked by viewModel.locked.collectAsStateWithLifecycle()
     val sharedDraft by viewModel.sharedDraft.collectAsStateWithLifecycle()
     val sendingShare by viewModel.sendingShare.collectAsStateWithLifecycle()
+    val attaching by viewModel.attaching.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var route by rememberSaveable { mutableStateOf(HOME) }
@@ -496,6 +508,10 @@ private fun RootScreen(viewModel: AppViewModel) {
                                     onEnableStoreForward = { viewModel.updateSettings { copy(network = network.copy(storeForward = true)) } },
                                     onOpenConnectionSettings = { settingsOpen = true },
                                     insight = viewModel::insight,
+                                    attaching = attaching,
+                                    onSendPicked = { uris, replyToId, onFirstSent -> viewModel.sendPicked(openChatId, uris, replyToId, onFirstSent) },
+                                    onCancelAttach = viewModel::cancelAttach,
+                                    onAttachErrorShown = viewModel::attachErrorShown,
                                     onConnectBluetooth = {
                                         if (settings.network.transportMode == TransportMode.INTERNET_ONLY) {
                                             bluetoothNotice("Connection mode is set to Internet only.")

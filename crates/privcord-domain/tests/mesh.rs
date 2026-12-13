@@ -403,3 +403,26 @@ fn hops_count_the_radio_hops_a_packet_travelled() {
     let raw = serde_json::to_value(MeshPacket::new(blob(4, "bob"), 99)).unwrap();
     assert_eq!(node.handle(&raw, "n1", 0).hops, 1);
 }
+
+#[test]
+fn a_stranger_changing_radio_address_every_packet_is_still_capped_node_wide() {
+    let mut node = MeshNode::new(MeshOptions {
+        per_sender_per_minute: 5,
+        per_node_per_minute: 10,
+        ..MeshOptions::default()
+    });
+    // A fresh link id per packet gets a fresh per-link allowance; only the node-wide cap stops it.
+    let mut taken = 0;
+    for n in 0..50 {
+        let link = format!("addr-{n}");
+        node.link_up(&link, 0);
+        let raw = serde_json::to_value(MeshPacket::new(blob(n, "x"), 3)).unwrap();
+        if node.handle(&raw, &link, 1_000).accepted.is_some() {
+            taken += 1;
+        }
+    }
+    assert_eq!(taken, 10);
+    // A minute later the window has moved on.
+    let raw = serde_json::to_value(MeshPacket::new(blob(999, "x"), 3)).unwrap();
+    assert!(node.handle(&raw, "addr-0", 61_000).accepted.is_some());
+}

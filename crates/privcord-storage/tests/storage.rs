@@ -632,9 +632,15 @@ fn a_file_is_kept_in_megabyte_rows_and_every_removal_takes_the_rows_with_it() {
         db.file_read(&one, (1 << 20) - 3, 10).unwrap().unwrap(),
         whole[(1 << 20) - 3..(1 << 20) + 7]
     );
-    // Sending a file again under the same id starts the part from nothing.
-    db.part_write(&one, 5, 0, &[1, 2, 3, 4, 5]).unwrap();
-    assert_eq!(db.part_read(&one, 0, 5).unwrap().unwrap(), [1, 2, 3, 4, 5]);
+    // A stray piece for a stored file (a second copy still arriving from another device) is refused and changes
+    // nothing: the rows belong to the stored file now.
+    assert!(db.part_write(&one, 5, 0, &[1, 2, 3, 4, 5]).is_err());
+    assert!(db
+        .part_write(&one, whole.len() as u64, 0, &whole[..10])
+        .is_err());
+    assert_eq!(db.part_read(&one, 0, 5).unwrap(), None);
+    assert_eq!(rows(one.as_str()), 3);
+    assert!(db.file(&one).unwrap().unwrap().bytes == whole);
 
     // Deleting the message, tombstoning it and erasing its conversation each remove the rows.
     let (two, three) = (
@@ -682,4 +688,63 @@ fn free_space_is_known_for_a_database_file_and_not_for_one_in_memory() {
     let on_disk = SqliteStorage::open(&dir.path().join("db.sqlite")).unwrap();
     assert!(on_disk.free_bytes().is_some_and(|b| b > 0));
     assert!(SqliteStorage::in_memory().unwrap().free_bytes().is_none());
+}
+
+fn disk_bytes(path: &std::path::Path) -> u64 {
+    ["", "-wal"]
+        .iter()
+        .map(|s| {
+            let mut p = path.as_os_str().to_owned();
+            p.push(s);
+            std::fs::metadata(p).map_or(0, |m| m.len())
+        })
+        .sum()
+}
+
+/// An erase gives the space back: the freed pages leave the file and the write-ahead log is cut back, for a new
+/// database and for one encrypted from an older plain file alike.
+#[test]
+fn an_erase_frees_space_on_disk() {
+    use privcord_ports::EraseScope;
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("old.db");
+    let fresh = dir.path().join("new.db");
+    drop(SqliteStorage::open(&plain).unwrap());
+    let key = random_key();
+    for path in [&fresh, &plain] {
+        let db = SqliteStorage::open_encrypted(path, &key).unwrap();
+        let id = mid("11111111-1111-4111-8111-111111111111");
+        db.apply(&[
+            StorageOp::InsertMessage(StoredMessage {
+                conversation: ConversationId::Direct(uid("bob")),
+                message: ChatMessage::outgoing(uid("alice"), "x", 1, id.clone(), None).unwrap(),
+            }),
+            StorageOp::PutFile(privcord_ports::StoredFile {
+                message_id: id,
+                name: "big.bin".into(),
+                mime: "application/octet-stream".into(),
+                bytes: vec![7; 8 << 20],
+            }),
+        ])
+        .unwrap();
+        let full = disk_bytes(path);
+        assert!(full > 8 << 20, "{path:?}: {full}");
+        db.apply(&[StorageOp::Erase(EraseScope::All)]).unwrap();
+        let after = disk_bytes(path);
+        assert!(after < 1 << 20, "{path:?}: {full} -> {after}");
+    }
+}
+
+/// A pre-migration copy that cannot be made (a full disk) does not stop the migration.
+#[test]
+fn a_migration_runs_without_its_copy_when_the_copy_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.db");
+    let v1 = ["CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);"];
+    let v2 = [v1[0], "ALTER TABLE t ADD COLUMN b INTEGER DEFAULT 7;"];
+    drop(SqliteStorage::open_with(&path, &v1).unwrap());
+    // A directory where the copy would go makes the copy fail.
+    std::fs::create_dir(dir.path().join("m.db.bak-v1")).unwrap();
+    let db = SqliteStorage::open_with(&path, &v2).unwrap();
+    assert_eq!(db.schema_version().unwrap(), 2);
 }

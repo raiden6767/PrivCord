@@ -4,7 +4,7 @@ use super::disk::DiskStore;
 use super::event::{Event, Id};
 use super::filter::Filter;
 use crate::record::{Codec, Decoded};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -21,17 +21,52 @@ struct Inner {
     /// Which event currently holds a replaceable or addressable slot.
     slots: HashMap<(Id, u64, String), Id>,
     expiring: BTreeSet<Key>,
-    /// Deletions asked for, as (target id, who asked). Kept even when the target has not arrived yet, so an event that
-    /// shows up after its deletion is refused. One entry per asker: somebody else naming the same id cannot displace the
-    /// author's own deletion. Bounded.
+    /// Deletions of events that were here and the asker's own, as (target id, who asked). One entry per asker: somebody
+    /// else naming the same id cannot displace the author's own deletion. Bounded.
     deleted: HashSet<(Id, Id)>,
-    /// Addresses (author, kind, d tag) deleted up to and including a time (NIP-09 `a` tags). Bounded.
+    /// Addresses (author, kind, d tag) of events that were here, deleted up to and including a time (NIP-09 `a` tags).
+    /// Bounded.
     deleted_addrs: HashMap<(Id, u64, String), i64>,
+    /// Deletions of events that have not arrived (yet), so one that shows up after its deletion is refused. Anybody can
+    /// name any id, so these are kept apart: they cannot crowd out the real ones, and the oldest are forgotten first.
+    pending_deleted: Recent<(Id, Id), ()>,
+    pending_addrs: Recent<(Id, u64, String), i64>,
     /// Events an administrator removed: refused whoever publishes them. Bounded.
     banned: HashSet<Id>,
-    /// NIP-62: an author asked to be forgotten up to a time: what they published before is gone and refused. Bounded.
+    /// NIP-62: an author with events here asked to be forgotten up to a time: what they published before is gone and
+    /// refused. Never refused for lack of room (each needs events of theirs stored first).
     vanished: HashMap<Id, i64>,
+    /// The same, for authors with nothing here (anybody can make a key and ask): bounded, the oldest forgotten first.
+    pending_vanished: Recent<Id, i64>,
     bytes: usize,
+}
+
+/// A fixed number of entries, the oldest forgotten first to make room.
+#[derive(Default)]
+struct Recent<K, V> {
+    map: HashMap<K, V>,
+    order: VecDeque<K>,
+}
+
+impl<K: std::hash::Hash + Eq + Clone, V: Copy + Ord> Recent<K, V> {
+    fn get(&self, k: &K) -> Option<V> {
+        self.map.get(k).copied()
+    }
+
+    /// Adds `k`, or raises its value to `v`.
+    fn put(&mut self, k: K, v: V) {
+        if let Some(old) = self.map.get_mut(&k) {
+            *old = (*old).max(v);
+            return;
+        }
+        if self.order.len() >= MAX_PENDING {
+            if let Some(gone) = self.order.pop_front() {
+                self.map.remove(&gone);
+            }
+        }
+        self.order.push_back(k.clone());
+        self.map.insert(k, v);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -73,6 +108,8 @@ impl std::fmt::Debug for MemStore {
 }
 
 pub(super) const MAX_TOMBSTONES: usize = 500_000;
+/// The most deletions (and requests to vanish) kept for targets this relay does not hold, per kind of target.
+pub(super) const MAX_PENDING: usize = 50_000;
 /// The longest d-tag a deletion by address is remembered for (real ones are short identifiers).
 pub(super) const MAX_DTAG_BYTES: usize = 256;
 /// The most index entries one query looks at, however many events there are: a wide or hostile filter cannot hold the
@@ -116,9 +153,11 @@ impl Inner {
     /// NIP-62 request to vanish: everything the author published up to now goes, and so do the gift wraps (kind 1059) sent
     /// to them; older events of theirs that arrive later are refused.
     fn vanish(&mut self, req: &Event) {
-        if self.vanished.len() < MAX_TOMBSTONES {
+        if self.by_author.contains_key(&req.pubkey) || self.vanished.contains_key(&req.pubkey) {
             let t = self.vanished.entry(req.pubkey).or_insert(0);
             *t = (*t).max(req.created_at);
+        } else {
+            self.pending_vanished.put(req.pubkey, req.created_at);
         }
         let mut gone: Vec<Id> = self
             .by_author
@@ -180,9 +219,16 @@ impl Inner {
         Some(e)
     }
 
-    fn tombstone(&mut self, id: Id, by: Id) {
-        if self.deleted.len() < MAX_TOMBSTONES {
-            self.deleted.insert((id, by));
+    /// Records a deletion: `real` when the asker's own event was here and is now gone.
+    fn tombstone(&mut self, id: Id, by: Id, real: bool) {
+        let k = (id, by);
+        if self.deleted.contains(&k) {
+            return;
+        }
+        if real && self.deleted.len() < MAX_TOMBSTONES {
+            self.deleted.insert(k);
+        } else {
+            self.pending_deleted.put(k, ());
         }
     }
 
@@ -194,14 +240,17 @@ impl Inner {
             match (t.first().map(String::as_str), t.get(1)) {
                 (Some("e"), Some(id)) => {
                     if let Some(id) = super::event::unhex::<32>(id) {
-                        if self
-                            .by_id
-                            .get(&id)
-                            .is_some_and(|e| e.pubkey == d.pubkey && e.kind != 5)
-                        {
-                            self.remove(&id);
+                        // Somebody else's event: the entry could never refuse anything. A deletion stays.
+                        match self.by_id.get(&id).map(|e| (e.pubkey == d.pubkey, e.kind)) {
+                            Some((false, _)) => {}
+                            Some((true, kind)) => {
+                                if kind != 5 {
+                                    self.remove(&id);
+                                }
+                                self.tombstone(id, d.pubkey, true);
+                            }
+                            None => self.tombstone(id, d.pubkey, false),
                         }
-                        self.tombstone(id, d.pubkey);
                     }
                 }
                 (Some("a"), Some(addr)) => {
@@ -221,7 +270,8 @@ impl Inner {
                         continue;
                     }
                     let slot = (pk, kind, dtag.to_owned());
-                    if let Some(id) = self.slots.get(&slot).copied() {
+                    let held = self.slots.get(&slot).copied();
+                    if let Some(id) = held {
                         if self
                             .by_id
                             .get(&id)
@@ -230,9 +280,11 @@ impl Inner {
                             self.remove(&id);
                         }
                     }
-                    if self.deleted_addrs.len() < MAX_TOMBSTONES
-                        || self.deleted_addrs.contains_key(&slot)
+                    if !self.deleted_addrs.contains_key(&slot)
+                        && (held.is_none() || self.deleted_addrs.len() >= MAX_TOMBSTONES)
                     {
+                        self.pending_addrs.put(slot, d.created_at);
+                    } else {
                         let until = self
                             .deleted_addrs
                             .get(&slot)
@@ -389,10 +441,8 @@ impl MemStore {
                             t.get(1).and_then(serde_json::Value::as_i64),
                         ) {
                             let mut w = store.inner.write().unwrap_or_else(PoisonError::into_inner);
-                            if w.vanished.len() < MAX_TOMBSTONES {
-                                let t = w.vanished.entry(pk).or_insert(until);
-                                *t = (*t).max(until);
-                            }
+                            let t = w.vanished.entry(pk).or_insert(until);
+                            *t = (*t).max(until);
                         }
                         n += 1;
                     } else if let Some(e) = Event::parse_trusted(&v) {
@@ -447,13 +497,19 @@ impl MemStore {
         if w.by_id.contains_key(&e.id) {
             return Put::Duplicate;
         }
-        if w.banned.contains(&e.id) || w.deleted.contains(&(e.id, e.pubkey)) {
+        let tomb = (e.id, e.pubkey);
+        if w.banned.contains(&e.id)
+            || w.deleted.contains(&tomb)
+            || w.pending_deleted.get(&tomb).is_some()
+        {
             return Put::Deleted;
         }
         if e.kind != 62
             && w.vanished
                 .get(&e.pubkey)
-                .is_some_and(|t| e.created_at <= *t)
+                .copied()
+                .max(w.pending_vanished.get(&e.pubkey))
+                .is_some_and(|t| e.created_at <= t)
         {
             return Put::Deleted;
         }
@@ -461,7 +517,9 @@ impl MemStore {
         if let Some(slot) = e.replace_key() {
             if w.deleted_addrs
                 .get(&slot)
-                .is_some_and(|until| e.created_at <= *until)
+                .copied()
+                .max(w.pending_addrs.get(&slot))
+                .is_some_and(|until| e.created_at <= until)
             {
                 return Put::Deleted;
             }
@@ -608,9 +666,20 @@ impl MemStore {
                 std::mem::take(&mut w.deleted_addrs),
                 std::mem::take(&mut w.banned),
                 std::mem::take(&mut w.vanished),
+                std::mem::take(&mut w.pending_deleted),
+                std::mem::take(&mut w.pending_addrs),
+                std::mem::take(&mut w.pending_vanished),
             );
             *w = Inner::default();
-            (w.deleted, w.deleted_addrs, w.banned, w.vanished) = keep;
+            (
+                w.deleted,
+                w.deleted_addrs,
+                w.banned,
+                w.vanished,
+                w.pending_deleted,
+                w.pending_addrs,
+                w.pending_vanished,
+            ) = keep;
             n
         };
         self.compact(true);

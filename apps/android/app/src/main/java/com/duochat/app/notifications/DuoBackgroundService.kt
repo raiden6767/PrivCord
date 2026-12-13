@@ -30,7 +30,8 @@ class DuoBackgroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Starting a foreground service can be refused (permission, background-start limits, vendor rules). That must
-        // never crash the app, and it must not repeat on every launch: give up and switch the setting off.
+        // never crash the app: stop for now (not sticky, so no restart loop) and keep the setting and the periodic
+        // fallback check; the next app open (startForScreen) tries again.
         try {
             val notification = buildForegroundNotification()
             when {
@@ -57,7 +58,6 @@ class DuoBackgroundService : Service() {
             Diag.log("app", "background runner started")
         } catch (_: Throwable) {
             Diag.log("app", "could not start the background runner")
-            disableAfterFailedStart(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -126,18 +126,12 @@ class DuoBackgroundService : Service() {
         fun start(context: Context) {
             if (!SettingsRepository(context).settings.value.keepRunning) return
             val intent = Intent(context, DuoBackgroundService::class.java)
-            val started = try {
+            try {
                 context.startForegroundService(intent)
             } catch (error: RuntimeException) {
+                // Leave the setting on: the periodic check still delivers, and the next app open tries again.
                 android.util.Log.w("DuoBackgroundService", "Android refused foreground service start", error)
-                null
             }
-            if (started == null) disableAfterFailedStart(context)
-        }
-
-        private fun disableAfterFailedStart(context: Context) {
-            runCatching { SettingsRepository(context).update { copy(keepRunning = false) } }
-            BackgroundCheck.reconcile(context)
         }
 
         fun stop(app: android.app.Application) {

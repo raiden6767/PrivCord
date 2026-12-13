@@ -37,9 +37,12 @@ impl Status {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(
+        // A cut file would load as "off" and backups would silently stop: write it whole or not at all.
+        crate::sealed_file::write_atomic(
             path,
-            serde_json::to_string(self).map_err(std::io::Error::other)?,
+            serde_json::to_string(self)
+                .map_err(std::io::Error::other)?
+                .as_bytes(),
         )
     }
 }
@@ -60,10 +63,9 @@ pub fn run_if_due(
         std::fs::create_dir_all(&folder)
             .map_err(|e| format!("Could not open the backup folder: {e}"))?;
         let path = folder.join(format!("{PREFIX}{}{SUFFIX}", stamp(now)));
-        // Written to a temporary name first, so a half-written file never looks like a backup.
-        let partial = path.with_extension("partial");
-        std::fs::write(&partial, text).map_err(|e| format!("Could not write the backup: {e}"))?;
-        std::fs::rename(&partial, &path).map_err(|e| format!("Could not write the backup: {e}"))?;
+        // Written whole and flushed to disk before the older backups are pruned, so a crash never leaves no good one.
+        crate::sealed_file::write_atomic(&path, text.as_bytes())
+            .map_err(|e| format!("Could not write the backup: {e}"))?;
         prune(&folder);
         Ok(path)
     });

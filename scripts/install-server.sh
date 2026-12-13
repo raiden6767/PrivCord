@@ -107,10 +107,17 @@ if [ "${PRIVCORD_NO_SYSTEMD:-0}" = 1 ] || ! command -v systemctl >/dev/null 2>&1
 else
   say "4/4 installing the service"
   if [ "$DRY" = 1 ]; then
-    say "would download $BASE/privcord-server.service to $UNIT, enable and start it"
+    say "would download $BASE/privcord-server.service, compare its SHA-256, install it to $UNIT, enable and start it"
   else
+    # Checked against the same checksum list as the program, and put in place only whole (a copy beside it, then a rename).
+    fetch "$BASE/privcord-server.service" "$TMP/privcord-server.service" || die "could not download the service file"
+    WANT=$(awk '$2=="privcord-server.service" || $2=="*privcord-server.service" {print $1}' "$TMP/sums" | head -n 1)
+    [ -n "$WANT" ] || die "the checksum list has no entry for the service file. Nothing was changed in systemd."
+    GOT=$(sha256sum "$TMP/privcord-server.service" | awk '{print $1}')
+    [ "$GOT" = "$WANT" ] || die "the service file does not match its SHA-256 (got $GOT, expected $WANT). Nothing was changed in systemd."
     mkdir -p "$(dirname "$UNIT")"
-    fetch "$BASE/privcord-server.service" "$UNIT" || die "could not download the service file"
+    install -m 0644 "$TMP/privcord-server.service" "$UNIT.new"
+    mv -f "$UNIT.new" "$UNIT"
     systemctl daemon-reload
     if [ "$START" = 1 ]; then
       systemctl enable --now privcord-server

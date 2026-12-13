@@ -27,6 +27,8 @@ export interface RecoveryDialogProps {
   onIdentityReady?: () => void;
   /** First run: join an account you already use on another device instead (no phrase on this device). */
   onLinkDevice?: () => void;
+  /** The account the engine runs as: on a linked computer the only way to tell that a phrase is another account's. */
+  engineUid?: string | null;
 }
 
 export function RecoveryDialog({
@@ -36,6 +38,7 @@ export function RecoveryDialog({
   required = false,
   onIdentityReady,
   onLinkDevice,
+  engineUid,
 }: RecoveryDialogProps) {
   const [currentMode, setCurrentMode] = useState<'backup' | 'restore'>(mode);
   
@@ -117,7 +120,7 @@ export function RecoveryDialog({
 
     setRestoring(true);
     try {
-      if (!confirmOther && (await phraseIsOtherAccount(restorePhrase, restorePassphrase))) {
+      if (!confirmOther && (await phraseIsOtherAccount(restorePhrase, restorePassphrase, engineUid))) {
         setConfirmOther(true);
         return;
       }

@@ -425,6 +425,83 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Files picked in a chat, read and sent here so that turning the phone or going Back does not drop the rest.
+     * [label] and [fraction] (-1 when unknown) show progress while it works; [error] is what to tell once it ended.
+     */
+    data class Attaching(val chatId: String, val label: String? = null, val fraction: Float = -1f, val error: String? = null)
+
+    private val _attaching = MutableStateFlow<Attaching?>(null)
+    internal val attaching = _attaching.asStateFlow()
+    @Volatile private var attachCancelled = false
+    private var attachJob: Job? = null
+
+    /** Sends the first five of [uris] to [chatId], one after the other; [onFirstSent] runs once the reply has gone. */
+    internal fun sendPicked(chatId: String, uris: List<android.net.Uri>, replyToId: String?, onFirstSent: () -> Unit) {
+        val previous = attachJob
+        attachJob = viewModelScope.launch {
+            previous?.join()
+            val app = getApplication<Application>()
+            var replyTo = replyToId
+            for (uri in uris.take(5)) {
+                attachCancelled = false
+                _attaching.value = Attaching(chatId, "Preparing the file…")
+                val read = withContext(Dispatchers.IO) {
+                    runCatching {
+                        readPicked(app, uri, { done, total ->
+                            val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f
+                            _attaching.value = Attaching(chatId, "Preparing the file…", fraction)
+                        }, { attachCancelled })
+                    }
+                }
+                if (attachCancelled) {
+                    read.getOrNull()?.file?.delete()
+                    _attaching.value = null
+                    return@launch
+                }
+                val file = read.getOrNull()
+                if (file == null) {
+                    com.duochat.app.engine.Diag.log("ui", "attach: could not read", read.exceptionOrNull()?.javaClass?.simpleName ?: "")
+                    _attaching.value = Attaching(chatId, error = read.exceptionOrNull()?.message ?: "Could not read that file.")
+                    return@launch
+                }
+                val big = file.file
+                val sent = try {
+                    val current = engine ?: throw IllegalStateException("Chat is not ready.")
+                    if (big != null) {
+                        // The engine now copies it into its own store (no cancelling that part): an indeterminate bar says it is working.
+                        _attaching.value = Attaching(chatId, "Adding ${file.name} to the chat…")
+                        current.sendFileFrom(chatId, file.name, file.mime, big, replyTo)
+                    } else {
+                        current.sendFile(chatId, file.name, file.mime, file.bytes, replyTo)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Result.failure(error)
+                } finally {
+                    big?.delete()
+                }
+                if (sent.isFailure) {
+                    _attaching.value = Attaching(chatId, error = sent.exceptionOrNull()?.message ?: "Could not send that file.")
+                    return@launch
+                }
+                if (replyTo != null) { replyTo = null; onFirstSent() }
+            }
+            // Only the first five are taken at once: say so, instead of dropping the rest without a word.
+            _attaching.value = if (uris.size > 5) Attaching(chatId, error = "Sent the first 5 of ${uris.size} files. Pick the rest again.") else null
+        }
+    }
+
+    internal fun cancelAttach() {
+        attachCancelled = true
+    }
+
+    /** The screen has shown the error of [shown]. */
+    internal fun attachErrorShown(shown: Attaching) {
+        if (_attaching.value == shown) _attaching.value = null
+    }
+
     fun addFriend(text: String, onResult: (Result<String>) -> Unit) = withEngine(onResult) { it.addFriend(text) }
 
     fun createInvite(onResult: (Result<com.duochat.app.data.ActiveInvite>) -> Unit) = withEngine(onResult) { it.createInvite() }

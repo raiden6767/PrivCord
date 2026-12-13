@@ -1032,7 +1032,7 @@ export function ChatLayout({
         }}
       />
       <ClearChatDialog open={dialog === 'clear'} onClose={() => setDialog(null)} engine={engine} uid={LOCAL_ID} peerUid="" />
-      <RecoveryDialog open={dialog === 'recovery'} onClose={() => setDialog(null)} mode="restore" onIdentityReady={() => window.location.reload()} />
+      <RecoveryDialog open={dialog === 'recovery'} onClose={() => setDialog(null)} mode="restore" engineUid={state?.uid} onIdentityReady={() => window.location.reload()} />
     </div>
   );
 }

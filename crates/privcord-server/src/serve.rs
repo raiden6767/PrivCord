@@ -132,6 +132,8 @@ where
             (io, peer) = listener.accept() => {
                 // Over the limits: the connection is dropped before anything is read from it.
                 let Ok(permit) = total.clone().try_acquire_owned() else { continue };
+                // A stream from a tunnel's edge: everything below (limits, blocks, logs) sees its visitor's address.
+                let peer = crate::tunnel::visitor(peer).map_or(peer, |ip| SocketAddr::new(ip, peer.port()));
                 let Some(slot) = Slot::take(&counts, peer.ip(), limits.max_per_ip) else { continue };
                 let service = TowerToHyperService::new(
                     router.clone().layer(axum::Extension(ConnectInfo(peer))),

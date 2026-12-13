@@ -14,5 +14,11 @@
     Pop $0
     nsExec::Exec 'cmdkey /delete:"aes-key-local.com.duochat.desktop"'
     Pop $0
+    nsExec::Exec 'cmdkey /delete:"engine-database-key-v1.com.duochat.desktop"'
+    Pop $0
+    nsExec::Exec 'cmdkey /delete:"network-settings-file-key-v1.com.duochat.desktop"'
+    Pop $0
+    nsExec::Exec 'cmdkey /delete:"auto-backup-passphrase-v1.com.duochat.desktop"'
+    Pop $0
   ${EndIf}
 !macroend

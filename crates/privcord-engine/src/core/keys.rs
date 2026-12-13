@@ -440,8 +440,8 @@ impl Core {
     }
 
     /// Move to a new private inbox: someone who was removed still knows the old one and could watch it. Friends are
-    /// told the new one with fresh keys on the next ticks; the last two older ones are still listened to, so a friend
-    /// who was offline meanwhile still gets through.
+    /// told the new one with fresh keys on the next ticks; the last two older ones, and any a current friend was last told,
+    /// are still listened to (see `inbox_generations_held`), so a friend who has not heard yet still gets through.
     pub(super) fn rotate_inbox(&mut self) {
         self.keys.inbox_gen = self.keys.inbox_gen.saturating_add(1);
         self.save_keys();
@@ -449,6 +449,22 @@ impl Core {
 
     pub(super) fn inbox_generation(&self) -> u32 {
         self.keys.inbox_gen
+    }
+
+    /// The inbox generations to listen on: the newest three, and every older one a current contact was last told (with
+    /// store-and-forward off, a friend learns a new inbox only over a link, so until then they still post to the old one).
+    /// At most one per contact address, so this stays small.
+    pub(super) fn inbox_generations_held(&self) -> std::collections::BTreeSet<u32> {
+        let gen = self.keys.inbox_gen;
+        let mut gens: std::collections::BTreeSet<u32> = (gen.saturating_sub(2)..=gen).collect();
+        gens.extend(
+            self.contacts
+                .keys()
+                .flat_map(|u| self.addresses_of(u))
+                .filter(|a| self.keys.issued.contains_key(a))
+                .map(|a| self.keys.told_gen.get(&a).copied().unwrap_or(0).min(gen)),
+        );
+        gens
     }
 
     #[doc(hidden)]

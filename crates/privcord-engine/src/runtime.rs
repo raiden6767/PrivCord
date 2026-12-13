@@ -19,6 +19,7 @@ use privcord_domain::{
 use privcord_ports::{Storage, StoredFile};
 use std::{
     collections::BTreeMap,
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{Arc, Mutex},
     thread::JoinHandle,
     time::Duration,
@@ -684,6 +685,14 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
     true
 }
 
+/// What a caught panic said, for the diagnostic log.
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "panic".to_owned())
+}
+
 impl EngineHandle {
     /// Start an engine. Loads persisted state first, so a failure to read storage is reported here.
     pub fn start(ports: Ports) -> Result<(Self, EventStream), ErrorCode> {
@@ -714,11 +723,21 @@ impl EngineHandle {
                     loop {
                         tokio::select! {
                             cmd = rx.recv() => match cmd {
-                                Some(cmd) => { if !pump(&mut core, cmd) { break; } }
+                                Some(cmd) => {
+                                    // A panic (a platform callback that threw comes back as one) must not end the
+                                    // engine thread silently: the command fails (its reply is dropped) and the loop goes on.
+                                    match catch_unwind(AssertUnwindSafe(|| pump(&mut core, cmd))) {
+                                        Ok(true) => {}
+                                        Ok(false) => break,
+                                        Err(p) => core.diag_log("error", "engine_panic", &panic_text(&p)),
+                                    }
+                                }
                                 None => { core.shutdown(); break; }
                             },
                             _ = tokio::time::sleep_until(next) => {
-                                core.tick();
+                                if let Err(p) = catch_unwind(AssertUnwindSafe(|| core.tick())) {
+                                    core.diag_log("error", "engine_panic", &panic_text(&p));
+                                }
                                 next = tokio::time::Instant::now() + cadence;
                             }
                         }
@@ -939,15 +958,23 @@ impl EngineHandle {
                 return Err(e);
             }
         };
-        self.ask(|reply| Command::SendFile {
-            to,
-            name: name.to_owned(),
-            mime: mime.to_owned(),
-            body: FileBody::Staged { id, size, sha256 },
-            reply_to: reply_to.cloned(),
-            reply,
-        })
-        .await
+        let staged = id.clone();
+        let sent = self
+            .ask(|reply| Command::SendFile {
+                to,
+                name: name.to_owned(),
+                mime: mime.to_owned(),
+                body: FileBody::Staged { id, size, sha256 },
+                reply_to: reply_to.cloned(),
+                reply,
+            })
+            .await;
+        // Not queued (a full command queue, a refused file): the staged bytes go now, not after six hours. A part that
+        // was committed after all keeps its rows (dropping a part leaves a stored file's own).
+        if sent.is_err() {
+            self.cancel_upload(&staged).await;
+        }
+        sent
     }
 
     /// Copy a stored file to `path` a piece at a time. Returns its name and type, or `None` if there is no such file.
@@ -960,20 +987,38 @@ impl EngineHandle {
         let Some(info) = self.storage.file_info(id).map_err(ErrorCode::from)? else {
             return Ok(None);
         };
-        let mut out = std::fs::File::create(path).map_err(|_| ErrorCode::BadFile)?;
-        let mut at = 0u64;
-        while at < info.size {
-            let want = usize::try_from(info.size - at).map_or(STAGE_STEP, |n| n.min(STAGE_STEP));
-            let piece = self
-                .storage
-                .file_read(id, at, want)
-                .map_err(ErrorCode::from)?
-                .filter(|p| p.len() == want)
-                .ok_or(ErrorCode::BadFile)?;
-            out.write_all(&piece).map_err(|_| ErrorCode::BadFile)?;
-            at += want as u64;
+        // Written beside the target and renamed over it at the end, so a failed copy never cuts off a file already there.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".privcord-save-{}-{seq}.part", std::process::id()));
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|_| ErrorCode::BadFile)?;
+        let copied = (|| {
+            let mut at = 0u64;
+            while at < info.size {
+                let want =
+                    usize::try_from(info.size - at).map_or(STAGE_STEP, |n| n.min(STAGE_STEP));
+                let piece = self
+                    .storage
+                    .file_read(id, at, want)
+                    .map_err(ErrorCode::from)?
+                    .filter(|p| p.len() == want)
+                    .ok_or(ErrorCode::BadFile)?;
+                out.write_all(&piece).map_err(|_| ErrorCode::BadFile)?;
+                at += want as u64;
+            }
+            out.flush().map_err(|_| ErrorCode::BadFile)?;
+            out.sync_all().map_err(|_| ErrorCode::BadFile)?;
+            drop(out);
+            std::fs::rename(&tmp, path).map_err(|_| ErrorCode::BadFile)
+        })();
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        out.flush().map_err(|_| ErrorCode::BadFile)?;
         Ok(Some((info.name, info.mime)))
     }
     pub async fn load_file(&self, id: &MessageId) -> Result<Option<StoredFile>, ErrorCode> {
