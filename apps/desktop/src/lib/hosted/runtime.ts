@@ -84,6 +84,9 @@ const PUT_RETRY_MS = 100;
 interface Link {
   transport: LinkTransport;
   startedAt: number;
+  incomingOffer?: string;
+  localAnswer?: string;
+  applyingAnswer?: boolean;
   /** Frames the engine wants sent, in order. */
   outbound: string[];
   writing: boolean;
@@ -547,7 +550,7 @@ export class HostedRuntime {
     if (network.torMode || network.transportMode === 'BLUETOOTH_ONLY') return; // direct connections are disabled by this policy
     if (this.ble.get(peer)?.isOpen) return;
     const manual = this.links.get(peer);
-    if (manual?.manual && !manual.transport.isOpen && kind !== 'Answer') return;
+    if (manual?.manual) return;
     if (kind === 'Ready') {
       if (this.isOpen(peer)) return;
       // They are online right now: forget the retry delay for this friend and offer without waiting.
@@ -556,19 +559,38 @@ export class HostedRuntime {
       const busy = existing && !existing.transport.isOpen && this.dialClock() - existing.startedAt < OFFER_TIMEOUT_MS;
       if (this.isInitiator(peer) && !busy) await this.offer(peer);
     } else if (kind === 'Offer' && sdp) {
+      // Another relay can deliver the same offer while we gather candidates or after the reply was lost.
+      const existing = this.links.get(peer);
+      if (existing?.incomingOffer === sdp) {
+        if (!existing.transport.isOpen && existing.localAnswer) {
+          await this.send_signal(peer, 'answer', existing.localAnswer).catch(() => diag('link', 'answer retry failed'));
+        }
+        return;
+      }
       const link = this.newLink(peer);
+      link.incomingOffer = sdp;
       try {
         const answer = await link.transport.acceptOffer(sdp);
-        if (this.links.get(peer) === link) await this.send_signal(peer, 'answer', answer);
+        if (this.links.get(peer) !== link) return;
+        link.localAnswer = answer;
+        await this.send_signal(peer, 'answer', answer);
       } catch {
         if (this.links.get(peer) !== link) return;
         diag('link', 'offer could not be answered');
         this.closeLink(peer, false);
       }
     } else if (kind === 'Answer' && sdp) {
-      await this.links.get(peer)?.transport.applyAnswer(sdp).catch(() => {
+      const link = this.links.get(peer);
+      if (!link || link.incomingOffer || link.transport.isOpen || link.applyingAnswer) return;
+      link.applyingAnswer = true;
+      try {
+        await link.transport.applyAnswer(sdp);
+        // Allow at least 12 seconds for ICE checks after a slow round trip. Replays cannot extend this.
+        link.startedAt = Math.max(link.startedAt, this.dialClock() - OFFER_TIMEOUT_MS + 12_000);
+      } catch {
+        link.applyingAnswer = false;
         diag('link', 'answer could not be applied');
-      });
+      }
     }
   }
 
@@ -582,6 +604,7 @@ export class HostedRuntime {
     }
     this.attempts.delete(peer);
     link.manual = false;
+    link.localAnswer = undefined;
     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background.
     try {
       await this.o.engine.linkUp(peer, 'unknown', 'encrypted');

@@ -799,7 +799,7 @@ class RustChatEngine(
 
     private suspend fun onSignal(peer: String, kind: SignalKindDto, sdp: String?) {
         if (networkConfig().transportMode == TransportMode.BLUETOOTH_ONLY) return
-        if (lan?.isOpen(peer) == true) return
+        if (lan?.isOpen(peer) == true || bleLinks[peer]?.isOpen == true) return
         heardFrom[peer] = true
         when (kind) {
             SignalKindDto.READY -> {
@@ -817,7 +817,13 @@ class RustChatEngine(
                 if (sdp == null) return
                 // Private mode (Tor): never answer. The answer carries this phone's addresses to the other side.
                 if (networkConfig().torMode) return
+                val existing = links[peer]
+                if (existing != null && existing.incomingOffer == sdp) {
+                    if (!existing.isOpen) existing.localAnswer?.let { signal(peer, SignalKindDto.ANSWER, it) }
+                    return
+                }
                 val t = runCatching { newTransport(peer) }.getOrNull() ?: return
+                dialStartedAt[peer] = android.os.SystemClock.elapsedRealtime()
                 val answer = runCatching { t.acceptOffer(sdp) }.onFailure {
                     discardAttempt(peer, t)
                 }.getOrNull() ?: return
@@ -827,7 +833,13 @@ class RustChatEngine(
             }
             SignalKindDto.ANSWER -> {
                 if (sdp == null) return
-                runCatching { links[peer]?.applyAnswer(sdp) }
+                val t = links[peer] ?: return
+                if (t.isOpen || t.incomingOffer != null) return
+                if (runCatching { t.applyAnswer(sdp) }.isSuccess && links[peer] === t) {
+                    // Preserve enough time for ICE checks even when the answer took most of the dial window.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    dialStartedAt[peer] = maxOf(dialStartedAt[peer] ?: now, now - OFFER_TIMEOUT_MS + 12_000L)
+                }
             }
         }
     }

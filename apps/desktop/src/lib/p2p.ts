@@ -11,7 +11,11 @@ export interface PeerTransportHandlers {
 // Slow mobile networks can need several seconds to hear back from a STUN server.
 const ICE_GATHER_TIMEOUT_MS = 12_000;
 
+// Give a Wi-Fi handoff time to recover without leaving a dead channel open indefinitely.
+const DISCONNECT_GRACE_MS = 8_000;
+
 export class PeerTransport {
+  private disconnectTimer?: number;
   readonly kind = 'webrtc' as const;
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
@@ -123,6 +127,7 @@ export class PeerTransport {
 
   close(): void {
     this.closedByUs = true;
+    this.clearDisconnectTimer();
     if (this.channel) {
       this.channel.onopen = null;
       this.channel.onclose = null;
@@ -136,6 +141,7 @@ export class PeerTransport {
       this.channel = null;
     }
     if (this.pc) {
+      this.pc.oniceconnectionstatechange = null;
       this.pc.onconnectionstatechange = null;
       this.pc.ondatachannel = null;
       try {
@@ -147,20 +153,39 @@ export class PeerTransport {
     }
   }
 
+  private clearDisconnectTimer(): void {
+    if (this.disconnectTimer !== undefined) window.clearTimeout(this.disconnectTimer);
+    this.disconnectTimer = undefined;
+  }
+
   private createPeerConnection(): RTCPeerConnection {
     const pc = new RTCPeerConnection(this.rtcConfig);
     this.pc = pc;
+    this.iceState = null;
+    this.candidates = null;
+    const disconnected = () => pc.iceConnectionState === 'disconnected' || pc.connectionState === 'disconnected';
+    const check = () => {
+      if (this.pc !== pc || this.closedByUs) return;
+      if ([pc.iceConnectionState, pc.connectionState].some(state => state === 'failed' || state === 'closed')) {
+        this.clearDisconnectTimer();
+        this.handlers.onClose();
+      } else if (!disconnected()) {
+        this.clearDisconnectTimer();
+      } else if (this.disconnectTimer === undefined) {
+        this.disconnectTimer = window.setTimeout(() => {
+          this.disconnectTimer = undefined;
+          if (this.pc === pc && !this.closedByUs && disconnected()) this.handlers.onClose();
+        }, DISCONNECT_GRACE_MS);
+      }
+    };
     pc.oniceconnectionstatechange = () => {
+      if (this.pc !== pc) return;
       this.iceState = pc.iceConnectionState;
+      check();
     };
     pc.onconnectionstatechange = () => {
       this.handlers.onStateChange(pc.connectionState);
-      if (
-        (pc.connectionState === 'failed' || pc.connectionState === 'closed') &&
-        !this.closedByUs
-      ) {
-        this.handlers.onClose();
-      }
+      check();
     };
     pc.ondatachannel = (event) => {
       this.bindChannel(event.channel);

@@ -540,3 +540,62 @@ it('rechecks missing route statistics once the internet connection settles', asy
     expect(t.calls.filter((c) => c.command === 'set_link_path').at(-1)?.args.path).toBe('direct_nat');
   } finally { vi.useRealTimers(); t.runtime.stop(); }
 });
+
+it('reuses an answer on repeated offers without replacing a pending or connected channel', async () => {
+  const t = setup();
+  await t.runtime.attach();
+  try {
+    const offer = (sdp: string) => t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp } });
+    offer('same');
+    offer('same');
+    await flush();
+    expect(t.transports).toHaveLength(1);
+    offer('same');
+    await flush();
+    expect(sentSignals(t.calls).filter(s => s.kind === 'answer')).toHaveLength(2);
+    t.transports[0]!.isOpen = true;
+    offer('same');
+    expect(t.transports[0]!.closed).toBe(false);
+    offer('fresh');
+    expect(t.transports).toHaveLength(2);
+  } finally { t.runtime.stop(); }
+});
+
+it('isolates a manual connection code from late automatic answers', async () => {
+  const t = setup();
+  await t.runtime.attach();
+  try {
+    await t.runtime.manualOffer('bbb');
+    const apply = vi.spyOn(t.transports[0]!, 'applyAnswer');
+    t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Answer', sdp: 'old' } });
+    await flush();
+    expect(apply).not.toHaveBeenCalled();
+    await t.runtime.manualApply('bbb', 'manual');
+    expect(apply).toHaveBeenCalledOnce();
+  } finally { t.runtime.stop(); }
+});
+
+it('gives a late answer time to establish ICE before retrying', async () => {
+  let now = 0;
+  const t = setup({}, { now: () => now });
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe', { mailbox: 'mb' });
+    t.hub.state = 'online';
+    const dial = () => t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+    dial();
+    await flush();
+    now = 34_000;
+    const answer = () => t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Answer', sdp: 'reply' } });
+    answer();
+    await flush();
+    now = 36_000;
+    dial();
+    expect(t.transports).toHaveLength(1);
+    answer();
+    await flush();
+    now = 70_000;
+    dial();
+    expect(t.transports).toHaveLength(2);
+  } finally { t.runtime.stop(); }
+});

@@ -38,6 +38,11 @@ class WebRtcTransport(
     private var peerConnection: PeerConnection? = null
     @Volatile private var dataChannel: DataChannel? = null
     @Volatile private var closedByUs = false
+    // Scope signaling retries to this connection. A duplicate from a second relay must not replace it.
+    @Volatile var incomingOffer: String? = null
+        private set
+    @Volatile var localAnswer: String? = null
+        private set
     private val iceChanges = java.util.concurrent.atomic.AtomicLong()
     private val iceGatherLock = Any()
     private var iceGatherContinuation: kotlinx.coroutines.CancellableContinuation<Unit>? = null
@@ -72,6 +77,7 @@ class WebRtcTransport(
     suspend fun acceptOffer(offerSdp: String): String {
         close()
         closedByUs = false
+        incomingOffer = offerSdp
         val pc = createPeerConnection()
         pc.setRemoteDescriptionSuspending(
             SessionDescription(SessionDescription.Type.OFFER, offerSdp),
@@ -81,6 +87,7 @@ class WebRtcTransport(
         val gathered = waitForIceGathering(pc)
         return (pc.localDescription?.description
             ?: throw IllegalStateException("Failed to create a connection answer.")).also {
+            if (!closedByUs && !isOpen) localAnswer = it
             lastCandidates = com.duochat.app.data.countSdpCandidates(it)
             if (!gathered) logIceGatherTimeout(lastCandidates)
         }
@@ -163,8 +170,11 @@ class WebRtcTransport(
     override fun close() {
         val detached = synchronized(this) {
             closedByUs = true
+            incomingOffer = null
+            localAnswer = null
             isOpen = false
             iceChanges.incrementAndGet()
+            iceState = null
             dataChannel.also { dataChannel = null }
         }
         val gather = synchronized(iceGatherLock) {
@@ -202,12 +212,15 @@ class WebRtcTransport(
                 override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
 
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                    if (closedByUs || state == null || iceState == state.name.lowercase()) return
                     val change = iceChanges.incrementAndGet()
-                    iceState = state?.name?.lowercase()
+                    iceState = state.name.lowercase()
                     // The network under the link went away (Wi-Fi <-> mobile, out of range). A blip comes back within a
                     // few seconds; if it has not, close now so the engine dials again over what is there, instead of
                     // waiting out the 14 s silence that would otherwise end it.
-                    if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                    if (state == PeerConnection.IceConnectionState.FAILED) {
+                        mainHandler.post { if (!closedByUs && iceChanges.get() == change) handlers.onClose() }
+                    } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
                         mainHandler.postDelayed({
                             if (!closedByUs && iceChanges.get() == change && iceState == "disconnected") handlers.onClose()
                         }, DISCONNECTED_GRACE_MS)
@@ -268,6 +281,7 @@ class WebRtcTransport(
                     when (channel.state()) {
                         DataChannel.State.OPEN -> {
                             isOpen = true
+                            localAnswer = null
                             mainHandler.post { if (dataChannel === channel && isOpen) handlers.onOpen() }
                         }
 

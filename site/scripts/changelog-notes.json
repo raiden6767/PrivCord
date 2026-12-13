@@ -1,4 +1,12 @@
 {
+  "connection-recovery": [
+    {
+      "title": "More time for slow connections to open",
+      "areas": ["android", "windows", "linux"],
+      "changed": "PrivCord gives a late reply time to connect and keeps repeated requests from restarting the same connection. Desktop also retries when a connection stays disconnected.",
+      "why": "Switching networks or waiting for a distant friend to connect could leave a chat stuck. Brief interruptions now have time to recover."
+    }
+  ],
   "privacy-tour": [
     {
       "title": "Explore PrivCord before installing",
