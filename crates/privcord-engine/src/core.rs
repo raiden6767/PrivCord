@@ -3285,6 +3285,18 @@ impl Core {
         {
             return;
         }
+        // The file was stored meanwhile (fetched from another device of ours): it is here, so the transfer ends and the
+        // sender is told so. Writing on would reset the stored file's rows.
+        if self.ports.storage.file_info(&id).ok().flatten().is_some() {
+            if let Some(p) = self.peers.get_mut(peer) {
+                p.files.abort(&id);
+            }
+            self.finish_progress(&id);
+            self.drop_partial(&id);
+            let at = self.now();
+            self.send_ack(peer, &id, at);
+            return;
+        }
         let result = match self.peers.get_mut(peer) {
             Some(p) => p.files.chunk(&chunk),
             None => return,

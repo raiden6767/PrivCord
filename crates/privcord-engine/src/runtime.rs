@@ -987,20 +987,38 @@ impl EngineHandle {
         let Some(info) = self.storage.file_info(id).map_err(ErrorCode::from)? else {
             return Ok(None);
         };
-        let mut out = std::fs::File::create(path).map_err(|_| ErrorCode::BadFile)?;
-        let mut at = 0u64;
-        while at < info.size {
-            let want = usize::try_from(info.size - at).map_or(STAGE_STEP, |n| n.min(STAGE_STEP));
-            let piece = self
-                .storage
-                .file_read(id, at, want)
-                .map_err(ErrorCode::from)?
-                .filter(|p| p.len() == want)
-                .ok_or(ErrorCode::BadFile)?;
-            out.write_all(&piece).map_err(|_| ErrorCode::BadFile)?;
-            at += want as u64;
+        // Written beside the target and renamed over it at the end, so a failed copy never cuts off a file already there.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".privcord-save-{}-{seq}.part", std::process::id()));
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|_| ErrorCode::BadFile)?;
+        let copied = (|| {
+            let mut at = 0u64;
+            while at < info.size {
+                let want =
+                    usize::try_from(info.size - at).map_or(STAGE_STEP, |n| n.min(STAGE_STEP));
+                let piece = self
+                    .storage
+                    .file_read(id, at, want)
+                    .map_err(ErrorCode::from)?
+                    .filter(|p| p.len() == want)
+                    .ok_or(ErrorCode::BadFile)?;
+                out.write_all(&piece).map_err(|_| ErrorCode::BadFile)?;
+                at += want as u64;
+            }
+            out.flush().map_err(|_| ErrorCode::BadFile)?;
+            out.sync_all().map_err(|_| ErrorCode::BadFile)?;
+            drop(out);
+            std::fs::rename(&tmp, path).map_err(|_| ErrorCode::BadFile)
+        })();
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        out.flush().map_err(|_| ErrorCode::BadFile)?;
         Ok(Some((info.name, info.mime)))
     }
     pub async fn load_file(&self, id: &MessageId) -> Result<Option<StoredFile>, ErrorCode> {

@@ -565,3 +565,79 @@ fn parse_only_for_profiling() {
     );
     assert!(n > 0);
 }
+
+#[test]
+fn deletions_of_unknown_ids_cannot_crowd_out_real_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, mallory) = (key(), key());
+    for (name, s) in both(dir.path(), 0) {
+        // A real deletion: Alice's event was here.
+        let doomed = make(&alice, 1, 1_700_000_000, vec![], "doomed");
+        assert_eq!(s.insert(doomed.clone()), Put::Stored, "{name}");
+        let del = make(
+            &alice,
+            5,
+            1_700_000_010,
+            vec![tag("e", &hex(&doomed.id))],
+            "",
+        );
+        assert_eq!(s.insert(del), Put::Stored, "{name}");
+        // A deletion that arrives before its event.
+        let early = make(
+            &alice,
+            1,
+            1_700_000_001,
+            vec![],
+            "deleted before it arrived",
+        );
+        let del = make(
+            &alice,
+            5,
+            1_700_000_011,
+            vec![tag("e", &hex(&early.id))],
+            "",
+        );
+        assert_eq!(s.insert(del), Put::Stored, "{name}");
+        // Mallory names 51,200 random ids (more than the 50,000 kept for unknown targets).
+        for i in 0..400 {
+            let tags = (0..128)
+                .map(|_| {
+                    let mut id = [0u8; 32];
+                    getrandom::fill(&mut id).unwrap();
+                    tag("e", &hex(&id))
+                })
+                .collect();
+            let flood = make(&mallory, 5, 1_700_000_100 + i, tags, "");
+            assert_eq!(s.insert(flood), Put::Stored, "{name}");
+        }
+        let again = make(&alice, 1, 1_700_000_000, vec![], "doomed");
+        assert_eq!(
+            s.insert(again),
+            Put::Deleted,
+            "{name}: the real deletion stays"
+        );
+        assert_eq!(
+            s.insert(early),
+            Put::Stored,
+            "{name}: the oldest deletion of an unknown id made room"
+        );
+        // Someone with nothing here asks to vanish: still honoured.
+        let bob = key();
+        let vanish = make(
+            &bob,
+            62,
+            1_700_000_020,
+            vec![tag("relay", "ALL_RELAYS")],
+            "",
+        );
+        assert_eq!(s.insert(vanish), Put::Stored, "{name}");
+        let older = make(
+            &bob,
+            1,
+            1_700_000_015,
+            vec![],
+            "published before the request",
+        );
+        assert_eq!(s.insert(older), Put::Deleted, "{name}");
+    }
+}

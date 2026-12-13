@@ -375,7 +375,13 @@ impl DesktopHost {
                     .unwrap_or(false)
             })
         {
-            return Ok(Value::Null);
+            // The page must not count a suppressed `link_up` as a link: it closes that WebRTC/Bluetooth link instead,
+            // or it would block a new dial once the LAN socket drops.
+            return Ok(if command == "link_up" {
+                json!({ "ignored": true })
+            } else {
+                Value::Null
+            });
         }
         let e = &self.engine;
         match command {

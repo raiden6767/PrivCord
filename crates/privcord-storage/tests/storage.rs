@@ -632,9 +632,15 @@ fn a_file_is_kept_in_megabyte_rows_and_every_removal_takes_the_rows_with_it() {
         db.file_read(&one, (1 << 20) - 3, 10).unwrap().unwrap(),
         whole[(1 << 20) - 3..(1 << 20) + 7]
     );
-    // Sending a file again under the same id starts the part from nothing.
-    db.part_write(&one, 5, 0, &[1, 2, 3, 4, 5]).unwrap();
-    assert_eq!(db.part_read(&one, 0, 5).unwrap().unwrap(), [1, 2, 3, 4, 5]);
+    // A stray piece for a stored file (a second copy still arriving from another device) is refused and changes
+    // nothing: the rows belong to the stored file now.
+    assert!(db.part_write(&one, 5, 0, &[1, 2, 3, 4, 5]).is_err());
+    assert!(db
+        .part_write(&one, whole.len() as u64, 0, &whole[..10])
+        .is_err());
+    assert_eq!(db.part_read(&one, 0, 5).unwrap(), None);
+    assert_eq!(rows(one.as_str()), 3);
+    assert!(db.file(&one).unwrap().unwrap().bytes == whole);
 
     // Deleting the message, tombstoning it and erasing its conversation each remove the rows.
     let (two, three) = (

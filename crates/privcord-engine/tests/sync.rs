@@ -5281,3 +5281,85 @@ fn a_big_file_from_before_a_device_was_linked_is_asked_for_and_streamed() {
         .expect("the laptop has the old big file");
     assert!(got.bytes == bytes, "every byte is where it was");
 }
+
+/// Over Bluetooth every frame crosses two encryption layers (padding, base64 twice) and must stay under the BLE message
+/// limit, or the platform closes the link and sync never completes: history batches and big-file pieces are cut smaller.
+#[test]
+fn own_devices_sync_over_bluetooth_with_every_frame_under_the_ble_limit() {
+    use privcord_domain::{ble::BLE_MAX_MESSAGE_BYTES, state::ConnectionPath};
+    use privcord_engine::LinkSecurity;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-ble", &clock);
+    phone.core.create_identity().unwrap();
+    let pat = phone.core.own_uid().unwrap().clone();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let phone_addr =
+        UserId::new(format!("{pat}.{}", phone.core.this_device_id().unwrap())).unwrap();
+    let laptop_addr =
+        UserId::new(format!("{pat}.{}", laptop.core.this_device_id().unwrap())).unwrap();
+
+    // A backlog of large entries (4-byte characters: about 16 KB each) and a file too big for the relay.
+    let history: Vec<_> = (0..30)
+        .map(|i| format!("{i}: {}", "\u{1F600}".repeat(3_900)))
+        .collect();
+    for text in &history {
+        phone.core.send_message(&fran, text, None).unwrap();
+    }
+    let size = 400 * 32 * 1024 + 4099;
+    let bytes: Vec<u8> = (0..size).map(|i| (i * 37 % 251) as u8).collect();
+    let id = phone
+        .core
+        .send_file(&fran, "film.mkv", "video/x-matroska", bytes.clone(), None)
+        .unwrap();
+
+    phone.transport.set_signaling(false);
+    laptop.transport.set_signaling(false);
+    phone.transport.set_connected(&laptop_addr, true);
+    laptop.transport.set_connected(&phone_addr, true);
+    for (d, addr) in [(&mut phone, &laptop_addr), (&mut laptop, &phone_addr)] {
+        d.core
+            .link_up_with(addr, ConnectionPath::Bluetooth, LinkSecurity::Layered)
+            .unwrap();
+    }
+    let mut largest = 0;
+    for _ in 0..8 {
+        phone.core.tick();
+        laptop.core.tick();
+        for _ in 0..200 {
+            let (fa, fb) = (phone.transport.drain(), laptop.transport.drain());
+            if fa.is_empty() && fb.is_empty() {
+                break;
+            }
+            for (to, f) in fa {
+                largest = largest.max(f.len());
+                if to == laptop_addr {
+                    laptop.core.frame_received(&phone_addr, &f);
+                }
+            }
+            for (to, f) in fb {
+                largest = largest.max(f.len());
+                if to == phone_addr {
+                    phone.core.frame_received(&laptop_addr, &f);
+                }
+            }
+        }
+    }
+    assert!(
+        largest < BLE_MAX_MESSAGE_BYTES,
+        "largest frame {largest} bytes"
+    );
+    let texts = laptop.texts();
+    assert!(history.iter().all(|m| texts.contains(m)));
+    let got = laptop
+        .core
+        .file(&id)
+        .unwrap()
+        .expect("the big file came over Bluetooth");
+    assert!(got.bytes == bytes);
+}

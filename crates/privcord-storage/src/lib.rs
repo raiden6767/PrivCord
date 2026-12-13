@@ -1214,6 +1214,18 @@ impl Storage for SqliteStorage {
             return Err(StorageError::Rejected);
         }
         let conn = self.lock();
+        // A file already stored under this id owns its chunks: a late piece must not reset them.
+        let committed: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT size FROM files WHERE message_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        if matches!(committed, Some(Some(_))) {
+            return Err(StorageError::Rejected);
+        }
         let have: Option<i64> = conn
             .query_row(
                 "SELECT size FROM file_stage WHERE message_id = ?1",

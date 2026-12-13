@@ -16,13 +16,13 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{mpsc, watch};
 
 const OPEN: u8 = 1;
@@ -176,6 +176,57 @@ pub async fn dial(url: &str) -> Result<Duplex, String> {
 pub trait AsyncStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> AsyncStream for T {}
 
+// ---- visitors' addresses on the home server ----
+
+/// The visitor behind each stream this home server forwards, by the local address of its connection to the web side: limits
+/// and blocks are counted per visitor, not against this machine's own address (one visitor could otherwise use them up
+/// for everyone).
+static VISITORS: Mutex<BTreeMap<SocketAddr, IpAddr>> = Mutex::new(BTreeMap::new());
+
+/// The visitor an edge reported for a connection that arrived from `peer`, if it is one of this server's tunnel streams.
+pub fn visitor(peer: SocketAddr) -> Option<IpAddr> {
+    let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
+    if !peer.ip().is_loopback() {
+        return None;
+    }
+    lock(&VISITORS).get(&peer).copied()
+}
+
+/// A stream's entry in `VISITORS`, removed when the stream ends.
+struct Visitor(SocketAddr);
+impl Drop for Visitor {
+    fn drop(&mut self) {
+        lock(&VISITORS).remove(&self.0);
+    }
+}
+
+/// Connects a stream to `target`. With the visitor known (an older edge sends nothing) and `target` on this machine, the
+/// connection is bound first, so its address is recorded before the web side accepts it.
+async fn connect_for(
+    target: &str,
+    visitor: Option<IpAddr>,
+) -> std::io::Result<(TcpStream, Option<Visitor>)> {
+    let to = match visitor {
+        Some(_) => tokio::net::lookup_host(target)
+            .await?
+            .find(|a| a.ip().is_loopback()),
+        None => None,
+    };
+    let (Some(ip), Some(to)) = (visitor, to) else {
+        return Ok((TcpStream::connect(target).await?, None));
+    };
+    let socket = if to.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    socket.bind(SocketAddr::new(to.ip(), 0))?;
+    let local = socket.local_addr()?;
+    lock(&VISITORS).insert(local, ip);
+    let entry = Visitor(local);
+    Ok((socket.connect(to).await?, Some(entry)))
+}
+
 // ---- streams ----
 
 fn encode(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
@@ -270,7 +321,7 @@ impl Mux {
     }
 
     /// A visitor connected to the edge: tell the home server and carry the bytes.
-    async fn open_visitor(self: &Arc<Self>, tcp: TcpStream, hold: IpGuard) {
+    async fn open_visitor(self: &Arc<Self>, tcp: TcpStream, from: IpAddr, hold: IpGuard) {
         if self.app.usage.over_cap() {
             return;
         }
@@ -279,9 +330,10 @@ impl Mux {
             return;
         };
         tokio::select! {
-            result = self.out.send(Frame::Bin(encode(OPEN, id, &[]))) => {
+            // The visitor's address goes with the stream, so the home server counts limits per visitor.
+            result = self.out.send(Frame::Bin(encode(OPEN, id, from.to_string().as_bytes()))) => {
                 if result.is_ok() {
-                    self.clone().pump(id, tcp, rx, closed, Some(hold));
+                    self.clone().pump(id, tcp, rx, closed, hold);
                 } else {
                     self.forget(id);
                 }
@@ -296,7 +348,7 @@ impl Mux {
         tcp: TcpStream,
         mut rx: StreamFrames,
         mut closed: watch::Receiver<()>,
-        hold: Option<IpGuard>,
+        hold: impl Send + 'static,
     ) {
         let _ = tcp.set_nodelay(true);
         let (mut r, mut w) = tcp.into_split();
@@ -407,17 +459,21 @@ impl Mux {
                 let Some(target) = self.forward.clone() else {
                     return;
                 };
+                // Empty from an older edge: the visitor is unknown.
+                let from = std::str::from_utf8(payload)
+                    .ok()
+                    .and_then(|s| s.parse::<IpAddr>().ok());
                 let me = self.clone();
                 match self.register(id) {
                     Some((rx, mut closed)) => {
                         tokio::spawn(async move {
                             let connect = tokio::time::timeout(
                                 Duration::from_secs(5),
-                                TcpStream::connect(&target),
+                                connect_for(&target, from),
                             );
                             tokio::select! {
                                 result = connect => match result {
-                                    Ok(Ok(tcp)) => me.pump(id, tcp, rx, closed, None),
+                                    Ok(Ok((tcp, entry))) => me.pump(id, tcp, rx, closed, entry),
                                     _ => {
                                         me.forget(id);
                                         me.send_close(id);
@@ -744,7 +800,7 @@ pub async fn edge_session(app: Arc<App>, mut d: Duplex) {
                     };
                     let Some(guard) = IpGuard::take(&per_ip, crate::net::ip_group(peer.ip()), max_ip) else { continue };
                     let m = accept_mux.clone();
-                    tokio::spawn(async move { m.open_visitor(tcp, guard).await; });
+                    tokio::spawn(async move { m.open_visitor(tcp, peer.ip(), guard).await; });
                 }
                 _ = stop.changed() => break,
             }
@@ -892,5 +948,22 @@ mod tests {
         assert_eq!(decode(&encode(CLOSE, 9, &[])), Some((CLOSE, 9, &b""[..])));
         assert_eq!(decode(&[1, 0, 0]), None);
         assert_eq!(decode(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn a_stream_from_the_edge_is_counted_against_its_visitor() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = listener.local_addr().unwrap().to_string();
+        let who: IpAddr = "203.0.113.9".parse().unwrap();
+        let (_tcp, entry) = connect_for(&target, Some(who)).await.unwrap();
+        let (_, peer) = listener.accept().await.unwrap();
+        assert_eq!(visitor(peer), Some(who));
+        drop(entry);
+        assert_eq!(visitor(peer), None, "forgotten when the stream ends");
+        // An older edge sends no address: the connection is this machine's own, as before.
+        let (_tcp, entry) = connect_for(&target, None).await.unwrap();
+        let (_, peer) = listener.accept().await.unwrap();
+        assert!(entry.is_none());
+        assert_eq!(visitor(peer), None);
     }
 }

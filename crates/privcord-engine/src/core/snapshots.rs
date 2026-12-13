@@ -20,6 +20,9 @@ const KV_BASE: &str = "sync.base";
 const SNAPSHOT_EVERY: usize = 2_000;
 /// A deleted message's text stays in the log until a snapshot lets it go, so a deletion asks for one: at most this often.
 const DELETION_SNAPSHOT_MS: i64 = 6 * 3_600_000;
+/// After a snapshot could not be made (the state is too big to seal as one file), the next try waits this long, so the
+/// tick does not clone, hash and serialize the whole state every second.
+const SNAPSHOT_RETRY_MS: i64 = 3_600_000;
 /// Gaps entries wait on, and since when: `{ "device/series/from-to": first seen }`.
 const KV_GAPS: &str = "sync.gaps";
 /// A gap still open after this long is given up (a relay keeps a post for 7 days; after that it cannot come).
@@ -123,13 +126,27 @@ impl Core {
         let deletion_due = replica.has_deletions()
             && now - s.last_snapshot >= DELETION_SNAPSHOT_MS
             && replica.entry_count() > 0;
+        let failed_at = s.snapshot_failed_at;
         if maker.as_deref() == Some(me.as_str())
             && settled
             && (replica.entry_count() >= SNAPSHOT_EVERY || deletion_due)
-            && self.make_snapshot()
+            && failed_at.is_none_or(|at| now - at >= SNAPSHOT_RETRY_MS)
         {
+            let made = self.make_snapshot();
+            if !made && failed_at.is_none() {
+                self.diag(
+                    "sync",
+                    "a snapshot could not be made",
+                    "trying again hourly",
+                );
+            }
             if let Some(s) = self.sync.as_mut() {
-                s.last_snapshot = now;
+                if made {
+                    s.last_snapshot = now;
+                    s.snapshot_failed_at = None;
+                } else {
+                    s.snapshot_failed_at = Some(now);
+                }
             }
         }
         self.tick_gaps();

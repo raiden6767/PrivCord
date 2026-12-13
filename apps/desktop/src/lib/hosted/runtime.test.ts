@@ -218,6 +218,28 @@ describe('HostedRuntime dialing', () => {
     expect(t.calls.some((c) => c.command === 'link_down' && c.args.peer === 'bbb')).toBe(true);
     t.runtime.stop();
   });
+
+  it('closes a WebRTC link the shell ignored (LAN is up), so a later dial is not blocked', async () => {
+    const t = setup();
+    const invoke = t.bridge.invoke;
+    t.bridge.invoke = async (command, args) => (command === 'link_up' ? { ignored: true } : invoke(command, args));
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const first = t.transports[0]!;
+      first.isOpen = true;
+      first.handlers.onOpen();
+      await flush();
+      expect(first.closed).toBe(true);
+      expect(t.runtime.isOpen('bbb')).toBe(false);
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      expect(t.transports).toHaveLength(2);
+    } finally { t.runtime.stop(); }
+  });
 });
 
 describe('HostedRuntime frames', () => {
