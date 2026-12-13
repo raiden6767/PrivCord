@@ -24,7 +24,7 @@ import kotlin.coroutines.resumeWithException
 class WebRtcTransport(
     private val context: Context,
     private val iceServers: List<PeerConnection.IceServer>,
-    private val forceRelay: Boolean,
+    internal val forceRelay: Boolean,
     private val handlers: Handlers,
 ) : LinkTransport {
     interface Handlers {

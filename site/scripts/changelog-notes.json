@@ -1,4 +1,18 @@
 {
+  "idle-network-power": [
+    {
+      "title": "Relay-only mode takes effect in open chats",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Switching to relay-only mode closes direct internet connections. Chats already using a relay can stay connected.",
+      "why": "An existing chat could keep using its old route until you restarted the app."
+    },
+    {
+      "title": "Less background work and smoother settings",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Desktop checks for connection changes less often while idle and updates file progress in smaller batches. Android pauses between retries when busy. Settings and theme pages now ease into view.",
+      "why": "This saves work while you wait for messages or send large files. The new transitions follow your device’s motion preferences."
+    }
+  ],
   "connection-recovery": [
     {
       "title": "More time for slow connections to open",

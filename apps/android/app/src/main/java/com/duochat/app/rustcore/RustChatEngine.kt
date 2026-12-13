@@ -179,15 +179,19 @@ class RustChatEngine(
     private var inboundJob: Job? = null
 
     private suspend fun deliver(block: () -> Unit) {
-        var tries = 0
+        var busyDelay = 5L
+        var remaining = 20_000L
         var failures = 0
         while (true) {
             try {
                 block()
                 return
             } catch (busy: uniffi.privcord_ffi.FfiException.Busy) {
-                if (++tries > 4000) return // the engine has been busy for 20 s: give up on this one
-                delay(5)
+                if (remaining <= 0) return
+                val wait = minOf(busyDelay, remaining)
+                delay(wait)
+                remaining -= wait
+                busyDelay = minOf(100L, busyDelay * 2)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
@@ -296,7 +300,7 @@ class RustChatEngine(
         fun add(frame: String): Boolean = queue.trySend(frame).isSuccess.also { if (it) enqueued.incrementAndGet() }
 
         fun stop() {
-            queue.close()
+            queue.cancel()
             job.cancel()
         }
     }
@@ -344,7 +348,7 @@ class RustChatEngine(
         override fun send(peer: String, frame: String): Boolean {
             val open = links[peer]?.isOpen == true || bleLinks[peer]?.isOpen == true || lan?.isOpen(peer) == true
             if (!open) return false
-            return senders.getOrPut(peer) { Outbound(peer) }.add(frame)
+            return senders.computeIfAbsent(peer) { Outbound(it) }.add(frame)
         }
 
         override fun sendRaw(link: String, frame: String): Boolean = meshRadio?.send(link, frame) == true
@@ -545,8 +549,17 @@ class RustChatEngine(
     private fun startPump(e: PrivcordEngine) {
         pump = Thread {
             while (!stopped) {
-                val event = runCatching { e.nextEvent(30_000u) }.getOrNull() ?: continue
+                val started = System.nanoTime()
+                val event = try { e.nextEvent(30_000u) } catch (_: Exception) { null }
                 if (stopped) break
+                if (event == null) {
+                    // A disconnected native queue returns null immediately. Avoid spinning, but
+                    // resume polling immediately after a normal 30-second timeout.
+                    if (System.nanoTime() - started < 500_000_000L) {
+                        try { Thread.sleep(500) } catch (_: InterruptedException) { break }
+                    }
+                    continue
+                }
                 scope.launch { onEvent(event) }
             }
         }.apply { isDaemon = true; name = "rust-engine-events"; start() }
@@ -631,8 +644,10 @@ class RustChatEngine(
                 requestRefresh()
             }
             is EventDto.FileProgress -> {
-                if (event.percent >= 100u) progress.remove(event.messageId) else progress[event.messageId] = event.percent.toInt() / 100f
-                _state.update { it.copy(transfers = progress.toMap()) }
+                val fraction = event.percent.toInt() / 100f
+                val changed = if (event.percent >= 100u) progress.remove(event.messageId) != null
+                    else progress.put(event.messageId, fraction) != fraction
+                if (changed) _state.update { it.copy(transfers = progress.toMap()) }
                 // The last chunk is the file arriving whole (it is in the snapshot now); a refused one has no message at all.
                 if (event.percent >= 100u) { incoming.remove(event.messageId); requestRefresh() }
             }
@@ -1681,18 +1696,20 @@ class RustChatEngine(
         torPolicyChanged.trySend(Unit)
         val network = networkConfig()
         scope.launch { call { setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY) } }
-        if (network.transportMode == com.duochat.app.data.TransportMode.BLUETOOTH_ONLY || network.torMode) {
-            // Bluetooth-only and Tor both forbid direct WebRTC links.
+        val disableWebRtc = network.transportMode == TransportMode.BLUETOOTH_ONLY || network.torMode
+        if (disableWebRtc || network.forceRelay) {
             for ((peer, link) in links.entries.toList()) {
+                if (!disableWebRtc && link.forceRelay) continue
                 if (!links.remove(peer, link)) continue
+                dialStartedAt.remove(peer)
                 if (link.isOpen && bleLinks[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
                     stopSender(peer)
                     inbound.trySend(Inbound.Down(peer))
                 }
                 link.close()
             }
-            cancelManual()
-            dialStartedAt.clear()
+            if (disableWebRtc || manual?.transport?.forceRelay == false) cancelManual()
+            if (disableWebRtc) dialStartedAt.clear()
         }
         if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
             for ((peer, link) in bleLinks.entries.toList()) {

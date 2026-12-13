@@ -49,7 +49,7 @@ export function ThemeBrowser({ settings, onSelect }: { settings: AppSettings; on
             <span aria-live="polite">Page {page + 1} of {total}</span>
             <button type="button" disabled={page + 1 === total} onClick={() => setPage(page + 1)}>Next</button>
           </div>
-          <div className="palette-grid" role="group" aria-label="Choose a color theme">
+          <div key={page} className="palette-grid" role="group" aria-label="Choose a color theme">
             {options.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(theme => (
               <button type="button" key={theme.id} aria-pressed={theme.id === active.id}
                 onClick={() => { onSelect(theme.id); close(); }}>

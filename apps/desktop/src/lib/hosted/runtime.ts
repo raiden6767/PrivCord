@@ -83,6 +83,7 @@ const PUT_RETRY_MS = 100;
 
 interface Link {
   transport: LinkTransport;
+  relayOnly: boolean;
   startedAt: number;
   incomingOffer?: string;
   localAnswer?: string;
@@ -126,6 +127,7 @@ export class HostedRuntime {
   private ownUid = '';
   private stopped = false;
   private wasOnline = false;
+  private expiry?: ReturnType<typeof setTimeout>;
   private watcher: ReturnType<typeof setInterval> | null = null;
 
   /** 0..1 for files being sent or received, by message id (read by the state shaper). */
@@ -202,14 +204,25 @@ export class HostedRuntime {
     }
     // Dial everyone the moment the relays come online instead of waiting out the engine's retry delay.
     if (this.stopped) return;
-    this.watcher = setInterval(() => this.checkOnline(), 1_000);
+    // Native sockets already signal every transition. Poll only the legacy page-owned hubs.
+    if (!this.o.nativeSignaling && this.o.createHub) this.watcher = setInterval(() => this.checkOnline(), 1_000);
   }
 
   stop(): void {
     this.stopped = true;
     if (this.watcher) clearInterval(this.watcher);
     for (const off of this.unsubscribe.splice(0)) off();
-    for (const link of this.links.values()) link.transport.close();
+    if (this.expiry !== undefined) clearTimeout(this.expiry);
+    for (const link of this.links.values()) {
+      link.closing = true;
+      link.outbound.length = 0;
+      link.transport.close();
+    }
+    this.progress.clear();
+    this.incoming.clear();
+    this.sending.clear();
+    this.queuedTotal.clear();
+    this.written.clear();
     this.links.clear();
     for (const b of this.ble.values()) b.close();
     this.ble.clear();
@@ -242,8 +255,11 @@ export class HostedRuntime {
   /** The network settings changed: reopen the relay sockets of every mailbox with the new settings. */
   reloadNetwork(): void {
     const network = this.o.network();
-    if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode) {
-      for (const peer of [...this.links.keys()]) this.closeLink(peer, true);
+    for (const [peer, link] of this.links) {
+      if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode ||
+          (network.forceRelay && !link.relayOnly)) {
+        this.closeLink(peer, true);
+      }
     }
     if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
       for (const [peer, link] of [...this.ble]) {
@@ -425,7 +441,7 @@ export class HostedRuntime {
           this.incoming.delete(id);
         } else {
           this.progress.set(id, percent / 100);
-          // Still moving: a placeholder is only dropped when it has stalled (see checkOnline).
+          // Still moving: a placeholder is only dropped when it has stalled (see expireTransfers).
           const f = this.incoming.get(id);
           if (f) f.moved = this.now();
         }
@@ -453,6 +469,7 @@ export class HostedRuntime {
         this.progress.delete(String(e.MessageAdded.message_id));
       }
     }
+    if (this.incoming.size || this.expiry !== undefined) this.scheduleExpiry();
     if (isTransferUpdate(event)) (this.o.transferChanged ?? this.o.changed)();
     else this.o.changed();
   }
@@ -527,7 +544,7 @@ export class HostedRuntime {
     const rtc = this.o.rtcConfig();
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
     mine = transport;
-    const link: Link = { transport, startedAt: this.dialClock(), outbound: [], writing: false, closing: false, manual: false };
+    const link: Link = { transport, relayOnly: rtc.iceTransportPolicy === 'relay', startedAt: this.dialClock(), outbound: [], writing: false, closing: false, manual: false };
     this.links.set(peer, link);
     return link;
   }
@@ -641,11 +658,13 @@ export class HostedRuntime {
     const link = this.links.get(peer);
     if (!link || link.closing) return;
     link.closing = true;
+    link.outbound.length = 0;
     this.links.delete(peer);
     link.transport.close();
     // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
-    // Frames still queued for this friend are gone with the link: count them as done so later progress bars can reach 100%.
-    this.queuedTotal.set(peer, this.written.get(peer) ?? 0);
+    // The replacement link starts its frame counts from zero.
+    this.queuedTotal.delete(peer);
+    this.written.delete(peer);
     for (const [id, f] of this.incoming) if (f.conversation === peer) {
       this.incoming.delete(id);
       this.progress.delete(id);
@@ -654,6 +673,7 @@ export class HostedRuntime {
       this.sending.delete(id);
       this.progress.delete(id);
     }
+    this.scheduleExpiry();
     if (tellEngine && !this.stopped && !this.ble.get(peer)?.isOpen) {
       void this.o.engine.linkDown(peer).catch(() => undefined);
     }
@@ -713,7 +733,12 @@ export class HostedRuntime {
     if (left === 0) {
       this.sending.delete(id);
       this.progress.delete(id);
-    } else this.progress.set(id, Math.min(0.99, (s.frames - left) / s.frames));
+    } else {
+      const fraction = Math.min(0.99, Math.max(0, (s.frames - left) / s.frames));
+      const previous = this.progress.get(id);
+      if (previous !== undefined && Math.floor(previous * 100) === Math.floor(fraction * 100)) return;
+      this.progress.set(id, fraction);
+    }
     (this.o.transferChanged ?? this.o.changed)();
   }
 
@@ -755,18 +780,40 @@ export class HostedRuntime {
     }
   }
 
-  private checkOnline(): void {
+  // A single deadline covers all transfers. Progress moves the deadline without rearming per chunk.
+  private scheduleExpiry(): void {
+    if (this.watcher || this.stopped) return;
+    if (!this.incoming.size) {
+      if (this.expiry !== undefined) clearTimeout(this.expiry);
+      this.expiry = undefined;
+      return;
+    }
+    if (this.expiry !== undefined) return;
+    let first = Infinity;
+    for (const file of this.incoming.values()) first = Math.min(first, file.moved);
+    this.expiry = setTimeout(() => {
+      this.expiry = undefined;
+      this.expireTransfers();
+      this.scheduleExpiry();
+    }, Math.max(1, first + STALLED_INCOMING_MS - this.now()));
+  }
+
+  private expireTransfers(): void {
     // A file that stopped arriving (its sender's link dropped; for a group file the event does not say who that was) leaves
     // no half-finished bubble behind: a placeholder with no progress for this long goes.
     let dropped = false;
     for (const [id, f] of this.incoming) {
-      if (this.now() - f.moved > STALLED_INCOMING_MS) {
+      if (this.now() - f.moved >= STALLED_INCOMING_MS) {
         this.incoming.delete(id);
         this.progress.delete(id);
         dropped = true;
       }
     }
     if (dropped) this.o.changed();
+  }
+
+  private checkOnline(): void {
+    if (!this.o.nativeSignaling) this.expireTransfers();
     const online = this.hubsOnline();
     if (online && !this.wasOnline) {
       void this.o.engine.call('reset_dial_backoff', {}).catch(() => undefined);

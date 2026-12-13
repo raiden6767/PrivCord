@@ -180,3 +180,15 @@ fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @androidx.compo
         androidx.compose.foundation.layout.Box(Modifier.graphicsLayer { translationX = shown.value }) { content() }
     }
 }
+
+/** Animate only the new page, without retaining a second settings tree during the transition. */
+fun Modifier.sectionEntrance(page: Any?): Modifier = composed {
+    val progress = remember(page) { Animatable(0f) }
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(Motion.SMALL_IN, easing = Motion.Decelerate))
+    }
+    graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * 8.dp.toPx()
+    }
+}

@@ -391,7 +391,7 @@ export function SettingsDialog({
       </nav>
 
       <div className="settings-content" ref={panel} role="tabpanel" aria-labelledby={`tab-${section}`}>
-        <h3 className="settings-heading">{SECTIONS.find((x) => x.id === section)?.label}</h3>
+        <h3 key={section} className="settings-heading">{SECTIONS.find((x) => x.id === section)?.label}</h3>
         {section === 'profile' ? (
           <section className="settings-section">
             <label className="field">

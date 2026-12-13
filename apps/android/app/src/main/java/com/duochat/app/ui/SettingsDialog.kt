@@ -194,7 +194,7 @@ fun SettingsDialog(
                 }
                 Column(
                     Modifier.weight(1f).fillMaxWidth()
-                        .verticalScroll(if (page == null) menuScroll else detailScroll),
+                        .verticalScroll(if (page == null) menuScroll else detailScroll).sectionEntrance(page),
                 ) {
                 if (page == null) {
                     TextButton(onClick = { onDismiss(); onOpenNuke() }) {
@@ -1172,7 +1172,7 @@ private fun ThemeBrowser(current: ThemeOption, onDismiss: () -> Unit, onSelect: 
                     }
                 }
                 androidx.compose.runtime.key(index) {
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).sectionEntrance(index),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         pages[index].chunked(columns).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

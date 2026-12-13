@@ -599,3 +599,64 @@ it('gives a late answer time to establish ICE before retrying', async () => {
     expect(t.transports).toHaveLength(2);
   } finally { t.runtime.stop(); }
 });
+
+it('retires a direct link on relay-only switch and keeps a compliant replacement', async () => {
+  const network = { forceRelay: false };
+  const t = setup(network, { rtcConfig: () => ({ iceTransportPolicy: network.forceRelay ? 'relay' : 'all' }) });
+  await t.runtime.attach();
+  try {
+    await t.runtime.manualOffer('bbb');
+    const old = t.transports[0]!;
+    old.isOpen = true;
+    old.handlers.onOpen();
+    network.forceRelay = true;
+    t.runtime.reloadNetwork();
+    await flush();
+    expect(old.closed).toBe(true);
+    expect(t.calls.some(c => c.command === 'link_down')).toBe(true);
+    await t.runtime.manualOffer('bbb');
+    t.runtime.reloadNetwork();
+    expect(t.transports[1]!.closed).toBe(false);
+    t.emit('close', { peer: 'bbb' });
+    expect(t.transports[1]!.closed).toBe(true);
+  } finally { t.runtime.stop(); }
+});
+
+it('sleeps between native events and expires only stalled transfers', async () => {
+  vi.useFakeTimers();
+  const t = setup({}, { nativeSignaling: async () => true });
+  try {
+    await t.runtime.attach();
+    expect(vi.getTimerCount()).toBe(0);
+    const receive = (id: string) => t.emit('event', { FileIncoming: { conversation: 'bbb', message_id: id, name: 'x', size: 12 } });
+    receive('old');
+    receive('active');
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    t.emit('event', { FileProgress: { message_id: 'active', percent: 55 } });
+    vi.advanceTimersByTime(31_000);
+    expect([...t.runtime.incoming.keys()]).toEqual(['active']);
+    t.emit('event', { FileProgress: { message_id: 'active', percent: 100 } });
+    expect(vi.getTimerCount()).toBe(0);
+    receive('interrupted');
+    t.runtime.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.runtime.incoming.size).toBe(0);
+  } finally { t.runtime.stop(); vi.useRealTimers(); }
+});
+
+it('does not refresh transfer UI on every frame of a large upload', async () => {
+  let updates = 0;
+  const t = setup({}, { transferChanged: () => { updates++; } });
+  await t.runtime.attach();
+  try {
+    await t.runtime.manualOffer('bbb');
+    t.transports[0]!.isOpen = true;
+    for (let i = 0; i < 1000; i++) t.emit('frame', { peer: 'bbb', frame: 'chunk' });
+    t.emit('event', { FileQueued: { peer: 'bbb', message_id: 'large', frames: 1000 } });
+    await flush();
+    expect(t.transports[0]!.sent).toHaveLength(1000);
+    expect(t.runtime.progress.has('large')).toBe(false);
+    expect(updates).toBeLessThanOrEqual(102);
+  } finally { t.runtime.stop(); }
+});
