@@ -171,8 +171,9 @@ pub fn engine_network(
     // A cold start must not connect with server credentials from a prior verification.
     let startup = json!({ "network": startup_network.unwrap_or_else(|| "{}".into()),
         "notify": notify, "previews": previews, "base_only": true });
-    save_network(&app, &startup)?;
+    // The live relays come first: a settings file that cannot be written must not keep them on the old settings.
     apply_network(&app, &saved);
+    let written = save_network(&app, &startup);
     // Started at sign-in: the page was only needed to start the engine. Now that the relays are set up, its window
     // goes, and PrivCord sits in the tray with only Rust running.
     if std::env::args().any(|a| a == crate::HIDDEN_ARG)
@@ -186,7 +187,7 @@ pub fn engine_network(
             let _ = w.destroy();
         }
     }
-    Ok(())
+    written
 }
 
 static HIDDEN_START_DONE: AtomicBool = AtomicBool::new(false);
@@ -232,7 +233,7 @@ fn save_network(app: &AppHandle, saved: &Value) -> Result<(), String> {
     }
     let sealed = network_file_key(true).and_then(|k| sealed_file::seal(&k, saved.to_string().as_bytes()));
     match sealed {
-        Some(bytes) => std::fs::write(&path, bytes).map_err(|e| e.to_string()),
+        Some(bytes) => sealed_file::write_atomic(&path, &bytes).map_err(|e| e.to_string()),
         None => {
             let _ = std::fs::remove_file(&path);
             Ok(())
@@ -579,6 +580,11 @@ async fn stop_engine(state: &EngineState) -> Result<(), String> {
             .await
             .map_err(|e| e.to_string())?;
     }
+    // The relay sockets outlive the engine: stop them listening for an account that may be gone (kill switch, another
+    // identity). The next engine subscribes its own mailboxes again.
+    if let Some(native) = NATIVE.get() {
+        native.reset();
+    }
     Ok(())
 }
 
@@ -615,28 +621,27 @@ pub async fn engine_erase(app: AppHandle, state: State<'_, EngineState>) -> Resu
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     erase_engine_files(&dir)?;
     crate::autobackup::erase(&app);
-    KeyringSecure.delete_identity();
     // The settings files (display name, relay password, flags) and the keys that open them go too. Deleting the database
     // key is what makes a file an undelete tool recovers unreadable.
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for e in entries.flatten() {
             let name = e.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".sealed") || name == "network.json" {
+            // `.tmp` too: one left by a write that was cut off.
+            if name.contains(".sealed") || name.starts_with("network.json") {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
-    for key in [DATABASE_KEY, NETWORK_FILE_KEY] {
+    // Only "deleted" or "was not there" will do: `load_identity` reads any keyring error as "no identity", so it cannot
+    // tell a wipe that worked from a store that is locked.
+    for key in [IDENTITY_KEY, DATABASE_KEY, NETWORK_FILE_KEY] {
         if let Ok(entry) = keyring::Entry::new(SERVICE, key) {
             match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(e) => return Err(format!("a key is still in the system credential store: {e}")),
             }
         }
-    }
-    if KeyringSecure.load_identity().is_some() {
-        return Err("the identity is still in the system credential store".to_owned());
     }
     Ok(())
 }

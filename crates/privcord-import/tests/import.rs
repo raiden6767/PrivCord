@@ -17,7 +17,7 @@ use privcord_import::{
     desktop::{self, decrypt_file_bytes, AesKeyDecryptor},
     import, FileSource, ImportReport, NoFiles, Source,
 };
-use privcord_ports::Storage;
+use privcord_ports::{Storage, StorageOp};
 use privcord_storage::SqliteStorage;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -273,7 +273,8 @@ fn check_common(f: &Value, db: &SqliteStorage, r: &ImportReport) {
     assert_eq!(r.skipped["group_has_no_valid_events"], 1);
     // Channels normalised, the invalid name skipped.
     assert_eq!(
-        serde_json::from_slice::<Vec<String>>(&db.kv("channels.v1").unwrap().unwrap()).unwrap(),
+        serde_json::from_slice::<Vec<String>>(&db.kv("pref.channels.v1").unwrap().unwrap())
+            .unwrap(),
         ["town"]
     );
     // Messages.
@@ -448,6 +449,43 @@ fn a_desktop_database_comes_over_verified_and_a_second_run_changes_nothing() {
             db.outbox().unwrap().len()
         )
     );
+}
+
+#[test]
+fn a_restore_over_a_running_install_keeps_its_channels_names_and_introducers() {
+    let f = fixtures();
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("duochat.db");
+    build_desktop(&old, &f["desktop"], false);
+    let bundle = desktop::read_bundle(&old, &AesKeyDecryptor(key(&f))).unwrap();
+    let db = SqliteStorage::in_memory().unwrap();
+    let me = uid(&f, "me");
+    import(&bundle, Source::Backup, &NoFiles, &me, &db, 1).unwrap();
+    // Since then the engine joined a channel, and the person renamed Bob and changed who introduced Carol.
+    let mut ops = vec![StorageOp::SetKv {
+        key: "pref.channels.v1".into(),
+        value: br#"["lobby"]"#.to_vec(),
+    }];
+    for mut c in db.contacts().unwrap() {
+        if c.uid == uid(&f, "bob") {
+            c.name = Some("Robert".into());
+        } else if c.uid == uid(&f, "carol") {
+            c.introduced_by = Some(uid(&f, "eve"));
+        } else {
+            continue;
+        }
+        ops.push(StorageOp::PutContact(c));
+    }
+    db.apply(&ops).unwrap();
+
+    import(&bundle, Source::Backup, &NoFiles, &me, &db, 2).unwrap();
+    let channels: Vec<String> =
+        serde_json::from_slice(&db.kv("pref.channels.v1").unwrap().unwrap()).unwrap();
+    assert_eq!(channels, ["lobby", "town"]);
+    let contacts = db.contacts().unwrap();
+    let find = |who: &str| contacts.iter().find(|c| c.uid == uid(&f, who)).unwrap();
+    assert_eq!(find("bob").name.as_deref(), Some("Robert"));
+    assert_eq!(find("carol").introduced_by, Some(uid(&f, "eve")));
 }
 
 #[test]

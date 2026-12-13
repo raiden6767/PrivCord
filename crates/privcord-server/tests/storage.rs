@@ -217,6 +217,27 @@ async fn a_changed_byte_in_the_middle_of_the_log_is_noticed_kept_aside_and_the_r
 }
 
 #[tokio::test]
+async fn a_line_that_is_not_utf8_costs_only_that_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let r = start(config(&data, |_| {})).await.unwrap();
+    let url = format!("ws://{}", r.addr);
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        ids.push(publish_note(&url, &format!("note {i}")).await);
+    }
+    r.stop().await;
+    let path = data.join("nostr-events.jsonl");
+    let mut log = std::fs::read(&path).unwrap();
+    log.extend_from_slice(b"\xff\xfe not text\n");
+    std::fs::write(&path, log).unwrap();
+    let r = start(config(&data, |_| {})).await.unwrap();
+    let url = format!("ws://{}", r.addr);
+    assert_eq!(stored(&url, &ids).await, 3, "the good records are all kept");
+    r.stop().await;
+}
+
+#[tokio::test]
 async fn a_log_written_by_an_earlier_version_is_read_and_rewritten_in_the_new_shape() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");

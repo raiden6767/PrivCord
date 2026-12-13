@@ -209,14 +209,18 @@ fn set_aside(path: &std::path::Path) {
         .map(|n| n.to_os_string())
         .unwrap_or_default();
     name.push(format!(".unreadable-{stamp}"));
-    let _ = std::fs::rename(path, path.with_file_name(name));
+    let _ = std::fs::rename(path, path.with_file_name(&name));
+    // The write-ahead log holds the most recent commits (the app is often killed without closing the database): it
+    // moves with the file, under the matching name, instead of being deleted, so the set-aside copy stays whole.
     for suffix in ["-wal", "-shm"] {
         let mut side = path
             .file_name()
             .map(|n| n.to_os_string())
             .unwrap_or_default();
         side.push(suffix);
-        let _ = std::fs::remove_file(path.with_file_name(side));
+        let mut kept = name.clone();
+        kept.push(suffix);
+        let _ = std::fs::rename(path.with_file_name(side), path.with_file_name(kept));
     }
 }
 
@@ -2903,5 +2907,37 @@ impl SignalingClient {
     /// How many connections are open (for the connection stage shown to the person).
     pub fn open_links(&self) -> u32 {
         u32::try_from(lock(&self.mux).open_links()).unwrap_or(u32::MAX)
+    }
+}
+
+#[cfg(test)]
+mod set_aside_tests {
+    use super::set_aside;
+
+    /// Setting a database aside keeps its write-ahead log next to the copy: deleting it lost the latest commits.
+    #[test]
+    fn the_write_ahead_log_moves_with_the_database() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let db = dir.path().join("privcord.db");
+        for (name, body) in [("privcord.db", "db"), ("privcord.db-wal", "wal")] {
+            assert!(std::fs::write(dir.path().join(name), body).is_ok());
+        }
+        set_aside(&db);
+        assert!(!db.exists());
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let copy = names.iter().find(|n| !n.ends_with("-wal"));
+        let wal = names.iter().find(|n| n.ends_with("-wal"));
+        assert!(matches!((copy, wal), (Some(c), Some(w)) if *w == format!("{c}-wal")));
+        assert_eq!(
+            wal.and_then(|w| std::fs::read_to_string(dir.path().join(w)).ok()),
+            Some("wal".to_string())
+        );
     }
 }

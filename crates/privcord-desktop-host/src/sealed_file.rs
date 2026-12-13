@@ -58,7 +58,32 @@ pub fn write_blob(
     let path = blob_path(dir, name).ok_or("unknown settings name")?;
     let sealed = seal(key, text.as_bytes()).ok_or("could not encrypt")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(path, sealed).map_err(|e| e.to_string())
+    write_atomic(&path, &sealed).map_err(|e| e.to_string())
+}
+
+/// Writes `bytes` to `path` so that a crash or power cut leaves the old file or the new one, never a cut-off one (which
+/// would not open, and the settings would go back to their defaults): a temporary file beside it, on disk, renamed over.
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}-{n}.tmp", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    // The rename lasts only once the folder is on disk too (Unix; Windows has no folder handle to flush).
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
 /// What was saved for `name`, or `None` if nothing was or it cannot be opened with `key`.
@@ -89,6 +114,10 @@ mod tests {
         );
         assert!(write_blob(dir.path(), &key, "../escape", "x").is_err());
         assert!(read_blob(dir.path(), &key, "../settings").is_none());
+        // Saved again: replaced whole, and no temporary file left beside it.
+        write_blob(dir.path(), &key, "settings", "{}").unwrap();
+        assert_eq!(read_blob(dir.path(), &key, "settings").unwrap(), "{}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

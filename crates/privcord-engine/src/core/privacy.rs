@@ -228,8 +228,16 @@ impl Wipe<'_> {
                 Ok((StepStatus::Erased, None))
             }
             "conv.messages.erase" => {
+                let ids: Vec<privcord_domain::MessageId> = self
+                    .core
+                    .messages
+                    .iter()
+                    .filter(|(_, m)| m.conversation == conv)
+                    .map(|(id, _)| id.clone())
+                    .collect();
                 let r = self.storage(StorageOp::Erase(EraseScope::Conversation(conv.clone())));
                 if r.is_ok() {
+                    self.core.forget_media(&ids);
                     if let Some(peer) = self.peer_of() {
                         self.core.forget_owed_reads(&peer);
                     }

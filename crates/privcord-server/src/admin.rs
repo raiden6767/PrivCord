@@ -239,7 +239,9 @@ impl AdminState {
         let path = dir.join("admin.json");
         let stored: Stored = match std::fs::read_to_string(&path) {
             Ok(t) => serde_json::from_str(&t).map_err(|e| format!("{}: {e}", path.display()))?,
-            Err(_) => Stored::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored::default(),
+            // Starting empty would drop every admin and hand out a new setup code.
+            Err(e) => return Err(format!("could not read {}: {e}", path.display())),
         };
         let state = Arc::new(Self {
             inner: Mutex::new((stored, mtime(&path))),

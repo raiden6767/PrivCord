@@ -1474,8 +1474,19 @@ private fun Composer(
     var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
     var recordFile by remember { mutableStateOf<java.io.File?>(null) }
     var recordStart by remember { mutableStateOf(0L) }
+    // The recorder stops by itself at its 5-minute limit; it is then sent as it is (see below).
+    var recordLimitHit by remember { mutableStateOf(false) }
+    val sendVoiceNote by androidx.compose.runtime.rememberUpdatedState(onSendBigFile)
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { runCatching { recorder?.stop() }; recorder?.release(); recordFile?.delete() }
+        onDispose {
+            val r = recorder; val f = recordFile
+            val ok = runCatching { r?.stop() }.isSuccess || recordLimitHit
+            r?.release()
+            // Turning the phone rebuilds the screen: a note being recorded is sent as it is instead of being lost.
+            val rotating = (context as? android.app.Activity)?.isChangingConfigurations == true
+            if (r != null && f != null && ok && rotating && f.length() > 0) sendVoiceNote("voice-note.m4a", "audio/mp4", f) { }
+            else f?.delete()
+        }
     }
     fun startRecording() {
         runCatching {
@@ -1488,21 +1499,34 @@ private fun Composer(
             r.setAudioEncodingBitRate(48_000)
             r.setAudioSamplingRate(32_000)
             r.setMaxDuration(5 * 60_000)
+            r.setOnInfoListener { _, what, _ ->
+                if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) recordLimitHit = true
+            }
             r.setOutputFile(f.path)
             r.prepare(); r.start()
-            recorder = r; recordFile = f; recordStart = System.currentTimeMillis(); error = null
+            recorder = r; recordFile = f; recordStart = System.currentTimeMillis(); error = null; recordLimitHit = false
         }.onFailure { error = "Could not start recording." }
     }
-    fun stopRecording(send: Boolean) {
+    fun stopRecording(send: Boolean, atLimit: Boolean = false) {
         val r = recorder; val f = recordFile
         recorder = null; recordFile = null
-        val ok = runCatching { r?.stop() }.isSuccess
+        // After the recorder stopped itself at its limit the file is already complete, even where stop() then throws.
+        val ok = runCatching { r?.stop() }.isSuccess || atLimit
         r?.release()
         if (!send || !ok || f == null) { f?.delete(); return }
         scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { f.readBytes() }.getOrNull().also { f.delete() } }
             if (bytes == null || bytes.isEmpty()) { error = "Recording was empty."; return@launch }
             onSendFile("voice-note.m4a", "audio/mp4", bytes) { r2 -> r2.exceptionOrNull()?.let { error = it.message } }
+        }
+    }
+    // At the limit the recorder has already stopped while the screen still showed it running: send what was recorded
+    // and say so, instead of a note that silently ends at 5:00 (or is lost when stop() then fails).
+    LaunchedEffect(recordLimitHit) {
+        if (recordLimitHit && recorder != null) {
+            recordLimitHit = false
+            stopRecording(true, atLimit = true)
+            error = "Voice notes stop at 5 minutes. The first 5 minutes were sent."
         }
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

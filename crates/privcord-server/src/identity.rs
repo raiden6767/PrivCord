@@ -58,11 +58,16 @@ impl Identity {
     /// Reads the key in `dir`, or makes one on first start.
     pub fn load_or_make(dir: &Path) -> Result<Self, String> {
         let path: PathBuf = dir.join(KEY_FILE);
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let secret =
-                unhex::<32>(text.trim()).ok_or_else(|| format!("{} is damaged", path.display()))?;
-            return Self::from_secret(secret)
-                .ok_or_else(|| format!("{} holds an invalid key", path.display()));
+        // Only a missing file is a first start: any other read error must not replace the server's identity.
+        match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+            Ok(text) => {
+                let secret = unhex::<32>(text.trim())
+                    .ok_or_else(|| format!("{} is damaged", path.display()))?;
+                return Self::from_secret(secret)
+                    .ok_or_else(|| format!("{} holds an invalid key", path.display()));
+            }
         }
         loop {
             let mut secret = [0u8; 32];

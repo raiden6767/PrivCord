@@ -95,6 +95,8 @@ enum Cmd {
     },
     Subscribe(String),
     Unsubscribe(String),
+    /// Stop listening on every mailbox but the idle one, and drop waiting puts (the account they were for is gone).
+    Reset,
     Put {
         mailbox: String,
         blob: String,
@@ -149,6 +151,11 @@ impl NativeSignaling {
 
     pub fn unsubscribe(&self, mailbox: &str) {
         let _ = self.tx.send(Cmd::Unsubscribe(mailbox.to_owned()));
+    }
+
+    /// The engine stopped (kill switch, another identity): forget every mailbox it listened on. The sockets stay open.
+    pub fn reset(&self) {
+        let _ = self.tx.send(Cmd::Reset);
     }
 
     /// Queues a blob to publish. `false` when no relay is online, so the engine can try another way (mutual contacts).
@@ -352,6 +359,19 @@ impl Worker {
                     let out = self.mux.unsubscribe(&m);
                     self.apply(out);
                 }
+            }
+            Cmd::Reset => {
+                let gone: Vec<String> = self
+                    .mailboxes
+                    .iter()
+                    .filter(|m| **m != self.idle)
+                    .cloned()
+                    .collect();
+                for m in gone {
+                    self.handle(Cmd::Unsubscribe(m));
+                }
+                self.puts.clear();
+                self.in_flight.clear();
             }
             Cmd::Put {
                 mailbox,

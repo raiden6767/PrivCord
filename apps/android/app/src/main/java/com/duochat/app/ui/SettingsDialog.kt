@@ -124,7 +124,7 @@ fun SettingsDialog(
     var linking by remember { mutableStateOf(false) }
     var displayName by remember { mutableStateOf(settings.displayName) }
     var nameStatus by remember { mutableStateOf<String?>(null) }
-    var selectedPage by remember { mutableStateOf<SettingsPage?>(null) }
+    var selectedPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val page = selectedPage
     var stunText by remember { mutableStateOf(settings.network.stun.joinToString("\n")) }
     val firstTurn = settings.network.turn.firstOrNull()
@@ -518,8 +518,8 @@ fun SettingsDialog(
                                             clearing = false
                                             clearConfirm = false
                                             clearStatus = result.fold(
-                                                onSuccess = { "Local data cleared." },
-                                                onFailure = { it.message ?: "Could not clear local data." },
+                                                onSuccess = { "All messages cleared." },
+                                                onFailure = { it.message ?: "Could not clear the messages." },
                                             )
                                         }
                                     },

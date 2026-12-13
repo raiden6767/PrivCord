@@ -1155,10 +1155,21 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   async clearLocalChat(): Promise<void> {
-    for (const conversation of Object.keys(this.state.messages)) {
-      await this.engine.call('wipe_conversation', { conversation, erase_session: false }).catch(() => undefined);
+    // Every chat, loaded or not, and a failure is reported: the emergency erase said "erased" whatever happened here.
+    const conversations = new Set([
+      ...Object.keys(this.state.messages),
+      ...this.state.contacts.map((c) => c.uid),
+      ...this.state.groups.map((g) => g.groupId),
+    ]);
+    let failed = 0;
+    for (const conversation of conversations) {
+      const report = await this.engine
+        .call<{ complete: boolean }>('wipe_conversation', { conversation, erase_session: false })
+        .catch(() => null);
+      if (report?.complete !== true) failed += 1;
     }
     this.scheduleRefresh();
+    if (failed > 0) throw new Error(`${failed} chat(s) could not be fully cleared.`);
   }
 
   eraseLocalChatSession(): void {

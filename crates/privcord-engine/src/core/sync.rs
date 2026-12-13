@@ -71,6 +71,8 @@ const KIND_CONTACT: &str = "contact";
 const KIND_GROUP: &str = "group";
 /// Set once this install has put the history it had before sync into its log.
 const KV_BACKFILLED: &str = "sync.backfilled";
+/// Set while a long history is being put into the log in slices (see `backfill`); informational only.
+const KV_BACKFILL_PARTIAL: &str = "sync.backfill.partial";
 const KV_SAVED_PROJECTED: &str = "sync.projected.saved.v1";
 /// Existing installs may have marked history backfilled before contacts were included.
 const KV_CONTACTS_BACKFILLED: &str = "sync.backfilled.contacts.v1";
@@ -561,8 +563,9 @@ pub(super) struct SyncState {
     /// Our own entries up to this number have been posted.
     pushed: u64,
     background_batch_at: Option<i64>,
-    /// How many events of each group were last put in the log.
-    group_counts: BTreeMap<String, usize>,
+    /// The ids of each group's events already put in the log: a change puts only the events not among them, not the
+    /// whole history again (which made the log grow with the square of a group's history).
+    group_sent: BTreeMap<String, BTreeSet<String>>,
     /// The account's sync key; `None` on a linked device until another device of the account hands it over.
     key: Option<SyncKey>,
     /// The account's signature over the key (every key after the first, which comes from the account key itself).
@@ -776,11 +779,11 @@ impl Core {
         if let Some(list) = &self.device_list {
             others.extend(list.active().map(|d| d.id.clone()).filter(|d| d != &id));
         }
-        let group_counts = self
+        let group_sent = self
             .kv_json::<BTreeMap<String, Vec<Value>>>(super::KV_GROUPS)
             .unwrap_or_default()
             .into_iter()
-            .map(|(id, events)| (id, events.len()))
+            .map(|(id, events)| (id, event_ids(&events)))
             .collect();
         self.sync = Some(SyncState {
             device,
@@ -810,7 +813,7 @@ impl Core {
             answered_checks: BTreeMap::new(),
             pushed,
             background_batch_at: None,
-            group_counts,
+            group_sent,
             key,
             key_sig,
             prev_key: None,
@@ -1062,17 +1065,23 @@ impl Core {
                     let groups: BTreeMap<String, Vec<Value>> =
                         serde_json::from_slice(&value).unwrap_or_default();
                     for (id, events) in groups {
-                        let known = self
-                            .sync
-                            .as_ref()
-                            .and_then(|s| s.group_counts.get(&id))
-                            .copied();
-                        if known == Some(events.len()) {
+                        let sent = self.sync.as_ref().and_then(|s| s.group_sent.get(&id));
+                        let new: Vec<Value> = events
+                            .into_iter()
+                            .filter(|e| {
+                                sent.is_none_or(|sent| {
+                                    !e.get("eventId")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|i| sent.contains(i))
+                                })
+                            })
+                            .collect();
+                        if new.is_empty() {
                             continue;
                         }
                         let mut batch = Vec::new();
                         let mut size = 0;
-                        for event in events {
+                        for event in new {
                             let bytes = event.to_string().len() + 1;
                             if !batch.is_empty() && size + bytes > GROUP_BATCH_BYTES {
                                 items.push((
@@ -1137,8 +1146,12 @@ impl Core {
         self.sync_storage_status(saved);
         if saved {
             if let (Some(sync), Some(groups)) = (self.sync.as_mut(), groups) {
-                sync.group_counts
-                    .extend(groups.into_iter().map(|(id, events)| (id, events.len())));
+                for (id, events) in groups {
+                    sync.group_sent
+                        .entry(id)
+                        .or_default()
+                        .extend(event_ids(&events));
+                }
             }
         }
     }
@@ -1168,6 +1181,10 @@ impl Core {
             writer.observe(sync.replica.clock, now);
             let entry = match writer.append(&sync.device, kind, body.clone(), now) {
                 Ok(entry) => entry,
+                // An item over the entry size limit can never be written. Waiting on it froze the log for good: every
+                // later change queued behind it until the queue was full and stored messages were refused. It is left
+                // out (the writer is unchanged by a refused append) and the rest goes on.
+                Err(privcord_crypto::CryptoError::TooLarge) => continue,
                 Err(_) => return false,
             };
             batch.push(StorageOp::SetKv {
@@ -2106,7 +2123,7 @@ impl Core {
             .collect();
         if let Ok(Some(value)) = self.ports.storage.kv(super::KV_GROUPS) {
             if let Some(s) = self.sync.as_mut() {
-                s.group_counts.clear();
+                s.group_sent.clear();
             }
             ops.push(StorageOp::SetKv {
                 key: super::KV_GROUPS.into(),
@@ -2157,6 +2174,22 @@ impl Core {
                 key: format!("{key}.v1"),
                 value: serde_json::to_vec(&value).unwrap_or_default(),
             });
+        }
+        // A long history goes into the log a slice at a time, each recorded before the next: pushed at once it went
+        // over the queue's limit, was refused without a word and the new device got no history at all. The history is
+        // only marked as done with the last slice, so a failure part-way starts again next time.
+        const SLICE: usize = 5_000;
+        while ops.len() > SLICE {
+            let rest = ops.split_off(SLICE);
+            let slice = std::mem::replace(&mut ops, rest);
+            if self
+                .recorder
+                .push_and_mark(slice, KV_BACKFILL_PARTIAL, b"1".to_vec())
+                .is_err()
+            {
+                return;
+            }
+            self.record();
         }
         let _ = self
             .recorder
@@ -2801,7 +2834,7 @@ impl Core {
                         .collect();
                     if !all.is_empty() {
                         if let Some(s) = self.sync.as_mut() {
-                            s.group_counts.insert(id.clone(), all.len());
+                            s.group_sent.insert(id.clone(), event_ids(&all));
                         }
                         saved.insert(id, all);
                     }
@@ -2919,6 +2952,13 @@ impl Core {
             self.sync_storage_status(false);
             return false;
         }
+        // Messages another device deleted: their files are no longer fetched here.
+        let removed: Vec<MessageId> = touched
+            .iter()
+            .filter(|m| self.synced_message_removed(m))
+            .cloned()
+            .collect();
+        self.forget_media(&removed);
         let refreshed = if reload {
             self.reload_from_storage()
         } else {
@@ -2946,6 +2986,14 @@ impl Core {
         self.hub.publish(EngineEvent::Restored);
         true
     }
+}
+
+/// The ids of these saved group events.
+fn event_ids(events: &[Value]) -> BTreeSet<String> {
+    events
+        .iter()
+        .filter_map(|e| e.get("eventId").and_then(Value::as_str).map(str::to_owned))
+        .collect()
 }
 
 #[cfg(test)]

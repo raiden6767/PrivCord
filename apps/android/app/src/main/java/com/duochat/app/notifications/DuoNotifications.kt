@@ -154,6 +154,20 @@ object DuoNotifications {
         }
     }
 
+    /** A reply from the notification could not be sent: post it again (which ends Android's spinner) with a note. */
+    @Synchronized
+    @Suppress("DEPRECATION")
+    fun replyFailed(context: Context, tag: String) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == CHAT_NOTIFICATION_ID } ?: return
+        val note = "Reply not sent. Open PrivCord to try again."
+        val builder = android.app.Notification.Builder.recoverBuilder(context, active.notification).setOnlyAlertOnce(true)
+        val style = builder.style as? android.app.Notification.MessagingStyle
+        // A null sender is this phone's own line in the conversation.
+        if (style != null) style.addMessage(note, System.currentTimeMillis(), null as CharSequence?) else builder.setContentText(note)
+        manager.notify(tag, CHAT_NOTIFICATION_ID, builder.build())
+    }
+
     private fun preview(text: String): String {
         val single = text.replace(Regex("\\s+"), " ").trim()
         return if (single.length > 140) "${single.take(137)}…" else single

@@ -104,6 +104,17 @@ impl BigState {
         self.asked.clear();
         self.stalls.clear();
     }
+
+    /// Stops fetching one file (its message is gone). Whether it was being fetched.
+    pub(super) fn forget(&mut self, id: &str) -> bool {
+        self.asked.remove(id);
+        self.hashes.remove(id);
+        self.source.remove(id);
+        self.stalls.remove(id);
+        self.retry_after.remove(id);
+        self.storage_failures.remove(id);
+        self.files.remove(id).is_some()
+    }
 }
 
 impl Core {
@@ -145,7 +156,7 @@ impl Core {
     }
 
     /// The SHA-256 of a stored file, read a piece at a time.
-    fn stored_hash(&self, id: &MessageId, size: u64) -> Option<String> {
+    pub(super) fn stored_hash(&self, id: &MessageId, size: u64) -> Option<String> {
         let mut hash = FileHasher::new();
         let mut at = 0u64;
         while at < size {
@@ -221,11 +232,15 @@ impl Core {
         self.diag("file", "a big file from another device is wanted", "");
     }
 
-    fn load_big(&mut self) {
+    pub(super) fn load_big(&mut self) {
         if !self.media.big.loaded {
             self.media.big.files = self.kv_json(KV_BIG).unwrap_or_default();
             self.media.big.loaded = true;
         }
+    }
+
+    pub(super) fn save_big_pub(&mut self) {
+        self.save_big();
     }
 
     fn save_big(&mut self) {

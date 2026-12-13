@@ -690,9 +690,10 @@ impl Core {
 
     /// Someone added us from our card and asks to be added back: it waits as a request, like someone who used our
     /// six words. Only a blob signed by the identity on the card inside it gets this far (`open_from_stranger`).
-    pub(super) fn on_friend_request(&mut self, blob: &SealedBlob) {
+    /// Whether the blob was taken as a request (false: refused, so it may be looked at again later).
+    pub(super) fn on_friend_request(&mut self, blob: &SealedBlob) -> bool {
         let (Some(own_uid), Some(identity)) = (self.uid.clone(), self.identity.as_ref()) else {
-            return;
+            return false;
         };
         let Some((contact, opened)) =
             privcord_crypto::seal::open_from_stranger(blob, &own_uid, identity)
@@ -702,7 +703,7 @@ impl Core {
                 "request refused: not readable or not signed by the card inside",
                 blob.from.as_str(),
             );
-            return;
+            return false;
         };
         let payload = opened.payload;
         if payload.get("t").and_then(serde_json::Value::as_str) != Some("hello")
@@ -713,7 +714,7 @@ impl Core {
                 "request refused: not a hello",
                 contact.uid.as_str(),
             );
-            return;
+            return false;
         }
         if self.invites.requests.len() >= MAX_REQUESTS
             && !self.invites.requests.contains_key(&contact.uid)
@@ -723,11 +724,11 @@ impl Core {
                 "request refused: too many waiting",
                 contact.uid.as_str(),
             );
-            return;
+            return false;
         }
         let Ok(safety_number) = derive_safety_number(&identity.sign_public(), &contact.card.sign)
         else {
-            return;
+            return false;
         };
         let uid = contact.uid.clone();
         // Acknowledge the authenticated request independently of the user's decision.
@@ -769,6 +770,7 @@ impl Core {
         if new {
             self.hub.publish(EngineEvent::InviteRequest { uid });
         }
+        true
     }
 
     fn run_answer(&mut self, uid: UserId, rv: Rendezvous) {

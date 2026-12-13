@@ -70,7 +70,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) chatModel.receiveShare(intent)
+        if (savedInstanceState == null) {
+            chatModel.receiveShare(intent)
+            if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) chatModel.receiveNotification(intent)
+        }
         setContent {
             val viewModel = chatModel
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -86,6 +89,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         chatModel.receiveShare(intent)
+        chatModel.receiveNotification(intent)
     }
 
     // On screen or not is one of the inputs of the shared background policy (how hard Bluetooth scans, for one).
@@ -305,6 +309,18 @@ private fun RootScreen(viewModel: AppViewModel) {
         else -> route
     }
     val ready = routeDepth(screen) >= 0
+    // A tapped notification opens its chat once the app is ready and unlocked (and the chat still exists).
+    val notificationChat by viewModel.notificationChat.collectAsStateWithLifecycle()
+    LaunchedEffect(notificationChat, ready && !locked) {
+        val id = notificationChat ?: return@LaunchedEffect
+        val now = state
+        if (!ready || locked || now == null) return@LaunchedEffect
+        if (exists(now, "chat:$id")) {
+            settingsOpen = false
+            route = "chat:$id"
+        }
+        viewModel.notificationChatOpened()
+    }
     if (ready && state != null) {
         if (!locked) sharedDraft?.let { draft ->
             ShareToChatDialog(draft, state, sendingShare, viewModel::dismissShare) { destination ->

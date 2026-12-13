@@ -5,7 +5,6 @@ use super::{Core, StoredContactState};
 use crate::{api::EngineEvent, error::ErrorCode};
 use privcord_crypto::backup::{open_backup, seal_backup, BACKUP_MIN_PASSPHRASE};
 use privcord_domain::{
-    files::sha256_b64,
     message::{DeliveryState, MessageKind, TransportKind},
     privacy::ContactTrust,
 };
@@ -89,9 +88,12 @@ impl Core {
         o.insert("senderId".into(), json!(msg.sender_id));
         o.insert("text".into(), json!(msg.text));
         o.insert("clientCreatedAt".into(), json!(msg.client_created_at));
+        // The file's details, its hash read a piece at a time: loading it whole gave nothing for a file over the
+        // whole-read limit (256 MiB), which then went into sync and backups as a text message and was lost there.
         let file = (msg.kind == MessageKind::File)
-            .then(|| self.ports.storage.file(id).ok().flatten())
-            .flatten();
+            .then(|| self.ports.storage.file_info(id).ok().flatten())
+            .flatten()
+            .and_then(|f| Some((self.stored_hash(id, f.size)?, f)));
         o.insert(
             "type".into(),
             json!(if file.is_some() { "file" } else { "text" }),
@@ -113,10 +115,10 @@ impl Core {
         if let Some(r) = &msg.reply_to {
             o.insert("replyTo".into(), json!(r));
         }
-        if let Some(f) = &file {
+        if let Some((sha, f)) = &file {
             o.insert(
                 "file".into(),
-                json!({ "name": f.name, "mime": f.mime, "size": f.bytes.len(), "sha256": sha256_b64(&f.bytes) }),
+                json!({ "name": f.name, "mime": f.mime, "size": f.size, "sha256": sha }),
             );
         }
         if let Some(r) = self.reactions.get(id) {

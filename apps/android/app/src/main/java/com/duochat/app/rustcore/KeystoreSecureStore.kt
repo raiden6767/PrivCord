@@ -35,15 +35,34 @@ class KeystoreSecureStore(context: Context, private val slot: String) : SecureSt
         return gen.generateKey()
     }
 
+    /**
+     * null only when there is no identity, or it can never be read again. A Keystore that is busy or failing right now
+     * (at boot, say) gives an empty array, which the engine reads as "unavailable": it does not start, and "Try again"
+     * opens the account. Returning null there showed the setup screen, and creating an identity on it overwrote the
+     * real one.
+     */
     override fun loadIdentity(): ByteArray? {
         val stored = prefs.getString("identity", null) ?: return null
-        return runCatching {
+        return try {
             val raw = Base64.decode(stored, Base64.NO_WRAP)
-            val iv = raw.copyOfRange(0, 12)
+            if (raw.size <= 12 + 16) return null
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            // Reading never creates a key: a missing Keystore key means the identity is gone for good.
+            val secret = ks.getKey(alias, null) as? SecretKey ?: return null
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, raw, 0, 12))
             cipher.doFinal(raw, 12, raw.size - 12)
-        }.getOrNull()
+        } catch (gone: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            null
+        } catch (gone: java.security.UnrecoverableKeyException) {
+            null
+        } catch (gone: javax.crypto.AEADBadTagException) {
+            null
+        } catch (gone: IllegalArgumentException) {
+            null // the stored text is not base64: it can never be read
+        } catch (busy: Exception) {
+            ByteArray(0)
+        }
     }
 
     override fun saveIdentity(secrets: ByteArray): Boolean = runCatching {

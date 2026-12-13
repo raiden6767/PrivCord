@@ -8,7 +8,7 @@
 
 use super::event::{hex, unhex, Event, Id};
 use super::filter::Filter;
-use super::store::{tag_keys, Put, MAX_COUNT, MAX_SCAN, MAX_TOMBSTONES};
+use super::store::{tag_keys, Put, MAX_COUNT, MAX_DTAG_BYTES, MAX_SCAN, MAX_TOMBSTONES};
 use crate::record::{Codec, Decoded};
 use redb::{
     Database, Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition,
@@ -265,7 +265,9 @@ impl W<'_> {
                     let (Ok(kind), Some(pk)) = (kind.parse::<u64>(), unhex::<32>(pk)) else {
                         continue;
                     };
-                    if pk != d.pubkey {
+                    // An address is kept as a key of the deletion table, which is limited by count only: a long
+                    // d-tag (up to an event's size) let one client fill memory and disk with these records.
+                    if pk != d.pubkey || dtag.len() > MAX_DTAG_BYTES {
                         continue;
                     }
                     let slot = (pk, kind, dtag.to_owned());
@@ -882,18 +884,20 @@ impl DiskStore {
             let since = f.since.unwrap_or(i64::MIN);
             let until = f.until.unwrap_or(i64::MAX);
             if since <= until {
+                // One budget for the whole filter, so repeating a value cannot multiply the scan.
+                let mut steps = 0;
                 for prefix in prefixes {
+                    if steps >= MAX_SCAN {
+                        break;
+                    }
                     let lo = key(&prefix, since, &[0; 32]);
                     let hi = key(&prefix, until, &[0xff; 32]);
                     let mut taken = 0;
-                    for (steps, item) in index
-                        .range(lo.as_slice()..=hi.as_slice())?
-                        .rev()
-                        .enumerate()
-                    {
+                    for item in index.range(lo.as_slice()..=hi.as_slice())?.rev() {
                         if steps >= MAX_SCAN {
                             break;
                         }
+                        steps += 1;
                         let Some(id) = id_of(item?.0.value()) else {
                             continue;
                         };

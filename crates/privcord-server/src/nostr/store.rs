@@ -73,6 +73,8 @@ impl std::fmt::Debug for MemStore {
 }
 
 pub(super) const MAX_TOMBSTONES: usize = 500_000;
+/// The longest d-tag a deletion by address is remembered for (real ones are short identifiers).
+pub(super) const MAX_DTAG_BYTES: usize = 256;
 /// The most index entries one query looks at, however many events there are: a wide or hostile filter cannot hold the
 /// store's lock for long.
 pub(super) const MAX_SCAN: usize = 200_000;
@@ -213,7 +215,9 @@ impl Inner {
                     else {
                         continue;
                     };
-                    if pk != d.pubkey {
+                    // An address is kept as a key of the deletion table, which is limited by count only: a long
+                    // d-tag (up to an event's size) let one client fill memory and disk with these records.
+                    if pk != d.pubkey || dtag.len() > MAX_DTAG_BYTES {
                         continue;
                     }
                     let slot = (pk, kind, dtag.to_owned());
@@ -283,10 +287,26 @@ impl MemStore {
                     path.display()
                 );
             }
-            if let Ok(text) = std::fs::read_to_string(&path) {
+            // Only a missing log is a first start: anything else unreadable would be compacted away as if empty.
+            let bytes = match std::fs::read(&path) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+            };
+            if let Some(bytes) = bytes {
+                let text = String::from_utf8_lossy(&bytes);
                 crate::record::check_key(&store.codec, LABEL, &text, &path.display().to_string())?;
                 let (mut n, mut corrupt, mut old) = (0, 0usize, 0usize);
-                for line in text.lines().filter(|l| !l.is_empty()) {
+                for raw in bytes.split(|b| *b == b'\n') {
+                    // A line that is not UTF-8 is one damaged record, not a reason to drop the whole log.
+                    let Ok(line) = std::str::from_utf8(raw) else {
+                        corrupt += 1;
+                        continue;
+                    };
+                    let line = line.strip_suffix('\r').unwrap_or(line);
+                    if line.is_empty() {
+                        continue;
+                    }
                     let payload = match store.codec.decode(LABEL, line) {
                         Decoded::Payload(p) => p,
                         Decoded::Corrupt => {
@@ -660,15 +680,18 @@ impl MemStore {
                 .min_by_key(|sets| sets.iter().map(|s| s.len()).sum::<usize>());
             let sets = best.unwrap_or_else(|| vec![&r.by_time]);
             let mut found = Vec::new();
+            // One budget for the whole filter, so repeating a value cannot multiply the scan.
+            let mut steps = 0;
             for set in sets {
-                if lo > hi {
+                if lo > hi || steps >= MAX_SCAN {
                     break;
                 }
                 let mut taken = 0;
-                for (steps, key) in set.range(lo..=hi).rev().enumerate() {
+                for key in set.range(lo..=hi).rev() {
                     if steps >= MAX_SCAN {
                         break;
                     }
+                    steps += 1;
                     if let Some(e) = r.by_id.get(&key.1) {
                         if live(e) {
                             found.push(e.clone());

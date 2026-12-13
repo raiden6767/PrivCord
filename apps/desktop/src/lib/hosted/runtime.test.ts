@@ -385,6 +385,22 @@ describe('connection replacement', () => {
     });
   }
 
+  it('tells the engine when a link it was told is up is replaced by a new offer', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      await t.runtime.manualOffer('bbb');
+      const old = t.transports[0]!;
+      old.isOpen = true;
+      old.handlers.onOpen();
+      await flush();
+      expect(t.calls.some((c) => c.command === 'link_up')).toBe(true);
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp: 'again' } });
+      await flush();
+      expect(t.calls.some((c) => c.command === 'link_down')).toBe(true);
+    } finally { t.runtime.stop(); }
+  });
+
   it('does not publish an answer from a superseded negotiation', async () => {
     const t = setup();
     await t.runtime.attach();

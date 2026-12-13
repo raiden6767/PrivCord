@@ -312,13 +312,18 @@ impl Core {
     /// On the device holding the account key, once the person compared the codes: let the new device in (or not).
     pub fn confirm_device_link(&mut self, accept: bool) -> Result<(), ErrorCode> {
         self.require_live()?;
-        let Some(LinkState::Hosting {
-            host,
-            mailbox,
-            code_shown: true,
-            ..
-        }) = self.link.take()
-        else {
+        // Only a link showing its code is confirmed; anything else is left as it is (taking it first wiped a link
+        // still in progress and left its mailbox subscribed).
+        if !matches!(
+            self.link,
+            Some(LinkState::Hosting {
+                code_shown: true,
+                ..
+            })
+        ) {
+            return Err(ErrorCode::InviteNotFound);
+        }
+        let Some(LinkState::Hosting { host, mailbox, .. }) = self.link.take() else {
             return Err(ErrorCode::InviteNotFound);
         };
         if !accept {

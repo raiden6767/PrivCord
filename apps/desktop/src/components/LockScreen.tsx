@@ -7,6 +7,29 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const asked = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  // The chats stay mounted under the cover, so they are made inert while locked: no focus left in the composer to type
+  // into, no select-all and copy of the messages, no keys reaching a dialog that was open when the app locked.
+  useEffect(() => {
+    const self = root.current;
+    if (!self) return;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const touched: HTMLElement[] = [];
+    for (let node: HTMLElement | null = self; node && node !== document.body; node = node.parentElement) {
+      const parent: HTMLElement | null = node.parentElement;
+      if (!parent) break;
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert) continue;
+        sibling.inert = true;
+        touched.push(sibling);
+      }
+    }
+    window.getSelection()?.removeAllRanges();
+    return () => {
+      for (const el of touched) el.inert = false;
+    };
+  }, []);
 
   const ask = useCallback(async () => {
     setBusy(true);
@@ -28,7 +51,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
   }, [ask]);
 
   return (
-    <div className="lock-screen" role="dialog" aria-modal="true" aria-label="PrivCord is locked">
+    <div ref={root} className="lock-screen" role="dialog" aria-modal="true" aria-label="PrivCord is locked">
       <div className="splash">
         <BrandMark size={72} />
         <h1>PrivCord is locked</h1>

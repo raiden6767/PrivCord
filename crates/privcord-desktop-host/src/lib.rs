@@ -109,7 +109,7 @@ impl lan::LanEngine for EngineLan {
     }
     fn frame(&self, peer: &str, text: &str) {
         if let Some(e) = self.0.upgrade() {
-            let _ = e.frame_received(peer.to_owned(), text.to_owned());
+            let _ = queued(|| e.frame_received(peer.to_owned(), text.to_owned()));
         }
     }
     fn link_down(&self, peer: &str) {
@@ -214,6 +214,23 @@ fn json_of<T: serde::Serialize>(value: &T) -> Result<Value, HostError> {
 
 fn unit<E: std::fmt::Debug>(result: Result<(), E>) -> Result<Value, HostError> {
     result.map(|()| Value::Null).map_err(failed)
+}
+
+/// Hands something that arrived (a frame, a relay blob) to the engine's queue. A full queue is a burst, not a refusal:
+/// wait for room instead of dropping it (its sender, or the relay's cursor, has already moved on). Only a stopped engine
+/// refuses. Called on plain threads (the relay and network threads, and commands run off the async runtime), never on
+/// an async task.
+fn queued(
+    mut push: impl FnMut() -> Result<(), privcord_ffi::FfiError>,
+) -> Result<(), privcord_ffi::FfiError> {
+    loop {
+        match push() {
+            Err(privcord_ffi::FfiError::Busy) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
 }
 
 fn failed<E: std::fmt::Debug>(e: E) -> HostError {
@@ -454,8 +471,8 @@ impl DesktopHost {
                 Ok(Value::Null)
             }
             "frame_received" => {
-                e.frame_received(text(args, "peer")?, text(args, "frame")?)
-                    .map_err(failed)?;
+                let (peer, frame) = (text(args, "peer")?, text(args, "frame")?);
+                queued(|| e.frame_received(peer.clone(), frame.clone())).map_err(failed)?;
                 Ok(Value::Null)
             }
             "reset_dial_backoff" => {
@@ -465,8 +482,8 @@ impl DesktopHost {
             }
             // signaling: blobs that arrive from a relay, and connection setup to a friend
             "signal_blob" => {
-                e.signal_blob(text(args, "mailbox")?, text(args, "blob")?)
-                    .map_err(failed)?;
+                let (mailbox, blob) = (text(args, "mailbox")?, text(args, "blob")?);
+                queued(|| e.signal_blob(mailbox.clone(), blob.clone())).map_err(failed)?;
                 Ok(Value::Null)
             }
             "send_signal" => {

@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,6 +35,8 @@ const OUT_BACKLOG: usize = 256;
 const PING_EVERY: Duration = Duration::from_secs(25);
 const DEAD_AFTER: Duration = Duration::from_secs(75);
 const HANDSHAKE: Duration = Duration::from_secs(10);
+/// A stream with no bytes either way for this long is closed, so idle visitors cannot hold every stream slot.
+const STREAM_IDLE: Duration = Duration::from_secs(120);
 const PORTS_FILE: &str = "edge-ports.json";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -300,10 +302,32 @@ impl Mux {
         let (mut r, mut w) = tcp.into_split();
         tokio::spawn(async move {
             let _hold = hold;
+            // Last traffic either way (ms since `start`): a side waits only while the stream as a whole is not idle,
+            // which also bounds the wait for the other side's FIN.
+            let start = tokio::time::Instant::now();
+            let last = AtomicU64::new(0);
+            let touch = || {
+                last.store(
+                    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    Ordering::Relaxed,
+                )
+            };
+            let idle = || {
+                start
+                    .elapsed()
+                    .saturating_sub(Duration::from_millis(last.load(Ordering::Relaxed)))
+                    >= STREAM_IDLE
+            };
             let reading = async {
                 let mut buf = vec![0u8; CHUNK];
                 loop {
-                    match r.read(&mut buf).await {
+                    let read = match tokio::time::timeout(STREAM_IDLE, r.read(&mut buf)).await {
+                        Ok(read) => read,
+                        Err(_) if idle() => return false,
+                        Err(_) => continue,
+                    };
+                    touch();
+                    match read {
                         Ok(0) => {
                             return self.half_close
                                 && self
@@ -334,7 +358,14 @@ impl Mux {
                 }
             };
             let writing = async {
-                while let Some(chunk) = rx.recv().await {
+                loop {
+                    let chunk = match tokio::time::timeout(STREAM_IDLE, rx.recv()).await {
+                        Ok(Some(chunk)) => chunk,
+                        Ok(None) => return false,
+                        Err(_) if idle() => return false,
+                        Err(_) => continue,
+                    };
+                    touch();
                     let Some(chunk) = chunk else {
                         return w.shutdown().await.is_ok();
                     };
@@ -344,7 +375,6 @@ impl Mux {
                         return false;
                     }
                 }
-                false
             };
             tokio::pin!(reading, writing);
             let copy = async {
@@ -707,7 +737,11 @@ pub async fn edge_session(app: Arc<App>, mut d: Duplex) {
         loop {
             tokio::select! {
                 a = listener.accept() => {
-                    let Ok((tcp, peer)) = a else { continue };
+                    let Ok((tcp, peer)) = a else {
+                        // Out of file descriptors, say: wait a little instead of spinning on the error.
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    };
                     let Some(guard) = IpGuard::take(&per_ip, crate::net::ip_group(peer.ip()), max_ip) else { continue };
                     let m = accept_mux.clone();
                     tokio::spawn(async move { m.open_visitor(tcp, guard).await; });

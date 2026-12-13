@@ -452,3 +452,44 @@ fn big_histories_travel_in_batches_and_saved_groups_reload() {
     );
     assert_eq!(again.event_count(&gid), ann.coord.event_count(&gid));
 }
+
+#[test]
+fn a_member_removed_while_away_learns_of_it_when_they_come_back() {
+    let (mut ann, mut bob) = (person(1), person(2));
+    ann.known = BTreeSet::from([bob.uid.clone()]);
+    bob.known = BTreeSet::from([ann.uid.clone()]);
+    let (gid, created) = ann
+        .coord
+        .create_group(
+            &Author::account(&ann.user, &ann.id),
+            "G",
+            std::slice::from_ref(&bob.card),
+            1000,
+        )
+        .unwrap();
+    let (a, b) = (ann.uid.clone(), bob.uid.clone());
+    flood(&mut [&mut bob], &a, created.outgoing);
+    assert!(bob.coord.is_member(&gid, &b));
+    // Ann renames and then removes Bob while he is offline: he gets neither frame.
+    ann.coord
+        .rename(&Author::account(&ann.user, &ann.id), &gid, "R", 2000)
+        .unwrap();
+    ann.coord
+        .remove_member(&Author::account(&ann.user, &ann.id), &gid, &b, 3000)
+        .unwrap();
+    // Ann no longer lists the group to Bob, but Bob lists it to her: she answers with the removal and what it builds on.
+    let hello = bob.coord.on_link_open(&a);
+    flood(&mut [&mut ann, &mut bob], &b, hello);
+    assert!(!bob.coord.is_member(&gid, &b));
+    assert_eq!(bob.coord.state(&gid).unwrap().name, "R");
+    // Someone who was never in the group still learns nothing from a Have naming it.
+    let eve = person(5);
+    let r = ann.handle(
+        &eve.uid,
+        &GroupFrame::Have {
+            groups: vec![(gid.clone(), vec![])],
+            full: true,
+        },
+    );
+    assert!(r.outgoing.is_empty());
+}

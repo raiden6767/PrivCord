@@ -26,6 +26,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub const MAX_GROUP_NAME: usize = 60;
 pub const MAX_EVENTS_PER_GROUP: usize = 5000;
 pub const MAX_PENDING_EVENTS: usize = 300;
+/// How many events one member other than the creator (the admin) may put in a group's log, and how much of the log only
+/// the creator may fill: a member flooding the log must not leave the admin without room to remove them.
+pub const MAX_EVENTS_PER_ACTOR: usize = MAX_EVENTS_PER_GROUP / MAX_GROUP_MEMBERS;
+const CREATOR_RESERVE: usize = MAX_EVENTS_PER_ACTOR;
 const MAX_DEPS: usize = 64;
 /// How many times the log is folded at most while the events anchored by others settle (each round can only add
 /// anchors that the previous one made effective; real logs settle in two).
@@ -373,6 +377,10 @@ pub struct GroupLog {
     sig_cache: HashMap<(String, String), bool>,
     current: Option<GroupState>,
     valid: BTreeSet<String>,
+    /// Set while saved or imported events are put back (`restore`): those are kept as they were stored, signed or not,
+    /// so a legacy group whose events no longer verify can still be offered to be made again. Only events that arrive
+    /// from others go through the signature and room checks of `admit`.
+    restoring: bool,
 }
 
 impl GroupLog {
@@ -384,7 +392,17 @@ impl GroupLog {
             sig_cache: HashMap::new(),
             current: None,
             valid: BTreeSet::new(),
+            restoring: false,
         }
+    }
+
+    /// Puts back an event that was saved here before (or comes from a backup): as `add`, without the checks on who signed
+    /// it and how many events its actor has. The fold still ignores what does not verify.
+    pub fn restore(&mut self, event: &Value) -> AddStatus {
+        self.restoring = true;
+        let status = self.add(event);
+        self.restoring = false;
+        status
     }
 
     pub fn len(&self) -> usize {
@@ -454,6 +472,32 @@ impl GroupLog {
             .collect()
     }
 
+    /// For `uid`, who is no longer a member: the last effective removal of them and the events it builds on, minus the
+    /// ids they have. Empty if they were never in (or have all of it).
+    pub fn removal_of<'a>(
+        &self,
+        uid: &str,
+        theirs: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<GroupEvent> {
+        let order = self.order();
+        let Some(remove) = order.iter().rev().find(|e| {
+            e.kind == EventType::Remove
+                && e.target.as_deref() == Some(uid)
+                && self.valid.contains(&e.event_id)
+        }) else {
+            return Vec::new();
+        };
+        let mut wanted = self.ancestors_of(std::iter::once(&remove.event_id));
+        wanted.insert(remove.event_id.clone());
+        for id in theirs {
+            wanted.remove(id);
+        }
+        order
+            .into_iter()
+            .filter(|e| wanted.contains(&e.event_id))
+            .collect()
+    }
+
     /// Events waiting on others that we do not have yet.
     pub fn missing_deps(&self) -> Vec<String> {
         let mut out = BTreeSet::new();
@@ -498,9 +542,6 @@ impl GroupLog {
         if !id_matches(&e) {
             return AddStatus::Invalid;
         }
-        if self.events.len() >= MAX_EVENTS_PER_GROUP {
-            return AddStatus::Invalid;
-        }
         if e.kind != EventType::Create && e.deps.is_empty() {
             return AddStatus::Invalid;
         }
@@ -511,10 +552,55 @@ impl GroupLog {
             self.pending.insert(e.event_id.clone(), e);
             return AddStatus::Buffered;
         }
+        if !self.admit(&e) {
+            return AddStatus::Invalid;
+        }
         self.events.insert(e.event_id.clone(), e);
         self.drain_pending();
         self.refold();
         AddStatus::Applied
+    }
+
+    /// Whether to store `e`, whose dependencies are all stored: it must be signed for its actor (by the account key or a
+    /// device on the list it carries; whether that device still counted is for the fold to decide), and the actor must
+    /// have room. Checked only once the dependencies are here, because the actor's card is among them: an honest author
+    /// always builds on the event that added them.
+    fn admit(&mut self, e: &GroupEvent) -> bool {
+        if self.restoring {
+            return self.events.len() < MAX_EVENTS_PER_GROUP;
+        }
+        let card = if e.kind == EventType::Create {
+            e.card.clone().filter(|c| card_is_valid(c, &e.actor))
+        } else {
+            self.events
+                .values()
+                .filter(|x| match x.kind {
+                    EventType::Create => x.actor == e.actor,
+                    EventType::Add => x.target.as_deref() == Some(e.actor.as_str()),
+                    _ => false,
+                })
+                .filter_map(|x| x.card.as_ref())
+                .find(|c| card_is_valid(c, &e.actor))
+                .cloned()
+        };
+        let Some(card) = card else {
+            return false;
+        };
+        let signed = self.cached_sig(e, &card.sign)
+            || e.devices.as_ref().is_some_and(|list| {
+                list.account == e.actor
+                    && list.verify(&card.sign, &card.dh).is_ok()
+                    && list.active().any(|d| self.cached_sig(e, &d.sign))
+            });
+        if !signed {
+            return false;
+        }
+        let creator = self.events.get(&self.group_id).map(|c| c.actor.as_str());
+        if e.kind == EventType::Create || creator == Some(e.actor.as_str()) {
+            return self.events.len() < MAX_EVENTS_PER_GROUP;
+        }
+        self.events.len() < MAX_EVENTS_PER_GROUP - CREATOR_RESERVE
+            && self.events.values().filter(|x| x.actor == e.actor).count() < MAX_EVENTS_PER_ACTOR
     }
 
     fn drain_pending(&mut self) {
@@ -530,7 +616,9 @@ impl GroupLog {
             }
             for id in ready {
                 if let Some(e) = self.pending.remove(&id) {
-                    self.events.insert(id, e);
+                    if self.admit(&e) {
+                        self.events.insert(id, e);
+                    }
                 }
             }
         }

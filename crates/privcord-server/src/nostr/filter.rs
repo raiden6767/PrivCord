@@ -27,7 +27,13 @@ fn strings(v: &Value) -> Result<Vec<String>, &'static str> {
                 .map(str::to_owned)
                 .ok_or("invalid: filter list holds a non-string")
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()
+        .map(|mut v| {
+            // Repeated values match nothing more but would each cost an index scan.
+            v.sort_unstable();
+            v.dedup();
+            v
+        })
 }
 
 fn is_hex_prefix(s: &str) -> bool {
@@ -52,6 +58,8 @@ impl Filter {
                         .iter()
                         .map(|x| x.as_u64().ok_or("invalid: a kind is not a number"))
                         .collect::<Result<_, _>>()?;
+                    f.kinds.sort_unstable();
+                    f.kinds.dedup();
                 }
                 "since" => f.since = Some(val.as_i64().ok_or("invalid: bad since")?),
                 "until" => f.until = Some(val.as_i64().ok_or("invalid: bad until")?),
@@ -144,4 +152,20 @@ impl Filter {
 
 pub fn any_match(filters: &[Filter], e: &Event) -> bool {
     filters.iter().any(|f| f.matches(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_values_are_kept_once() -> Result<(), &'static str> {
+        let f = Filter::parse(&serde_json::json!({
+            "kinds": [1, 1, 7, 1], "authors": ["ab", "ab"], "#e": ["x", "x", "y"],
+        }))?;
+        assert_eq!(f.kinds, vec![1, 7]);
+        assert_eq!(f.authors, vec!["ab".to_owned()]);
+        assert_eq!(f.tags, vec![('e', vec!["x".to_owned(), "y".to_owned()])]);
+        Ok(())
+    }
 }

@@ -59,6 +59,18 @@ export async function createIdentityFromPhrase(phrase: string, passphrase = ''):
   return derived.identityFingerprint;
 }
 
+/**
+ * True when this phrase (and passphrase) gives a different account from the one stored here. Restoring it then makes
+ * the engine erase every chat, friend and file on this computer, so the caller must confirm first.
+ */
+export async function phraseIsOtherAccount(phrase: string, passphrase = ''): Promise<boolean> {
+  const current = await loadIdentity();
+  if (!current) return false;
+  const derived = await deriveIdentityFromPhrase(phrase.trim().toLowerCase(), passphrase);
+  const uid = await uidFromKeys(derived.identity.signKey.pubJwk, derived.identity.dhKey.pubJwk);
+  return uid !== current.uid;
+}
+
 async function readJwk(key: string): Promise<JsonWebKey | null> {
   const raw = await secretGet(key);
   if (!raw) return null;

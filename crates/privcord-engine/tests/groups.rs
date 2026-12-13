@@ -455,3 +455,53 @@ fn sending_to_a_member_without_a_link_dials_them_first_and_passes_it_on_only_lat
     assert_eq!(group_texts(b, &gid), ["hi bob"]);
     assert_eq!(c.core.snapshot().queued, 0);
 }
+
+#[test]
+fn messages_stop_being_owed_to_members_who_are_removed_or_to_anyone_once_we_leave() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    // Carol is never reachable.
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    let state_of = |n: &Node, id: &privcord_domain::MessageId| {
+        n.core
+            .snapshot()
+            .messages
+            .into_iter()
+            .flat_map(|(_, v)| v)
+            .find(|m| &m.message_id == id)
+            .unwrap()
+            .delivery_state
+    };
+
+    let id = a.core.send_group_message(&gid, "hi", None).unwrap();
+    pump(&mut [&mut *a, &mut *b]);
+    assert_eq!(a.core.snapshot().queued, 1, "still owed to Carol");
+    assert_ne!(state_of(a, &id), DeliveryState::Delivered);
+    // Carol is removed: nobody is owed the message any more, and Bob has it.
+    a.core.remove_group_member(&gid, &c.uid).unwrap();
+    assert_eq!(a.core.snapshot().queued, 0);
+    assert_eq!(state_of(a, &id), DeliveryState::Delivered);
+    pump(&mut [&mut *a, &mut *b]);
+
+    // Bob writes while Alice is away, then leaves: he owes it to nobody, and cannot send it again.
+    a.transport.set_connected(&b.uid, false);
+    b.transport.set_connected(&a.uid, false);
+    b.core.link_down(&a.uid);
+    let id = b.core.send_group_message(&gid, "bye", None).unwrap();
+    assert_eq!(b.core.snapshot().queued, 1);
+    b.core.leave_group(&gid).unwrap();
+    assert_eq!(b.core.snapshot().queued, 0);
+    assert!(b.core.retry_message(&id).is_err());
+}

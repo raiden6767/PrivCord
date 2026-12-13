@@ -247,7 +247,13 @@ pub async fn apply(
 pub fn install(exe: &Path, data: &[u8]) -> Result<(), String> {
     let new = beside(exe, ".new");
     let prev = beside(exe, ".prev");
-    std::fs::write(&new, data).map_err(|e| {
+    // Synced before the renames: after a power cut the program must be the whole new one or the old one, never empty.
+    let written = std::fs::File::create(&new).and_then(|mut f| {
+        use std::io::Write;
+        f.write_all(data)?;
+        f.sync_all()
+    });
+    written.map_err(|e| {
         format!(
             "could not write {}: {e} (run it as the user that owns the program)",
             new.display()
@@ -272,6 +278,7 @@ pub fn install(exe: &Path, data: &[u8]) -> Result<(), String> {
             "could not put the new program in place: {e}; the old one is back"
         ));
     }
+    crate::fsutil::sync_dir(exe.parent());
     Ok(())
 }
 

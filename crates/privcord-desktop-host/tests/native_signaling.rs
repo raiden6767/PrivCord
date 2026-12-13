@@ -114,6 +114,38 @@ fn blobs_cross_between_two_installs_through_the_real_relay() {
 }
 
 #[test]
+fn after_a_reset_nothing_arrives_for_the_old_mailboxes_even_with_new_settings() {
+    let (_server, port) = start_relay();
+    let mut rng = SeededEntropy::new("native-signaling-reset");
+    let (ann, bob) = (
+        Identity::generate(&mut rng).unwrap(),
+        Identity::generate(&mut rng).unwrap(),
+    );
+    let blob = |rng: &mut SeededEntropy| {
+        seal(&ann, &bob.uid().unwrap(), &bob.dh_public(), &json!({}), rng)
+            .unwrap()
+            .encode()
+    };
+    let (sender, _) = install(port);
+    let (listener, inbox) = install(port);
+    listener.subscribe("old-account-box");
+    wait("both online", || sender.online() && listener.online());
+    std::thread::sleep(Duration::from_millis(300));
+    // The kill switch stops the engine; the next account's settings come in (which used to listen again on every box).
+    listener.reset();
+    listener.configure(
+        &json!({ "signaling": [{ "kind": "relay", "url": format!("ws://127.0.0.1:{port}") }] })
+            .to_string(),
+        None,
+    );
+    wait("online again", || listener.online());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(sender.put("old-account-box", &blob(&mut rng), PutKind::Sig, 60));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(inbox.lock().unwrap().is_empty());
+}
+
+#[test]
 fn it_is_online_with_no_mailbox_subscribed_so_a_fresh_install_can_start_linking() {
     let (_server, port) = start_relay();
     // A new install has no contacts, so nothing is subscribed: the relay sockets must still be up, or "link to a device

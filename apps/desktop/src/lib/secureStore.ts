@@ -34,8 +34,10 @@ export async function secretDelete(key: string): Promise<void> {
     try {
       await invoke('secret_delete', { key });
       return;
-    } catch {
-      // Deleting a missing key is not an error for callers.
+    } catch (error) {
+      // The shell already treats a missing key as deleted, so whatever reaches here is a real failure (a locked keyring,
+      // a refused keychain prompt). Swallowing it made the emergency erase report keys as removed that were still there.
+      throw new Error(`Secure storage delete failed: ${String(error)}`);
     }
   }
   localStorage.removeItem(devPrefix + key);

@@ -30,15 +30,19 @@ class QuickReply : BroadcastReceiver() {
         if (SettingsRepository(app).settings.value.appLock) return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            var sent = false
             try {
                 val result = EngineHost.reply(app, conversation, text)
                 if (result.isSuccess) {
+                    sent = true
                     if (tag != null && latest != null) DuoNotifications.dismissReply(app, tag, latest)
                     else if (legacyId != 0) androidx.core.app.NotificationManagerCompat.from(app).cancel(legacyId)
                 }
             } catch (_: Exception) {
                 // Best effort: the notification stays, so the person can open the app and write it there.
             } finally {
+                // Android shows a spinner until the notification is posted again: say the reply did not go.
+                if (!sent && tag != null) runCatching { DuoNotifications.replyFailed(app, tag) }
                 pending.finish()
             }
         }

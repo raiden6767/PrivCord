@@ -485,7 +485,13 @@ impl Core {
                     "message from someone not added yet",
                     person.as_str(),
                 );
-                self.on_friend_request(&blob);
+                // Anything that is not a valid hello (their messages or keys, sent before we added them) is not
+                // remembered as seen: once we add them, the relay's next hand-over delivers it instead of it being
+                // dropped as "seen before" for good.
+                if !self.on_friend_request(&blob) {
+                    self.sealed.seen.forget(&replay);
+                    self.forget_seen_blob(&replay);
+                }
             } else {
                 self.diag(
                     "relay",

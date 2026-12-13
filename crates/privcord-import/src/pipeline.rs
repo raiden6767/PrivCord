@@ -17,7 +17,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const KV_GROUPS: &str = "groups.v1";
-const KV_CHANNELS: &str = "channels.v1";
+/// The engine keeps joined channels under the "pref." key and reads the old key only when that is missing.
+const KV_CHANNELS: &str = "pref.channels.v1";
+const KV_CHANNELS_OLD: &str = "channels.v1";
 const BATCH: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
@@ -109,10 +111,15 @@ pub fn import(
         batch.push(StorageOp::PutContact(StoredContact {
             uid: recorded.clone(),
             card: text,
-            name: c.nickname.clone().or_else(|| contact.card.name.clone()),
+            // A name or introducer already on this device wins: an import only fills what is missing.
+            name: prior
+                .and_then(|p| p.name.clone())
+                .or_else(|| c.nickname.clone().or_else(|| contact.card.name.clone())),
             trust,
             checked: c.checked || prior.is_some_and(|p| p.checked),
-            introduced_by: c.introduced_by.as_deref().and_then(|u| UserId::new(u).ok()),
+            introduced_by: prior
+                .and_then(|p| p.introduced_by.clone())
+                .or_else(|| c.introduced_by.as_deref().and_then(|u| UserId::new(u).ok())),
             created_at: prior.map_or(c.created_at, |p| p.created_at),
         }));
         known.insert(recorded);
@@ -134,7 +141,7 @@ pub fn import(
         let mut log = GroupLog::new(id);
         let mut applied = 0usize;
         for e in events {
-            if matches!(log.add(e), privcord_crypto::group::AddStatus::Applied) {
+            if matches!(log.restore(e), privcord_crypto::group::AddStatus::Applied) {
                 applied += 1;
             }
         }
@@ -157,8 +164,11 @@ pub fn import(
     let group_ids: BTreeSet<&str> = groups.keys().map(String::as_str).collect();
 
     // ---- channels
-    let mut channels: BTreeSet<String> = storage
-        .kv(KV_CHANNELS)?
+    let joined = match storage.kv(KV_CHANNELS)? {
+        Some(b) => Some(b),
+        None => storage.kv(KV_CHANNELS_OLD)?,
+    };
+    let mut channels: BTreeSet<String> = joined
         .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
         .unwrap_or_default()
         .into_iter()

@@ -89,6 +89,7 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
         tracked("send a file", "kind=$mime bytes=${bytes.size}") { inner.sendFile(conversationId, rawName, mime, bytes, replyToId) }
     override suspend fun retry(messageId: String) = tracked("retry a message") { inner.retry(messageId) }
     override suspend fun clearChat(conversationId: String) = tracked("clear a chat") { inner.clearChat(conversationId) }
+    override suspend fun clearAllMessages() = tracked("clear all messages") { inner.clearAllMessages() }
     override suspend fun clearLocalData() = tracked("erase everything") { inner.clearLocalData() }
     override fun reloadNetwork() { note("network settings changed"); inner.reloadNetwork() }
     override fun onNetworkAvailable() { note("the phone's network came back"); inner.onNetworkAvailable() }

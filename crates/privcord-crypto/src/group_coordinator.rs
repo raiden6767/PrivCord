@@ -315,7 +315,7 @@ impl GroupCoordinator {
         for (group_id, events) in saved {
             let mut log = GroupLog::new(group_id);
             for e in events {
-                let _ = log.add(e);
+                let _ = log.restore(e);
             }
             self.logs.insert(group_id.clone(), log);
         }
@@ -522,8 +522,13 @@ impl GroupCoordinator {
                     let Some(log) = self.logs.get(gid) else {
                         continue;
                     };
-                    // Only members may pull a group's history; everyone else learns nothing, not even that it exists.
+                    // Only members may pull a group's history; everyone else learns nothing, not even that it exists. A
+                    // member removed while away learns of the removal (and what it builds on), or they never would.
                     if !log.state().is_some_and(|s| s.members.contains_key(from)) {
+                        let removal = log.removal_of(from, ids.iter().map(String::as_str));
+                        if !removal.is_empty() {
+                            result.outgoing.extend(chunk(from, &removal));
+                        }
                         continue;
                     }
                     let missing = log.missing_for(ids.iter().map(String::as_str));
@@ -651,8 +656,9 @@ impl GroupCoordinator {
                     if !was_member && log.state().is_some_and(|s| s.members.contains_key(&own)) {
                         result.joined.push(event.group_id.clone());
                     }
-                    // Gossip the news to members the author could not reach.
-                    if let Some(s) = log.state() {
+                    // Gossip the news to members the author could not reach (only news that counted: an event that had no
+                    // effect is stored, and peers that need it pull it, but it is not spread).
+                    if let Some(s) = log.state().filter(|_| log.is_effective(&event.event_id)) {
                         for uid in s.members.keys() {
                             if *uid != own && uid != from && *uid != event.actor {
                                 result.outgoing.push(OutgoingFrame {

@@ -8,7 +8,7 @@
 //! in, one to accept, and one reader per connection.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
@@ -58,6 +58,27 @@ impl Default for LanConfig {
 }
 
 type Conns = Arc<Mutex<HashMap<String, Arc<TcpStream>>>>;
+/// Beacons already heard (broadcast, so anyone on the network has them too) or already used as a hello. A connection's
+/// hello is a fresh beacon made for it, never one of these: a copy is someone replaying it to take that device's place.
+type Heard = Arc<Mutex<VecDeque<String>>>;
+/// ponytail: how many beacons are remembered (a device sends one every 5 s); an older one replayed still passes here,
+/// and only then is refused by the link's own handshake.
+const HEARD_MAX: usize = 4096;
+
+/// Remembers `beacon`; `false` if it was already known.
+fn first_time(heard: &Heard, beacon: &str) -> bool {
+    let Ok(mut h) = heard.lock() else {
+        return false;
+    };
+    if h.iter().any(|b| b == beacon) {
+        return false;
+    }
+    if h.len() >= HEARD_MAX {
+        h.pop_front();
+    }
+    h.push_back(beacon.to_owned());
+    true
+}
 
 impl std::fmt::Debug for Lan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -101,9 +122,15 @@ impl Lan {
                 }
             });
         }
+        let heard: Heard = Arc::default();
         // Beacons in: the side the engine picks connects.
         {
-            let (engine, stop, conns) = (engine.clone(), lan.stop.clone(), lan.conns.clone());
+            let (engine, stop, conns, heard) = (
+                engine.clone(),
+                lan.stop.clone(),
+                lan.conns.clone(),
+                heard.clone(),
+            );
             thread::spawn(move || {
                 let mut buf = vec![0u8; 2048];
                 while !stop.load(Ordering::Relaxed) {
@@ -116,6 +143,7 @@ impl Lan {
                     let Some((peer, their_port, initiator)) = engine.seen(text) else {
                         continue;
                     };
+                    first_time(&heard, text);
                     let known = conns.lock().is_ok_and(|c| c.contains_key(&peer));
                     if !initiator || known {
                         continue;
@@ -158,10 +186,15 @@ impl Lan {
                         waiting.fetch_sub(1, Ordering::AcqRel);
                         continue; // dropped: closes the connection
                     }
-                    let (engine, stop, conns, waiting) =
-                        (engine.clone(), stop.clone(), conns.clone(), waiting.clone());
+                    let (engine, stop, conns, waiting, heard) = (
+                        engine.clone(),
+                        stop.clone(),
+                        conns.clone(),
+                        waiting.clone(),
+                        heard.clone(),
+                    );
                     thread::spawn(move || {
-                        accept(stream, &conns, &engine, &stop);
+                        accept(stream, &conns, &heard, &engine, &stop);
                         waiting.fetch_sub(1, Ordering::AcqRel);
                     });
                 }
@@ -210,7 +243,13 @@ impl Lan {
 const MAX_HELLOS: usize = 16;
 
 /// Reads the hello of one incoming connection and, if it is another device of ours, opens it.
-fn accept(stream: TcpStream, conns: &Conns, engine: &Arc<dyn LanEngine>, stop: &Arc<AtomicBool>) {
+fn accept(
+    stream: TcpStream,
+    conns: &Conns,
+    heard: &Heard,
+    engine: &Arc<dyn LanEngine>,
+    stop: &Arc<AtomicBool>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut first = String::new();
     let Ok(mut r) = stream.try_clone().map(BufReader::new) else {
@@ -231,6 +270,9 @@ fn accept(stream: TcpStream, conns: &Conns, engine: &Arc<dyn LanEngine>, stop: &
     let Some((peer, _, false)) = engine.seen(first.trim()) else {
         return;
     };
+    if !first_time(heard, first.trim()) {
+        return;
+    }
     let _ = stream.set_read_timeout(None);
     open(peer, stream, Some(r), conns, engine, stop);
 }
@@ -318,12 +360,16 @@ mod tests {
     }
 
     impl LanEngine for Fake {
+        /// Fresh each time, as the engine's are (a new nonce).
         fn beacon(&self, port: u16) -> Option<String> {
-            Some(format!("dcl1.{}.{port}", self.me))
+            static NONCE: AtomicUsize = AtomicUsize::new(0);
+            let n = NONCE.fetch_add(1, Ordering::Relaxed);
+            Some(format!("dcl1.{}.{port}.{n}", self.me))
         }
         fn seen(&self, beacon: &str) -> Option<(String, u16, bool)> {
             let rest = beacon.strip_prefix("dcl1.")?;
-            let (who, port) = rest.split_once('.')?;
+            let (who, rest) = rest.split_once('.')?;
+            let port = rest.split('.').next()?;
             (who == self.other).then(|| (who.to_owned(), port.parse().unwrap(), self.connect))
         }
         fn link_up(&self, peer: &str) {
@@ -395,6 +441,39 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             "b: a says initial frame"
         );
+        b.stop();
+    }
+
+    #[test]
+    fn a_broadcast_beacon_played_back_as_a_hello_is_refused() {
+        let _alone = alone();
+        let (tx, rx) = channel();
+        let port = free_udp_port();
+        let b = Lan::start(
+            LanConfig {
+                beacon_port: port,
+                targets: vec![],
+                every: Duration::from_millis(100),
+            },
+            Arc::new(Fake {
+                me: "b",
+                other: "a",
+                connect: false,
+                events: Mutex::new(tx),
+            }),
+        )
+        .unwrap();
+        // Device a's beacon, as everyone on the network hears it.
+        let udp = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        udp.send_to(b"dcl1.a.12345", ("127.0.0.1", port)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let mut replay = TcpStream::connect(("127.0.0.1", b.port)).unwrap();
+        replay.write_all(b"dcl1.a.12345\n").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+        // The real device, with a fresh beacon of its own, still gets in.
+        let mut real = TcpStream::connect(("127.0.0.1", b.port)).unwrap();
+        real.write_all(b"dcl1.a.12346\n").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "b: up a");
         b.stop();
     }
 

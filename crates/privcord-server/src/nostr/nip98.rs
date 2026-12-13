@@ -89,8 +89,8 @@ pub(crate) fn host_and_path(url: &str) -> Option<(String, String)> {
     (!host.is_empty()).then(|| (host.to_ascii_lowercase(), path.to_owned()))
 }
 
-/// Checks the `Authorization` header of a request. `hosts` are the names this server answers to (its `Host` header and, when
-/// set, the host of `nostr.relay_url`); `path` is the request's path and query. Returns who signed it and the event's id (the
+/// Checks the `Authorization` header of a request. `hosts` are the names this server answers to (the host of
+/// `nostr.relay_url` when set, else the request's `Host` header); `path` is the request's path and query. Returns who signed it and the event's id (the
 /// caller remembers ids for a minute or two, so one signed request cannot be played again within its window).
 pub fn verify(
     authorization: &str,

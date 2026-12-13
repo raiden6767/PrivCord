@@ -89,6 +89,8 @@ interface Link {
   localAnswer?: string;
   applyingAnswer?: boolean;
   awaitingManualAnswer?: boolean;
+  /** The engine was told this link is up (so it must be told when it goes). */
+  up?: boolean;
   /** Frames the engine wants sent, in order. */
   outbound: string[];
   writing: boolean;
@@ -538,7 +540,10 @@ export class HostedRuntime {
     if (this.o.network().transportMode === 'BLUETOOTH_ONLY') {
       throw new Error('WebRTC is off in Bluetooth-only mode. Connect over Bluetooth while nearby.');
     }
-    this.closeLink(peer, false);
+    // An open link being replaced (the friend dialled again after their side dropped) is reported down: otherwise the
+    // engine kept sending its session's frames into the new, still-negotiating link, which then failed, and was never
+    // told to dial again.
+    this.closeLink(peer, this.links.get(peer)?.up === true);
     // The old link reports its closing a moment after the new one is in place; that must not take the new one down.
     let mine: LinkTransport | undefined;
     const current = () => !this.stopped && !!mine && this.links.get(peer)?.transport === mine;
@@ -633,6 +638,7 @@ export class HostedRuntime {
     link.manual = false;
     link.localAnswer = undefined;
     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background.
+    link.up = true;
     try {
       await this.o.engine.linkUp(peer, 'unknown', 'encrypted');
     } catch {

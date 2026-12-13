@@ -111,6 +111,64 @@ impl Core {
         Some(Zeroizing::new(fresh))
     }
 
+    /// The messages are gone (deleted, or their chat erased): stop fetching their files from the account's other
+    /// devices and drop what was staged. Left alone, a fetch went on for ever (the finished file could never be stored
+    /// without its message) and kept the erased chat's file in the database.
+    pub(super) fn forget_media(&mut self, ids: &[MessageId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let gone: std::collections::HashSet<&str> = ids.iter().map(MessageId::as_str).collect();
+        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let before = wanted.len();
+        let dropped: Vec<(String, Wanted)> = {
+            let keys: Vec<String> = wanted
+                .keys()
+                .filter(|k| gone.contains(k.as_str()))
+                .cloned()
+                .collect();
+            keys.into_iter()
+                .filter_map(|k| wanted.remove(&k).map(|w| (k, w)))
+                .collect()
+        };
+        let labels: Vec<String> = self
+            .media
+            .fetching
+            .iter()
+            .filter(|(_, (id, _))| gone.contains(id.as_str()))
+            .map(|(label, _)| label.clone())
+            .collect();
+        for label in labels {
+            let Some((id, _)) = self.media.fetching.remove(&label) else {
+                continue;
+            };
+            if self.media.subscribed.remove(&label) {
+                self.ports.transport.signal_unsubscribe(&label);
+            }
+            self.media.asked.retain(|(l, _), _| *l != label);
+            if let Some((_, w)) = dropped.iter().find(|(k, _)| k.as_str() == id.as_str()) {
+                self.clear_partial_media(&label, w.reference.chunks);
+            }
+        }
+        for (k, _) in &dropped {
+            self.media.asked_relay.remove(k);
+        }
+        if wanted.len() != before {
+            self.save_json(KV_IN, &wanted);
+        }
+        self.load_big();
+        let mut big_changed = false;
+        for id in ids {
+            if self.media.big.forget(id.as_str()) {
+                big_changed = true;
+                let _ = self.ports.storage.part_drop(id);
+            }
+        }
+        if big_changed {
+            self.save_big_pub();
+        }
+    }
+
     pub(super) fn media_secret_pub(&mut self) -> Option<Zeroizing<[u8; 32]>> {
         self.media_secret()
     }

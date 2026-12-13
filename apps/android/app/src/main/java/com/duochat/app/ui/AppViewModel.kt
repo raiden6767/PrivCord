@@ -356,6 +356,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!_sendingShare.value) SharedDraft.read(intent)?.let { _sharedDraft.value = it }
     }
 
+    private val _notificationChat = MutableStateFlow<String?>(null)
+
+    /** The chat of a tapped notification, waiting for the screen to open it. */
+    internal val notificationChat = _notificationChat.asStateFlow()
+
+    internal fun receiveNotification(intent: Intent) {
+        val uri = intent.data ?: return
+        if (uri.scheme != "privcord" || uri.authority != "notification") return
+        uri.lastPathSegment?.takeIf { it.startsWith("chat:") }?.let { _notificationChat.value = it.removePrefix("chat:") }
+    }
+
+    internal fun notificationChatOpened() {
+        _notificationChat.value = null
+    }
+
     internal fun dismissShare() {
         if (!_sendingShare.value) _sharedDraft.value = null
     }
@@ -529,10 +544,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { engine?.clearChat(conversationId) }
     }
 
-    fun clearLocalData(onResult: (Result<Unit>) -> Unit) {
-        // Clearing stops the engine (its database is deleted): start a fresh one, which opens on the setup screen.
-        withEngine(onResult) { Result.success(it.clearLocalData()).also { startEngine() } }
-    }
+    /** Settings > Your data: clears every chat's messages and keeps the identity, friends and groups. */
+    fun clearLocalData(onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.clearAllMessages() }
 
     /** Looks for a friend over Bluetooth. Fails with a readable message instead of prompting. */
     fun connectBluetooth(uid: String, onResult: (Result<Unit>) -> Unit) =
@@ -569,6 +582,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             updateSettings { copy(keepRunning = false, periodicDelivery = false, pushDelivery = false, pushEndpoint = "", pushSecret = "") }
             BackgroundCheck.cancel(application)
+            // Message previews in the notification shade and the weekly backups (folder grant and passphrase) would
+            // otherwise outlive the erase.
+            runCatching { androidx.core.app.NotificationManagerCompat.from(application).cancelAll() }
+            runCatching { com.duochat.app.data.AutoBackup.disable(application) }
             // The Rust build keeps its data in the engine's own database and Keystore slot: erase those first.
             val engineWipe = runCatching { engine?.clearLocalData() }
             // Stop all networking before anything is erased.
@@ -597,6 +614,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _killSwitchReport.value = report
             } finally {
+                // The settings file is cleared by the kill switch; drop the copy this process still holds too.
+                runCatching { settingsRepository.reset() }
                 // Regardless of partial failures, restart so the app lands on a
                 // fresh identity (erased crypto state is reported as failed if not).
                 startEngine()
