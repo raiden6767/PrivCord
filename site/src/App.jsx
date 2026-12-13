@@ -1,11 +1,11 @@
-import Gallery, { CHAT_PREVIEWS, openShot } from './Gallery.jsx';
+import Gallery from './Gallery.jsx';
 import StepStack from './StepStack.jsx';
 import { Icon, P, FEATURES, STEPS, FAQ, COMPARE } from './data.jsx';
 import { ArchitecturePage } from './Architecture.jsx';
-import { ChangelogPage } from './Changelog.jsx';
+import { Preview, previews, MessageJourney } from './Preview.jsx';
 import { ServerPage } from './Server.jsx';
 import { FeaturesPage, HowPage, ComparePage, FaqPage, DownloadPage, DownloadOptions, AboutPage, DonatePage } from './Pages.jsx';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import DotGrid from './rb/DotGrid.jsx';
 import ScrollVelocity from './rb/ScrollVelocity.jsx';
@@ -15,6 +15,8 @@ import SpotlightCard from './rb/SpotlightCard.jsx';
 import ClickSpark from './rb/ClickSpark.jsx';
 import AnimatedContent from './rb/AnimatedContent.jsx';
 import FadeContent from './rb/FadeContent.jsx';
+
+const ChangelogPage = lazy(() => import('./Changelog.jsx').then(m => ({ default: m.ChangelogPage })));
 
 const REPO = import.meta.env.DEV ? 'https://github.com/raiden6767/PrivCord' : 'https://github.com/__REPO__';
 function useReducedMotion() {
@@ -179,9 +181,9 @@ export default function App() {
             <div className="wrap hero-grid">
               <div className="hero-copy">
                 <h1 className="display">Private chats.<mark>No sign-up.</mark></h1>
-                <p className="lead">Scan a QR code or share six words to start an encrypted chat. No phone number or email required.</p>
+                <p className="lead">Start an end-to-end encrypted chat with six words or a QR code. Keep your phone number and email to yourself.</p>
                 <div className="cta">
-                  <Go className="btn primary" to="download">Download PrivCord</Go>
+                  <Go className="btn primary" to="download">Get PrivCord <span aria-hidden="true">↓</span></Go>
                   <Film asset={asset} />
                 </div>
                 <ul className="hero-platforms" aria-label="Available platforms">
@@ -190,33 +192,21 @@ export default function App() {
                   <li><button type="button" aria-label="Find Linux downloads" onClick={() => document.getElementById("get-Linux").focus()}><Icon d={P.laptop} />Linux</button></li>
                 </ul>
               </div>
-              <div className="hero-screens">
-                <button type="button" className="hero-shot hero-shot-desktop" aria-label="Enlarge the desktop chat screenshot" onClick={(event) => openShot(CHAT_PREVIEWS[0].src, event.currentTarget)}>
-                  <img src={asset(CHAT_PREVIEWS[0].src)} width="1280" height="800" alt="" fetchPriority="high" />
-                </button>
-                <button type="button" className="hero-shot hero-shot-phone" aria-label="Enlarge the compact chat preview" onClick={(event) => openShot(CHAT_PREVIEWS[1].src, event.currentTarget)}>
-                  <img src={asset(CHAT_PREVIEWS[1].src)} width="390" height="800" alt="" />
-                </button>
-              </div>
+              <Preview asset={asset} />
             </div>
           </section>
 
 {/* ---------- yellow marquee that speeds up and skews with scroll ---------- */}
           <section className="band" aria-label="What PrivCord does not ask of you">
             {reduce ? (
-              <ul className="band-static"><li>No phone number</li><li>No account</li><li>No server reading along</li></ul>
+              <ul className="band-static"><li>No phone number</li><li>No account</li><li>No tracking</li></ul>
             ) : (
-              <ScrollVelocity texts={['NO PHONE NUMBER • NO ACCOUNT •', 'NO SERVER READING ALONG • NO TRACKING •']} velocity={60} className="vel" numCopies={5} skewWithVelocity={4} outlineAlternate />
+              <ScrollVelocity texts={['NO PHONE NUMBER • NO ACCOUNT •', 'NO ADS • NO TRACKING •']} velocity={60} className="vel" numCopies={5} skewWithVelocity={4} outlineAlternate />
             )}
           </section>
 
 {/* ---------- statement on paper ---------- */}
-          <section className="statement">
-            <div className="wrap narrow">
-              <p className="big">Your device encrypts each message before it leaves. Even when a relay helps deliver it, the relay can’t read it.</p>
-              <Go className="more" to="how">How messages travel →</Go>
-            </div>
-          </section>
+          <MessageJourney Go={Go} />
 
 {/* ---------- features ---------- */}
           <section id="features" className="features">
@@ -254,7 +244,7 @@ export default function App() {
             </div>
           </section>
 
-          <Gallery asset={asset} bare shots={CHAT_PREVIEWS} />
+          <Gallery asset={asset} bare shots={previews} />
 
 {/* ---------- compare (paper) ---------- */}
           <section id="compare" className="compare">
@@ -305,7 +295,7 @@ export default function App() {
           {route === 'server' && <ServerPage Go={Go} repo={REPO} />}
           {route === 'compare' && <ComparePage Go={Go} />}
           {route === 'faq' && <FaqPage Go={Go} />}
-          {route === 'changelog' && <ChangelogPage Go={Go} />}
+          {route === 'changelog' && <Suspense fallback={<p className="wrap" role="status">Loading updates…</p>}><ChangelogPage Go={Go} /></Suspense>}
           {route === 'download' && <DownloadPage Go={Go} repo={REPO} reduce={reduce} dlRef={dlRef} dlOn={dlOn} />}
           {route === 'about' && <AboutPage Go={Go} repo={REPO} />}
           {route === 'donate' && <DonatePage Go={Go} />}

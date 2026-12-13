@@ -1,4 +1,12 @@
 {
+  "privacy-tour": [
+    {
+      "title": "Explore PrivCord before installing",
+      "areas": ["site"],
+      "changed": "Preview chats, groups and invites, watch the privacy film or follow a message between devices. Downloads highlight your platform and show file sizes when available.",
+      "why": "You can see what a relay can read, find the right installer and watch either film without loading video on your first visit."
+    }
+  ],
   "linked-checks-removal": [
     {
       "title": "Clearer sync checks and safer device removal",

@@ -313,6 +313,9 @@ const DOWNLOADS = [
 ];
 
 export function DownloadOptions({ repo, active }) {
+  const platform = navigator.userAgentData?.platform || navigator.userAgent;
+  const current = /Android/i.test(platform) ? 'Android' : /Windows/i.test(platform) ? 'Windows'
+    : /Linux/i.test(platform) && !/CrOS/i.test(platform) ? 'Linux' : '';
   const [builds, setBuilds] = useState({});
   useEffect(() => {
     if (!active) return undefined;
@@ -329,7 +332,9 @@ export function DownloadOptions({ repo, active }) {
         for (const { tag, files } of DOWNLOADS) {
           const release = releases.find((item) => item.tag_name === tag && !item.draft);
           const build = release?.name?.match(/\bbuild (\d+)\)$/i)?.[1];
-          if (build && files.every(([, file]) => release.assets?.some((asset) => asset.name === file))) latest[tag] = build;
+          if (build && files.every(([, file]) => release.assets?.some((asset) => asset.name === file))) {
+            latest[tag] = { build, sizes: Object.fromEntries(release.assets.map(a => [a.name, a.size])) };
+          }
         }
         if (!controller.signal.aborted) setBuilds(latest);
       })
@@ -340,16 +345,19 @@ export function DownloadOptions({ repo, active }) {
   return (
     <div className="dl">
       {DOWNLOADS.map(({ tag, icon, requirement, files }) => (
-        <article className="dl-row" id={`get-${tag}`} tabIndex={-1} key={tag} aria-label={tag}>
+        <article className="dl-row" id={`get-${tag}`} tabIndex={-1} key={tag} aria-label={tag} data-current={current === tag}>
+          {current === tag && <span className="dl-platform">Your platform</span>}
           <div className="dl-head">
             <h3><Icon d={P[icon]} />{tag}</h3>
-            {builds[tag] && <span className="dl-build">Build {builds[tag]}</span>}
+            {builds[tag] && <span className="dl-build">Build {builds[tag].build}</span>}
           </div>
           <p>{requirement}</p>
           <ul className="dl-links">
             {files.map(([label, file]) => (
               <li key={file}><a className={files.length === 1 ? 'btn primary' : 'btn ghost'}
-                href={`${repo}/releases/download/${tag}/${file}`}>{label}<span aria-hidden="true">↓</span></a></li>
+                href={`${repo}/releases/download/${tag}/${file}`}><span>{label}</span>
+                {builds[tag]?.sizes[file] > 0 && <small>{(builds[tag].sizes[file] / 1000000).toFixed(1)} MB</small>}
+                <span aria-hidden="true">↓</span></a></li>
             ))}
           </ul>
           <a className="dl-release" href={`${repo}/releases/tag/${tag}`}>View {tag} release →</a>
@@ -373,7 +381,7 @@ export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
         <div className="wrap">
           <h2 className="group-h">Install notes</h2>
           <div className="fgrid">
-            <article className="fcard plain"><h3>Windows</h3><p>The installer is not code-signed yet, so Windows SmartScreen will warn you. Choose <em>More info</em>, then <em>Run anyway</em>.</p></article>
+            <article className="fcard plain"><h3>Windows</h3><p>The installer is unsigned. Windows may show a SmartScreen warning. Check that the file came from the official GitHub release before deciding whether to install it.</p></article>
             <article className="fcard plain"><h3>Android</h3><p>You need to allow installing from the app or browser you downloaded it with. The public APK is for 64-bit ARM phones running Android 8.0 or newer.</p></article>
             <article className="fcard plain"><h3>First run</h3><p>Write down your 12 recovery words and keep them somewhere private. You’ll need them to restore your identity.</p></article>
             <article className="fcard plain"><h3>Linux</h3><p>Install the package for your distro using its package manager. The <a href={`${repo}/releases/tag/Linux`}>Linux release page</a> has commands and checksums.</p></article>
