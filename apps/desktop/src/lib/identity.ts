@@ -61,14 +61,15 @@ export async function createIdentityFromPhrase(phrase: string, passphrase = ''):
 
 /**
  * True when this phrase (and passphrase) gives a different account from the one stored here. Restoring it then makes
- * the engine erase every chat, friend and file on this computer, so the caller must confirm first.
+ * the engine erase every chat, friend and file on this computer, so the caller must confirm first. A computer linked to
+ * an account on another device stores no identity here: `engineUid` (the account the engine runs as) stands in for it.
  */
-export async function phraseIsOtherAccount(phrase: string, passphrase = ''): Promise<boolean> {
-  const current = await loadIdentity();
-  if (!current) return false;
+export async function phraseIsOtherAccount(phrase: string, passphrase = '', engineUid?: string | null): Promise<boolean> {
+  const currentUid = (await loadIdentity())?.uid || engineUid;
+  if (!currentUid) return false;
   const derived = await deriveIdentityFromPhrase(phrase.trim().toLowerCase(), passphrase);
   const uid = await uidFromKeys(derived.identity.signKey.pubJwk, derived.identity.dhKey.pubJwk);
-  return uid !== current.uid;
+  return uid !== currentUid;
 }
 
 async function readJwk(key: string): Promise<JsonWebKey | null> {

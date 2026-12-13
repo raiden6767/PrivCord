@@ -499,7 +499,31 @@ async fn a_certificate_is_obtained_served_kept_across_a_restart_and_renewed() {
         issued,
         "and the same one is served"
     );
+    assert!(privcord_server::acme::names_domain(&cert_file, DOMAIN));
+    assert!(!privcord_server::acme::names_domain(
+        &cert_file,
+        "other.example"
+    ));
     r2.stop().await;
+    // A renewal cut short between the two files (a key that does not go with the certificate) must not stop the server
+    // from starting: it serves the placeholder, puts the certificate aside and gets a new one at once.
+    std::fs::write(
+        &key_file,
+        rcgen::KeyPair::generate().unwrap().serialize_pem(),
+    )
+    .unwrap();
+    let orders = mock.orders.load(Ordering::SeqCst);
+    let r3 = start(config(dir.path(), &mock, &root)).await.unwrap();
+    *mock.target.lock().unwrap() = r3.tls_addr();
+    assert!(cert_file.with_extension("crt.bad").exists());
+    let tls3 = r3.tls().unwrap().clone();
+    wait_until("no new certificate after a mismatched pair", 30, || {
+        mock.orders.load(Ordering::SeqCst) > orders
+            && tls3.leaf_der() == *mock.issued_leaf.lock().unwrap()
+    })
+    .await;
+    assert_ne!(tls3.leaf_der(), issued);
+    r3.stop().await;
     let _ = stop.send(true);
 }
 

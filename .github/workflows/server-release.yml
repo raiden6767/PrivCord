@@ -81,6 +81,11 @@ jobs:
             || gh release create Server --repo "$GITHUB_REPOSITORY" --title "PrivCord server" \
                  --notes "The self-hosted relay, Nostr and TURN server. Download the file for your system, then run: privcord-server init --turn, privcord-server doctor, privcord-server serve. See crates/privcord-server/README.md. Whoever runs it is responsible for it." --latest=false
           cp scripts/install-server.sh out/install.sh
+          # The installer checks the systemd unit against the same list as the Linux program.
+          cp crates/privcord-server/contrib/privcord-server.service out/
+          for list in out/SHA256-linux-*.txt; do
+            (cd out && sha256sum privcord-server.service) >> "$list"
+          done
           gh release upload Server out/* --clobber --repo "$GITHUB_REPOSITORY"
   checksums:
     if: inputs.publish && inputs.refresh_checksums
@@ -100,5 +105,11 @@ jobs:
             digest=$(jq -er --arg binary "$binary" '.assets[] | select(.name == $binary) | .digest' <<< "$assets")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             printf '%s  %s\n' "${digest#sha256:}" "$binary" > "SHA256-$platform.txt"
+          done
+          # The systemd unit the installer fetches is checked against the Linux lists too.
+          unit=$(jq -er '.assets[] | select(.name == "privcord-server.service") | .digest' <<< "$assets")
+          [[ "$unit" =~ ^sha256:[0-9a-f]{64}$ ]]
+          for platform in linux-x86_64 linux-aarch64; do
+            printf '%s  %s\n' "${unit#sha256:}" privcord-server.service >> "SHA256-$platform.txt"
           done
           gh release upload Server SHA256-*.txt --clobber --repo "$GITHUB_REPOSITORY"

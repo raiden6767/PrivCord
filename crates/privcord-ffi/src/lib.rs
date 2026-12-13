@@ -184,7 +184,7 @@ fn open_encrypted_database(
                 return Err(FfiError::SecureStorage);
             }
             if SqliteStorage::is_encrypted_file(path) {
-                set_aside(path);
+                set_aside(path).map_err(|_| FfiError::Storage)?;
             }
             key
         }
@@ -193,14 +193,16 @@ fn open_encrypted_database(
         Ok(db) => Ok(db),
         // The key does not open this file: keep the file aside and start a fresh database with this key.
         Err(privcord_ports::StorageError::Corrupt) if SqliteStorage::is_encrypted_file(path) => {
-            set_aside(path);
+            set_aside(path).map_err(|_| FfiError::Storage)?;
             SqliteStorage::open_encrypted(path, &key).map_err(|_| FfiError::Storage)
         }
         Err(_) => Err(FfiError::Storage),
     }
 }
 
-fn set_aside(path: &std::path::Path) {
+/// Fails, moving nothing, when the database file itself cannot be renamed: moving its write-ahead log alone would
+/// leave the database without its latest commits.
+fn set_aside(path: &std::path::Path) -> std::io::Result<()> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -209,7 +211,7 @@ fn set_aside(path: &std::path::Path) {
         .map(|n| n.to_os_string())
         .unwrap_or_default();
     name.push(format!(".unreadable-{stamp}"));
-    let _ = std::fs::rename(path, path.with_file_name(&name));
+    std::fs::rename(path, path.with_file_name(&name))?;
     // The write-ahead log holds the most recent commits (the app is often killed without closing the database): it
     // moves with the file, under the matching name, instead of being deleted, so the set-aside copy stays whole.
     for suffix in ["-wal", "-shm"] {
@@ -222,6 +224,7 @@ fn set_aside(path: &std::path::Path) {
         kept.push(suffix);
         let _ = std::fs::rename(path.with_file_name(side), path.with_file_name(kept));
     }
+    Ok(())
 }
 
 /* ------------------------------------------------------------------ callbacks the platform implements */
@@ -2924,7 +2927,7 @@ mod set_aside_tests {
         for (name, body) in [("privcord.db", "db"), ("privcord.db-wal", "wal")] {
             assert!(std::fs::write(dir.path().join(name), body).is_ok());
         }
-        set_aside(&db);
+        assert!(set_aside(&db).is_ok());
         assert!(!db.exists());
         let names: Vec<String> = std::fs::read_dir(dir.path())
             .into_iter()
@@ -2939,5 +2942,17 @@ mod set_aside_tests {
             wal.and_then(|w| std::fs::read_to_string(dir.path().join(w)).ok()),
             Some("wal".to_string())
         );
+    }
+
+    /// When the database itself cannot be moved, its write-ahead log stays beside it.
+    #[test]
+    fn a_failed_rename_leaves_the_log_in_place() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let db = dir.path().join("privcord.db");
+        assert!(std::fs::write(dir.path().join("privcord.db-wal"), "wal").is_ok());
+        assert!(set_aside(&db).is_err());
+        assert!(dir.path().join("privcord.db-wal").exists());
     }
 }

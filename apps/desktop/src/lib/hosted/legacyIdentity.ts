@@ -22,8 +22,13 @@ export function legacySecretsHex(identity: Pick<DeviceIdentity, 'privateJwk' | '
     .join('');
 }
 
-/** Give the shell the identity (once; it ignores this when the engine already has one). */
-export async function seedEngineIdentity(identity: Pick<DeviceIdentity, 'privateJwk' | 'dhPrivateJwk'>): Promise<boolean> {
+/**
+ * Give the shell the identity (once; it ignores this when the engine already has one). The uid lets it tell a computer
+ * linked to another account (no keys in the credential store) from this one, and erase that account's data first.
+ */
+export async function seedEngineIdentity(
+  identity: Pick<DeviceIdentity, 'privateJwk' | 'dhPrivateJwk' | 'uid'>,
+): Promise<boolean> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<boolean>('engine_seed_identity', { secretsHex: legacySecretsHex(identity) });
+  return invoke<boolean>('engine_seed_identity', { secretsHex: legacySecretsHex(identity), uid: identity.uid });
 }

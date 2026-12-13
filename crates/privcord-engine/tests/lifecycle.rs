@@ -2346,3 +2346,57 @@ fn unreadable_schedule_is_never_overwritten_or_reported_cancelled() {
         .is_err());
     assert_eq!(a.storage.kv(key).unwrap(), Some(damaged));
 }
+
+#[test]
+fn a_friend_never_told_of_a_new_inbox_still_reaches_us_after_three_removals_with_store_and_forward_off(
+) {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b); // keys, and Alice's private inbox, handed over the link
+    a.core.link_down(&b.uid);
+    b.core.link_down(&a.uid);
+    a.transport.set_connected(&b.uid, false);
+    b.transport.set_connected(&a.uid, false);
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    a.core.set_store_forward(false).unwrap();
+    b.core.set_store_forward(true).unwrap();
+    let told = b.core.test_inbox_of(&a.uid);
+    assert!(told.is_some());
+    // Alice removes three other contacts: her inbox moves three times, and with nothing kept on the relays Bob is not told.
+    for i in 0..3 {
+        let c = node(&format!("carol{i}"), &clock);
+        a.core
+            .add_contact(&c.core.own_card(None).unwrap(), ContactTrust::Verified)
+            .unwrap();
+        a.core.remove_contact(&c.uid).unwrap();
+        clock.advance(20_000);
+        a.core.tick();
+    }
+    relay_between(&a, &mut b);
+    assert_eq!(b.core.test_inbox_of(&a.uid), told);
+    b.core.send_message(&a.uid, "still there?", None).unwrap();
+    b.core.tick();
+    assert!(relay_between(&b, &mut a) > 0);
+    assert!(texts(&a).contains(&"still there?".to_owned()));
+}
+
+#[test]
+fn a_reply_sent_through_the_relay_keeps_its_quote() {
+    let (_, mut a, mut b, id) = relayed_and_received();
+    let reply = a.core.send_message(&b.uid, "the reply", Some(&id)).unwrap();
+    a.core.tick();
+    assert!(relay_between(&a, &mut b) > 0);
+    let got = b
+        .core
+        .snapshot()
+        .messages
+        .into_iter()
+        .flat_map(|(_, v)| v)
+        .find(|m| m.message_id == reply)
+        .expect("the reply arrived");
+    let quote = got.reply_to.expect("with its quote");
+    assert_eq!(quote.id, id.as_str());
+    assert_eq!(quote.preview, "read me");
+}

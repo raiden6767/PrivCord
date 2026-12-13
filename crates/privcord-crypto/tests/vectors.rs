@@ -187,10 +187,16 @@ fn phrase_generation_and_validation_match_typescript() {
             p["valid"].as_bool().unwrap()
         );
     }
-    // Spacing rules agree with TypeScript: extra internal spaces are refused, surrounding space and case are not.
+    // Spacing rules agree with TypeScript and Kotlin: any run of whitespace separates words; case and surrounding
+    // space do not matter.
     let good = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
     assert!(validate_recovery_phrase(&format!("  {}  ", good.to_uppercase())).is_ok());
-    assert!(validate_recovery_phrase(&good.replacen(' ', "  ", 1)).is_err());
+    let spaced = good.replacen(' ', "  ", 1).replacen(' ', "\n\t", 1);
+    assert!(validate_recovery_phrase(&spaced).is_ok());
+    assert_eq!(
+        *derive_seed(&spaced, "").unwrap(),
+        *derive_seed(good, "").unwrap()
+    );
     assert!(validate_recovery_phrase("").is_err());
 }
 
@@ -219,6 +225,30 @@ fn contact_cards_match_typescript() {
     assert!(ContactCard::decode(v["cards"]["forged"].as_str().unwrap()).is_none());
     assert!(ContactCard::decode("DUOID1:!!!").is_none());
     assert!(ContactCard::decode("nonsense").is_none());
+}
+
+#[test]
+fn a_card_with_non_canonical_base64_keys_is_refused() {
+    // 32 bytes are 43 characters with 2 spare bits in the last one: bumping it keeps the bytes but changes the text,
+    // which would change the safety number for the same key.
+    let v = load("android-vectors.json");
+    let text = v["cards"]["ann"]["encoded"].as_str().unwrap();
+    let body = text.strip_prefix("DUOID1:").unwrap();
+    let mut card: Value = serde_json::from_slice(&codec::decode(body).unwrap()).unwrap();
+    let x = card["sign"]["x"].as_str().unwrap().to_owned();
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let last = alphabet.find(x.chars().last().unwrap()).unwrap();
+    let bumped = if last % 4 == 3 { last - 1 } else { last + 1 };
+    let alt = format!("{}{}", &x[..x.len() - 1], &alphabet[bumped..=bumped]);
+    assert_ne!(alt, x);
+    assert_eq!(codec::decode(&alt), codec::decode(&x));
+    card["sign"]["x"] = json!(alt);
+    let forged = format!("DUOID1:{}", codec::encode(card.to_string().as_bytes()));
+    assert!(ContactCard::decode(&forged).is_none());
+    let honest = ContactCard::decode(text).unwrap().card;
+    let mut odd = honest.sign.clone();
+    odd.x = alt;
+    assert!(derive_safety_number(&odd, &honest.dh).is_err());
 }
 
 fn people() -> (Identity, Identity, Identity) {

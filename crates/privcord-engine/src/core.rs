@@ -159,6 +159,10 @@ const KV_CHANNELS_OLD: &str = "channels.v1";
 const KV_CHANNEL_PEOPLE: &str = "channel.people.v1";
 /// Channel authors whose names we remember at most.
 const MAX_CHANNEL_PEOPLE: usize = 2000;
+/// Messages kept per public channel: anyone can post there, so older ones are deleted past this. At most
+/// `MAX_CHANNEL_PRUNE` go per arrival, so a store already over the cap shrinks over a few arrivals, not in one huge write.
+const MAX_CHANNEL_MESSAGES: usize = 2000;
+const MAX_CHANNEL_PRUNE: usize = 200;
 
 impl From<Vec<u8>> for FileBody {
     fn from(bytes: Vec<u8>) -> Self {
@@ -3665,7 +3669,9 @@ impl Core {
                 client_message_id: id.clone(),
                 sender_id: m.contact.uid.clone(),
                 text: m.text.clone(),
-                client_created_at: m.at,
+                // The writer's clock is not trusted to be ahead of ours: a message dated in the future would stay "newest"
+                // and push everyone else's out of the capped channel.
+                client_created_at: m.at.min(self.now()),
                 kind: MessageKind::Text,
                 transport: TransportKind::P2p,
                 delivery_state: DeliveryState::Delivered,
@@ -3682,6 +3688,16 @@ impl Core {
             return;
         }
         self.remember(row);
+        let prune =
+            self.messages
+                .oldest_beyond(&conversation, MAX_CHANNEL_MESSAGES, MAX_CHANNEL_PRUNE);
+        if !prune.is_empty() {
+            // Recorded like "delete for me", so the account's other devices drop them too and a late copy is not taken again.
+            if self.delete_here(&prune).is_ok() && prune.contains(&id) {
+                // Older than everything kept: nothing to show.
+                return;
+            }
+        }
         self.hub.publish(EngineEvent::MessageAdded {
             conversation: conversation.clone(),
             message_id: id,

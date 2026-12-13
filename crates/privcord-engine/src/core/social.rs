@@ -73,18 +73,7 @@ impl Core {
             (m.conversation.clone(), m.sender_id.clone())
         };
         if !everyone || sender != own {
-            self.ports
-                .storage
-                .apply(&[StorageOp::DeleteMessage(id.clone())])?;
-            self.messages.remove(id);
-            self.reactions.remove(id);
-            self.deleted.remove(id);
-            self.outbox.retain(|o| &o.message_id != id);
-            self.forget_media(std::slice::from_ref(id));
-            self.hub.publish(EngineEvent::MessageRemoved {
-                message_id: id.clone(),
-            });
-            return Ok(());
+            return self.delete_here(std::slice::from_ref(id));
         }
         if self.deleted.contains(id) {
             return Ok(());
@@ -94,6 +83,25 @@ impl Core {
             for addr in self.ready_addresses(&peer) {
                 self.send_secure(&addr, &delete_frame(id));
             }
+        }
+        Ok(())
+    }
+
+    /// Remove messages from this install (and, through sync, from the account's other devices), as "delete for me" does.
+    pub(super) fn delete_here(&mut self, ids: &[MessageId]) -> Result<(), ErrorCode> {
+        let ops: Vec<StorageOp> = ids.iter().cloned().map(StorageOp::DeleteMessage).collect();
+        self.ports.storage.apply(&ops)?;
+        for id in ids {
+            self.messages.remove(id);
+            self.reactions.remove(id);
+            self.deleted.remove(id);
+            self.outbox.retain(|o| &o.message_id != id);
+        }
+        self.forget_media(ids);
+        for id in ids {
+            self.hub.publish(EngineEvent::MessageRemoved {
+                message_id: id.clone(),
+            });
         }
         Ok(())
     }

@@ -50,6 +50,8 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         const val REQUESTED_MTU = 247
         const val PACE_TIMEOUT_MS = 600L
         const val RETRY_CHUNK_MS = 80L
+        /** Most bytes queued for one link before [send] refuses more. */
+        const val MAX_QUEUED_BYTES = 512 * 1024
         const val SCAN_WINDOW_MS = 12_000L
         const val SCAN_REST_MS = 48_000L
     }
@@ -61,6 +63,8 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         var ready = false
         val reassembler = BleReassembler()
         val outbound = ArrayDeque<ByteArray>()
+        /** Bytes waiting in [outbound]; read by [send] off the radio thread, so atomic. */
+        val queuedBytes = java.util.concurrent.atomic.AtomicInteger(0)
         var busy = false
         /** Bumped on every chunk sent, so a late "radio is slow" timer for an earlier chunk cannot release a later one. */
         var turn = 0
@@ -183,6 +187,14 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         val chunks = try {
             BleFraming.chunkJson(json, BleConstants.chunkBytes(l.mtu))
         } catch (_: BleFramingException) {
+            return false
+        }
+        // A slow neighbour must not let the queue grow without end: past the cap the whole packet is refused (never
+        // part of it) and the engine treats the link as down and hands the packet on later.
+        val bytes = chunks.sumOf { it.size }
+        val before = l.queuedBytes.getAndAdd(bytes)
+        if (before > 0 && before + bytes > MAX_QUEUED_BYTES) {
+            l.queuedBytes.addAndGet(-bytes)
             return false
         }
         handler.post {
@@ -466,6 +478,7 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
             handler.postDelayed({ if (l.turn == mine) { l.busy = false; pump(l) } }, RETRY_CHUNK_MS)
             return
         }
+        l.queuedBytes.addAndGet(-chunk.size)
         handler.postDelayed({ if (l.busy && l.turn == mine) { l.busy = false; pump(l) } }, PACE_TIMEOUT_MS)
     }
 

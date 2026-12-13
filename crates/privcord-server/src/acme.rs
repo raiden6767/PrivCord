@@ -21,10 +21,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(12 * 3600);
 
 /// Whole days until the first certificate in `cert_file` expires (negative: it has), or `None` when there is none.
 pub fn days_left(cert_file: &Path) -> Option<i64> {
-    let der = CertificateDer::pem_file_iter(cert_file)
-        .ok()?
-        .next()?
-        .ok()?;
+    let der = first_der(cert_file)?;
     let (_, cert) = x509_parser::parse_x509_certificate(der.as_ref()).ok()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -32,6 +29,28 @@ pub fn days_left(cert_file: &Path) -> Option<i64> {
         .as_secs();
     let end = cert.validity().not_after.timestamp();
     Some((end - i64::try_from(now).ok()?).div_euclid(86_400))
+}
+
+fn first_der(cert_file: &Path) -> Option<CertificateDer<'static>> {
+    CertificateDer::pem_file_iter(cert_file).ok()?.next()?.ok()
+}
+
+/// Whether the first certificate in `cert_file` names `domain` (case aside) among its DNS names.
+pub fn names_domain(cert_file: &Path, domain: &str) -> bool {
+    let Some(der) = first_der(cert_file) else {
+        return false;
+    };
+    let Ok((_, cert)) = x509_parser::parse_x509_certificate(der.as_ref()) else {
+        return false;
+    };
+    cert.subject_alternative_name()
+        .ok()
+        .flatten()
+        .is_some_and(|san| {
+            san.value.general_names.iter().any(|n| {
+                matches!(n, x509_parser::extensions::GeneralName::DNSName(d) if d.eq_ignore_ascii_case(domain.trim()))
+            })
+        })
 }
 
 /// Runs until `stop`: keeps the certificate valid.
@@ -70,8 +89,12 @@ pub async fn ensure(
     data_dir: &Path,
     codec: &Codec,
 ) -> Result<Duration, String> {
-    let (cert_file, _) = tls.acme_files();
-    if let Some(days) = days_left(&cert_file) {
+    let (cert_file, key_file) = tls.acme_files();
+    // A certificate for another name (the domain was changed) or one whose key does not go with it (a renewal cut short
+    // between the two files) is replaced now, however long it has left.
+    let usable = names_domain(&cert_file, &cfg.domain)
+        && crate::tls::read_pair(&cert_file, &key_file).is_ok();
+    if let Some(days) = days_left(&cert_file).filter(|_| usable) {
         if days > RENEW_BEFORE_DAYS {
             let until_renewal =
                 Duration::from_secs(u64::try_from(days - RENEW_BEFORE_DAYS).unwrap_or(0) * 86_400);

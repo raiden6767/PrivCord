@@ -271,3 +271,46 @@ fn mesh_hops_are_remembered_per_channel_and_a_direct_link_to_the_writer_clears_t
     assert!(c.core.mesh_hops().is_empty());
     assert_eq!(b.core.mesh_hops().len(), 1, "other engines are untouched");
 }
+
+#[test]
+fn a_public_channel_keeps_only_its_newest_messages() {
+    use privcord_ports::testing::SignalOp;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut ann, mut bob) = (node("ann", &clock), node("bob", &clock));
+    for n in [&mut ann, &mut bob] {
+        n.transport.set_signaling(true);
+        n.core.set_store_forward(false).unwrap();
+        n.core.join_channel("town").unwrap();
+    }
+    let total = 2_005;
+    for i in 0..total {
+        clock.advance(1);
+        ann.core
+            .send_channel_message("town", &format!("m{i}"))
+            .unwrap();
+        for op in ann.transport.drain_signals() {
+            if let SignalOp::Put { mailbox, blob, .. } = op {
+                bob.core.signal_blob(&mailbox, &blob);
+            }
+        }
+        if i % 50 == 0 {
+            // (moves what waits for the sync log into it, as the app's ticks do: the test stays quick)
+            ann.core.tick();
+            bob.core.tick();
+        }
+    }
+    let texts = channel_texts(&bob, "town");
+    assert_eq!(texts.len(), 2_000);
+    assert!(!texts.contains(&"m4".to_owned()));
+    assert!(texts.contains(&"m5".to_owned()));
+    assert!(texts.contains(&format!("m{}", total - 1)));
+    use privcord_ports::Storage;
+    let stored = bob
+        .storage
+        .messages()
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.conversation.storage_key() == "chan:town")
+        .count();
+    assert_eq!(stored, 2_000);
+}

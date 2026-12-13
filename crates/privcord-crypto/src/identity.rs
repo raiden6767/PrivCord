@@ -48,8 +48,16 @@ fn canonical_phrase(phrase: &str) -> String {
         .to_lowercase()
 }
 
-/// Word count, word list and checksum, without deriving anything. Words must be separated by single spaces (after
-/// trimming), exactly as the TypeScript checker requires.
+/// The words joined by single spaces, whatever whitespace separated them (as the TypeScript and Kotlin checkers do).
+fn phrase_words(phrase: &str) -> String {
+    phrase
+        .split(privcord_domain::text::is_js_whitespace)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Word count, word list and checksum, without deriving anything. Any run of whitespace separates words.
 pub fn validate_recovery_phrase(phrase: &str) -> Result<(), PhraseError> {
     let trimmed = canonical_phrase(phrase);
     if trimmed.is_empty() {
@@ -62,11 +70,7 @@ pub fn validate_recovery_phrase(phrase: &str) -> Result<(), PhraseError> {
     if count != REQUIRED_WORDS {
         return Err(PhraseError::WrongWordCount);
     }
-    let words: Vec<&str> = trimmed.split(' ').collect();
-    if words.len() != REQUIRED_WORDS || words.iter().any(|w| w.is_empty()) {
-        return Err(PhraseError::NotValid);
-    }
-    bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &words.join(" "))
+    bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &phrase_words(&trimmed))
         .map(|_| ())
         .map_err(|_| PhraseError::NotValid)
 }
@@ -88,10 +92,7 @@ pub fn derive_seed(phrase: &str, passphrase: &str) -> Result<Zeroizing<[u8; 64]>
     validate_recovery_phrase(phrase).map_err(|_| CryptoError::InvalidPhrase)?;
     let m = bip39::Mnemonic::parse_in_normalized(
         bip39::Language::English,
-        &canonical_phrase(phrase)
-            .split(' ')
-            .collect::<Vec<_>>()
-            .join(" "),
+        &phrase_words(&canonical_phrase(phrase)),
     )
     .map_err(|_| CryptoError::InvalidPhrase)?;
     let pass: String = passphrase.nfkd().collect();
@@ -146,17 +147,21 @@ pub(crate) fn jwk_of(public: &PublicKey) -> PublicJwk {
     PublicJwk::p256(x, y)
 }
 
-/// The key a JWK describes. Fails unless both coordinates are 32 bytes and the point is on the curve.
+/// The key a JWK describes. Fails unless both coordinates are canonical base64url of 32 bytes and the point is on the
+/// curve.
 pub fn public_key_from_jwk(jwk: &PublicJwk) -> Result<PublicKey, CryptoError> {
     if jwk.kty != "EC" || jwk.crv != "P-256" {
         return Err(CryptoError::InvalidKey);
     }
-    let x = codec::decode(&jwk.x)
-        .filter(|b| b.len() == 32)
-        .ok_or(CryptoError::InvalidKey)?;
-    let y = codec::decode(&jwk.y)
-        .filter(|b| b.len() == 32)
-        .ok_or(CryptoError::InvalidKey)?;
+    // Canonical base64url only: the decoder ignores spare bits in the last character, so another text for the same
+    // bytes would hash differently wherever the JWK text is hashed (safety numbers, device ids, proofs).
+    let coord = |text: &str| {
+        codec::decode(text)
+            .filter(|b| b.len() == 32 && codec::encode(b) == text)
+            .ok_or(CryptoError::InvalidKey)
+    };
+    let x = coord(&jwk.x)?;
+    let y = coord(&jwk.y)?;
     // SEC1 uncompressed point: 0x04 || x || y. The library checks the point is on the curve.
     let mut sec1 = Vec::with_capacity(65);
     sec1.push(0x04);
@@ -214,6 +219,9 @@ pub fn verify_signature(public: &PublicJwk, signature: &[u8], message: &[u8]) ->
 
 /// Checks that an ECDH key and a signing key belong together (the owner signed the ECDH key).
 pub fn verify_identity_proof(sign: &PublicJwk, dh: &PublicJwk, proof_b64: &str) -> bool {
+    if public_key_from_jwk(dh).is_err() {
+        return false;
+    }
     let Some(sig) = codec::decode(proof_b64) else {
         return false;
     };

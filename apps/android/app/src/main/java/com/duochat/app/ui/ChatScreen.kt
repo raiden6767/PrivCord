@@ -1089,7 +1089,19 @@ private fun FileContent(
                 val r = android.media.MediaMetadataRetriever()
                 try {
                     r.setDataSource(BytesMediaDataSource(f))
-                    r.getFrameAtTime(0)?.asImageBitmap()
+                    // A full-size frame of an 8K clip is over 100 MB and too large to draw: ask for (or shrink to) 1280 px.
+                    val frame = if (android.os.Build.VERSION.SDK_INT >= 27) {
+                        r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, POSTER_PX, POSTER_PX)
+                    } else {
+                        r.getFrameAtTime(0)?.let { full ->
+                            val scale = POSTER_PX.toFloat() / maxOf(full.width, full.height)
+                            if (scale >= 1f) full
+                            else android.graphics.Bitmap.createScaledBitmap(
+                                full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true,
+                            ).also { if (it !== full) full.recycle() }
+                        }
+                    }
+                    frame?.asImageBitmap()
                 } finally {
                     r.release()
                 }
@@ -1916,6 +1928,8 @@ private fun copyToCache(
 private const val PHOTO_READ_LIMIT = 48L * 1024 * 1024
 /** Photos, videos and recordings up to this size show themselves; a bigger one waits to be asked for. */
 private const val AUTO_PREVIEW_BYTES = 8 * 1024 * 1024
+/** Longest side of a video's poster frame. */
+private const val POSTER_PX = 1280
 /** The biggest photo, video or recording that is loaded into memory to be shown or played. */
 private const val MAX_INLINE_BYTES = 64 * 1024 * 1024
 /** Files over this are not put into a backup (it holds about 50 MB of files); they still reach your other devices. */

@@ -383,6 +383,23 @@ impl MessageStore {
         }
     }
 
+    /// The oldest messages of a chat beyond its newest `keep`, oldest first, at most `limit` of them.
+    pub fn oldest_beyond(
+        &self,
+        conversation: &ConversationId,
+        keep: usize,
+        limit: usize,
+    ) -> Vec<MessageId> {
+        self.chats.get(conversation).map_or_else(Vec::new, |chat| {
+            let excess = chat.ordered.len().saturating_sub(keep).min(limit);
+            chat.ordered
+                .iter()
+                .take(excess)
+                .map(|k| k.1.clone())
+                .collect()
+        })
+    }
+
     /// The most recent IDs before an optional anchor, in display order.
     pub fn page(
         &self,
