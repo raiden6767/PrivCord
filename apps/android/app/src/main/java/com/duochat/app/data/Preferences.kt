@@ -29,7 +29,7 @@ data class AppSettings(
     /** Relay messages for nearby phones over Bluetooth (multi-hop mesh). Off by default: it keeps Bluetooth busy. */
     val mesh: Boolean = false,
     /** Keep PrivCord running in the background (shows a small permanent notification) so messages arrive with the app closed. */
-    val keepRunning: Boolean = false,
+    val keepRunning: Boolean = true,
     /** Let Android check the relay opportunistically without holding a foreground service open. */
     val periodicDelivery: Boolean = false,
     val pushDelivery: Boolean = false,
@@ -51,8 +51,6 @@ data class AppSettings(
     val updateSnoozedUntil: Long = 0L,
     /** The build that "Later" put off: a newer build than this is offered at once, whatever the snooze. */
     val updateSnoozedFor: Int = 0,
-    /** Show the advanced options in Settings (beginners see the short list). */
-    val advanced: Boolean = false,
     val network: NetworkConfig = NetworkConfig(),
     /** PrivCord servers added with "Use my server" (address and token; what they offer is asked for again at each start). */
     val servers: List<SavedServer> = emptyList(),
@@ -104,7 +102,7 @@ class SettingsRepository(context: Context) {
         .put("panicWipe", s.panicWipe).put("appLock", s.appLock)
         .put("mutedChats", JSONArray(s.mutedChats.toList()))
         .put("lastBackupAt", s.lastBackupAt).put("lastSeenVersion", s.lastSeenVersion)
-        .put("updateChecks", s.updateChecks).put("updateSnoozedUntil", s.updateSnoozedUntil).put("updateSnoozedFor", s.updateSnoozedFor).put("advanced", s.advanced)
+        .put("updateChecks", s.updateChecks).put("updateSnoozedUntil", s.updateSnoozedUntil).put("updateSnoozedFor", s.updateSnoozedFor)
         .put("network", s.network.toJson())
         .put("servers", MyServer.toJson(s.servers))
 
@@ -134,7 +132,7 @@ class SettingsRepository(context: Context) {
             displayName = o.optString("displayName", "").trim().take(40),
             groupOnly = o.optBoolean("groupOnly", false),
             mesh = o.optBoolean("mesh", false),
-            keepRunning = o.optBoolean("keepRunning", false),
+            keepRunning = o.optBoolean("keepRunning", true),
             periodicDelivery = o.optBoolean("periodicDelivery", false),
             pushDelivery = o.optBoolean("pushDelivery", false),
             pushEndpoint = o.optString("pushEndpoint"),
@@ -147,7 +145,6 @@ class SettingsRepository(context: Context) {
             updateChecks = o.optBoolean("updateChecks", true),
             updateSnoozedUntil = o.optLong("updateSnoozedUntil", 0L),
             updateSnoozedFor = o.optInt("updateSnoozedFor", 0),
-            advanced = o.optBoolean("advanced", false),
             network = NetworkConfig.fromJson(o.optString("network", "").ifEmpty { null }, fallback = AppConfig.defaultNetworkConfig()),
             servers = MyServer.fromJson(o.optJSONArray("servers")),
         )
