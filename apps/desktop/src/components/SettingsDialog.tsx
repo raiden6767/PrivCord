@@ -33,7 +33,7 @@ const sectionIcons = {
   devices: LaptopIcon, security: ShieldIcon, diagnostics: SettingsIcon, backup: CloudIcon, about: InfoIcon,
 };
 
-/** `advanced` sections only show when the Advanced switch is on. The data you may want to delete lives under Privacy, first. */
+/** The data you may want to delete lives under Privacy, first. */
 const SECTIONS: Array<{ id: SettingsSection; label: string; advanced?: boolean }> = [
   { id: 'profile', label: 'Profile' },
   { id: 'security', label: 'Privacy and data' },
@@ -42,10 +42,9 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; advanced?: boolean }
   { id: 'backup', label: 'Backup' },
   { id: 'devices', label: 'Linked devices' },
   { id: 'about', label: 'About and updates' },
-  { id: 'connection', label: 'Connection', advanced: true },
-  { id: 'diagnostics', label: 'Diagnostics and storage', advanced: true },
+  { id: 'connection', label: 'Connection' },
+  { id: 'diagnostics', label: 'Diagnostics and storage' },
 ];
-const isAdvancedSection = (id: SettingsSection) => SECTIONS.some((x) => x.id === id && x.advanced);
 
 interface BackgroundSettings {
   closeToTray: boolean;
@@ -308,15 +307,9 @@ export function SettingsDialog({
   useEffect(() => {
     if (panel.current) panel.current.scrollTop = 0;
   }, [section]);
-  const adv = settings.advanced;
-  // A link from elsewhere (a warning that says "open Connection") turns Advanced on so the page exists.
-  const goTo = (id: SettingsSection) => {
-    if (isAdvancedSection(id) && !adv) updateSettings({ advanced: true });
-    setSection(id);
-  };
+  const goTo = (id: SettingsSection) => setSection(id);
   useEffect(() => {
     if (!open) return;
-    if (isAdvancedSection(initialSection) && !adv) updateSettings({ advanced: true });
     setSection(initialSection);
     setDisplayName(settings.displayName);
     setSaved(false);
@@ -341,28 +334,8 @@ export function SettingsDialog({
           <AlertIcon size={15} />
           Erase everything…
         </button>
-        <div className="adv-row">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={adv}
-            aria-label="Show advanced settings"
-            aria-describedby="adv-hint"
-            className={`switch ${adv ? 'on' : ''}`}
-            onClick={() => {
-              if (adv && isAdvancedSection(section)) setSection('profile');
-              updateSettings({ advanced: !adv });
-            }}
-          >
-            <span />
-          </button>
-          <div>
-            <strong>Show advanced settings</strong>
-            <p className="muted small" id="adv-hint">Connection, diagnostics and extra privacy controls.</p>
-          </div>
-        </div>
         <div className="tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
-          {SECTIONS.filter((item) => !item.advanced || adv).map((item) => {
+          {SECTIONS.map((item) => {
             const Icon = sectionIcons[item.id];
             return <button
               key={item.id}
@@ -548,7 +521,6 @@ export function SettingsDialog({
               </div>
             ) : null}
             {isTauri() ? <div id="keep-running"><BackgroundToggles /></div> : null}
-            {adv ? (
               <>
             <Toggle
               label="Unread count in the title and taskbar"
@@ -558,7 +530,6 @@ export function SettingsDialog({
             />
                 <DeliveryHealth engine={engine} state={state} notificationsEnabled={settings.notificationsEnabled} go={goTo} />
               </>
-            ) : null}
           </section>
         ) : null}
 
@@ -629,7 +600,6 @@ export function SettingsDialog({
                 onChange={(on) => engine.setSyncMedia!(on)}
               />
             ) : null}
-            {adv ? (
               <>
                 <Toggle
                   label="Stay group-only with people I meet in groups"
@@ -647,7 +617,6 @@ export function SettingsDialog({
               onChange={(value) => updateSettings({ panicWipe: value })}
             />
               </>
-            ) : null}
             <div className="card-box">
               <div className="card-title">
                 <KeyIcon size={18} />
@@ -709,7 +678,7 @@ export function SettingsDialog({
           </section>
         ) : null}
 
-        {adv && section === 'diagnostics' ? (
+        {section === 'diagnostics' ? (
           <section className="settings-section">
                 <DiagLogCard engine={engine} />
                 <StorageByChat state={state} engine={engine} />

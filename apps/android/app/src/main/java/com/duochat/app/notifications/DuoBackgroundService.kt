@@ -84,12 +84,14 @@ class DuoBackgroundService : Service() {
             val channel = NotificationChannel(
                 SERVICE_CHANNEL_ID,
                 "Background Connection",
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_MIN,
             ).apply {
                 description = "Keeps PrivCord connected in the background so messages and mesh relays keep arriving."
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
+            // The old channel was IMPORTANCE_LOW and Android will not let an app lower an existing channel.
+            manager.deleteNotificationChannel("duochat_service_channel")
         }
     }
 
@@ -111,12 +113,14 @@ class DuoBackgroundService : Service() {
             .setContentText("Staying connected so your messages arrive")
             .setContentIntent(pendingIntent)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setSilent(true)
             .build()
     }
 
     companion object {
-        const val SERVICE_CHANNEL_ID = "duochat_service_channel"
+        const val SERVICE_CHANNEL_ID = "duochat_service_quiet"
         const val NOTIFICATION_ID = 9001
 
         fun start(context: Context) {

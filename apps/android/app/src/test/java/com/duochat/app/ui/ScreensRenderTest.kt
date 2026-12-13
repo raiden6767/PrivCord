@@ -296,7 +296,7 @@ open class ScreensRenderTest {
 
     @Test
     fun settingsAdvancedLight() = snapshot {
-        DuoChatTheme(AppSettings(theme = "light", advanced = true)) { settingsDialog(AppSettings(theme = "light", advanced = true)) }
+        DuoChatTheme(AppSettings(theme = "light")) { settingsDialog(AppSettings(theme = "light")) }
     }
 
     @Test

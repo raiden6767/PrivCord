@@ -124,9 +124,8 @@ fun SettingsDialog(
     var linking by remember { mutableStateOf(false) }
     var displayName by remember { mutableStateOf(settings.displayName) }
     var nameStatus by remember { mutableStateOf<String?>(null) }
-    val advanced = settings.advanced
     var selectedPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SettingsPage?>(null) }
-    val page = selectedPage?.takeIf { advanced || !it.advanced }
+    val page = selectedPage
     var stunText by remember { mutableStateOf(settings.network.stun.joinToString("\n")) }
     val firstTurn = settings.network.turn.firstOrNull()
     var turnUrls by remember { mutableStateOf(firstTurn?.urls?.joinToString("\n").orEmpty()) }
@@ -225,17 +224,7 @@ fun SettingsDialog(
                     ) { selectedPage = it }
                     SettingsGroup("PrivCord", listOf(SettingsPage.About)) { selectedPage = it }
                     Spacer(Modifier.height(14.dp))
-                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            ToggleRow(
-                                title = "Show advanced settings",
-                                description = "Connection, diagnostics and extra privacy controls.",
-                                checked = settings.advanced,
-                                onChange = { on -> onUpdateSettings { copy(advanced = on) } },
-                            )
-                        }
-                    }
-                    if (advanced) SettingsGroup("Advanced", SettingsPage.entries.filter { it.advanced }) { selectedPage = it }
+                    SettingsGroup("Advanced", SettingsPage.entries.filter { it.advanced }) { selectedPage = it }
                 }
                 when (page) {
                     null -> Unit
@@ -497,7 +486,7 @@ fun SettingsDialog(
                             state.prefs.syncMedia,
                         ) { on -> onSetSyncMedia(on) }
                         Spacer(Modifier.height(14.dp))
-                        if (advanced) {
+                        run {
                         ToggleRow(
                             title = "Stay group-only with people I meet in groups",
                             description = "You still read and reply in the groups you share, but nobody you only know through a group can message you directly, and you cannot message them, unless you swap invites yourselves.",
