@@ -195,7 +195,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
 
-    implementation("io.github.webrtc-sdk:android:150.7871.09")
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     // Voice notes and audio files: plays the WebM/Opus that desktop browsers record (MediaPlayer often refuses it).
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     // Plays received video and voice notes straight from memory, with the usual player controls.
