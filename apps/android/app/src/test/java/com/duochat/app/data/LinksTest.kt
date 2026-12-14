@@ -16,6 +16,13 @@ class LinksTest {
     }
 
     @Test
+    fun `a closing bracket that matches one inside the address stays, an unmatched one goes`() {
+        assertEquals(listOf("https://en.wikipedia.org/wiki/Function_(mathematics)"), findLinks("https://en.wikipedia.org/wiki/Function_(mathematics)").map { it.url })
+        assertEquals(listOf("https://en.wikipedia.org/wiki/Function_(mathematics)"), findLinks("(see https://en.wikipedia.org/wiki/Function_(mathematics)).").map { it.url })
+        assertEquals(listOf("https://example.com/x"), findLinks("(see https://example.com/x)").map { it.url })
+    }
+
+    @Test
     fun `only http, https and www are links`() {
         assertTrue(findLinks("tel:123 intent://x javascript:alert(1) ftp://host/x file:///etc/passwd").isEmpty())
         assertTrue(findLinks("http:// or www. alone").isEmpty())
