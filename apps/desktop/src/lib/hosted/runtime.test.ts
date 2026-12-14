@@ -296,7 +296,7 @@ describe('HostedRuntime frames', () => {
     let localUpdates = 0;
     const t = setup({}, { transferChanged: () => { localUpdates += 1; } });
     await t.runtime.attach();
-    t.emit('event', { FileIncoming: { conversation: 'bbb', message_id: 'in-1', name: 'a.jpg', size: 10 } });
+    t.emit('event', { FileIncoming: { conversation: 'bbb', sender: 'bbb', message_id: 'in-1', name: 'a.jpg', size: 10 } });
     t.emit('event', { FileProgress: { message_id: 'in-1', percent: 40 } });
     expect(t.runtime.incoming.has('in-1')).toBe(true);
     expect(t.runtime.progress.get('in-1')).toBeCloseTo(0.4);
@@ -666,7 +666,7 @@ it('sleeps between native events and expires only stalled transfers', async () =
   try {
     await t.runtime.attach();
     expect(vi.getTimerCount()).toBe(0);
-    const receive = (id: string) => t.emit('event', { FileIncoming: { conversation: 'bbb', message_id: id, name: 'x', size: 12 } });
+    const receive = (id: string) => t.emit('event', { FileIncoming: { conversation: 'bbb', sender: 'bbb', message_id: id, name: 'x', size: 12 } });
     receive('old');
     receive('active');
     expect(vi.getTimerCount()).toBe(1);

@@ -9229,6 +9229,10 @@ sealed class EventDto {
      */
     data class FileIncoming(
         val `conversation`: kotlin.String, 
+        /**
+         * Who is sending it.
+         */
+        val `sender`: kotlin.String, 
         val `messageId`: kotlin.String, 
         val `name`: kotlin.String, 
         val `size`: kotlin.ULong) : EventDto() {
@@ -9341,6 +9345,7 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterULong.read(buf),
                 )
             25 -> EventDto.FileIncoming(
+                FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
@@ -9540,6 +9545,7 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`conversation`)
+                + FfiConverterString.allocationSize(value.`sender`)
                 + FfiConverterString.allocationSize(value.`messageId`)
                 + FfiConverterString.allocationSize(value.`name`)
                 + FfiConverterULong.allocationSize(value.`size`)
@@ -9706,6 +9712,7 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
             is EventDto.FileIncoming -> {
                 buf.putInt(25)
                 FfiConverterString.write(value.`conversation`, buf)
+                FfiConverterString.write(value.`sender`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterString.write(value.`name`, buf)
                 FfiConverterULong.write(value.`size`, buf)

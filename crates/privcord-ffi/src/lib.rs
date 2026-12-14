@@ -908,6 +908,8 @@ pub enum EventDto {
     /// A file has started to arrive in `conversation` (it is not stored until it is whole).
     FileIncoming {
         conversation: String,
+        /// Who is sending it.
+        sender: String,
         message_id: String,
         name: String,
         size: u64,
@@ -1004,11 +1006,13 @@ fn event_dto(e: EngineEvent) -> EventDto {
         },
         EngineEvent::FileIncoming {
             conversation,
+            sender,
             message_id,
             name,
             size,
         } => EventDto::FileIncoming {
             conversation: conversation.storage_key(),
+            sender: sender.to_string(),
             message_id: message_id.to_string(),
             name,
             size: size as u64,

@@ -461,7 +461,7 @@ export class HostedRuntime {
         const conversation = String(e.FileIncoming.conversation);
         this.incoming.set(id, {
           conversation,
-          sender: conversation.replace(/^chan:/, ''),
+          sender: String(e.FileIncoming.sender ?? conversation.replace(/^chan:/, '')),
           name: String(e.FileIncoming.name),
           size: Number(e.FileIncoming.size),
           since: this.now(),
@@ -681,7 +681,7 @@ export class HostedRuntime {
     // The replacement link starts its frame counts from zero.
     this.queuedTotal.delete(peer);
     this.written.delete(peer);
-    for (const [id, f] of this.incoming) if (f.conversation === peer) {
+    for (const [id, f] of this.incoming) if (f.sender === peer) {
       this.incoming.delete(id);
       this.progress.delete(id);
     }

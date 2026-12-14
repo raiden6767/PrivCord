@@ -215,7 +215,7 @@ class RustChatEngine(
                 links[op.peer]?.isOpen != true && bleLinks[op.peer]?.isOpen != true
             ) {
                 // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
-                for ((id, f) in incoming.entries.toList()) if (f.conversation == op.peer) { incoming.remove(id); progress.remove(id) }
+                for ((id, f) in incoming.entries.toList()) if (f.sender == op.peer) { incoming.remove(id); progress.remove(id) }
                 deliver { e.linkDown(op.peer) }
             }
             is Inbound.Frame -> deliver { e.frameReceived(op.peer, op.text) }
@@ -657,7 +657,7 @@ class RustChatEngine(
                 if (event.percent >= 100u) { incoming.remove(event.messageId); requestRefresh() }
             }
             is EventDto.FileIncoming -> {
-                incoming[event.messageId] = Incoming(event.conversation, event.conversation.removePrefix("chan:"), event.name, event.size.toLong())
+                incoming[event.messageId] = Incoming(event.conversation, event.sender, event.name, event.size.toLong())
                 progress.putIfAbsent(event.messageId, 0f)
                 _state.update { it.copy(transfers = progress.toMap()) }
                 requestRefresh()
@@ -1200,7 +1200,7 @@ class RustChatEngine(
         for ((id, f) in incoming) {
             val have = shaped[f.conversation].orEmpty()
             if (have.any { it.messageId == id }) continue
-            val sender = if (f.conversation.startsWith("chan:")) f.sender else f.conversation
+            val sender = f.sender
             val placeholder = ChatMessage(
                 messageId = id, clientMessageId = id, senderId = sender, text = f.name,
                 clientCreatedAt = f.since, deliveryState = DeliveryState.DELIVERED, readAt = null,
