@@ -1909,5 +1909,13 @@
       "changed": "The attach button in a chat now offers Take a photo (opens the camera and sends the picture), Choose from gallery and Choose a file.",
       "why": "Sending a picture meant leaving the chat to take it first, and the file browser did not show the gallery."
     }
+  ],
+  "big-emoji-without-bubble": [
+    {
+      "title": "A message of just emoji shows large, without a bubble",
+      "areas": ["android"],
+      "changed": "A message that is only one to three emoji is now drawn large with no bubble around it; its time and delivery ticks sit in a small pill underneath.",
+      "why": "Emoji sent on their own looked small and lost inside a text bubble."
+    }
   ]
 }
