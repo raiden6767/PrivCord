@@ -692,6 +692,7 @@ impl Core {
                 }
             }
             Some("devices") => self.on_device_notice(&from, &Value::Object(payload.clone())),
+            Some("profile") => self.on_profile_notice(&from, &Value::Object(payload.clone())),
             Some("keys") => self.take_keys(&from, &Value::Object(payload.clone())),
             Some("ack") => {
                 if let Some(id) = text("id") {
