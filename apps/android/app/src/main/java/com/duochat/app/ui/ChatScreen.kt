@@ -1004,7 +1004,7 @@ private fun MessageBubble(
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         if (own && message.totalRecipients > 0 && message.deliveredTo < message.totalRecipients) {
                             Text(
-                                "Delivered to ${message.deliveredTo} of ${message.totalRecipients}",
+                                if (message.deliveredTo == 0) "Waiting for ${message.totalRecipients} to come online" else "Delivered to ${message.deliveredTo} of ${message.totalRecipients}",
                                 style = MaterialTheme.typography.labelSmall, color = subtle,
                             )
                             Spacer(Modifier.width(6.dp))
@@ -1247,15 +1247,11 @@ private fun FileContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                LinearProgressIndicator(
-                    progress = { safe },
-                    modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape)
-                        .semantics { contentDescription = "Transfer progress" },
-                    color = color,
-                    trackColor = color.copy(alpha = 0.2f),
-                    drawStopIndicator = {},
-                )
-                Text("$percent%", style = MaterialTheme.typography.labelSmall, color = color)
+                // Nothing has arrived yet: the sender is offline or still connecting, so say that rather than a bare 0%.
+                val modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape).semantics { contentDescription = "Transfer progress" }
+                if (percent == 0) LinearProgressIndicator(modifier = modifier, color = color, trackColor = color.copy(alpha = 0.2f))
+                else LinearProgressIndicator(progress = { safe }, modifier = modifier, color = color, trackColor = color.copy(alpha = 0.2f), drawStopIndicator = {})
+                Text(if (percent == 0) "Waiting for the sender" else "$percent%", style = MaterialTheme.typography.labelSmall, color = color)
             }
         }
     }
@@ -1520,6 +1516,24 @@ private fun Composer(
     // "Take a photo": the camera app writes into our cache through a FileProvider; the picture is then sent like a picked file.
     var photoPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var attachMenu by remember { mutableStateOf(false) }
+    // An image on the clipboard (copied in the gallery, a browser or the keyboard) is offered as a one-tap send:
+    // the text field itself cannot receive pasted images.
+    var clipImage by remember { mutableStateOf<Uri?>(null) }
+    var clipUsed by remember { mutableStateOf<Uri?>(null) }
+    val clipboard = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
+    fun lookAtClipboard() {
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull()
+        clipImage = if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) clip.getItemAt(0).uri else null
+    }
+    androidx.compose.runtime.DisposableEffect(clipboard) {
+        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { lookAtClipboard() }
+        clipboard?.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard?.removePrimaryClipChangedListener(listener) }
+    }
+    // Android lets only the focused window read the clipboard and tells a backgrounded app nothing about changes,
+    // so it is read again each time this window gains focus (coming back from the gallery or a browser).
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) { if (windowFocused) lookAtClipboard() }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved: Boolean ->
         val file = photoPath?.let { java.io.File(it) }
         photoPath = null
@@ -1674,6 +1688,12 @@ private fun Composer(
                     }
                 }
             }
+            if (!isChannel && clipImage != null && clipImage != clipUsed && recorder == null) androidx.compose.material3.AssistChip(
+                onClick = { clipImage?.let { clipUsed = it; onSendPicked(listOf(it)) } },
+                label = { Text("Send the copied image") },
+                leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
             if (suggestions.isNotEmpty()) androidx.compose.material3.Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,

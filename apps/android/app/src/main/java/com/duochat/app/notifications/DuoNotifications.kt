@@ -49,6 +49,23 @@ object DuoNotifications {
         manager.createNotificationChannel(channel)
     }
 
+    /** The chat was read (or is on screen): take its notification out of the shade. */
+    fun clear(context: Context, conversationId: String) {
+        context.getSystemService(NotificationManager::class.java)?.cancel("chat:$conversationId", CHAT_NOTIFICATION_ID)
+    }
+
+    // When the phone catches up it hands over many messages at once: the first few make a sound, the rest arrive quietly.
+    private val recentAlerts = ArrayDeque<Long>()
+    private const val BURST_ALERTS = 3
+    private const val BURST_WINDOW_MS = 10_000L
+
+    private fun quietBurst(now: Long): Boolean {
+        while (recentAlerts.isNotEmpty() && now - recentAlerts.first() > BURST_WINDOW_MS) recentAlerts.removeFirst()
+        if (recentAlerts.size >= BURST_ALERTS) return true
+        recentAlerts.addLast(now)
+        return false
+    }
+
     @Synchronized
     fun showNotice(context: Context, notice: IncomingNotice, settings: AppSettings) {
         if (!settings.notificationsEnabled) return
@@ -65,10 +82,10 @@ object DuoNotifications {
         val notificationUri = Uri.Builder().scheme("privcord").authority("notification").appendPath(tag).build()
         val pendingIntent = PendingIntent.getActivity(
             context,
-            CHAT_NOTIFICATION_ID,
+            tag.hashCode(),
             Intent(context, MainActivity::class.java).apply {
                 data = notificationUri
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -82,7 +99,7 @@ object DuoNotifications {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setSilent(notice.silent)
+            .setSilent(notice.silent || quietBurst(System.currentTimeMillis()))
             .addExtras(android.os.Bundle().apply { putString(LAST_MESSAGE_KEY, latest) })
         if (notice.isMessage) {
             val previous = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == CHAT_NOTIFICATION_ID }

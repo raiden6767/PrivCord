@@ -24,6 +24,22 @@ export function takeRecentNotified(now = Date.now()): string | null {
   return recent;
 }
 
+/**
+ * Catching up after being offline hands over many messages at once. The first few get a notification each; the rest of
+ * that burst are folded into one "more messages" notice instead of flooding the desktop.
+ */
+const BURST_MAX = 3;
+const BURST_MS = 10_000;
+let burst: { start: number; count: number } = { start: 0, count: 0 };
+
+/** 'show' for one of the first few, 'summary' for the one that stands in for the rest, 'skip' after that. */
+export function burstAction(now = Date.now()): 'show' | 'summary' | 'skip' {
+  if (now - burst.start > BURST_MS) burst = { start: now, count: 0 };
+  burst.count += 1;
+  if (burst.count <= BURST_MAX) return 'show';
+  return burst.count === BURST_MAX + 1 ? 'summary' : 'skip';
+}
+
 export async function ensureNotificationPermission(): Promise<boolean> {
   if (isTauri()) {
     if (await isPermissionGranted()) return true;
@@ -45,7 +61,13 @@ export async function notifyIncoming(
   if (document.visibilityState === 'visible' && document.hasFocus()) return;
   const granted = await ensureNotificationPermission();
   if (!granted) return;
-  const body = settings.notificationPreviews ? preview(message.text) : 'Open PrivCord to read it.';
+  const action = burstAction();
+  if (action === 'skip') return;
+  if (action === 'summary') {
+    title = 'PrivCord';
+    message = { ...message, text: 'More new messages. Open PrivCord to read them.' };
+  }
+  const body = action === 'summary' ? message.text : settings.notificationPreviews ? preview(message.text) : 'Open PrivCord to read it.';
   try {
     if (message.conversationId) lastNotified = { conversation: message.conversationId, at: Date.now() };
     if (isTauri()) {
