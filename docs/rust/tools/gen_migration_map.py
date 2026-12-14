@@ -117,7 +117,7 @@ rule(r"android/.*/data/ConnectionStage(Test)?\.kt", "Words and steps for how far
 rule(r"android/.*/data/Social\.kt", "Delete/react frames, backup", "domain::social, crypto::backup", "Domain/Crypto", PORTED, "M8")
 rule(r"android/.*/data/(Models|MessageStore)\.kt", "Chat state models and the in-memory message store over Room", "engine state (snapshot, events) and storage::SqliteStorage", "Engine", PORTED, "M8: the engine owns this state", "engine and storage tests")
 rule(r"android/.*/data/Preferences\.kt", "App settings storage", "UI state (stays)", "UI", UI, "Stays")
-rule(r"android/.*/data/(QuickWins|Mentions|Links)\.kt", "Small pure helpers for the screens: pinned chats, hosts the app contacts, privacy checkup", "UI state (stays)", "UI", UI, "Stays")
+rule(r"android/.*/data/(QuickWins|Mentions|Links|Emoji)\.kt", "Small pure helpers for the screens: pinned chats, hosts the app contacts, privacy checkup", "UI state (stays)", "UI", UI, "Stays")
 rule(r"android/.*/data/AppUpdate\.kt", "In-app update: reads the release's android.json, version and privacy rules", "UI state (stays)", "UI", UI, "Stays")
 rule(r"android/.*/(AppUpdater|UpdateService)\.kt", "In-app update: downloads the APK into Android's installer", "Platform adapter (stays)", "Adapter", ADAPTER, "Stays")
 rule(r"android/.*/data/Waveform\.kt", "Voice-note waveform: peak per bar from decoded samples (drawing only)", "UI state (stays)", "UI", UI, "Stays")

@@ -130,6 +130,7 @@ import androidx.compose.ui.unit.sp
 import com.duochat.app.data.MentionChoice
 import com.duochat.app.data.displayMentions
 import com.duochat.app.data.applyMention
+import com.duochat.app.data.emojiOnlyCount
 import com.duochat.app.data.encodeMentions
 import com.duochat.app.data.findLinks
 import com.duochat.app.data.mentionQuery
@@ -901,13 +902,16 @@ private fun MessageBubble(
             // Incoming bubbles must stand out from the background: on a light theme the background is grey, so they are white.
             val incoming = MaterialTheme.colorScheme.surfaceContainerHigh
             val failed = message.deliveryState == DeliveryState.FAILED
+            // A message of one to three emoji and nothing else is drawn large with no bubble; only its time stays in a small pill.
+            val emojis = if (message.type == MessageType.TEXT && !message.deleted && message.replyTo == null && !message.mentionsMe) emojiOnlyCount(message.text) else 0
+            // A message that failed is not "yours yet": it drops the plum for the error tone, with words saying so.
+            val fill = when {
+                own && failed -> MaterialTheme.colorScheme.errorContainer
+                own -> LocalOwnFill.current
+                else -> incoming
+            }
             Surface(
-                // A message that failed is not "yours yet": it drops the plum for the error tone, with words saying so.
-                color = when {
-                    own && failed -> MaterialTheme.colorScheme.errorContainer
-                    own -> LocalOwnFill.current
-                    else -> incoming
-                },
+                color = if (emojis > 0) Color.Transparent else fill,
                 shape = shape,
                 modifier = Modifier.combinedClickable(onClick = {}, onLongClick = openMenu),
             ) {
@@ -946,7 +950,14 @@ private fun MessageBubble(
                         if (message.mentionsMe) Text("Mentioned you", style = MaterialTheme.typography.labelMedium, color = bodyColor)
                         var pendingLink by remember { mutableStateOf<String?>(null) }
                         val body = remember(message.text, bodyColor) { linkedText(message.text, bodyColor) { pendingLink = it } }
-                        Text(text = body, style = MaterialTheme.typography.bodyLarge, color = bodyColor)
+                        if (emojis > 0) {
+                            val size = when (emojis) { 1 -> 56.sp; 2 -> 44.sp; else -> 36.sp }
+                            Text(
+                                text = body, color = bodyColor,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.25f),
+                                modifier = Modifier.align(if (own) Alignment.End else Alignment.Start),
+                            )
+                        } else Text(text = body, style = MaterialTheme.typography.bodyLarge, color = bodyColor)
                         pendingLink?.let { url ->
                             val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                             androidx.compose.material3.AlertDialog(
@@ -979,7 +990,12 @@ private fun MessageBubble(
                         }
                     }
                     Spacer(Modifier.height(3.dp))
-                    Row(modifier = Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.align(Alignment.End).then(
+                            if (emojis > 0) Modifier.clip(RoundedCornerShape(12.dp)).background(fill).padding(horizontal = 8.dp, vertical = 2.dp) else Modifier,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         val subtle = if (own) bodyColor.copy(alpha = 0.75f)
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         if (own && message.totalRecipients > 0 && message.deliveredTo < message.totalRecipients) {
