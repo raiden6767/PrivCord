@@ -1520,18 +1520,20 @@ private fun Composer(
     // the text field itself cannot receive pasted images.
     var clipImage by remember { mutableStateOf<Uri?>(null) }
     var clipUsed by remember { mutableStateOf<Uri?>(null) }
-    androidx.compose.runtime.DisposableEffect(context) {
-        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-        fun look() {
-            val clip = runCatching { cm?.primaryClip }.getOrNull()
-            val uri = if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) clip.getItemAt(0).uri else null
-            clipImage = uri
-        }
-        look()
-        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { look() }
-        cm?.addPrimaryClipChangedListener(listener)
-        onDispose { cm?.removePrimaryClipChangedListener(listener) }
+    val clipboard = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
+    fun lookAtClipboard() {
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull()
+        clipImage = if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) clip.getItemAt(0).uri else null
     }
+    androidx.compose.runtime.DisposableEffect(clipboard) {
+        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { lookAtClipboard() }
+        clipboard?.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard?.removePrimaryClipChangedListener(listener) }
+    }
+    // Android lets only the focused window read the clipboard and tells a backgrounded app nothing about changes,
+    // so it is read again each time this window gains focus (coming back from the gallery or a browser).
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) { if (windowFocused) lookAtClipboard() }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved: Boolean ->
         val file = photoPath?.let { java.io.File(it) }
         photoPath = null
