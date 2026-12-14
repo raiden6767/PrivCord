@@ -24,7 +24,7 @@ If linking stalls, check that both apps can reach a relay, update both apps, and
 ## Fix a connection problem
 
 - **A friend looks offline.** Open both apps, confirm each device has internet, then try the conversation again. If it works on Wi-Fi and fails on mobile data, try changing networks or [configure TURN](https://raiden6767.github.io/PrivCord/server/) to help the devices connect.
-- **Messages arrive only while the Android app is open.** Check notification permission and **Keep running in the background**. Some phones also restrict background battery or network use.
+- **Messages arrive only while the Android app is open.** Check notification permission and choose **Always connected** under Background delivery. Some phones also restrict background battery or network use.
 - **A linked device is missing messages.** Open both apps and let them reconnect. Check the diagnostic log in Settings if recent messages continue to differ.
 - **Report a repeatable problem.** Include the app version, device and OS, and the steps that led to it. Review logs before sharing them and leave out recovery words and access tokens. [Open an issue](https://github.com/raiden6767/PrivCord/issues/new/choose).
 
