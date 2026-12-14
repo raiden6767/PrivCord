@@ -1893,5 +1893,13 @@
       "changed": "When you change your display name, friends who already have you now see the new name, straight away if you are connected and otherwise the next time they are online. A name a friend gave you themselves is kept.",
       "why": "The name only went out on invite cards, so friends who had already added you kept the old one for good."
     }
+  ],
+  "type-at-to-mention-and-tappable-links": [
+    {
+      "title": "Type @ to mention someone, and links in messages open",
+      "areas": ["android"],
+      "changed": "In a group chat, typing @ now suggests members to mention, replacing the Mention button. Web addresses in messages are tappable and ask before opening.",
+      "why": "The button was easy to miss, and links could not be opened from a message."
+    }
   ]
 }
