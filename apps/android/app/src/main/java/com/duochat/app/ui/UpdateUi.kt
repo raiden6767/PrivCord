@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -84,7 +88,7 @@ fun UpdateInstallButton(info: UpdateInfo, modifier: Modifier = Modifier) {
     }
 }
 
-/** The Install button while downloading: same size, the colour fills from the left as the download advances. */
+/** The Install button while downloading: same size, the whole pill fills with colour from the left as the download advances. */
 @Composable
 private fun DownloadPill(percent: Int) {
     val progress by animateFloatAsState(percent.coerceIn(0, 100) / 100f, label = "download")
@@ -98,12 +102,20 @@ private fun DownloadPill(percent: Int) {
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f) },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.height(4.dp).fillMaxWidth(progress).background(MaterialTheme.colorScheme.primary).align(Alignment.BottomStart))
-        Text(
-            "Downloading… ${percent.coerceIn(0, 100)}%",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        val fill = MaterialTheme.colorScheme.primary
+        // The whole pill fills from the left, like a progress bar the size of the button.
+        Box(Modifier.matchParentSize().drawBehind { drawRect(fill, size = Size(size.width * progress, size.height)) })
+        val label = "Downloading… ${percent.coerceIn(0, 100)}%"
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        // The same label in the fill's text colour, shown only over the filled part so it stays readable on both sides.
+        Box(
+            Modifier.matchParentSize().drawWithContent {
+                clipRect(right = size.width * progress) { this@drawWithContent.drawContent() }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+        }
     }
 }
 

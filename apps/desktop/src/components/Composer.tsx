@@ -127,7 +127,12 @@ export function Composer({
   }
 
   async function sendFiles(files: File[]) {
-    if (disabled || uploading || files.length === 0) return;
+    if (disabled || files.length === 0) return;
+    // Say so rather than drop them: a voice note stopped, or files dropped, while another file is still going out.
+    if (uploading) {
+      setError(`Wait for the file being sent to finish, then send ${files.length === 1 ? files[0]!.name : 'these files'} again.`);
+      return;
+    }
     setUploading(true);
     try {
       // One at a time: each goes to every recipient before the next starts.
@@ -147,7 +152,7 @@ export function Composer({
           return;
         }
       }
-      setError(null);
+      setError(files.length > 5 ? `Sent the first 5 files. Send the other ${files.length - 5} again.` : null);
     } finally {
       setUploading(false);
     }

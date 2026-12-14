@@ -1855,5 +1855,19 @@
       "changed": "New Android installs now start with the background runner on. A device whose reply to a sync check was lost now answers when the check is retried. Old paused or failed uploads stay in the transfers list instead of dropping off after 1,000 rows.",
       "why": "The new default did not reach new installs, a lost reply left a device unconfirmed, and old unfinished uploads could be hidden."
     }
+  ],
+  "group-cap-and-download-pill": [
+    {
+      "title": "Download progress fills the whole button",
+      "areas": ["android"],
+      "changed": "While an update downloads on Android, the whole Install button now fills with colour from left to right, in place of a thin line along its bottom edge.",
+      "why": "The thin line was hard to see."
+    },
+    {
+      "title": "Groups agree on which events to keep, and fewer lost files and replies",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Two devices that receive the same flood of group events in a different order now keep the same ones. On the desktop, dropping a file outside the message box no longer replaces the app with the file, and files that could not be sent now say so. On Android, a notification reply that app lock stopped now shows \"Reply not sent\".",
+      "why": "Devices could disagree about a group, a stray drop could take over the window, and some files and replies were lost without a word."
+    }
   ]
 }

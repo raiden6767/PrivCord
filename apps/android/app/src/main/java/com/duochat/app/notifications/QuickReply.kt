@@ -27,7 +27,11 @@ class QuickReply : BroadcastReceiver() {
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_TEXT)?.toString()?.trim()
         if (text.isNullOrEmpty()) return
         val app = context.applicationContext as? Application ?: return
-        if (SettingsRepository(app).settings.value.appLock) return
+        // App lock turned on after this notification was posted: don't send, but stop the spinner and say so.
+        if (SettingsRepository(app).settings.value.appLock) {
+            if (tag != null) runCatching { DuoNotifications.replyFailed(app, tag) }
+            return
+        }
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             var sent = false
