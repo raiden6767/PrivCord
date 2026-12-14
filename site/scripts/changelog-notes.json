@@ -1885,5 +1885,13 @@
       "changed": "With the screen off, PrivCord now checks its relay connections every minute on Wi-Fi and every two minutes on mobile data, and less often again after an hour with no messages. With the app open it still checks every 30 seconds.",
       "why": "Each check wakes the phone's radio, which was the runner's main battery cost."
     }
+  ],
+  "type-at-to-mention-and-tappable-links": [
+    {
+      "title": "Type @ to mention someone, and links in messages open",
+      "areas": ["android"],
+      "changed": "In a group chat, typing @ now suggests members to mention, replacing the Mention button. Web addresses in messages are tappable and ask before opening.",
+      "why": "The button was easy to miss, and links could not be opened from a message."
+    }
   ]
 }
