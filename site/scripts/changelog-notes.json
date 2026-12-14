@@ -1869,5 +1869,13 @@
       "changed": "Two devices that receive the same flood of group events in a different order now keep the same ones. On the desktop, dropping a file outside the message box no longer replaces the app with the file, and files that could not be sent now say so. On Android, a notification reply that app lock stopped now shows \"Reply not sent\".",
       "why": "Devices could disagree about a group, a stray drop could take over the window, and some files and replies were lost without a word."
     }
+  ],
+  "visible-buttons-background-runner": [
+    {
+      "title": "Outlined buttons are visible, and Android keeps running in the background by default",
+      "areas": ["android", "fix"],
+      "changed": "Outlined buttons on dark themes, such as \"Why am I not receiving?\", now have a clear border, and tonal buttons have a stronger fill. The Android background runner is switched on once for everyone who had it off; if you turn it off later, that choice is kept. The delivery warning now points to \"Always connected\" under Background delivery.",
+      "why": "The buttons were almost invisible on dark themes, and the old default left many phones without background delivery."
+    }
   ]
 }
