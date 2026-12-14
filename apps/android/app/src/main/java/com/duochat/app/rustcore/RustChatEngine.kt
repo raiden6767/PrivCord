@@ -1354,6 +1354,7 @@ class RustChatEngine(
             val groupOrChannel = id.startsWith("chan:") || isGroup(id)
             call {
                 if (visible && openChat == id) {
+                    com.duochat.app.notifications.DuoNotifications.clear(app, id)
                     if (groupOrChannel) markConversationRead(id) else markRead(id)
                 }
             }

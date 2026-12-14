@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@duochat/protocol": "*",
-    "@noble/curves": "2.4.0",
+    "@noble/curves": "2.5.0",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-notification": "^2.8.1",
     "qrcode-generator": "^2.0.4",
@@ -29,7 +29,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "5.1.2"
   },
   "license": "SEE LICENSE IN ../../LICENSE",

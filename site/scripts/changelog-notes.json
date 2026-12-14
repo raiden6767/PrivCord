@@ -1917,5 +1917,21 @@
       "changed": "A message that is only one to three emoji is now drawn large with no bubble around it; its time and delivery ticks sit in a small pill underneath.",
       "why": "Emoji sent on their own looked small and lost inside a text bubble."
     }
+  ],
+  "592d8bd": [
+    {
+      "title": "Send an image you copied, and clearer waiting messages",
+      "areas": ["android"],
+      "changed": "When an image is on the clipboard, the chat offers a Send the copied image button. A file that has not started arriving says Waiting for the sender instead of 0%, and a message nobody has received yet says Waiting for N to come online.",
+      "why": "The text field cannot take a pasted picture, and a bare 0% or Delivered to 0 of 3 looked like a stuck transfer."
+    }
+  ],
+  "read-messages-clear-notifications-and-no-floods": [
+    {
+      "title": "Reading a chat clears its notification, and catching up no longer floods you",
+      "areas": ["android", "desktop"],
+      "changed": "Opening a chat on Android removes its notification from the shade, and tapping a notification opens the app in its own task. When many messages arrive at once, only the first few make a sound on Android, and the desktop shows three notifications and then one summary.",
+      "why": "Notifications stayed after the messages were read, and syncing after being offline buried the screen in alerts."
+    }
   ]
 }
