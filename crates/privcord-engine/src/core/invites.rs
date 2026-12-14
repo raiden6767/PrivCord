@@ -194,7 +194,11 @@ impl Core {
             key: KV_NAME.into(),
             value: name.clone().into_bytes(),
         }])?;
+        let changed = self.display_name.as_deref() != Some(name.as_str()) && !name.is_empty();
         self.display_name = Some(name).filter(|n| !n.is_empty());
+        if changed {
+            self.note_name_set();
+        }
         Ok(())
     }
 

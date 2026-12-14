@@ -1,0 +1,112 @@
+//! A changed display name reaches friends who already have the person.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use privcord_crypto::rng::SeededEntropy;
+use privcord_domain::{privacy::ContactTrust, state::ConnectionPath, UserId};
+use privcord_engine::{Core, Ports};
+use privcord_ports::testing::{
+    FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport,
+};
+use std::sync::Arc;
+
+struct Node {
+    core: Core,
+    transport: Arc<RecordingTransport>,
+    clock: Arc<FakeClock>,
+    uid: UserId,
+}
+
+fn node(seed: &str, clock: &Arc<FakeClock>) -> Node {
+    let transport = RecordingTransport::new();
+    let mut core = Core::new(Ports {
+        storage: MemoryStorage::new(),
+        secure: MemorySecureStore::new(),
+        transport: transport.clone(),
+        clock: clock.clone(),
+        notifier: RecordingNotifier::new(),
+        entropy: Box::new(SeededEntropy::new(seed)),
+    })
+    .unwrap();
+    core.create_identity().unwrap();
+    let uid = core.own_uid().unwrap().clone();
+    Node {
+        core,
+        transport,
+        clock: clock.clone(),
+        uid,
+    }
+}
+
+fn pump(a: &mut Node, b: &mut Node) {
+    loop {
+        let (fa, fb) = (a.transport.drain(), b.transport.drain());
+        if fa.is_empty() && fb.is_empty() {
+            return;
+        }
+        for (_, f) in fa {
+            b.core.frame_received(&a.uid, &f);
+        }
+        for (_, f) in fb {
+            a.core.frame_received(&b.uid, &f);
+        }
+    }
+}
+
+/// Two friends, who know each other by the names on their cards ("Ann" and "Bob"), with a link up between them.
+fn pair() -> (Node, Node) {
+    let clock = FakeClock::at(1_000_000);
+    let (mut ann, mut bob) = (node("ann", &clock), node("bob", &clock));
+    let (ac, bc) = (
+        ann.core.own_card(Some("Ann")).unwrap(),
+        bob.core.own_card(Some("Bob")).unwrap(),
+    );
+    ann.core.add_contact(&bc, ContactTrust::Verified).unwrap();
+    bob.core.add_contact(&ac, ContactTrust::Verified).unwrap();
+    ann.transport.set_connected(&bob.uid, true);
+    bob.transport.set_connected(&ann.uid, true);
+    ann.core
+        .link_up(&bob.uid, ConnectionPath::DirectLan)
+        .unwrap();
+    bob.core
+        .link_up(&ann.uid, ConnectionPath::DirectLan)
+        .unwrap();
+    pump(&mut ann, &mut bob);
+    (ann, bob)
+}
+
+fn name_of(n: &Node, uid: &UserId) -> String {
+    n.core
+        .snapshot()
+        .contacts
+        .into_iter()
+        .find(|c| &c.uid == uid)
+        .unwrap()
+        .display_name
+}
+
+#[test]
+fn a_new_name_reaches_a_friend_whose_link_is_up_and_the_newest_wins() {
+    let (mut ann, mut bob) = pair();
+    assert_eq!(name_of(&bob, &ann.uid), "Ann");
+    ann.core.set_display_name("Ann Lee").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Ann Lee");
+    ann.clock.advance(5_000);
+    ann.core.set_display_name("Annie").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Annie");
+}
+
+#[test]
+fn a_name_the_friend_was_given_by_us_is_kept() {
+    let (mut ann, mut bob) = pair();
+    bob.core.rename_contact(&ann.uid, "Mum").unwrap();
+    ann.core.set_display_name("Ann Lee").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Mum");
+}

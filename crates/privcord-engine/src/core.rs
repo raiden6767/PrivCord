@@ -74,6 +74,7 @@ mod media;
 mod message_store;
 mod prefs;
 mod privacy;
+mod profile;
 mod receipts;
 mod removal;
 mod resume;
@@ -1310,6 +1311,7 @@ impl Core {
             return;
         }
         self.tell_devices_on_link(peer);
+        self.tell_name_on_link(peer);
         self.send_privacy(peer);
         self.send_group_hello(peer);
         self.sync_social(peer);
@@ -1519,6 +1521,7 @@ impl Core {
             Some("file_have") => self.on_file_have(peer, frame),
             Some("file_ack") => self.on_file_ack(peer, frame),
             Some("devices") => self.on_device_notice(peer, frame),
+            Some("profile") => self.on_profile_notice(peer, frame),
             Some("privacy") => {
                 self.note_devices(peer, frame);
                 if let Some(g) = frame.get("groupOnly").and_then(Value::as_bool) {
@@ -2230,6 +2233,7 @@ impl Core {
             return;
         }
         self.tick_device_notices();
+        self.tick_name_notices();
         self.tick_key_handover();
         self.tick_media();
         self.tick_file_waits();
