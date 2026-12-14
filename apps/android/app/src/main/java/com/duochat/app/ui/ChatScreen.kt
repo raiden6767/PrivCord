@@ -1492,6 +1492,39 @@ private fun Composer(
         if (uris.isNotEmpty()) onSendPicked(uris)
     }
 
+    // The system photo picker (the gallery): up to 5 photos or videos at once, no storage permission needed.
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris: List<Uri> ->
+        error = null
+        if (uris.isNotEmpty()) onSendPicked(uris)
+    }
+    // "Take a photo": the camera app writes into our cache through a FileProvider; the picture is then sent like a picked file.
+    var photoPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var attachMenu by remember { mutableStateOf(false) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved: Boolean ->
+        val file = photoPath?.let { java.io.File(it) }
+        photoPath = null
+        if (saved && file != null && file.length() > 0) {
+            onSendPicked(listOf(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.camera", file)))
+        } else file?.delete()
+    }
+    fun launchCamera() {
+        val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+        // Pictures already sent stay in the cache: clear the old ones (not a photo just taken and still being sent).
+        dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
+        val file = java.io.File(dir, "photo-${System.currentTimeMillis()}.jpg")
+        photoPath = file.path
+        try {
+            takePicture.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.camera", file))
+        } catch (_: android.content.ActivityNotFoundException) {
+            photoPath = null
+            error = "No camera app found on this phone."
+        }
+    }
+    // The app declares the camera permission (for the QR scanner), so the camera app only opens once it is granted.
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else error = "Allow the camera in Settings to take a photo."
+    }
+
     // Starting a reply (a swipe or the menu) puts the cursor in the field, ready to type.
     val field = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(replyingTo?.messageId) { if (replyingTo != null) runCatching { field.requestFocus() } }
@@ -1698,8 +1731,23 @@ private fun Composer(
                 ) {
                 // The clip sits centred on the first line (a one-line field is 56 dp tall) and stays there as text grows.
                 if (!isChannel) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Send a file (up to 2 GB)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = "Attach a file or take a photo", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                        DropdownMenuItem(text = { Text("Take a photo") }, onClick = {
+                            attachMenu = false
+                            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCamera()
+                            else cameraPermission.launch(android.Manifest.permission.CAMERA)
+                        })
+                        DropdownMenuItem(text = { Text("Choose from gallery") }, onClick = {
+                            attachMenu = false
+                            gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        })
+                        DropdownMenuItem(text = { Text("Choose a file (up to 2 GB)") }, onClick = {
+                            attachMenu = false
+                            picker.launch(arrayOf("*/*"))
+                        })
                     }
                 }
                 // A plain field with its own padding: the stock TextField adds 16 dp before the text, which left a wide gap after the clip.

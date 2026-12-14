@@ -1901,5 +1901,13 @@
       "changed": "In a group chat, typing @ now suggests members to mention, replacing the Mention button. Web addresses in messages are tappable and ask before opening.",
       "why": "The button was easy to miss, and links could not be opened from a message."
     }
+  ],
+  "take-a-photo-from-attach": [
+    {
+      "title": "Take a photo or pick from the gallery with the attach button",
+      "areas": ["android"],
+      "changed": "The attach button in a chat now offers Take a photo (opens the camera and sends the picture), Choose from gallery and Choose a file.",
+      "why": "Sending a picture meant leaving the chat to take it first, and the file browser did not show the gallery."
+    }
   ]
 }
