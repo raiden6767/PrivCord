@@ -180,9 +180,6 @@ impl Core {
                 let mut finished = 0usize;
                 let mut rows: Vec<Value> = Vec::new();
                 for (id, meta) in files {
-                    if rows.len() >= 1000 {
-                        break;
-                    }
                     let Some(message) = self.message(id) else {
                         continue;
                     };
