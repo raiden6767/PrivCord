@@ -40,7 +40,8 @@ class RelaySockets(
     /** Seconds between pings, given how long no blob has arrived (see `pingSecondsFor`). */
     private val pingSeconds: (quietMs: Long) -> Int = { FOREGROUND_PING_SECONDS },
 ) {
-    @Volatile private var pingApplied = FOREGROUND_PING_SECONDS
+    /** The ping interval each open socket was started with (a socket keeps it for its whole life). */
+    private val pingApplied = ConcurrentHashMap<String, Int>()
     @Volatile private var lastBlobAt = System.currentTimeMillis()
     @Volatile private var rust: SignalingClient? = null
     @Volatile private var http: OkHttpClient? = null
@@ -167,7 +168,8 @@ class RelaySockets(
         val client = rust ?: return
         if (stopped) return
         val want = pingSeconds(now() - lastBlobAt)
-        if (want > pingApplied || (want == FOREGROUND_PING_SECONDS && pingApplied > want)) apply(client, client.suspectAll(now()))
+        val stale = sockets.keys.mapNotNull { pingApplied[it] }.any { want > it || (want == FOREGROUND_PING_SECONDS && it > want) }
+        if (stale) apply(client, client.suspectAll(now()))
     }
 
     /** Publish. `false` when there is nothing to publish through (so the engine can hand it to mutual friends instead). */
@@ -291,8 +293,9 @@ class RelaySockets(
         }
         val gen = generation.getOrPut(url) { AtomicInteger() }.incrementAndGet()
         val current = { generation[url]?.get() == gen && rust === client }
-        pingApplied = pingSeconds(now() - lastBlobAt)
-        val ws = (http ?: return).newBuilder().pingInterval(pingApplied.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
+        val seconds = pingSeconds(now() - lastBlobAt)
+        pingApplied[url] = seconds
+        val ws = (http ?: return).newBuilder().pingInterval(seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
