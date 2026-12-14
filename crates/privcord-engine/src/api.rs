@@ -305,6 +305,8 @@ pub enum EngineEvent {
     /// A file from `conversation` has started to arrive (so the chat can show it before it is whole).
     FileIncoming {
         conversation: ConversationId,
+        /// Who is sending it (in a group the conversation does not say).
+        sender: UserId,
         message_id: MessageId,
         name: String,
         size: usize,

@@ -3265,6 +3265,7 @@ impl Core {
                 if let Some(conversation) = conversation {
                     self.hub.publish(EngineEvent::FileIncoming {
                         conversation,
+                        sender: who.clone(),
                         message_id: id,
                         name,
                         size,

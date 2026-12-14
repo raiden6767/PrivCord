@@ -154,7 +154,10 @@ class RustChatEngine(
     private val progress = ConcurrentHashMap<String, Float>()
 
     /** A file that has started to arrive but is not whole yet: shown in its chat with a progress bar. */
-    private class Incoming(val conversation: String, val sender: String, val name: String, val size: Long, val since: Long = System.currentTimeMillis())
+    private class Incoming(val conversation: String, val sender: String, val name: String, val size: Long, val since: Long = System.currentTimeMillis()) {
+        /** Last time a chunk arrived: a transfer silent for a while (sender gone, e.g. in a group) is dropped. */
+        @Volatile var seen: Long = since
+    }
     private val incoming = ConcurrentHashMap<String, Incoming>()
 
     @Volatile private var manual: ManualSession<WebRtcTransport>? = null
@@ -212,7 +215,7 @@ class RustChatEngine(
                 links[op.peer]?.isOpen != true && bleLinks[op.peer]?.isOpen != true
             ) {
                 // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
-                for ((id, f) in incoming.entries.toList()) if (f.conversation == op.peer) { incoming.remove(id); progress.remove(id) }
+                for ((id, f) in incoming.entries.toList()) if (f.sender == op.peer) { incoming.remove(id); progress.remove(id) }
                 deliver { e.linkDown(op.peer) }
             }
             is Inbound.Frame -> deliver { e.frameReceived(op.peer, op.text) }
@@ -646,6 +649,7 @@ class RustChatEngine(
             }
             is EventDto.FileProgress -> {
                 val fraction = event.percent.toInt() / 100f
+                incoming[event.messageId]?.seen = System.currentTimeMillis()
                 val changed = if (event.percent >= 100u) progress.remove(event.messageId) != null
                     else progress.put(event.messageId, fraction) != fraction
                 if (changed) _state.update { it.copy(transfers = progress.toMap()) }
@@ -653,7 +657,7 @@ class RustChatEngine(
                 if (event.percent >= 100u) { incoming.remove(event.messageId); requestRefresh() }
             }
             is EventDto.FileIncoming -> {
-                incoming[event.messageId] = Incoming(event.conversation, event.conversation.removePrefix("chan:"), event.name, event.size.toLong())
+                incoming[event.messageId] = Incoming(event.conversation, event.sender, event.name, event.size.toLong())
                 progress.putIfAbsent(event.messageId, 0f)
                 _state.update { it.copy(transfers = progress.toMap()) }
                 requestRefresh()
@@ -1191,19 +1195,21 @@ class RustChatEngine(
 
         // Files still arriving: a bubble per file with its progress bar, replaced by the real message when it is whole.
         incoming.entries.removeIf { (id, f) ->
-            (System.currentTimeMillis() - f.since > 10 * 60_000L).also { old -> if (old) progress.remove(id) }
+            (System.currentTimeMillis() - f.seen > 45_000L).also { old -> if (old) progress.remove(id) }
         }
         for ((id, f) in incoming) {
             val have = shaped[f.conversation].orEmpty()
             if (have.any { it.messageId == id }) continue
-            val sender = if (f.conversation.startsWith("chan:")) f.sender else f.conversation
+            val sender = f.sender
             val placeholder = ChatMessage(
                 messageId = id, clientMessageId = id, senderId = sender, text = f.name,
-                clientCreatedAt = System.currentTimeMillis(), deliveryState = DeliveryState.DELIVERED, readAt = null,
+                clientCreatedAt = f.since, deliveryState = DeliveryState.DELIVERED, readAt = null,
                 conversationId = f.conversation, type = MessageType.FILE,
                 file = FileMeta(f.name, "application/octet-stream", f.size.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), ""),
             )
-            shaped[f.conversation] = have + placeholder
+            // Sit where the file started, not at the bottom: newer messages go below it.
+            val at = have.indexOfFirst { it.clientCreatedAt > f.since }.let { if (it < 0) have.size else it }
+            shaped[f.conversation] = have.take(at) + placeholder + have.drop(at)
         }
 
         val summaries = ArrayList<ChatSummary>()
