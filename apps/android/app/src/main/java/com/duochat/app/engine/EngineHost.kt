@@ -67,7 +67,10 @@ object EngineHost {
         idleStop?.cancel()
         idleStop = null
         startedScreens++
-        if (startedScreens == 1) BackgroundPolicy.setForeground(true)
+        if (startedScreens == 1) {
+            BackgroundPolicy.setForeground(true)
+            engine?.onPingPolicyChanged()
+        }
     }
 
     fun screenClosed(app: Application) {
@@ -115,6 +118,9 @@ object EngineHost {
 
     /** Whether the phone has a network at all (from the default-network callback; true until it says otherwise). */
     @Volatile var online: Boolean = true
+
+    /** Wi-Fi or similar: pings cost less there (see `pingSecondsFor`). */
+    @Volatile var unmetered: Boolean = false
         private set
 
     /** A fresh scope for a new engine (same dispatcher the screen's scope used). */
@@ -197,6 +203,8 @@ object EngineHost {
                 }
                 if (changed) created.reloadNetwork()
                 kotlinx.coroutines.delay(5 * 60_000L)
+                // Screen closed or quiet for a while: let the relay sockets ping slower.
+                engine?.onPingPolicyChanged()
             }
         }
         watchNetwork(app)
@@ -259,6 +267,7 @@ object EngineHost {
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
                         else -> "other"
                     }
+                    unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                     Diag.log("net", "network capabilities", "kind=$kind validated=$validated")
                     if (restored) scope?.launch { engine?.onNetworkAvailable() }
                 }

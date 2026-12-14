@@ -2,6 +2,7 @@ package com.duochat.app.rustcore
 
 import com.duochat.app.data.NetworkConfig
 import com.duochat.app.data.SignalingConfig
+import com.duochat.app.signaling.FOREGROUND_PING_SECONDS
 import com.duochat.app.signaling.SignalingStatus
 import com.duochat.app.signaling.newSignalingClient
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +37,12 @@ class RelaySockets(
     private val deliver: (mailbox: String, blob: String) -> Unit,
     /** The relays' state changed (online or not): refresh what the screen shows. */
     private val changed: () -> Unit,
+    /** Seconds between pings, given how long no blob has arrived (see `pingSecondsFor`). */
+    private val pingSeconds: (quietMs: Long) -> Int = { FOREGROUND_PING_SECONDS },
 ) {
+    /** The ping interval each open socket was started with (a socket keeps it for its whole life). */
+    private val pingApplied = ConcurrentHashMap<String, Int>()
+    @Volatile private var lastBlobAt = System.currentTimeMillis()
     @Volatile private var rust: SignalingClient? = null
     @Volatile private var http: OkHttpClient? = null
     private val sockets = ConcurrentHashMap<String, WebSocket>()
@@ -152,6 +158,20 @@ class RelaySockets(
         apply(client, client.suspectAll(now()))
     }
 
+    /**
+     * The app opened or closed, the network changed kind, or the relays have been quiet a long while: replace the sockets
+     * when they should ping slower, or when the app opened and they should ping fast again. Never otherwise, so a message
+     * after a quiet hour does not cause a reconnect.
+     */
+    @Synchronized
+    fun pingPolicyChanged() {
+        val client = rust ?: return
+        if (stopped) return
+        val want = pingSeconds(now() - lastBlobAt)
+        val stale = sockets.keys.mapNotNull { pingApplied[it] }.any { want > it || (want == FOREGROUND_PING_SECONDS && it > want) }
+        if (stale) apply(client, client.suspectAll(now()))
+    }
+
     /** Publish. `false` when there is nothing to publish through (so the engine can hand it to mutual friends instead). */
     @Synchronized
     fun put(mailbox: String, blob: String, live: Boolean, ttlSec: Int): Boolean {
@@ -229,7 +249,10 @@ class RelaySockets(
             val step = queue.removeFirst()
             for (n in step.news) {
                 when (n) {
-                    is SignalingNews.Blob -> if (rust === client) deliver(n.mailbox, n.blob)
+                    is SignalingNews.Blob -> if (rust === client) {
+                        lastBlobAt = now()
+                        deliver(n.mailbox, n.blob)
+                    }
                     is SignalingNews.PutOk -> inFlight.remove(n.putId)
                     // A relay refused it, or none answered: it goes round again until its time is up.
                     is SignalingNews.PutFailed -> retry(n.putId)
@@ -270,7 +293,9 @@ class RelaySockets(
         }
         val gen = generation.getOrPut(url) { AtomicInteger() }.incrementAndGet()
         val current = { generation[url]?.get() == gen && rust === client }
-        val ws = (http ?: return).newWebSocket(
+        val seconds = pingSeconds(now() - lastBlobAt)
+        pingApplied[url] = seconds
+        val ws = (http ?: return).newBuilder().pingInterval(seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {

@@ -1877,5 +1877,13 @@
       "changed": "Outlined buttons on dark themes, such as \"Why am I not receiving?\", now have a clear border, and tonal buttons have a stronger fill. The Android background runner is switched on once for everyone who had it off; if you turn it off later, that choice is kept. The delivery warning now points to \"Always connected\" under Background delivery.",
       "why": "The buttons were almost invisible on dark themes, and the old default left many phones without background delivery."
     }
+  ],
+  "lower-battery-background-runner": [
+    {
+      "title": "The Android background runner uses less battery",
+      "areas": ["android"],
+      "changed": "With the screen off, PrivCord now checks its relay connections every minute on Wi-Fi and every two minutes on mobile data, and less often again after an hour with no messages. With the app open it still checks every 30 seconds.",
+      "why": "Each check wakes the phone's radio, which was the runner's main battery cost."
+    }
   ]
 }

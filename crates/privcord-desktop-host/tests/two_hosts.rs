@@ -190,11 +190,11 @@ fn paired() -> (Side, Side, String, String) {
             )
             .unwrap();
     }
-    pump(&a, &a_uid, &b, &b_uid);
-    assert!(
-        snapshot_text(&a).contains("Connected") && snapshot_text(&b).contains("Connected"),
-        "both sides should consider the link up"
-    );
+    // Wait for both sides to say so rather than for a short quiet: a loaded machine answers late.
+    pump_until(&a, &a_uid, &b, &b_uid, || {
+        (snapshot_text(&a).contains("Connected") && snapshot_text(&b).contains("Connected"))
+            .then_some(())
+    });
 
     (a, b, a_uid, b_uid)
 }
