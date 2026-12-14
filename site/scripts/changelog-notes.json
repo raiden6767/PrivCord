@@ -1803,5 +1803,57 @@
       "changed": "Someone on the same Wi-Fi who opens connections and says nothing can no longer hold up your devices finding each other. A relay can no longer make the desktop app buffer huge messages, a slow server can no longer keep \"Use my server\" waiting for ever on Android, and the self-hosted server checks its router's address exactly before opening ports. When a relay restarts, devices now come back a little apart instead of all at the same instant. The server's call relay (TURN) no longer lets one network address take all of its relay ports. It also refuses a call-relay login lifetime too short for the apps to renew in time.",
       "why": "Connections stay quick and predictable on shared networks and with misbehaving servers."
     }
+  ],
+  "438ef96": [
+    {
+      "title": "Attach files and photos from any app",
+      "areas": ["android"],
+      "changed": "Attaching now opens Android's document picker, so you can choose a photo or file from any app, not only the gallery. The gap beside the attach button is gone, and voice notes are a play button and waveform with a plain speed control.",
+      "why": "Picking a file from Downloads used to return you to the chat without sending it, and the voice-note bubble took more room than it needed."
+    },
+    {
+      "title": "Recovery phrase screen allows screenshots",
+      "areas": ["android"],
+      "changed": "The recovery phrase screen no longer asks you to tick a box before you can take a screenshot. Block screenshots in Settings still applies if you turn it on.",
+      "why": "The extra checkbox was an extra step before you could save your words."
+    }
+  ],
+  "500ef15": [
+    {
+      "title": "Advanced settings are always shown",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The Show advanced settings switch is gone. Connection and Diagnostics are always in the list.",
+      "why": "One less switch to find before reaching the settings you were looking for."
+    },
+    {
+      "title": "Background runner is on by default and quieter",
+      "areas": ["android"],
+      "changed": "PrivCord keeps running in the background by default on a new install. Its notification is silent and has no status-bar icon, though Android still requires it to exist.",
+      "why": "Messages arrive with the app closed without extra setup, and the notification stays out of the way."
+    }
+  ],
+  "7b7675a": [
+    {
+      "title": "50 reliability and security fixes",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Clear local data on Android keeps your account. Restoring another recovery phrase on desktop asks before erasing chats. Groups, sync, backups, storage and the server handle bad or oversized data without losing information.",
+      "why": "Several mistakes could lose a chat or an account, freeze a group, or leave data unprotected. These are now guarded."
+    }
+  ],
+  "7cd579e": [
+    {
+      "title": "More reliability and security fixes",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Safety numbers can no longer be made to differ by re-encoding a key. Restoring another account's phrase on a linked computer warns first. Large files, backups and background delivery recover better from interruptions. Server certificates renew without stopping the server.",
+      "why": "These closed rarer ways to lose data, break a transfer or stop delivery."
+    }
+  ],
+  "ebad12c": [
+    {
+      "title": "Background runner on for new installs, lost sync replies, and old transfers",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "New Android installs now start with the background runner on. A device whose reply to a sync check was lost now answers when the check is retried. Old paused or failed uploads stay in the transfers list instead of dropping off after 1,000 rows.",
+      "why": "The new default did not reach new installs, a lost reply left a device unconfirmed, and old unfinished uploads could be hidden."
+    }
   ]
 }
