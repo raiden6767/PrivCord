@@ -115,6 +115,9 @@ internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: 
         muted = mix(text, bg, t)
     }
     // The accent as text and as a button fill: moved until it reads on every surface, with black or white on top.
+    // Button borders are a control edge: 3:1 against every surface (WCAG 1.4.11), so outlined buttons show on dark ground.
+    var edge = if (dark) 0.22f else 0.18f
+    while (edge < 1f && surfaces.any { com.duochat.app.data.contrastRatio(step(edge).toArgb(), it.toArgb()) < 3.0 }) edge += 0.02f
     val primary = if (signal) accent else if (dark) ensureReadable(accent, surfaces, Color.White) else ensureReadable(fill, surfaces, Color.Black)
     val secondary = if (signal) accent else if (dark) mix(accent, Color.White, 0.35f) else fill
     val errorContainer = if (dark) Color(0xFF3B1715) else Color(0xFFFDE7E5)
@@ -126,7 +129,7 @@ internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: 
         onPrimaryContainer = if (dark) mix(accent, Color.White, 0.55f) else mix(accent, Color.Black, 0.45f),
         secondary = secondary,
         onSecondary = onColor(secondary),
-        secondaryContainer = mix(bg, accent, if (dark) 0.16f else 0.10f),
+        secondaryContainer = mix(bg, accent, if (dark) 0.26f else 0.16f),
         onSecondaryContainer = text,
         tertiary = if (signal) accent else Apricot,
         onTertiary = if (signal) Color(0xFF0A0A0A) else Color(0xFF2B1608),
@@ -148,7 +151,7 @@ internal fun scheme(dark: Boolean, bg: Color, card: Color, text: Color, accent: 
         surfaceContainerHighest = highest,
         inverseSurface = text,
         inverseOnSurface = bg,
-        outline = step(if (dark) 0.22f else 0.18f),
+        outline = step(edge),
         outlineVariant = step(if (dark) 0.12f else 0.09f),
         error = error,
         onError = onColor(error),

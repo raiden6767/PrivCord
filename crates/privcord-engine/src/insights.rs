@@ -277,7 +277,7 @@ fn health(i: &HealthInput) -> Value {
             hint: if allowed {
                 "The app keeps listening in the background.".to_owned()
             } else if android {
-                "Turn on Keep running in the background (Settings > Notifications) so messages arrive with the app closed.".to_owned()
+                "Choose Always connected under Background delivery (Settings > Notifications) so messages arrive with the app closed.".to_owned()
             } else {
                 "Turn on Keep running in the tray (Settings > Notifications) so messages arrive with the window closed.".to_owned()
             },

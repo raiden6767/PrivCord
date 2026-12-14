@@ -65,6 +65,9 @@ val ACCENTS: List<Pair<String, String>> = listOf(
     "Slate" to "#3E4C5E",
 )
 
+/** Settings saved before the "bgDefaultOn" marker get the background runner switched on once; a choice made after that is kept. */
+internal fun keepRunningFrom(o: JSONObject): Boolean = !o.has("bgDefaultOn") || o.optBoolean("keepRunning", true)
+
 class SettingsRepository(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("duochat.settings.v1", Context.MODE_PRIVATE)
@@ -112,7 +115,7 @@ class SettingsRepository(context: Context) {
         .put("theme", s.theme).put("accent", s.accent).put("palette", s.palette)
         .put("notificationsEnabled", s.notificationsEnabled).put("notificationPreviews", s.notificationPreviews)
         .put("peerNickname", s.peerNickname).put("displayName", s.displayName)
-        .put("groupOnly", s.groupOnly).put("mesh", s.mesh).put("keepRunning", s.keepRunning)
+        .put("groupOnly", s.groupOnly).put("mesh", s.mesh).put("keepRunning", s.keepRunning).put("bgDefaultOn", true)
         .put("periodicDelivery", s.periodicDelivery).put("pushDelivery", s.pushDelivery)
         .put("pushEndpoint", s.pushEndpoint).put("pushSecret", s.pushSecret)
         .put("panicWipe", s.panicWipe).put("appLock", s.appLock)
@@ -163,7 +166,7 @@ class SettingsRepository(context: Context) {
             displayName = o.optString("displayName", "").trim().take(40),
             groupOnly = o.optBoolean("groupOnly", false),
             mesh = o.optBoolean("mesh", false),
-            keepRunning = o.optBoolean("keepRunning", true),
+            keepRunning = keepRunningFrom(o),
             periodicDelivery = o.optBoolean("periodicDelivery", false),
             pushDelivery = o.optBoolean("pushDelivery", false),
             pushEndpoint = o.optString("pushEndpoint"),
@@ -194,7 +197,7 @@ class SettingsRepository(context: Context) {
             displayName = (prefs.getString("displayName", "") ?: "").trim().take(40),
             groupOnly = prefs.getBoolean("groupOnly", false),
             mesh = prefs.getBoolean("mesh", false),
-            keepRunning = prefs.getBoolean("keepRunning", true),
+            keepRunning = true, // one-time switch-on for settings saved before the "bgDefaultOn" marker
             panicWipe = prefs.getBoolean("panicWipe", false),
             appLock = prefs.getBoolean("appLock", true),
             mutedChats = prefs.getStringSet("mutedChats", emptySet())?.toSet() ?: emptySet(),
