@@ -13,12 +13,12 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "typescript": "^7.0.2",
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@scure/bip39": "^2.4.0"
+    "@scure/bip39": "^2.5.0"
   },
   "license": "SEE LICENSE IN ../../LICENSE",
   "author": "anandkrishna1900 (https://github.com/anandkrishna1900)"
