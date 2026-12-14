@@ -441,6 +441,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val previous = attachJob
         attachJob = viewModelScope.launch {
             previous?.join()
+            try {
             val app = getApplication<Application>()
             var replyTo = replyToId
             for (uri in uris.take(5)) {
@@ -490,6 +491,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Only the first five are taken at once: say so, instead of dropping the rest without a word.
             _attaching.value = if (uris.size > 5) Attaching(chatId, error = "Sent the first 5 of ${uris.size} files. Pick the rest again.") else null
+            } finally {
+                // A photo taken from the attach menu lives in our cache only until it has been read (sent, failed or cancelled).
+                uris.filter { it.authority == "${getApplication<Application>().packageName}.camera" }.forEach { u ->
+                    u.lastPathSegment?.let { java.io.File(java.io.File(getApplication<Application>().cacheDir, "camera"), it).delete() }
+                }
+            }
         }
     }
 
