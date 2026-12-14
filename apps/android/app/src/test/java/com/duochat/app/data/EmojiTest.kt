@@ -22,5 +22,9 @@ class EmojiTest {
         assertEquals(0, emojiOnlyCount("😳😳😳😳"))
         assertEquals(0, emojiOnlyCount("1"))
         assertEquals(0, emojiOnlyCount("ok"))
+        // Plain symbols that sit in the same Unicode blocks as emoji.
+        assertEquals(0, emojiOnlyCount("⌘"))
+        assertEquals(0, emojiOnlyCount("⎋"))
+        assertEquals(0, emojiOnlyCount("☆"))
     }
 }

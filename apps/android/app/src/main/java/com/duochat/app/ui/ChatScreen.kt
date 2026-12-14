@@ -903,7 +903,7 @@ private fun MessageBubble(
             val incoming = MaterialTheme.colorScheme.surfaceContainerHigh
             val failed = message.deliveryState == DeliveryState.FAILED
             // A message of one to three emoji and nothing else is drawn large with no bubble; only its time stays in a small pill.
-            val emojis = if (message.type == MessageType.TEXT && !message.deleted && message.replyTo == null && !message.mentionsMe) emojiOnlyCount(message.text) else 0
+            val emojis = if (message.type == MessageType.TEXT && !message.deleted && !failed && message.replyTo == null && !message.mentionsMe) emojiOnlyCount(message.text) else 0
             // A message that failed is not "yours yet": it drops the plum for the error tone, with words saying so.
             val fill = when {
                 own && failed -> MaterialTheme.colorScheme.errorContainer
@@ -926,6 +926,8 @@ private fun MessageBubble(
                     }
                     val bodyColor = when {
                         own && failed -> MaterialTheme.colorScheme.onErrorContainer
+                        // No bubble behind it: the emoji and its reactions sit on the chat background.
+                        emojis > 0 -> MaterialTheme.colorScheme.onSurface
                         own -> LocalOnOwnFill.current
                         else -> MaterialTheme.colorScheme.onSurface
                     }
@@ -996,7 +998,9 @@ private fun MessageBubble(
                         ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val subtle = if (own) bodyColor.copy(alpha = 0.75f)
+                        // The pill under a bubble-less emoji has the bubble's fill, so its text keeps the bubble's colour.
+                        val pillColor = if (own && emojis > 0) LocalOnOwnFill.current else bodyColor
+                        val subtle = if (own) pillColor.copy(alpha = 0.75f)
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         if (own && message.totalRecipients > 0 && message.deliveredTo < message.totalRecipients) {
                             Text(
@@ -1008,7 +1012,7 @@ private fun MessageBubble(
                         Text(formatTime(message.clientCreatedAt), style = MaterialTheme.typography.labelSmall, color = subtle)
                         if (own && showDelivery) {
                             Spacer(Modifier.width(4.dp))
-                            DeliveryIndicator(message.deliveryState, bodyColor) { onRetry(message.messageId) }
+                            DeliveryIndicator(message.deliveryState, pillColor) { onRetry(message.messageId) }
                         }
                     }
                     if (own && message.deliveryState == DeliveryState.FAILED) {
