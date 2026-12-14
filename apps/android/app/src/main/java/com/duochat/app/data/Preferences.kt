@@ -194,7 +194,7 @@ class SettingsRepository(context: Context) {
             displayName = (prefs.getString("displayName", "") ?: "").trim().take(40),
             groupOnly = prefs.getBoolean("groupOnly", false),
             mesh = prefs.getBoolean("mesh", false),
-            keepRunning = prefs.getBoolean("keepRunning", false),
+            keepRunning = prefs.getBoolean("keepRunning", true),
             panicWipe = prefs.getBoolean("panicWipe", false),
             appLock = prefs.getBoolean("appLock", true),
             mutedChats = prefs.getStringSet("mutedChats", emptySet())?.toSet() ?: emptySet(),

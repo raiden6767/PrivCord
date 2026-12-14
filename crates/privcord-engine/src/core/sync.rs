@@ -564,7 +564,7 @@ pub(super) struct SyncState {
     /// Devices whose hellos carried the check fields (an older build's do not, so it can never answer a check).
     capable: BTreeSet<String>,
     /// The last check request each device asked of us, so a relay replay does not make us answer it again.
-    answered_checks: BTreeMap<String, String>,
+    answered_checks: BTreeMap<String, (String, i64)>,
     /// Our own entries up to this number have been posted.
     pushed: u64,
     background_batch_at: Option<i64>,
@@ -2087,11 +2087,17 @@ impl Core {
                             .and_then(Value::as_str)
                             .filter(|id| id.len() == 32)
                             .filter(|id| {
-                                sync.answered_checks.get(device).map(String::as_str) != Some(*id)
+                                // A relay replay repeats the same hello (same `sent_at`); the deliberate retry of a
+                                // check whose answer was lost carries a newer one and must be answered again.
+                                sync.answered_checks.get(device).is_none_or(|(seen, at)| {
+                                    seen != *id || issued.is_some_and(|now_at| now_at > *at)
+                                })
                             })
                         {
-                            sync.answered_checks
-                                .insert(device.to_owned(), id.to_owned());
+                            sync.answered_checks.insert(
+                                device.to_owned(),
+                                (id.to_owned(), issued.unwrap_or_default()),
+                            );
                             sync.replies.insert(device.to_owned(), id.to_owned());
                             let due = now.max(sync.last_hello.saturating_add(HELLO_AFTER_PUT_MS));
                             sync.hello_due_at =
