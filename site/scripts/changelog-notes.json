@@ -1856,7 +1856,7 @@
       "why": "The new default did not reach new installs, a lost reply left a device unconfirmed, and old unfinished uploads could be hidden."
     }
   ],
-  "group-cap-and-download-pill": [
+  "8b4fa66": [
     {
       "title": "Download progress fills the whole button",
       "areas": ["android"],
