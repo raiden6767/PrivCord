@@ -618,7 +618,10 @@ fn a_member_cannot_fill_the_log_and_lock_the_admin_out() {
         None,
         Some("x"),
     );
-    assert_eq!(log.add(&more), AddStatus::Invalid);
+    // One more than his share either takes the place of his highest-id latest event or is refused: the log does not grow.
+    let full = log.len();
+    log.add(&more);
+    assert_eq!(log.len(), full);
     // The admin still has room to remove him.
     let remove = event(
         &admin,
@@ -634,4 +637,202 @@ fn a_member_cannot_fill_the_log_and_lock_the_admin_out() {
     assert_eq!(log.add(&remove), AddStatus::Applied);
     assert!(log.is_effective(remove["eventId"].as_str().unwrap()));
     assert_eq!(roster(&log), vec![admin_uid]);
+}
+
+/// A group with an admin and Bob (a member), and `count` events Bob signs that all build on his own add: a flood of
+/// siblings, none building on another.
+fn flooded_group(count: usize) -> (Identity, String, String, String, Vec<Value>, Vec<Value>) {
+    let (admin, admin_card, admin_uid) = person(0);
+    let (bob, bob_card, bob_uid) = person(1);
+    let create = event(
+        &admin,
+        "",
+        EventType::Create,
+        &admin_uid,
+        1000,
+        &[],
+        None,
+        Some(&admin_card),
+        Some("G"),
+    );
+    let gid = create["groupId"].as_str().unwrap().to_owned();
+    let add = event(
+        &admin,
+        &gid,
+        EventType::Add,
+        &admin_uid,
+        1100,
+        std::slice::from_ref(&gid),
+        Some(&bob_uid),
+        Some(&bob_card),
+        None,
+    );
+    let add_id = add["eventId"].as_str().unwrap().to_owned();
+    let flood = (0..count)
+        .map(|i| {
+            event(
+                &bob,
+                &gid,
+                EventType::Rename,
+                &bob_uid,
+                2000 + i as i64,
+                std::slice::from_ref(&add_id),
+                None,
+                None,
+                Some("x"),
+            )
+        })
+        .collect();
+    (admin, admin_uid, bob_uid, gid, vec![create, add], flood)
+}
+
+/// A deterministic shuffle (no randomness crate needed).
+fn shuffled(mut items: Vec<Value>, seed: u64) -> Vec<Value> {
+    let mut state = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    for i in (1..items.len()).rev() {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        items.swap(i, (state >> 33) as usize % (i + 1));
+    }
+    items
+}
+
+fn ids(log: &GroupLog) -> Vec<String> {
+    let mut v: Vec<String> = log.all().into_iter().map(|e| e.event_id).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_flood_of_sibling_events_leaves_every_device_the_same_log_whatever_the_arrival_order() {
+    let (_admin, _uid, _bob, gid, base, flood) = flooded_group(MAX_EVENTS_PER_ACTOR + 150);
+    let mut kept: Option<Vec<String>> = None;
+    for seed in 0..8u64 {
+        let mut log = GroupLog::new(&gid);
+        for e in &base {
+            log.add(e);
+        }
+        for e in shuffled(flood.clone(), seed) {
+            log.add(&e);
+        }
+        let now = ids(&log);
+        assert!(
+            now.len() <= base.len() + MAX_EVENTS_PER_ACTOR,
+            "seed {seed}: the budget holds"
+        );
+        match &kept {
+            None => kept = Some(now),
+            Some(first) => assert_eq!(&now, first, "seed {seed}: the same events are kept"),
+        }
+    }
+}
+
+#[test]
+fn a_removal_that_builds_on_events_a_device_dropped_still_applies_after_a_sync() {
+    let (admin, admin_uid, bob_uid, gid, base, flood) = flooded_group(MAX_EVENTS_PER_ACTOR + 150);
+    let add_id = base[1]["eventId"].as_str().unwrap().to_owned();
+    // The admin's device saw the flood in one order and built a removal on the highest-id events it kept.
+    let mut theirs = GroupLog::new(&gid);
+    for e in &base {
+        theirs.add(e);
+    }
+    for e in &flood {
+        theirs.add(e);
+    }
+    let mut kept: Vec<String> = theirs
+        .all()
+        .into_iter()
+        .filter(|e| e.actor == bob_uid)
+        .map(|e| e.event_id)
+        .collect();
+    kept.sort();
+    let mut deps = vec![add_id];
+    deps.extend(kept.iter().rev().take(3).cloned());
+    let remove = event(
+        &admin,
+        &gid,
+        EventType::Remove,
+        &admin_uid,
+        9100,
+        &deps,
+        Some(&bob_uid),
+        None,
+        None,
+    );
+    assert_eq!(theirs.add(&remove), AddStatus::Applied);
+    // Another device saw the flood in the opposite order, then the removal.
+    let mut mine = GroupLog::new(&gid);
+    for e in &base {
+        mine.add(e);
+    }
+    for e in flood.iter().rev() {
+        mine.add(e);
+    }
+    mine.add(&remove);
+    // It syncs: the other device sends what this one lacks, until nothing is left to send.
+    for _ in 0..6 {
+        let have = ids(&mine);
+        let missing = theirs.missing_for(have.iter().map(String::as_str));
+        if missing.is_empty() {
+            break;
+        }
+        for e in missing {
+            mine.add(&e.to_value());
+        }
+    }
+    assert!(
+        mine.has(remove["eventId"].as_str().unwrap()),
+        "the removal is stored"
+    );
+    assert!(
+        mine.is_effective(remove["eventId"].as_str().unwrap()),
+        "and it counts"
+    );
+    assert!(!roster(&mine).contains(&bob_uid));
+}
+
+#[test]
+fn forged_admin_events_waiting_in_the_buffer_do_not_make_every_arrival_slow() {
+    let (_admin, admin_uid, _bob_uid, gid, base, flood) = flooded_group(MAX_EVENTS_PER_ACTOR + 200);
+    let (bob, _, _) = person(1);
+    let mut log = GroupLog::new(&gid);
+    for e in &base {
+        log.add(e);
+    }
+    // Bob fills the buffer with events that claim to be the admin's (he cannot sign them), waiting on ids nobody has.
+    for i in 0..300 {
+        let fake = event(
+            &bob,
+            &gid,
+            EventType::Rename,
+            &admin_uid,
+            5000 + i,
+            &[format!("missing{i}")],
+            None,
+            None,
+            Some("x"),
+        );
+        assert_eq!(log.add(&fake), AddStatus::Buffered);
+    }
+    let start = std::time::Instant::now();
+    for e in &flood {
+        log.add(e);
+    }
+    let slow = start.elapsed();
+    let mut clean = GroupLog::new(&gid);
+    for e in &base {
+        clean.add(e);
+    }
+    let start = std::time::Instant::now();
+    for e in &flood {
+        clean.add(e);
+    }
+    let fast = start.elapsed();
+    assert!(
+        slow < fast * 5 + std::time::Duration::from_millis(500),
+        "forged buffer: {slow:?}, clean: {fast:?}"
+    );
 }

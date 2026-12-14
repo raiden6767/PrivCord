@@ -179,7 +179,8 @@ export function ChatLayout({
   /** Files dropped on the window while no chat is open: who should get them. */
   const [dropped, setDropped] = useState<File[]>([]);
   useEffect(() => {
-    if (selected) return;
+    // Always claim a file drop, chat open or not: one the page leaves alone makes the webview open the file in place of
+    // the app (Tauri's own drop handling is off). With a chat open only the composer sends it.
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
     const over = (e: DragEvent) => {
       if (hasFiles(e)) e.preventDefault();
@@ -187,6 +188,7 @@ export function ChatLayout({
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
+      if (selected) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length > 0) setDropped(files);
     };

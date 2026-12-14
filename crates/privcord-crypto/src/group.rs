@@ -569,6 +569,58 @@ impl GroupLog {
         if self.restoring {
             return self.events.len() < MAX_EVENTS_PER_GROUP;
         }
+        if !self.signed_for_actor(e) {
+            return false;
+        }
+        let creator = self.events.get(&self.group_id).map(|c| c.actor.as_str());
+        if e.kind == EventType::Create || creator == Some(e.actor.as_str()) {
+            return self.events.len() < MAX_EVENTS_PER_GROUP;
+        }
+        let has_room = self.events.len() < MAX_EVENTS_PER_GROUP - CREATOR_RESERVE;
+        if has_room
+            && self.events.values().filter(|x| x.actor == e.actor).count() < MAX_EVENTS_PER_ACTOR
+        {
+            return true;
+        }
+        // An event the creator's own (signed) pending event builds on is always welcome: otherwise a removal could wait
+        // for ever on an event this device dropped for its author's budget.
+        if self.needed_by_creator().contains(&e.event_id) {
+            return self.events.len() < MAX_EVENTS_PER_GROUP;
+        }
+        if !has_room {
+            return false;
+        }
+        // Over budget: keep the events with the lowest ids, whatever order they arrived in, so that every device keeps the
+        // same ones. Only a latest event (nothing builds on it) can make room, and never one `e` itself builds on.
+        let built_on: BTreeSet<&str> = self
+            .events
+            .values()
+            .chain(self.pending.values())
+            .flat_map(|x| x.deps.iter().map(String::as_str))
+            .collect();
+        let victim = self
+            .events
+            .values()
+            .filter(|x| {
+                x.actor == e.actor
+                    && !built_on.contains(x.event_id.as_str())
+                    && !e.deps.contains(&x.event_id)
+            })
+            .map(|x| x.event_id.clone())
+            .max();
+        match victim {
+            Some(id) if id > e.event_id => {
+                self.events.remove(&id);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `e` is signed for its actor: by the account key or a device on the list it carries (whether that device
+    /// still counted is for the fold to decide). The actor's card is among the events it builds on; the creator's is
+    /// the first event.
+    fn signed_for_actor(&mut self, e: &GroupEvent) -> bool {
         let card = if e.kind == EventType::Create {
             e.card.clone().filter(|c| card_is_valid(c, &e.actor))
         } else {
@@ -586,21 +638,57 @@ impl GroupLog {
         let Some(card) = card else {
             return false;
         };
-        let signed = self.cached_sig(e, &card.sign)
+        self.cached_sig(e, &card.sign)
             || e.devices.as_ref().is_some_and(|list| {
                 list.account == e.actor
                     && list.verify(&card.sign, &card.dh).is_ok()
                     && list.active().any(|d| self.cached_sig(e, &d.sign))
-            });
-        if !signed {
-            return false;
+            })
+    }
+
+    /// The ids the creator's buffered events are waiting for, directly or through other buffered events. Only events
+    /// really signed by the creator count, so nobody can name ids of their own in a forged one to skip their budget.
+    fn needed_by_creator(&mut self) -> BTreeSet<String> {
+        let mut needed = BTreeSet::new();
+        let Some(creator) = self.events.get(&self.group_id).map(|c| c.actor.clone()) else {
+            return needed;
+        };
+        let theirs: Vec<GroupEvent> = self
+            .pending
+            .values()
+            .filter(|p| p.actor == creator)
+            .cloned()
+            .collect();
+        // Remembered per event: a member can fill the buffer with events that claim to be the creator's, and checking
+        // each of them again (an identity proof and a signature) at every arrival made a flood take minutes.
+        let mut todo = Vec::new();
+        for p in theirs {
+            let k = (p.event_id.clone(), format!("creator.{}", p.sig));
+            let ok = match self.sig_cache.get(&k) {
+                Some(hit) => *hit,
+                None => {
+                    let ok = self.signed_for_actor(&p);
+                    if self.sig_cache.len() >= 4096 {
+                        self.sig_cache.clear();
+                    }
+                    self.sig_cache.insert(k, ok);
+                    ok
+                }
+            };
+            if ok {
+                todo.push(p);
+            }
         }
-        let creator = self.events.get(&self.group_id).map(|c| c.actor.as_str());
-        if e.kind == EventType::Create || creator == Some(e.actor.as_str()) {
-            return self.events.len() < MAX_EVENTS_PER_GROUP;
+        while let Some(p) = todo.pop() {
+            for d in &p.deps {
+                if !self.events.contains_key(d) && needed.insert(d.clone()) {
+                    if let Some(q) = self.pending.get(d) {
+                        todo.push(q.clone());
+                    }
+                }
+            }
         }
-        self.events.len() < MAX_EVENTS_PER_GROUP - CREATOR_RESERVE
-            && self.events.values().filter(|x| x.actor == e.actor).count() < MAX_EVENTS_PER_ACTOR
+        needed
     }
 
     fn drain_pending(&mut self) {
