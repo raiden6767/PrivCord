@@ -576,16 +576,19 @@ impl GroupLog {
         if e.kind == EventType::Create || creator == Some(e.actor.as_str()) {
             return self.events.len() < MAX_EVENTS_PER_GROUP;
         }
+        let has_room = self.events.len() < MAX_EVENTS_PER_GROUP - CREATOR_RESERVE;
+        if has_room
+            && self.events.values().filter(|x| x.actor == e.actor).count() < MAX_EVENTS_PER_ACTOR
+        {
+            return true;
+        }
         // An event the creator's own (signed) pending event builds on is always welcome: otherwise a removal could wait
         // for ever on an event this device dropped for its author's budget.
         if self.needed_by_creator().contains(&e.event_id) {
             return self.events.len() < MAX_EVENTS_PER_GROUP;
         }
-        if self.events.len() >= MAX_EVENTS_PER_GROUP - CREATOR_RESERVE {
+        if !has_room {
             return false;
-        }
-        if self.events.values().filter(|x| x.actor == e.actor).count() < MAX_EVENTS_PER_ACTOR {
-            return true;
         }
         // Over budget: keep the events with the lowest ids, whatever order they arrived in, so that every device keeps the
         // same ones. Only a latest event (nothing builds on it) can make room, and never one `e` itself builds on.
@@ -656,10 +659,26 @@ impl GroupLog {
             .filter(|p| p.actor == creator)
             .cloned()
             .collect();
-        let mut todo: Vec<GroupEvent> = theirs
-            .into_iter()
-            .filter(|p| self.signed_for_actor(p))
-            .collect();
+        // Remembered per event: a member can fill the buffer with events that claim to be the creator's, and checking
+        // each of them again (an identity proof and a signature) at every arrival made a flood take minutes.
+        let mut todo = Vec::new();
+        for p in theirs {
+            let k = (p.event_id.clone(), format!("creator.{}", p.sig));
+            let ok = match self.sig_cache.get(&k) {
+                Some(hit) => *hit,
+                None => {
+                    let ok = self.signed_for_actor(&p);
+                    if self.sig_cache.len() >= 4096 {
+                        self.sig_cache.clear();
+                    }
+                    self.sig_cache.insert(k, ok);
+                    ok
+                }
+            };
+            if ok {
+                todo.push(p);
+            }
+        }
         while let Some(p) = todo.pop() {
             for d in &p.deps {
                 if !self.events.contains_key(d) && needed.insert(d.clone()) {

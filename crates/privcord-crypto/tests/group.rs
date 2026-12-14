@@ -793,3 +793,46 @@ fn a_removal_that_builds_on_events_a_device_dropped_still_applies_after_a_sync()
     );
     assert!(!roster(&mine).contains(&bob_uid));
 }
+
+#[test]
+fn forged_admin_events_waiting_in_the_buffer_do_not_make_every_arrival_slow() {
+    let (_admin, admin_uid, _bob_uid, gid, base, flood) = flooded_group(MAX_EVENTS_PER_ACTOR + 200);
+    let (bob, _, _) = person(1);
+    let mut log = GroupLog::new(&gid);
+    for e in &base {
+        log.add(e);
+    }
+    // Bob fills the buffer with events that claim to be the admin's (he cannot sign them), waiting on ids nobody has.
+    for i in 0..300 {
+        let fake = event(
+            &bob,
+            &gid,
+            EventType::Rename,
+            &admin_uid,
+            5000 + i,
+            &[format!("missing{i}")],
+            None,
+            None,
+            Some("x"),
+        );
+        assert_eq!(log.add(&fake), AddStatus::Buffered);
+    }
+    let start = std::time::Instant::now();
+    for e in &flood {
+        log.add(e);
+    }
+    let slow = start.elapsed();
+    let mut clean = GroupLog::new(&gid);
+    for e in &base {
+        clean.add(e);
+    }
+    let start = std::time::Instant::now();
+    for e in &flood {
+        clean.add(e);
+    }
+    let fast = start.elapsed();
+    assert!(
+        slow < fast * 5 + std::time::Duration::from_millis(500),
+        "forged buffer: {slow:?}, clean: {fast:?}"
+    );
+}
