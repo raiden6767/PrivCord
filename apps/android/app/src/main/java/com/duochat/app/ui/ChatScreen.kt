@@ -115,6 +115,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -128,7 +129,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duochat.app.data.MentionChoice
 import com.duochat.app.data.displayMentions
+import com.duochat.app.data.applyMention
 import com.duochat.app.data.encodeMentions
+import com.duochat.app.data.findLinks
+import com.duochat.app.data.mentionQuery
+import com.duochat.app.data.mentionSuggestions
 import com.duochat.app.data.mentionChoices
 import com.duochat.app.data.ChatMessage
 import com.duochat.app.data.ChatState
@@ -939,7 +944,19 @@ private fun MessageBubble(
                         FileContent(message, bodyColor, loadFile, progress, onSave = save, onLongPress = openMenu)
                     } else {
                         if (message.mentionsMe) Text("Mentioned you", style = MaterialTheme.typography.labelMedium, color = bodyColor)
-                        Text(text = message.text, style = MaterialTheme.typography.bodyLarge, color = bodyColor)
+                        var pendingLink by remember { mutableStateOf<String?>(null) }
+                        val body = remember(message.text, bodyColor) { linkedText(message.text, bodyColor) { pendingLink = it } }
+                        Text(text = body, style = MaterialTheme.typography.bodyLarge, color = bodyColor)
+                        pendingLink?.let { url ->
+                            val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                            androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { pendingLink = null },
+                                title = { Text("Open this link?") },
+                                text = { Text(url, maxLines = 6, overflow = TextOverflow.Ellipsis) },
+                                confirmButton = { TextButton(onClick = { pendingLink = null; runCatching { uriHandler.openUri(url) } }) { Text("Open") } },
+                                dismissButton = { TextButton(onClick = { pendingLink = null }) { Text("Cancel") } },
+                            )
+                        }
                     }
                     val chips = com.duochat.app.data.summarizeReactions(message.reactions, selfUid)
                     if (chips.isNotEmpty() && !message.deleted) {
@@ -1406,7 +1423,8 @@ private fun Composer(
     }
 
     var sending by remember { mutableStateOf(false) }
-    var mentionOpen by remember { mutableStateOf(false) }
+    // Typing "@" at the end of the message offers the members whose name fits what follows it.
+    val suggestions = remember(text, mentions) { mentionQuery(text)?.let { mentionSuggestions(it, mentions) }.orEmpty() }
     val outgoing = remember(text, mentions) { encodeMentions(text, mentions) }
     val length = countCodePoints(outgoing)
     val overLimit = length > MAX_TEXT_LENGTH
@@ -1603,14 +1621,25 @@ private fun Composer(
                     }
                 }
             }
-            if (mentions.isNotEmpty()) Box {
-                TextButton(onClick = { mentionOpen = true }, enabled = !sending) { Text("Mention") }
-                DropdownMenu(expanded = mentionOpen, onDismissRequest = { mentionOpen = false }) {
-                    mentions.forEach { choice ->
-                        DropdownMenuItem(text = { Text(choice.label) }, onClick = {
-                            editDraft(text.trimEnd().let { before -> if (before.isEmpty()) "" else "$before " } + "@${choice.label} ")
-                            mentionOpen = false
-                        })
+            if (suggestions.isNotEmpty()) androidx.compose.material3.Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Column {
+                    suggestions.forEach { choice ->
+                        Text(
+                            "@${choice.label}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { editDraft(applyMention(text, choice)) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
                     }
                 }
             }
@@ -2144,5 +2173,25 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 )
             }
         }
+    }
+}
+
+/** A message's text with its web addresses underlined; tapping one asks `onOpen` (which confirms before leaving the app). */
+private fun linkedText(text: String, color: androidx.compose.ui.graphics.Color, onOpen: (String) -> Unit): AnnotatedString {
+    val links = findLinks(text)
+    if (links.isEmpty()) return AnnotatedString(text)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var at = 0
+        for (link in links) {
+            append(text.substring(at, link.start))
+            val style = androidx.compose.ui.text.TextLinkStyles(
+                androidx.compose.ui.text.SpanStyle(color = color, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline),
+            )
+            withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(link.url, style) { onOpen(link.url) }) {
+                append(text.substring(link.start, link.end))
+            }
+            at = link.end
+        }
+        append(text.substring(at))
     }
 }
