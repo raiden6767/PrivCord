@@ -13,8 +13,12 @@ use std::collections::BTreeMap;
 
 /// When our own name was last set (milliseconds).
 const KV_NAME_AT: &str = "profile.name_at";
-/// Which `at` each friend has been sent (`{ uid: at }`).
+/// Which `at` each friend address (account or device) has been sent (`{ address: at }`).
 const KV_NAME_TOLD: &str = "profile.name_told";
+/// When each address was last handed the notice through its mailbox (`{ address: ms }`): posting is not receipt, so the
+/// notice is posted again after a while (as the device-list notices are) until the link carries it.
+const KV_NAME_POSTED: &str = "profile.name_posted";
+const NOTICE_REFRESH_MS: i64 = 3 * 24 * 3600 * 1000;
 /// The newest name each friend told us (`{ uid: [name, at] }`).
 const KV_NAMES: &str = "profile.names";
 const NOTICE_TTL_SEC: u32 = 7 * 24 * 3600;
@@ -44,8 +48,10 @@ impl Core {
             value: now.to_string().into_bytes(),
         }]);
         // Friends whose link is up hear at once; the rest when it comes up, or through their mailbox.
-        for peer in self.contacts.keys().cloned().collect::<Vec<_>>() {
-            self.tell_name_on_link(&peer);
+        for person in self.contacts.keys().cloned().collect::<Vec<_>>() {
+            for peer in self.ready_addresses(&person) {
+                self.tell_name_on_link(&peer);
+            }
         }
     }
 
@@ -53,6 +59,16 @@ impl Core {
         self.ports
             .storage
             .kv(KV_NAME_TOLD)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn posted_names(&self) -> BTreeMap<String, i64> {
+        self.ports
+            .storage
+            .kv(KV_NAME_POSTED)
             .ok()
             .flatten()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -85,7 +101,7 @@ impl Core {
         }
     }
 
-    /// Friends who have not had our newest name get it sealed to their mailbox.
+    /// Addresses that have not had our newest name over a link get it sealed to their mailbox, again every few days.
     pub(super) fn tick_name_notices(&mut self) {
         let Some((name, at)) = self.name_notice() else {
             return;
@@ -93,12 +109,19 @@ impl Core {
         if !self.ports.transport.signal_available() {
             return;
         }
-        let mut told = self.told_names();
+        let told = self.told_names();
+        let mut posted = self.posted_names();
+        let now = self.now();
         let due: Vec<UserId> = self
             .contacts
             .keys()
-            .filter(|u| told.get(u.as_str()).is_none_or(|t| *t < at))
-            .cloned()
+            .flat_map(|u| self.addresses_of(u))
+            .filter(|a| told.get(a.as_str()).is_none_or(|t| *t < at))
+            .filter(|a| {
+                posted
+                    .get(a.as_str())
+                    .is_none_or(|t| now - *t >= NOTICE_REFRESH_MS)
+            })
             .collect();
         if due.is_empty() {
             return;
@@ -110,12 +133,15 @@ impl Core {
                 .put_sealed(&uid, &notice, PutKind::Msg, NOTICE_TTL_SEC)
                 .is_ok()
             {
-                told.insert(uid.to_string(), at);
+                posted.insert(uid.to_string(), now);
                 changed = true;
             }
         }
         if changed {
-            let _ = self.ports.storage.apply(&[Self::told_names_op(&told)]);
+            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                key: KV_NAME_POSTED.into(),
+                value: serde_json::to_vec(&posted).unwrap_or_default(),
+            }]);
         }
     }
 
