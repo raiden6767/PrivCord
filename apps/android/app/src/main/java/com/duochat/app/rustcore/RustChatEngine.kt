@@ -330,6 +330,7 @@ class RustChatEngine(
             inbound.trySend(Inbound.RefreshDialPolicy(relayChanged = true))
             requestRefresh()
         },
+        pingSeconds = { quietMs -> com.duochat.app.signaling.pingSecondsFor(EngineHost.screenStarted, EngineHost.unmetered, quietMs) },
     )
 
     private fun hubStatus(): SignalingStatus = sockets.status()
@@ -1742,6 +1743,8 @@ class RustChatEngine(
      * The relay's online callback retries links once signaling can carry the offers. Open links are kept (they close themselves
      * within seconds if their network really went away).
      */
+    override fun onPingPolicyChanged() = sockets.pingPolicyChanged()
+
     override fun onNetworkAvailable() {
         onTransferNetworkChanged()
         sockets.networkChanged(EngineHost.online)

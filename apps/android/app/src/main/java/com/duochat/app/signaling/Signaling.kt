@@ -10,7 +10,7 @@ enum class SignalingStatus { IDLE, CONNECTING, ONLINE, ERROR }
 const val TOR_SOCKS_PORT = 9050
 
 /**
- * The OkHttp client the relay sockets use. It pings every 30 seconds and closes a socket that stops answering, so a dead
+ * The OkHttp client the relay sockets use. It pings (30 seconds with the app open, slower on the screen-off runner: see `pingSecondsFor`) and closes a socket that stops answering, so a dead
  * connection is found without any extra code. Through Tor, every connection goes to Orbot's SOCKS proxy, and OkHttp hands
  * it the host name unresolved, so the name lookup happens inside Tor too. If Orbot is not running the connection fails:
  * nothing is ever sent around Tor.
@@ -26,6 +26,20 @@ fun newSignalingClient(tor: Boolean = false): OkHttpClient = OkHttpClient.Builde
         }
     }
     .build()
+
+/** Seconds between pings on a relay socket while the app is open. */
+const val FOREGROUND_PING_SECONDS = 30
+
+/**
+ * How often the runner pings a relay socket. Every ping wakes the radio, so it is the runner's main battery cost: ping
+ * often while the app is open, less on the screen-off runner (least on mobile data, and after an hour with no message).
+ * A dead socket is still found, within about two intervals.
+ */
+fun pingSecondsFor(screenOpen: Boolean, unmetered: Boolean, quietMs: Long): Int = when {
+    screenOpen -> FOREGROUND_PING_SECONDS
+    quietMs >= 60 * 60_000L -> if (unmetered) 120 else 180
+    else -> if (unmetered) 60 else 120
+}
 
 /** Whether Orbot's SOCKS proxy answers on this phone right now (blocking; call off the main thread). */
 fun torIsRunning(): Boolean = runCatching {

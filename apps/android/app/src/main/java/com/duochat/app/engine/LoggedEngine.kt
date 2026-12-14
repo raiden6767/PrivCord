@@ -92,6 +92,7 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun clearAllMessages() = tracked("clear all messages") { inner.clearAllMessages() }
     override suspend fun clearLocalData() = tracked("erase everything") { inner.clearLocalData() }
     override fun reloadNetwork() { note("network settings changed"); inner.reloadNetwork() }
+    override fun onPingPolicyChanged() = inner.onPingPolicyChanged()
     override fun onNetworkAvailable() { note("the phone's network came back"); inner.onNetworkAvailable() }
     override suspend fun createManualOffer() = tracked("connect with a code: make an offer") { inner.createManualOffer() }
     override suspend fun applyManualAnswer(code: String) = tracked("connect with a code: apply the answer") { inner.applyManualAnswer(code) }

@@ -139,6 +139,9 @@ interface ChatEngineApi {
     fun confirmManual()
     fun reloadNetwork()
     fun onNetworkAvailable()
+
+    /** The app opened or closed, or the network kind changed: relay sockets may need a different ping rate. */
+    fun onPingPolicyChanged() {}
     suspend fun createManualOffer(): String
     suspend fun applyManualAnswer(code: String)
     suspend fun acceptManualOffer(code: String): String
