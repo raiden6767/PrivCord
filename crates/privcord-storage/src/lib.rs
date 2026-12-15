@@ -746,9 +746,11 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
             .map_err(rej)?;
         }
         StorageOp::DeleteMessage(id) => {
+            // A file still being received goes too: its listing is dropped here, so its pieces would otherwise stay readable on
+            // disk until the next sweep.
             for q in [
-                "DELETE FROM file_chunks WHERE message_id = ?1 AND message_id NOT IN (SELECT message_id FROM file_stage)",
                 "DELETE FROM file_stage WHERE message_id = ?1",
+                "DELETE FROM file_chunks WHERE message_id = ?1",
             ] {
                 tx.execute(q, params![id.as_str()]).map_err(rej)?;
             }
@@ -1235,21 +1237,25 @@ impl Storage for SqliteStorage {
             .optional()
             .map_err(unavailable)?;
         let size_i = i64::try_from(size).map_err(|_| StorageError::Rejected)?;
+        // One transaction: a crash between clearing the old pieces and listing the new size would leave the old size listed
+        // over missing pieces, which read back as zeros.
+        let tx = conn.unchecked_transaction().map_err(unavailable)?;
         if have != Some(size_i) {
             // Another file under this id (or none yet): start from nothing.
-            conn.execute(
+            tx.execute(
                 "DELETE FROM file_chunks WHERE message_id = ?1",
                 params![id.as_str()],
             )
             .map_err(unavailable)?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO file_stage (message_id, size) VALUES (?1, ?2)
                  ON CONFLICT(message_id) DO UPDATE SET size = ?2",
                 params![id.as_str(), size_i],
             )
             .map_err(unavailable)?;
         }
-        write_chunks(&conn, id, size, offset, data)
+        write_chunks(&tx, id, size, offset, data)?;
+        tx.commit().map_err(unavailable)
     }
 
     fn part_read(

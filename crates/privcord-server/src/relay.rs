@@ -39,6 +39,9 @@ pub struct Conn {
     /// Bytes queued for every connection together (what the senders are slowed down by).
     pub total: Arc<AtomicUsize>,
     pub limit: usize,
+    /// Set when this connection went over its limit: its reader ends it, dropping what is queued, instead of the close
+    /// waiting behind everything already queued.
+    pub kick: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Conn {
@@ -51,6 +54,7 @@ impl Conn {
         let before = self.pending.fetch_add(len, Ordering::AcqRel);
         if before.saturating_add(len) > self.limit {
             self.pending.fetch_sub(len, Ordering::AcqRel);
+            self.kick.store(true, Ordering::Release);
             let _ = self.tx.send(Out::Close(1013, "too slow"));
             return;
         }
@@ -114,6 +118,8 @@ pub struct Relay {
     bytes: AtomicUsize,
     mailboxes: AtomicUsize,
     rates: Mutex<HashMap<String, (u64, i64)>>,
+    /// Offline messages held per sending address (count, bytes), so one address cannot take the whole store.
+    per_ip: Mutex<HashMap<String, (usize, usize)>>,
     conn_counts: Mutex<HashMap<String, usize>>,
     /// Connections open now, all addresses together (changed only under the `conn_counts` lock, so the check against the
     /// limit and the count cannot disagree).
@@ -169,6 +175,7 @@ impl Relay {
             bytes: AtomicUsize::new(0),
             mailboxes: AtomicUsize::new(0),
             rates: Mutex::new(HashMap::new()),
+            per_ip: Mutex::new(HashMap::new()),
             conn_counts: Mutex::new(HashMap::new()),
             open_total: AtomicUsize::new(0),
             store: store.map(Mutex::new),
@@ -246,6 +253,38 @@ impl Relay {
         true
     }
 
+    /// Counts a message from `ip` against its share of the store (a sixteenth of each global limit). Addresses that
+    /// stand for everyone (a local proxy that passes no visitor address, or messages reloaded at start) have no share.
+    fn take_ip_share(&self, ip: &str, len: usize) -> bool {
+        if ip.is_empty() || ip == "127.0.0.1" || ip == "::1" {
+            return true;
+        }
+        let (max_q, max_b) = (
+            (self.cfg.max_queued / 16).max(1),
+            (self.cfg.max_queued_bytes / 16).max(MAX_BLOB),
+        );
+        let mut map = lock(&self.per_ip);
+        let e = map.entry(ip.to_owned()).or_insert((0, 0));
+        if e.0 >= max_q || e.1.saturating_add(len) > max_b {
+            return false;
+        }
+        e.0 += 1;
+        e.1 += len;
+        true
+    }
+
+    /// Gives back what [`Self::take_ip_share`] took.
+    fn give_ip_share(&self, ip: &str, len: usize) {
+        let mut map = lock(&self.per_ip);
+        if let Some(e) = map.get_mut(ip) {
+            e.0 = e.0.saturating_sub(1);
+            e.1 = e.1.saturating_sub(len);
+            if e.0 == 0 {
+                map.remove(ip);
+            }
+        }
+    }
+
     /// Gives back what [`Self::reserve`] took (a message that was not stored after all).
     #[allow(deprecated, reason = "keep the minimum Rust version for the server")]
     fn release(&self, len: usize) {
@@ -306,7 +345,7 @@ impl Relay {
         }
         self.queued.store(0, Ordering::Release);
         self.bytes.store(0, Ordering::Release);
-        self.mailboxes.store(0, Ordering::Release);
+        lock(&self.per_ip).clear();
         Ok(removed)
     }
 
@@ -523,6 +562,10 @@ impl Relay {
             .filter(|f| f.is_finite())
             .unwrap_or(0.0);
         let mut replay: Vec<String> = Vec::new();
+        // One subscription replays at most a quarter of what the connection may have queued: the rest comes with the
+        // client's next `since` (the queue is in time order), so repeated subscriptions cannot pin memory.
+        let budget = (conn.limit / 4).saturating_sub(conn.pending.load(Ordering::Acquire));
+        let mut replay_bytes = 0usize;
         {
             let mut shard = lock(self.shard(mailbox));
             let list = shard.subs.entry(mailbox.to_owned()).or_default();
@@ -535,6 +578,11 @@ impl Relay {
             if let Some(q) = shard.queues.get(mailbox) {
                 for it in q {
                     if it.exp > now && (it.ts as f64) > since {
+                        if replay_bytes.saturating_add(it.blob.len()) > budget && !replay.is_empty()
+                        {
+                            break;
+                        }
+                        replay_bytes += it.blob.len();
                         replay.push(json!({ "op": "event", "mailbox": mailbox, "id": it.id, "blob": it.blob, "ts": it.ts }).to_string());
                     }
                 }
@@ -620,7 +668,12 @@ impl Relay {
             {
                 return fail("mailbox quota for this address");
             }
+            if !self.take_ip_share(ip, blob.len()) {
+                return self
+                    .drop_empty(&mut shard, mailbox, || fail("relay quota for this address"));
+            }
             if !self.reserve(blob.len()) {
+                self.give_ip_share(ip, blob.len());
                 return self.drop_empty(&mut shard, mailbox, || fail("relay full"));
             }
             let exp = now + ttl * 1000;
@@ -632,6 +685,7 @@ impl Relay {
             };
             if !stored {
                 self.release(blob.len());
+                self.give_ip_share(ip, blob.len());
                 return self.drop_empty(&mut shard, mailbox, || fail("storage error"));
             }
             if let Some(q) = shard.queues.get_mut(mailbox) {
@@ -691,17 +745,24 @@ impl Relay {
             let mut s = lock(shard);
             let mut freed = 0usize;
             let mut gone = 0usize;
+            let mut expired: Vec<(String, usize)> = Vec::new();
             s.queues.retain(|_, q| {
                 q.retain(|it| {
                     let keep = it.exp > now;
                     if !keep {
                         freed += it.blob.len();
                         gone += 1;
+                        if !it.ip.is_empty() {
+                            expired.push((it.ip.clone(), it.blob.len()));
+                        }
                     }
                     keep
                 });
                 !q.is_empty()
             });
+            for (ip, len) in expired {
+                self.give_ip_share(&ip, len);
+            }
             self.bytes.fetch_sub(
                 freed.min(self.bytes.load(Ordering::Relaxed)),
                 Ordering::Relaxed,

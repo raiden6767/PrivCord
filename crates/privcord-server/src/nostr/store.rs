@@ -554,19 +554,16 @@ impl MemStore {
         w.add(e.clone());
         if self.max_bytes > 0 && w.bytes > self.max_bytes {
             // Over the size limit: the oldest events go first (never the one just added: it fits on its own).
+            // Only as many as needed are looked at: collecting every id first walked the whole store on each insert
+            // once it was full, under the write lock.
             let mut over = w.bytes - self.max_bytes;
-            let oldest: Vec<Id> = w
-                .by_time
-                .iter()
-                .filter(|k| k.1 != e.id)
-                .map(|k| k.1)
-                .collect();
-            for id in oldest {
-                if over == 0 {
+            while over > 0 {
+                let Some(id) = w.by_time.iter().map(|k| k.1).find(|id| *id != e.id) else {
                     break;
-                }
-                if let Some(gone) = w.remove(&id) {
-                    over = over.saturating_sub(gone.size());
+                };
+                match w.remove(&id) {
+                    Some(gone) => over = over.saturating_sub(gone.size()),
+                    None => break,
                 }
             }
         }

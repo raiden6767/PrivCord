@@ -99,7 +99,18 @@ impl Lan {
     pub fn start(config: LanConfig, engine: Arc<dyn LanEngine>) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("0.0.0.0", 0))?;
         let port = listener.local_addr()?.port();
-        let udp = UdpSocket::bind(("0.0.0.0", config.beacon_port))?;
+        // A LAN that was just stopped can still hold the port for a moment (its listener waits up to half a second).
+        let mut tries = 0;
+        let udp = loop {
+            match UdpSocket::bind(("0.0.0.0", config.beacon_port)) {
+                Ok(udp) => break udp,
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && tries < 15 => {
+                    tries += 1;
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => return Err(e),
+            }
+        };
         udp.set_broadcast(true)?;
         udp.set_read_timeout(Some(Duration::from_millis(500)))?;
         let lan = Self {
@@ -118,7 +129,12 @@ impl Lan {
                             let _ = udp.send_to(b.as_bytes(), t);
                         }
                     }
-                    thread::sleep(cfg.every);
+                    // Wakes often to see the stop flag: this thread holds the beacon port, and a restart right
+                    // after a stop (relinking, first setup) could not bind it again while it slept.
+                    let until = std::time::Instant::now() + cfg.every;
+                    while std::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
+                        thread::sleep(Duration::from_millis(100).min(cfg.every));
+                    }
                 }
             });
         }

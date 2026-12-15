@@ -333,6 +333,11 @@ impl Worker {
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Configure { config, socks } => {
+                // The same settings again (the page sends them on every settings change, even a theme): keep the open
+                // sockets, or live signaling sent while they reconnect is lost.
+                if config == self.config && socks == self.socks && !self.sockets.is_empty() {
+                    return;
+                }
                 // New settings: close everything and listen again, on the new relays, for every mailbox we had.
                 self.stop_all();
                 self.config = config;

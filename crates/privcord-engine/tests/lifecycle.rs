@@ -2238,7 +2238,10 @@ fn clearing_a_chat_cancels_offline_read_receipts() {
     let mut b = restart(b, "online restart");
     b.transport.set_signaling(true);
     b.core.tick();
-    assert!(put_blobs(&b).is_empty());
+    // Only b's own encrypted sync uploads (recording the deletion) may go out; no receipt to Alice.
+    assert!(put_blobs(&b)
+        .iter()
+        .all(|(mailbox, _, _)| mailbox.starts_with("media-")));
 }
 
 #[test]

@@ -406,6 +406,11 @@ impl SignalingMux {
         l.opened_at = now_ms;
         l.last_rx = now_ms;
         l.last_ping = now_ms;
+        // A fresh socket replays the relay's week: blobs the engine could not handle before (and forgot) get another
+        // try instead of being dropped here as seen before. The engine still drops true repeats.
+        for sub in self.subs.values_mut() {
+            sub.blobs_seen = SeenSet::default();
+        }
         let mailboxes: Vec<String> = self.subs.keys().cloned().collect();
         for m in mailboxes {
             out.actions.extend(self.subscribe_frame(url, &m, now_ms));

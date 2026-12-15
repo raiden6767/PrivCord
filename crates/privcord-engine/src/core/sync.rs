@@ -2718,6 +2718,7 @@ impl Core {
         let mut muted: Option<Value> = None;
         let mut pref_settings: BTreeSet<String> = BTreeSet::new();
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let mut synced_groups: Vec<String> = Vec::new();
         for (kind, body) in entries
             .iter()
             .map(|entry| (entry.kind.as_str(), &entry.body))
@@ -2861,6 +2862,7 @@ impl Core {
                     .as_deref()
                     .and_then(|b| serde_json::from_slice(b).ok())
                     .unwrap_or_default();
+                synced_groups.extend(groups.keys().cloned());
                 for (id, events) in groups {
                     let mut log = privcord_crypto::group::GroupLog::new(&id);
                     for e in saved.get(&id).into_iter().flatten().chain(events.iter()) {
@@ -2872,8 +2874,13 @@ impl Core {
                         .map(privcord_crypto::group::GroupEvent::to_value)
                         .collect();
                     if !all.is_empty() {
+                        // Only the events that came through sync count as already in the log: one a friend pushed
+                        // here that `record()` has not written yet must still go in, or linked devices miss it.
                         if let Some(s) = self.sync.as_mut() {
-                            s.group_sent.insert(id.clone(), event_ids(&all));
+                            s.group_sent
+                                .entry(id.clone())
+                                .or_default()
+                                .extend(event_ids(&events));
                         }
                         saved.insert(id, all);
                     }
@@ -3016,6 +3023,11 @@ impl Core {
             return false;
         }
         self.sync_storage_status(true);
+        // Membership learned through sync clears queued messages nobody in the group should get any more, as it does
+        // when the change arrives from a friend.
+        if !synced_groups.is_empty() {
+            self.prune_group_outbox(synced_groups.iter());
+        }
         if pref_settings
             .iter()
             .any(|key| key.starts_with(super::chat_tools::DRAFT_PREFIX))

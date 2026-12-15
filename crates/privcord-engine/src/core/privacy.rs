@@ -235,7 +235,18 @@ impl Wipe<'_> {
                     .filter(|(_, m)| m.conversation == conv)
                     .map(|(id, _)| id.clone())
                     .collect();
-                let r = self.storage(StorageOp::Erase(EraseScope::Conversation(conv.clone())));
+                // Each message is also recorded as deleted, so the sync log and the next snapshot drop its text
+                // instead of keeping (and uploading) it after the chat is gone from the screen.
+                let mut ops: Vec<StorageOp> =
+                    ids.iter().cloned().map(StorageOp::DeleteMessage).collect();
+                ops.push(StorageOp::Erase(EraseScope::Conversation(conv.clone())));
+                let r = self
+                    .core
+                    .ports
+                    .storage
+                    .apply(&ops)
+                    .map(|()| (StepStatus::Erased, None))
+                    .map_err(|e| e.to_string());
                 if r.is_ok() {
                     self.core.forget_media(&ids);
                     if let Some(peer) = self.peer_of() {

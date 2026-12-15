@@ -102,6 +102,8 @@ pub struct Sessions {
     seen: std::sync::Mutex<
         std::collections::HashMap<std::net::IpAddr, Vec<(u16, std::time::Instant)>>,
     >,
+    /// Sessions one address may hold; 0 means `MAX_SESSIONS_PER_ADDRESS`.
+    per_address: usize,
 }
 
 const SESSION_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -109,6 +111,15 @@ const SESSION_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 
 const MAX_ADDRESSES: usize = 4096;
 
 impl Sessions {
+    /// Sized for a pool of `ports` relay ports: one address may hold a sixteenth of it (4 to `MAX_SESSIONS_PER_ADDRESS`), so a
+    /// handful of addresses cannot take every port of a small pool.
+    pub fn for_pool(ports: usize) -> Self {
+        Self {
+            per_address: (ports / 16).clamp(4, MAX_SESSIONS_PER_ADDRESS),
+            ..Self::default()
+        }
+    }
+
     /// Whether `ip` may log in from `port` now: a port already in use always may (a refresh), a new one only while the
     /// address holds fewer than `MAX_SESSIONS_PER_ADDRESS`.
     pub fn admit(&self, ip: std::net::IpAddr, port: u16, now: std::time::Instant) -> bool {
@@ -135,7 +146,12 @@ impl Sessions {
             entry.1 = now;
             return true;
         }
-        if ports.len() >= MAX_SESSIONS_PER_ADDRESS {
+        let cap = if self.per_address == 0 {
+            MAX_SESSIONS_PER_ADDRESS
+        } else {
+            self.per_address
+        };
+        if ports.len() >= cap {
             return false;
         }
         ports.push((port, now));
@@ -147,6 +163,18 @@ impl Sessions {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_address_holds_at_most_a_sixteenth_of_a_small_pool() {
+        let s = Sessions::for_pool(249);
+        let ip: std::net::IpAddr = std::net::Ipv4Addr::new(10, 0, 0, 1).into();
+        let now = std::time::Instant::now();
+        for port in 0..15 {
+            assert!(s.admit(ip, port, now));
+        }
+        assert!(!s.admit(ip, 99, now), "the sixteenth is refused");
+        assert!(s.admit(ip, 3, now), "a refresh still may");
+    }
 
     #[test]
     fn the_session_table_stops_taking_new_addresses_when_full() {
@@ -540,8 +568,16 @@ pub mod server {
             // To our own public address and another allocation's port: deliver it here instead (the receiving side maps it
             // back, see `recv_from`). Only for a live relay port: a client must not be able to aim a packet at any other
             // port on this machine's loopback (a local resolver, a database) by naming our public address.
+            // Any other port on our own public address is dropped: it arrives on loopback (or the router's WAN side),
+            // where firewalls let everything in, so it would reach services the firewall blocks from outside.
+            if target.ip() == self.public_ip
+                && !self.public_ip.is_loopback()
+                && !self.is_live_port(target.port())
+            {
+                return Ok(buf.len());
+            }
             let target = match (target.ip() == self.public_ip, self.public_ip) {
-                (true, std::net::IpAddr::V4(_)) if self.is_live_port(target.port()) => {
+                (true, std::net::IpAddr::V4(_)) => {
                     SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), target.port())
                 }
                 _ => target,
@@ -838,7 +874,9 @@ pub mod server {
                 stun_only: cfg.stun_only,
                 secret,
                 users,
-                sessions: super::Sessions::default(),
+                sessions: super::Sessions::for_pool(
+                    usize::from(cfg.max_port.saturating_sub(cfg.min_port)) + 1,
+                ),
             }),
             channel_bind_timeout: Duration::from_secs(0),
             alloc_close_notify: None,
@@ -965,16 +1003,12 @@ mod local_delivery_tests {
         let mock = MockConn::default();
         let g = test_guard(mock.clone(), "34.96.1.10", &[49300]);
         g.send_to(b"x", addr("34.96.1.10:49300")).await.unwrap();
-        g.send_to(b"y", addr("34.96.1.10:53")).await.unwrap(); // not an allocation: must not become 127.0.0.1:53
+        g.send_to(b"y", addr("34.96.1.10:53")).await.unwrap(); // not an allocation: dropped, never 127.0.0.1:53
         g.send_to(b"z", addr("8.8.8.8:53")).await.unwrap();
         g.send_to(b"w", addr("127.0.0.1:53")).await.unwrap(); // loopback itself is refused outright
         assert_eq!(
             mock.sent(),
-            vec![
-                addr("127.0.0.1:49300"),
-                addr("34.96.1.10:53"),
-                addr("8.8.8.8:53")
-            ]
+            vec![addr("127.0.0.1:49300"), addr("8.8.8.8:53")]
         );
     }
 

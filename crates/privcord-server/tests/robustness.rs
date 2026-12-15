@@ -176,6 +176,7 @@ fn harness() -> (
         pending: Arc::new(AtomicUsize::new(0)),
         total: total.clone(),
         limit: 1 << 24,
+        kick: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     (relay, conn, rx, total)
 }

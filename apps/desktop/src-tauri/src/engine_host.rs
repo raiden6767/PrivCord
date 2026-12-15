@@ -418,11 +418,27 @@ impl NotifierCallbacks for PageNotifier {
             return;
         }
         // In the tray: a notification from the shell, with the person's choices.
+        let _ = silent;
+        // Like the page: at most three in ten seconds, then one summary, so a backlog after waking is not a flood.
+        static BURST: Mutex<(Option<std::time::Instant>, u32)> = Mutex::new((None, 0));
+        let summary = {
+            let mut b = BURST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if b.0.map_or(true, |t| t.elapsed() > std::time::Duration::from_secs(10)) {
+                *b = (Some(std::time::Instant::now()), 0);
+            }
+            b.1 += 1;
+            if b.1 > 4 {
+                return;
+            }
+            b.1 == 4
+        };
         let saved = saved_network(&self.0).unwrap_or(Value::Null);
         if saved.get("notify").and_then(Value::as_bool) == Some(false) {
             return;
         }
-        let body = if saved.get("previews").and_then(Value::as_bool) == Some(false) {
+        let body = if summary {
+            "More new messages. Open PrivCord to read them.".to_owned()
+        } else if saved.get("previews").and_then(Value::as_bool) == Some(false) {
             "Open PrivCord to read it.".to_owned()
         } else {
             preview
