@@ -59,7 +59,14 @@ pub fn run_if_due(
     if !force && now - status.last_at < EVERY_MS {
         return None;
     }
-    let result = export().and_then(|text| {
+    // A relative folder ("backups", "~/Backups") would be taken from wherever the app was started (the system folder
+    // when started at sign-in), so backups would land somewhere other than the person thinks, or nowhere.
+    let result = if folder.is_absolute() {
+        export()
+    } else {
+        Err("Give the backup folder's full path (starting from the drive or /).".to_owned())
+    };
+    let result = result.and_then(|text| {
         std::fs::create_dir_all(&folder)
             .map_err(|e| format!("Could not open the backup folder: {e}"))?;
         let path = folder.join(format!("{PREFIX}{}{SUFFIX}", stamp(now)));
@@ -167,6 +174,15 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(status.error.as_deref(), Some("wrong passphrase"));
         assert_eq!(status.last_at, before);
+
+        // A relative folder is refused, not created under wherever the app happened to start.
+        let mut relative = Status {
+            folder: Some("backups".into()),
+            ..Status::default()
+        };
+        let r = run_if_due(&mut relative, now, true, || Ok("x".into())).unwrap();
+        assert!(r.is_err() && relative.error.is_some());
+        assert!(!std::path::Path::new("backups").exists());
 
         let path = dir.join("state.json");
         status.save(&path).unwrap();

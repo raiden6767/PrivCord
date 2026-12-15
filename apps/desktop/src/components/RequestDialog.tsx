@@ -14,9 +14,11 @@ export function RequestDialog({
   engine: ChatEngineApi | null;
   onAdded: (uid: string) => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
+  // Kept with the request it is about, so a failed add never shows on the next person's request.
+  const [failed, setFailed] = useState<{ uid: string; message: string } | null>(null);
   const request = requests[0];
   if (!request || !engine) return null;
+  const error = failed?.uid === request.uid ? failed.message : null;
 
   return (
     <Modal open onClose={() => engine.dismissRequest(request.uid)} title={`${request.name} used your invite`}>
@@ -37,12 +39,15 @@ export function RequestDialog({
           <button
             type="button"
             className="button primary"
-            onClick={() =>
+            onClick={() => {
+              const { uid } = request;
               void engine
-                .acceptRequest(request.uid)
-                .then((uid) => onAdded(uid))
-                .catch((caught) => setError(caught instanceof Error ? caught.message : 'Could not add them.'))
-            }
+                .acceptRequest(uid)
+                .then((added) => onAdded(added))
+                .catch((caught) =>
+                  setFailed({ uid, message: caught instanceof Error ? caught.message : 'Could not add them.' }),
+                );
+            }}
           >
             <CheckIcon size={16} />
             Add {request.name}

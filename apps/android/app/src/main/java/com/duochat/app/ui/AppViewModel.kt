@@ -404,12 +404,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         check(provider?.packageName != app.packageName) { "PrivCord’s private files cannot be shared here." }
                         readPicked(app, uri)
                     }
-                    checkSession()
                     val big = file.file
-                    if (big != null) {
-                        try { current.sendFileFrom(destination, file.name, file.mime, big, null).getOrThrow() } finally { big.delete() }
-                    } else {
-                        current.sendFile(destination, file.name, file.mime, file.bytes, null).getOrThrow()
+                    // A big file's copy in the cache (up to 2 GB) goes whatever happens, also when the app locked meanwhile.
+                    try {
+                        checkSession()
+                        if (big != null) current.sendFileFrom(destination, file.name, file.mime, big, null).getOrThrow()
+                        else current.sendFile(destination, file.name, file.mime, file.bytes, null).getOrThrow()
+                    } finally {
+                        big?.delete()
                     }
                     remaining = remaining.copy(files = remaining.files.drop(1), destination = destination)
                     _sharedDraft.value = remaining

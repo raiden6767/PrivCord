@@ -64,7 +64,14 @@ fun OnboardingScreen(
     onCancelDeviceLink: () -> Unit = {},
     onDeviceLinked: () -> Unit = {},
 ) {
-    var step by remember { mutableStateOf(Step.INTRO) }
+    // Kept when the phone rotates (the activity is rebuilt): a link in progress must still reach onDeviceLinked. The
+    // phrase is never put in saved state, so a rebuilt phrase step starts over instead of showing an empty phrase.
+    var step by androidx.compose.runtime.saveable.rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.Saver<Step, String>(
+            save = { (if (it == Step.SHOW || it == Step.CONFIRM) Step.INTRO else it).name },
+            restore = { Step.valueOf(it) },
+        ),
+    ) { mutableStateOf(Step.INTRO) }
     var phrase by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

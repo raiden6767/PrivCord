@@ -63,7 +63,7 @@ pub fn import(
     now_ms: i64,
 ) -> Result<ImportReport, ImportError> {
     let mut report = ImportReport::default();
-    let marked = source != Source::Backup;
+    let marked = !matches!(source, Source::Backup | Source::Sync);
     if marked && storage.kv(&marker_key(source))?.is_some() {
         report.already_done = true;
         return Ok(report);
@@ -111,10 +111,15 @@ pub fn import(
         batch.push(StorageOp::PutContact(StoredContact {
             uid: recorded.clone(),
             card: text,
-            // A name or introducer already on this device wins: an import only fills what is missing.
-            name: prior
-                .and_then(|p| p.name.clone())
-                .or_else(|| c.nickname.clone().or_else(|| contact.card.name.clone())),
+            // A name or introducer already on this device wins: an import only fills what is missing. From sync the name
+            // given wins (a rename, or a name cleared, on another device of the account).
+            name: if source == Source::Sync {
+                c.nickname.clone().or_else(|| contact.card.name.clone())
+            } else {
+                prior
+                    .and_then(|p| p.name.clone())
+                    .or_else(|| c.nickname.clone().or_else(|| contact.card.name.clone()))
+            },
             trust,
             checked: c.checked || prior.is_some_and(|p| p.checked),
             introduced_by: prior

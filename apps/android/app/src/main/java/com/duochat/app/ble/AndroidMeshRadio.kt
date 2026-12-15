@@ -75,7 +75,10 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val nodeId = ByteArray(4).also { SecureRandom().nextBytes(it) }
     private val links = HashMap<String, Link>()
-    private val connecting = HashSet<String>()
+    /** Outgoing connections still being set up, kept so stopping the mesh can close them too. */
+    private val connecting = HashMap<String, Link>()
+    /** Packet size each connected central agreed; it is agreed before the central subscribes and its link exists. */
+    private val serverMtu = HashMap<String, Int>()
     private var listener: MeshRadio.Listener? = null
     private var server: BluetoothGattServer? = null
     private var txChar: BluetoothGattCharacteristic? = null
@@ -139,11 +142,12 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
         started = false
         runCatching { manager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
         stopScan()
-        for (l in links.values.toList()) drop(l)
+        for (l in links.values.toList() + connecting.values.toList()) drop(l)
         runCatching { server?.close() }
         server = null
         links.clear()
         connecting.clear()
+        serverMtu.clear()
     }
 
     /** Bluetooth state broadcasts and the permission flow retry startup when the radio becomes usable. */
@@ -178,6 +182,8 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
             adapterWatch?.let { runCatching { context.unregisterReceiver(it) } }
             adapterWatch = null
             teardown()
+            // Callbacks already queued (a connection finishing setup, a packet) must not reach the engine once the mesh is off.
+            listener = null
         }
     }
 
@@ -223,12 +229,19 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             handler.post {
-                if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) links["s:${device.address}"]?.let { drop(it) }
+                if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+                    serverMtu.remove(device.address)
+                    links["s:${device.address}"]?.let { drop(it) }
+                }
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            handler.post { links["s:${device.address}"]?.mtu = mtu }
+            handler.post {
+                if (!started) return@post
+                serverMtu[device.address] = mtu
+                links["s:${device.address}"]?.mtu = mtu
+            }
         }
 
         override fun onDescriptorWriteRequest(
@@ -238,12 +251,15 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
             if (responseNeeded) runCatching { server?.sendResponse(device, requestId, android.bluetooth.BluetoothGatt.GATT_SUCCESS, 0, null) }
             if (descriptor.uuid != CCCD) return
             handler.post {
+                if (!started) return@post
                 val id = "s:${device.address}"
                 if (links.size >= MAX_LINKS && !links.containsKey(id)) {
                     runCatching { server?.cancelConnection(device) }
                     return@post
                 }
-                val l = links.getOrPut(id) { Link(id, device, viaServer = true) }
+                val l = links.getOrPut(id) {
+                    Link(id, device, viaServer = true).also { it.mtu = serverMtu[device.address] ?: BleConstants.DEFAULT_MTU }
+                }
                 if (!l.ready) {
                     l.ready = true
                     listener?.onLinkUp(id)
@@ -352,11 +368,9 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
 
     private fun connectTo(device: BluetoothDevice) {
         val id = "c:${device.address}"
-        if (!started || links.containsKey(id) || !connecting.add(id) || links.size + connecting.size > MAX_LINKS) {
-            connecting.remove(id)
-            return
-        }
+        if (!started || links.containsKey(id) || connecting.containsKey(id) || links.size + connecting.size >= MAX_LINKS) return
         val l = Link(id, device, viaServer = false)
+        connecting[id] = l
         try {
             l.gatt = device.connectLe(context, clientCallback(l))
         } catch (t: Throwable) {
@@ -365,14 +379,13 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
             return
         }
         // An attempt that never calls back (or stalls in setup) would hold one of the few link slots for good.
-        handler.postDelayed({ if (!l.ready && connecting.contains(id)) { connecting.remove(id); drop(l) } }, BleTimeouts.SETUP_MS)
+        handler.postDelayed({ if (!l.ready && connecting[id] === l) drop(l) }, BleTimeouts.SETUP_MS)
     }
 
     private fun discover(l: Link, gatt: BluetoothGatt) {
         if (l.discovering || l.gatt !== gatt) return
         l.discovering = true
         if (!gatt.discoverServices()) {
-            connecting.remove(l.id)
             drop(l)
         }
     }
@@ -380,12 +393,12 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private fun clientCallback(l: Link) = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             handler.post {
+                if (l.gatt !== gatt) return@post
                 if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
                     // Refused, or never answered on some phones: carry on with the default packet size.
                     if (!gatt.requestMtu(REQUESTED_MTU)) discover(l, gatt)
                     else handler.postDelayed({ discover(l, gatt) }, BleTimeouts.MTU_MS)
                 } else {
-                    connecting.remove(l.id)
                     drop(l)
                 }
             }
@@ -405,7 +418,6 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
                 l.rx = service?.getCharacteristic(RX)
                 val cccd = tx?.getDescriptor(CCCD)
                 if (tx == null || l.rx == null || cccd == null) {
-                    connecting.remove(l.id)
                     drop(l)
                     return@post
                 }
@@ -422,12 +434,13 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             handler.post {
-                connecting.remove(l.id)
-                if (status == BluetoothGatt.GATT_SUCCESS && !l.ready) {
+                if (l.ready) return@post
+                // A connection the mesh let go of meanwhile (stopped, Bluetooth off, timed out) is closed, never revived.
+                if (status == BluetoothGatt.GATT_SUCCESS && started && l.gatt === gatt && connecting.remove(l.id, l)) {
                     links[l.id] = l
                     l.ready = true
                     listener?.onLinkUp(l.id)
-                } else if (status != BluetoothGatt.GATT_SUCCESS) {
+                } else {
                     drop(l)
                 }
             }
@@ -513,8 +526,9 @@ class AndroidMeshRadio(private val context: Context) : MeshRadio {
     private fun drop(l: Link) {
         val wasReady = l.ready
         l.ready = false
-        links.remove(l.id)
-        connecting.remove(l.id)
+        // Only this link's own entries: a newer link to the same phone keeps its place.
+        links.remove(l.id, l)
+        connecting.remove(l.id, l)
         runCatching { l.gatt?.disconnect() }
         runCatching { l.gatt?.close() }
         l.gatt = null

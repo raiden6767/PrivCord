@@ -929,6 +929,46 @@ async fn socket(
         })
 }
 
+/// Takes `n` from a byte count without ever going below zero.
+fn give_back(count: &AtomicUsize, n: usize) {
+    let _ = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+        Some(c.saturating_sub(n))
+    });
+}
+
+/// A connection's output queue, owned by its writer. Each queued frame is counted out exactly once: by the writer when it
+/// is written, or here when the writer ends (however it ends, an abort included) with frames still queued or half written.
+/// Counting them out from the reader instead raced with the writer and with late senders, and the shared total drifted
+/// (up: every reader slowed for good; or below zero: wrapped).
+struct Outbox {
+    rx: tokio::sync::mpsc::UnboundedReceiver<Out>,
+    pending: Arc<AtomicUsize>,
+    total: Arc<AtomicUsize>,
+    /// Bytes taken off the queue and not yet written.
+    inflight: usize,
+}
+
+impl Outbox {
+    fn written(&mut self) {
+        give_back(&self.pending, self.inflight);
+        give_back(&self.total, self.inflight);
+        self.inflight = 0;
+    }
+}
+
+impl Drop for Outbox {
+    fn drop(&mut self) {
+        // Closed first: a sender that comes later is refused and takes back its own count.
+        self.rx.close();
+        while let Ok(out) = self.rx.try_recv() {
+            if let Out::Text(t) = out {
+                self.inflight += t.len();
+            }
+        }
+        self.written();
+    }
+}
+
 async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
     let Some(relay) = app.relay.clone() else {
         return;
@@ -947,7 +987,7 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
         return;
     }
     let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
     let pending = Arc::new(AtomicUsize::new(0));
     let conn = Conn {
         id: app.next_conn.fetch_add(1, Ordering::Relaxed),
@@ -970,11 +1010,17 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
     let writer_app = app.clone();
     let mut writer_access = access_changed.clone();
     let writer = tokio::spawn(async move {
-        let pending = writer_pending;
+        let mut outbox = Outbox {
+            rx,
+            pending: writer_pending,
+            total,
+            inflight: 0,
+        };
         let progress = writer_progress;
-        while let Some(out) = rx.recv().await {
+        while let Some(out) = outbox.rx.recv().await {
             match out {
                 Out::Text(t) => {
+                    outbox.inflight = t.len();
                     if writer_access.has_changed().unwrap_or(true) {
                         writer_access.borrow_and_update();
                         if !writer_app.still_welcome(&writer_who) {
@@ -988,15 +1034,14 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                     // Frames that are waiting behind this one go out in the same write: flush only when the queue is empty
                     // (or before waiting for the speed limit), so a burst costs one system call, not one per message.
                     let mut sent = sink.feed(Message::Text(t.as_ref().into())).await;
-                    if sent.is_ok() && (rx.is_empty() || pace_out.is_some()) {
+                    if sent.is_ok() && (outbox.rx.is_empty() || pace_out.is_some()) {
                         sent = sink.flush().await;
                     }
                     if let Some(p) = pace_out.as_mut() {
                         p.wait(n).await;
                     }
                     progress.store(now_ms().unsigned_abs(), Ordering::Relaxed);
-                    pending.fetch_sub(n.min(pending.load(Ordering::Relaxed)), Ordering::Relaxed);
-                    total.fetch_sub(n.min(total.load(Ordering::Relaxed)), Ordering::Relaxed);
+                    outbox.written();
                     if sent.is_err() {
                         break;
                     }
@@ -1110,17 +1155,53 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
         }
     }
     relay.leave(&ip, &conn, &mut session);
+    // Whatever was still queued for this connection is counted out by the writer's `Outbox` as it is dropped.
     writer.abort();
-    // Whatever was still queued for this connection will never be written.
-    let left = pending.load(Ordering::Relaxed);
-    relay.out_total().fetch_sub(
-        left.min(relay.out_total().load(Ordering::Relaxed)),
-        Ordering::Relaxed,
-    );
 }
 
 impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("App")
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod outbox_tests {
+    use super::*;
+
+    #[test]
+    fn frames_left_in_a_closed_outbox_are_counted_out_once() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+        let (pending, total) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let conn = Conn {
+            id: 1,
+            tx,
+            pending: pending.clone(),
+            total: total.clone(),
+            limit: 1 << 20,
+            kick: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        // Another connection's bytes in the shared total must survive this one ending.
+        total.fetch_add(1000, Ordering::AcqRel);
+        conn.send("hello");
+        conn.send("world!");
+        let mut outbox = Outbox {
+            rx,
+            pending: pending.clone(),
+            total: total.clone(),
+            inflight: 0,
+        };
+        // One frame taken and being written when the writer is aborted.
+        if let Ok(Out::Text(t)) = outbox.rx.try_recv() {
+            outbox.inflight = t.len();
+        }
+        drop(outbox);
+        assert_eq!(pending.load(Ordering::Acquire), 0);
+        assert_eq!(total.load(Ordering::Acquire), 1000);
+        // A late sender is refused and takes its own count back.
+        conn.send("late");
+        assert_eq!(pending.load(Ordering::Acquire), 0);
+        assert_eq!(total.load(Ordering::Acquire), 1000);
     }
 }

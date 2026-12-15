@@ -258,7 +258,8 @@ impl Core {
             if !g.active() {
                 return;
             }
-            if now - g.rate_since >= 1_000 {
+            // A clock set back must not freeze the window (and drop every frame until it catches up).
+            if now < g.rate_since || now - g.rate_since >= 1_000 {
                 g.rate_since = now;
                 g.rate_count = 0;
             }
@@ -318,11 +319,16 @@ impl Core {
             g.unrel_bad = 0;
             g.unrel_bad_since = now;
         }
-        self.hub.publish(EngineEvent::GameBytes {
+        let delivered = self.hub.deliver(EngineEvent::GameBytes {
             peer: peer.clone(),
             reliable,
             bytes: plain,
         });
+        if reliable && !delivered {
+            // The reader's queue dropped an in-order frame: the game would carry on with a hole in its reliable
+            // stream. End this game session instead (its keys already moved past the frame, so a reopen is clean).
+            self.fail_game(peer, GameFailReason::CryptoMismatch);
+        }
     }
 
     /// The adapter reports one of the peer's game channels open. When both
@@ -350,7 +356,9 @@ impl Core {
         };
         if both {
             let became_ready = match self.peers.get_mut(peer).and_then(|p| p.game.as_mut()) {
-                Some(g) if g.state != GameState::Ready => {
+                // Only an opening that is still wanted becomes ready: channel reports that arrive late, after
+                // `close_game` or a failure, must not bring back a game nobody asked for.
+                Some(g) if g.state == GameState::Opening => {
                     g.state = GameState::Ready;
                     g.opened_at = 0;
                     true

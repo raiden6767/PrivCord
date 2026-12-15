@@ -42,6 +42,9 @@ const MEDIA_TTL_SEC: u32 = 7 * 24 * 3600;
 /// The largest piece sent over Bluetooth: after both encryption layers it stays well under the 64 KiB BLE message
 /// limit. A file whose sealed chunks (fixed at 32 KiB) are bigger is not served over Bluetooth; it goes by the relay.
 pub(super) const BLE_PIECE_BYTES: usize = 8 * 1024;
+/// Files listened for at the relay at once, and how long one has before it makes room for another still waiting.
+const MEDIA_SUBS_AT_ONCE: usize = 4;
+const MEDIA_TURN_MS: i64 = 10 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Wanted {
@@ -54,8 +57,10 @@ pub(super) struct Wanted {
 pub(super) struct MediaState {
     /// Files coming down, by mailbox label.
     fetching: HashMap<String, (MessageId, MediaAssembler)>,
-    /// Labels we listen on at the relay.
-    subscribed: std::collections::HashSet<String>,
+    /// Labels we listen on at the relay, and since when.
+    subscribed: HashMap<String, i64>,
+    /// When each label last had its turn at the relay taken away (it waits behind the labels that have not had one).
+    turn_ended: HashMap<String, i64>,
     /// (label, device address) pairs asked for a file over a direct link, and when.
     asked: HashMap<(String, String), i64>,
     /// Whether bulk work may run now (the background plan; on until a platform says otherwise).
@@ -74,7 +79,8 @@ impl Default for MediaState {
     fn default() -> Self {
         Self {
             fetching: HashMap::new(),
-            subscribed: std::collections::HashSet::new(),
+            subscribed: HashMap::new(),
+            turn_ended: HashMap::new(),
             asked: HashMap::new(),
             bulk: true,
             upload_trouble: std::collections::HashSet::new(),
@@ -88,7 +94,7 @@ impl Default for MediaState {
 impl Core {
     pub(super) fn set_media_sync_allowed(&mut self, allowed: bool) {
         if !allowed {
-            for label in std::mem::take(&mut self.media.subscribed) {
+            for label in std::mem::take(&mut self.media.subscribed).into_keys() {
                 self.ports.transport.signal_unsubscribe(&label);
             }
             self.media.fetching.clear();
@@ -145,7 +151,8 @@ impl Core {
             if self.media.fetching.remove(&label).is_none() {
                 continue;
             }
-            if self.media.subscribed.remove(&label) {
+            self.media.turn_ended.remove(&label);
+            if self.media.subscribed.remove(&label).is_some() {
                 self.ports.transport.signal_unsubscribe(&label);
             }
             self.media.asked.retain(|(l, _), _| *l != label);
@@ -391,6 +398,7 @@ impl Core {
         self.tick_big();
         let relay = self.ports.transport.signal_available();
         let wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let mut waiting: Vec<(i64, String)> = Vec::new();
         for (id, w) in &wanted {
             let snapshot = id.starts_with(super::snapshots::SNAP_PREFIX);
             if !snapshot && !self.prefs.sync_media {
@@ -444,19 +452,54 @@ impl Core {
                     }
                 }
             }
-            if relay
-                && !self.media.subscribed.contains(&mbox.label)
-                && self.ports.transport.signal_subscribe(&mbox.label).is_ok()
-            {
-                self.media.subscribed.insert(mbox.label);
+            if !self.media.subscribed.contains_key(&mbox.label) {
+                let ended = self.media.turn_ended.get(&mbox.label).copied().unwrap_or(0);
+                waiting.push((ended, mbox.label));
             }
         }
         if relay {
+            self.media_relay_turns(waiting);
             if self.prefs.sync_media {
                 self.ask_for_missing(&wanted);
                 self.ask_for_history_files(&wanted);
             }
             self.upload_one(self.prefs.sync_media);
+        }
+    }
+
+    /// Listens at the relay for a few files at a time, taking turns. A relay connection holds only so many subscriptions
+    /// (`signaling::mux::MAX_MAILBOXES`) and the rest wait in line: with every missing file subscribed at once (dozens after
+    /// linking a device), the account's own inboxes, asked for again after a network drop, queued behind them and friends'
+    /// messages stopped arriving.
+    fn media_relay_turns(&mut self, mut waiting: Vec<(i64, String)>) {
+        if waiting.is_empty() {
+            return;
+        }
+        let now = self.now();
+        // A file that had its turn and is still not here makes room for one that has not had one.
+        // ponytail: fixed turn length, regardless of whether pieces are still arriving; favour progress if it matters.
+        if self.media.subscribed.len() >= MEDIA_SUBS_AT_ONCE {
+            let over = self
+                .media
+                .subscribed
+                .iter()
+                .filter(|(_, since)| now.saturating_sub(**since) >= MEDIA_TURN_MS)
+                .min_by_key(|(_, since)| **since)
+                .map(|(label, _)| label.clone());
+            if let Some(label) = over {
+                self.media.subscribed.remove(&label);
+                self.media.turn_ended.insert(label.clone(), now);
+                self.ports.transport.signal_unsubscribe(&label);
+            }
+        }
+        waiting.sort();
+        for (_, label) in waiting {
+            if self.media.subscribed.len() >= MEDIA_SUBS_AT_ONCE {
+                break;
+            }
+            if self.ports.transport.signal_subscribe(&label).is_ok() {
+                self.media.subscribed.insert(label, now);
+            }
         }
     }
 
@@ -946,7 +989,8 @@ impl Core {
         let Some((_, asm)) = self.media.fetching.remove(mailbox) else {
             return;
         };
-        if self.media.subscribed.remove(mailbox) {
+        self.media.turn_ended.remove(mailbox);
+        if self.media.subscribed.remove(mailbox).is_some() {
             self.ports.transport.signal_unsubscribe(mailbox);
         }
         self.media.asked.retain(|(l, _), _| l != mailbox);

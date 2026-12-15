@@ -320,6 +320,23 @@ describe('chat list and direct chat', () => {
     expect(q('.bubble.own')?.textContent).toContain('lunch at noon?');
   });
 
+  it('a send that finishes after the person moved on does not drop the reply they picked in the other chat', async () => {
+    let finish: (r: { ok: true }) => void = () => undefined;
+    const engine = fakeEngine(baseState({ contacts: [ann, bob], messages: { 'u-bob': [message('b1', 'u-bob', 'see you', false)] } }), {
+      send: () => new Promise((resolve) => { finish = resolve; }),
+    });
+    await show(engine.getState(), { engine });
+    await click(chatRow('Ann'));
+    await type(byLabel('Message text') as HTMLTextAreaElement, 'hi');
+    await click(byLabel('Send message'));
+    await click(chatRow('Bob'));
+    await click(byLabel('Reply to this message'));
+    expect(document.body.textContent).toContain('Replying to');
+    await act(async () => finish({ ok: true }));
+    await settle();
+    expect(document.body.textContent).toContain('Replying to');
+  });
+
   it('reactions and delete for everyone go to the engine; a deleted message becomes a tombstone', async () => {
     const theirs = message('m1', 'u-ann', 'secret', false);
     const engine = await show(baseState({ contacts: [ann], messages: { 'u-ann': [theirs] } }));

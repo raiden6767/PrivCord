@@ -201,8 +201,25 @@ impl Core {
         Ok(())
     }
 
-    /// A conversation is gone: no pin, archive, silence or mute stays for it.
+    /// A chat's unsent draft goes too (cleared, not removed, so the clear also reaches the other devices).
+    pub(super) fn forget_draft(&mut self, conversation: &str) {
+        let key = format!(
+            "{}{}",
+            super::chat_tools::DRAFT_PREFIX,
+            privcord_crypto::kdf::sha256_hex(conversation.as_bytes())
+        );
+        if !self
+            .kv_json::<String>(&kv_for(&key))
+            .unwrap_or_default()
+            .is_empty()
+        {
+            let _ = self.save_pref(&key, serde_json::json!(""));
+        }
+    }
+
+    /// A conversation is gone: no pin, archive, silence, mute or draft stays for it.
     pub(super) fn forget_chat_prefs(&mut self, conversation: &str) {
+        self.forget_draft(conversation);
         let (mut pins, mut archived, mut silent) = (
             self.prefs.pins.clone(),
             self.prefs.archived.clone(),

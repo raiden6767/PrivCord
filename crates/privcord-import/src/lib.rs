@@ -52,6 +52,10 @@ pub enum Source {
     Android,
     /// A backup file made by the apps (or the engine). Importing it adds to what is there and can be done again.
     Backup,
+    /// Changes from another device of the account (the sync log has already settled which change is the newest), in the
+    /// backup's shape. Like a backup, but a friend's name given there replaces the one here: it is a rename made on the
+    /// other device, and kept as it was it would never reach this one.
+    Sync,
 }
 
 impl Source {
@@ -60,6 +64,7 @@ impl Source {
             Self::Desktop => "desktop",
             Self::Android => "android",
             Self::Backup => "backup",
+            Self::Sync => "sync",
         }
     }
 }

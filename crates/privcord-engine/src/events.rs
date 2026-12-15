@@ -171,17 +171,24 @@ impl EventHub {
     }
 
     pub fn publish(&mut self, event: EngineEvent) {
+        self.deliver(event);
+    }
+
+    /// `publish`, saying whether every subscriber got the event (false: some queue was full and dropped it).
+    pub fn deliver(&mut self, event: EngineEvent) -> bool {
         if self.tap_on && self.tap.len() < 400 {
             self.tap.push(describe(&event));
         }
         self.seq += 1;
         let seq = self.seq;
+        let mut delivered = true;
         self.subscribers.retain_mut(|s| {
             // Over its own cap, a game frame is counted as missed without a marker of its own (the marker rides with the
             // next event that gets through), so a flood cannot use up the room kept for notices.
             let is_game = matches!(event, EngineEvent::GameBytes { .. });
             if is_game && s.game_bytes.load(Ordering::SeqCst) >= GAME_BYTES_QUEUE {
                 s.missed.fetch_add(1, Ordering::SeqCst);
+                delivered = false;
                 return true;
             }
             // If this subscriber fell behind and there is room again, say so first so the marker stays in order.
@@ -199,6 +206,7 @@ impl EventHub {
                     }
                     Err(TrySendError::Full(_)) => {
                         s.missed.fetch_add(1, Ordering::SeqCst);
+                        delivered = false;
                         return true;
                     }
                     Err(TrySendError::Disconnected(_)) => return false,
@@ -215,11 +223,13 @@ impl EventHub {
                         s.game_bytes.fetch_sub(1, Ordering::SeqCst);
                     }
                     s.missed.fetch_add(1, Ordering::SeqCst);
+                    delivered = false;
                     true
                 }
                 Err(TrySendError::Disconnected(_)) => false,
             }
         });
+        delivered
     }
 }
 

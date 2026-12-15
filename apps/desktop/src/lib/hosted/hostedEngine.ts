@@ -462,7 +462,9 @@ export class HostedChatEngine implements ChatEngineApi {
 
   /** On the device holding the account key: a code for the new device to scan or type. */
   async startDeviceLink(): Promise<string> {
+    // An earlier link's "linked" or "failed" must not stay on screen while this one starts.
     this.deviceLink = null;
+    this.emit();
     try {
       const code = await this.whenRelaysAnswer(() => this.engine.call<string>('start_device_link'));
       this.scheduleRefresh();
@@ -474,7 +476,9 @@ export class HostedChatEngine implements ChatEngineApi {
 
   /** On the new device: join with the code from the other device. */
   async joinDeviceLink(code: string, name: string): Promise<void> {
+    // An earlier link's "linked" or "failed" must not stay on screen while this one starts.
     this.deviceLink = null;
+    this.emit();
     try {
       await this.whenRelaysAnswer(() => this.engine.call('join_device_link', { code: code.trim(), name: name.trim() || 'Computer' }));
     } catch (e) {
@@ -484,7 +488,9 @@ export class HostedChatEngine implements ChatEngineApi {
 
   /** On the new device: show a QR for the phone to scan (the phone then shows six digits to type here). */
   async startScanLinkOffer(name: string): Promise<string> {
+    // An earlier link's "linked" or "failed" must not stay on screen while this one starts.
     this.deviceLink = null;
+    this.emit();
     try {
       const code = await this.whenRelaysAnswer(() => this.engine.call<string>('start_scan_link_offer', { name: name.trim() || 'Computer' }));
       this.scheduleRefresh();
@@ -507,7 +513,9 @@ export class HostedChatEngine implements ChatEngineApi {
 
   /** On the device holding the account key: a code scanned from the new device's QR. */
   async hostScannedLink(code: string): Promise<void> {
+    // An earlier link's "linked" or "failed" must not stay on screen while this one starts.
     this.deviceLink = null;
+    this.emit();
     try {
       await this.whenRelaysAnswer(() => this.engine.call('host_scanned_link', { code: code.trim() }));
       this.scheduleRefresh();
@@ -979,7 +987,8 @@ export class HostedChatEngine implements ChatEngineApi {
     try {
       const name = await this.engine.call<string>('join_channel', { name: raw });
       this.scheduleRefresh();
-      return name;
+      // The engine answers with the bare name; the screens know a channel by its conversation id.
+      return `chan:${name}`;
     } catch (e) {
       throw new Error(friendly(e));
     }

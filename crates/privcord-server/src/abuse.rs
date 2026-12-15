@@ -135,7 +135,18 @@ impl Guard {
         s.remove(&ip);
         drop(s);
         let until = now_ms + i64::from(minutes.max(1)) * 60_000;
-        lock(&self.blocks).insert(ip, (until, why.to_owned()));
+        let mut b = lock(&self.blocks);
+        // Expired blocks were only forgotten when the same address came back, so blocks from many addresses piled up.
+        if b.len() >= MAX_TRACKED {
+            b.retain(|_, (u, _)| *u > now_ms);
+        }
+        // ponytail: still full of live blocks, the one ending soonest gives way (O(n) only while under that flood).
+        if b.len() >= MAX_TRACKED {
+            if let Some(first) = b.iter().min_by_key(|(_, (u, _))| *u).map(|(ip, _)| *ip) {
+                b.remove(&first);
+            }
+        }
+        b.insert(ip, (until, why.to_owned()));
         true
     }
 
@@ -252,6 +263,24 @@ mod tests {
         assert!(g.strike(ip, "x", 1, 1, 5_000_000));
         assert!(g.unblock(ip));
         assert!(!g.is_blocked(ip, 5_000_001));
+    }
+
+    #[test]
+    fn blocks_from_many_addresses_do_not_pile_up() {
+        let g = Guard::default();
+        let ip = |i: usize| IpAddr::from([10, (i >> 16) as u8, (i >> 8) as u8, i as u8]);
+        for i in 0..MAX_TRACKED {
+            g.strike(ip(i), "x", 1, 1, 0);
+        }
+        // A minute later those have run out: a new block clears them instead of adding to them.
+        g.strike(ip(MAX_TRACKED), "x", 1, 1, 120_000);
+        assert_eq!(lock(&g.blocks).len(), 1);
+        // Full of live blocks, it stays at the cap.
+        for i in 0..=MAX_TRACKED {
+            g.strike(ip(i), "x", 1, 10, 200_000 + i as i64);
+        }
+        assert_eq!(lock(&g.blocks).len(), MAX_TRACKED);
+        assert!(g.is_blocked(ip(MAX_TRACKED), 200_000 + MAX_TRACKED as i64));
     }
 
     #[test]

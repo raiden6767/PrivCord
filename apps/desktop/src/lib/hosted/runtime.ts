@@ -140,6 +140,8 @@ export class HostedRuntime {
   private readonly sending = new Map<string, { peer: string; frames: number; end: number }>();
   private readonly written = new Map<string, number>();
   private readonly queuedTotal = new Map<string, number>();
+  /** Friends the engine sent a frame to with no link here, and was told so (until that `link_down` is done). */
+  private readonly orphaned = new Set<string>();
 
   constructor(private readonly o: RuntimeOptions) {}
 
@@ -706,7 +708,16 @@ export class HostedRuntime {
       if (!ble.sendText(frame)) ble.close();
       return;
     }
-    if (!link) return;
+    if (!link) {
+      // The engine thinks a link to this friend is up, but this page has none (it was reloaded with the engine running in
+      // the shell): every frame would vanish while the chat looks connected, until the engine's liveness gives up. Say
+      // the link is down, once, so the engine redials.
+      if (!this.stopped && !this.orphaned.has(peer)) {
+        this.orphaned.add(peer);
+        void this.o.engine.linkDown(peer).catch(() => undefined).finally(() => this.orphaned.delete(peer));
+      }
+      return;
+    }
     link.outbound.push(frame);
     this.queuedTotal.set(peer, (this.queuedTotal.get(peer) ?? 0) + 1);
     void this.writeOut(peer, link);

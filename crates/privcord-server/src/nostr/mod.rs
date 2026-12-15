@@ -922,22 +922,26 @@ impl Nostr {
 
     /// Housekeeping; call it every second or so. Cheap work runs every call, the rest every minute.
     pub fn sweep(&self, now: i64) {
+        let last = self.last_slow_sweep.load(Ordering::Relaxed);
+        let slow = now.unsigned_abs() >= last + 60;
+        if slow {
+            self.last_slow_sweep
+                .store(now.unsigned_abs(), Ordering::Relaxed);
+            // Also on a relay that keeps no events: every address that ever sent one would otherwise stay here for ever.
+            lock(&self.rates).retain(|_, r| r.1 > now * 1000);
+        }
         let Some(store) = &self.store else {
             return;
         };
         store.sweep(now, 0, 0);
         store.sync();
-        let last = self.last_slow_sweep.load(Ordering::Relaxed);
-        if now.unsigned_abs() >= last + 60 {
-            self.last_slow_sweep
-                .store(now.unsigned_abs(), Ordering::Relaxed);
+        if slow {
             store.sweep(
                 now,
                 i64::try_from(self.limits.keep_days.load(Ordering::Relaxed)).unwrap_or(0) * 86_400,
                 self.cfg.max_events,
             );
             store.compact(false);
-            lock(&self.rates).retain(|_, r| r.1 > now * 1000);
         }
     }
 
@@ -982,5 +986,25 @@ impl Nostr {
         if let Some(s) = &self.store {
             s.compact(true);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_counters_are_forgotten_on_a_relay_that_keeps_no_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = NostrConfig {
+            store_events: false,
+            ..NostrConfig::default()
+        };
+        let n = Nostr::new(cfg, dir.path()).unwrap();
+        assert!(!n.rate_limited("203.0.113.1", 1_000));
+        assert_eq!(lock(&n.rates).len(), 1);
+        n.sweep(1_000);
+        assert_eq!(lock(&n.rates).len(), 0);
     }
 }

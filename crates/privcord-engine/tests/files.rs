@@ -1151,3 +1151,44 @@ fn a_file_is_taken_when_the_disk_has_room_or_cannot_say() {
     let [_, b] = all;
     assert!(file_of(b, &id).is_some());
 }
+
+#[test]
+fn a_member_who_turned_a_group_file_away_is_not_sent_it_anyway() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    // Bob has no room; Carol is linked but does not answer, so the file stays owed to her.
+    b.storage.set_free_bytes(Some(1 << 20));
+    let mut all = [&mut a, &mut b, &mut c];
+    link(&mut all, 0, 1);
+    link(&mut all, 0, 2);
+    let [a, b, _] = all;
+    let id = a
+        .core
+        .send_group_file(&gid, "map.png", "image/png", sample(200_000), None)
+        .unwrap();
+    pump(&mut [&mut *a, &mut *b]);
+    assert!(file_of(b, &id).is_none());
+    // The wait for Bob's answer runs out: his "no" was the answer, so nothing more goes to him.
+    clock.advance(11_000);
+    a.core.tick();
+    let to_bob = a
+        .transport
+        .drain()
+        .into_iter()
+        .filter(|(to, _)| *to == b.uid)
+        .count();
+    assert!(
+        to_bob < 3,
+        "{to_bob} frames went to Bob after he turned the file away"
+    );
+}

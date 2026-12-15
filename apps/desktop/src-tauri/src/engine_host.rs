@@ -418,7 +418,6 @@ impl NotifierCallbacks for PageNotifier {
             return;
         }
         // In the tray: a notification from the shell, with the person's choices.
-        let _ = silent;
         // Like the page: at most three in ten seconds, then one summary, so a backlog after waking is not a flood.
         static BURST: Mutex<(Option<std::time::Instant>, u32)> = Mutex::new((None, 0));
         let summary = {
@@ -444,13 +443,20 @@ impl NotifierCallbacks for PageNotifier {
             preview
         };
         use tauri_plugin_notification::NotificationExt;
-        let _ = self
+        let builder = self
             .0
             .notification()
             .builder()
             .title("New message")
-            .body(body)
-            .show();
+            .body(body);
+        // Like the page: notify-rust plays no sound on Windows unless one is named, so a tray notification was always
+        // mute there; a chat set to silent stays quiet.
+        let builder = if cfg!(windows) && !silent {
+            builder.sound("Default")
+        } else {
+            builder
+        };
+        let _ = builder.show();
     }
 }
 

@@ -479,3 +479,63 @@ fn a_reliable_flood_past_the_frame_budget_fails_only_the_game() {
         ConnectionState::Connected { .. }
     ));
 }
+
+#[test]
+fn channel_reports_that_arrive_after_close_do_not_bring_the_game_back() {
+    let (mut i, mut r) = ready_pair();
+    let au = r.uid.clone();
+    negotiate(&mut i, &mut r);
+    i.core.close_game(&au);
+    drain_events(&mut i);
+    // The platform's channel callbacks raced the close: both report open again.
+    i.core.game_channel_closed(&au, true);
+    i.core.game_channel_open(&au, true);
+    i.core.game_channel_open(&au, false);
+    assert!(drain_events(&mut i)
+        .iter()
+        .all(|e| !matches!(e, EngineEvent::GameReady { .. })));
+    assert!(i.core.send_game(&au, true, b"x").is_err());
+}
+
+#[test]
+fn a_reliable_frame_the_event_queue_drops_fails_the_game() {
+    let (mut i, mut r) = ready_pair();
+    let (iu, au) = (i.uid.clone(), r.uid.clone());
+    negotiate(&mut i, &mut r);
+    drain_events(&mut i);
+    drain_events(&mut r);
+    // Well under the frame budget, but nobody reads events: the reader's game queue fills and drops frames.
+    for _ in 0..300 {
+        i.core.send_game(&au, true, b"x").unwrap();
+    }
+    pump_binary(&mut i, &mut r);
+    let ev = drain_events(&mut r);
+    assert!(ev
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameFailed { peer, .. } if *peer == iu)));
+}
+
+#[test]
+fn a_clock_set_back_does_not_freeze_the_frame_budget() {
+    let (mut i, mut r) = ready_pair();
+    let (iu, au) = (i.uid.clone(), r.uid.clone());
+    negotiate(&mut i, &mut r);
+    i.core.send_game(&au, false, b"x").unwrap();
+    pump_binary(&mut i, &mut r);
+    drain_events(&mut r);
+    // The clock is corrected an hour back; play goes on at a normal pace for a minute.
+    i.clock.advance(-3_600_000);
+    for _ in 0..60 {
+        for _ in 0..100 {
+            i.core.send_game(&au, true, b"x").unwrap();
+        }
+        pump_binary(&mut i, &mut r);
+        let ev = drain_events(&mut r);
+        assert!(
+            ev.iter()
+                .all(|e| !matches!(e, EngineEvent::GameFailed { peer, .. } if *peer == iu)),
+            "the game failed after a clock correction"
+        );
+        i.clock.advance(1_000);
+    }
+}

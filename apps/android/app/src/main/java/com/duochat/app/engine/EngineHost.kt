@@ -165,7 +165,9 @@ object EngineHost {
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
-                if (screenStarted || idleStop?.isActive == true || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
+                // Also while it runs only for a reply from a notification: a message taken in then is delivered and gone from
+                // the relay, so without a notification nobody would know it came.
+                if (screenStarted || idleStop?.isActive == true || replies > 0 || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },

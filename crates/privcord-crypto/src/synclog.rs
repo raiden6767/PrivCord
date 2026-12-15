@@ -825,6 +825,8 @@ pub enum Refused {
     Clone,
     /// Too much is already waiting for gaps to fill; it will be asked for again later.
     PendingFull,
+    /// Written by a removed device after it was removed (a lost or stolen device must not write into the account).
+    Removed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1409,6 +1411,11 @@ impl Replica {
             .get(&e.device)
             .or_else(|| self.vouched.get(&e.device))
             .ok_or(Refused::UnknownDevice)?;
+        // What it wrote before its removal stays valid, so history still verifies. ponytail: the clock is the writer's
+        // own, so this stops the stock app on a stolen device, not a thief who backdates; the sync key rotation does.
+        if device.removed_at.is_some_and(|at| e.hlc.wall > at) {
+            return Err(Refused::Removed);
+        }
         let sig = codec::decode(&e.sig).ok_or(Refused::BadSignature)?;
         let payload = e.signed_bytes().map_err(|_| Refused::Malformed)?;
         if !verify_signature(&device.sign, &sig, &payload) {
@@ -1591,6 +1598,23 @@ mod tests {
         let e = d.writer.append(&d.key, kind, body, now).unwrap();
         assert_eq!(d.replica.receive(e.clone(), now), Outcome::Applied);
         e
+    }
+
+    #[test]
+    fn a_removed_device_is_refused_after_its_removal_but_not_before() {
+        let (account, mut ds, list) = account(2);
+        let Device { key, writer, .. } = &mut ds[1];
+        let before = writer
+            .append(key, kind::MESSAGE, json!({"id": "a", "conv": "c"}), 10)
+            .unwrap();
+        let after = writer
+            .append(key, kind::MESSAGE, json!({"id": "b", "conv": "c"}), 30)
+            .unwrap();
+        let removed = list.with_removed(&account, &writer.device, 20).unwrap();
+        let r = &mut ds[0].replica;
+        r.set_devices(removed);
+        assert_eq!(r.receive(before, 40), Outcome::Applied);
+        assert_eq!(r.receive(after, 40), Outcome::Refused(Refused::Removed));
     }
 
     #[test]

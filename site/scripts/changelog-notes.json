@@ -2075,5 +2075,89 @@
       "changed": "Oversized frames are refused instead of silently lost, and the ordered channel recovers when a frame is lost as the channel closes and reopens.",
       "why": "Without this, a game session could fail for no visible reason."
     }
+  ],
+  "daily-bug-hunt-2026-12-16": [
+    {
+      "title": "Notifications clear when they should, and replies no longer hide new ones",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Reading a chat on another device clears its notification on the phone, settled friend requests leave the shade, a message deleted for everyone leaves its notification, and messages that arrive just after you reply from a notification now notify. Back up now no longer freezes the screen.",
+      "why": "Old notifications stayed readable and new ones could be missed."
+    },
+    {
+      "title": "Linked play stays in sync",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "A closed or failed game can no longer come back on its own, a game ends cleanly instead of silently losing moves when the app falls behind, a clock change no longer drops every frame, and an oversized game message is refused with an error.",
+      "why": "Games could fall out of sync or restart with nobody asking."
+    },
+    {
+      "title": "Groups, files and scheduled messages",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "A file sent to a group with nobody left no longer waits forever, a member who refuses a file is not sent it anyway, leaving a group takes back messages scheduled for it, and a failed save while accepting a friend request keeps the request.",
+      "why": "Messages could look stuck, waste mobile data or vanish."
+    },
+    {
+      "title": "Privacy: emergency delete and removed devices",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "security",
+        "fix"
+      ],
+      "changed": "Emergency delete of a chat also removes its scheduled messages and its draft, and a removed device can no longer write sync changes that your other devices accept.",
+      "why": "Deleted chats could come back, drafts kept syncing, and a lost phone could still change your account."
+    },
+    {
+      "title": "Device linking and sync",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "A renamed friend shows the new name on your other devices, a new device with many files to fetch keeps getting messages after a network drop, old linking codes stop holding relay slots, rotating a phone mid-link no longer resets it, and the desktop no longer shows the previous device as linked while making a new code.",
+      "why": "Linking could look stuck and messages could stop arriving for hours."
+    },
+    {
+      "title": "Desktop fixes",
+      "areas": [
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Joining a public channel opens it, a reply picked in one chat survives a send finishing in another, switching chats while the microphone opens no longer records in the background, tray notifications on Windows make a sound, messages are not dropped after reloading the window, and backup settings no longer switch themselves back on or save to an unexpected folder.",
+      "why": "These caused lost replies, stray recordings and backups that failed quietly."
+    },
+    {
+      "title": "Android connection and storage fixes",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "The Hide my IP switch can always be turned off, switching the Bluetooth mesh off closes connections still being set up, packets back to a connecting phone are no longer slowed to tiny pieces, and a big shared file no longer leaves a full copy in storage.",
+      "why": "Friends could become unreachable with no way to fix it, and storage filled up."
+    },
+    {
+      "title": "Self-hosted server fixes",
+      "areas": [
+        "server",
+        "fix"
+      ],
+      "changed": "Disconnects no longer slowly slow down every connection, a big backlog is delivered in full, one call over its speed limit no longer cuts others, the Nostr relay and block list no longer grow memory without limit, an internal error no longer leaks a connection slot, and the admin call to refuse an event kind works.",
+      "why": "A busy server could slow down, run out of memory or lose queued messages."
+    }
   ]
 }

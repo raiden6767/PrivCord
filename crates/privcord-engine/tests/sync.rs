@@ -5363,3 +5363,71 @@ fn own_devices_sync_over_bluetooth_with_every_frame_under_the_ble_limit() {
         .expect("the big file came over Bluetooth");
     assert!(got.bytes == bytes);
 }
+
+#[test]
+fn many_files_from_another_device_listen_a_few_at_a_time_and_all_arrive() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let ids: Vec<MessageId> = (0..9u8)
+        .map(|n| {
+            phone
+                .core
+                .send_file(
+                    &fran,
+                    &format!("f{n}.bin"),
+                    "application/octet-stream",
+                    vec![n; 1000],
+                    None,
+                )
+                .unwrap()
+        })
+        .collect();
+    for _ in 0..12 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        // A relay connection holds about twenty subscriptions: files must not crowd out the account's own inboxes.
+        let media = laptop
+            .subscribed
+            .iter()
+            .filter(|m| m.starts_with("media-"))
+            .count();
+        assert!(media <= 4, "{media} file mailboxes at once");
+    }
+    for id in &ids {
+        assert!(
+            laptop.core.file(id).unwrap().is_some(),
+            "every file arrives"
+        );
+    }
+}
+
+#[test]
+fn making_a_new_link_code_stops_listening_for_the_old_one() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    phone.online(&mut relay);
+    let before = phone.subscribed.len();
+    phone.core.start_device_link().unwrap();
+    phone.online(&mut relay);
+    assert_eq!(phone.subscribed.len(), before + 1);
+    phone.core.start_device_link().unwrap();
+    phone.online(&mut relay);
+    assert_eq!(
+        phone.subscribed.len(),
+        before + 1,
+        "the first code's mailbox is let go"
+    );
+    phone.core.cancel_device_link();
+    phone.online(&mut relay);
+    assert_eq!(phone.subscribed.len(), before);
+}

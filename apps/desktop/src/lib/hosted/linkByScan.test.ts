@@ -53,6 +53,25 @@ describe('linking a new device by scanning', () => {
     expect((engine as unknown as { deviceLink: unknown }).deviceLink).toEqual({ stage: 'wrong-code' });
   });
 
+  it('clears the last link at once when a new one starts, so its "linked" never shows over the new one', async () => {
+    let answer: (code: string) => void = () => undefined;
+    const bridge: EngineBridge = {
+      start: async () => undefined,
+      stop: async () => undefined,
+      invoke: (command) => (command === 'start_device_link' ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(null)),
+      on: async () => () => undefined,
+    };
+    const engine = new HostedChatEngine({ bridge, ownName: () => '', network: () => ({ signaling: [], turn: [], storeForward: false }) } as never);
+    const inner = engine as unknown as { onEvent(e: unknown): void; emit(): void };
+    inner.onEvent({ DeviceLink: { stage: 'done', name: 'Old laptop' } });
+    inner.emit();
+    expect(engine.getState().deviceLink?.stage).toBe('done');
+    const code = engine.startDeviceLink();
+    expect(engine.getState().deviceLink).toBeNull();
+    answer('link-code');
+    expect(await code).toBe('link-code');
+  });
+
   it('waits for the relay sockets right after start instead of failing on the first tap', async () => {
     let tries = 0;
     const bridge: EngineBridge = {
@@ -81,5 +100,13 @@ describe('linking a new device by scanning', () => {
     await expect(other.engine.startScanLinkOffer('PC')).rejects.toBeInstanceOf(Error);
     expect(Date.now() - started).toBeLessThan(1000);
     expect(other.calls.length).toBe(1);
+  });
+});
+
+describe('public channels', () => {
+  it('hands back the conversation id the chat list uses, so joining opens the channel', async () => {
+    const { engine, calls } = make({ join_channel: 'general' });
+    expect(await engine.joinChannel(' General ')).toBe('chan:general');
+    expect(calls[0]).toEqual(['join_channel', { name: ' General ' }]);
   });
 });

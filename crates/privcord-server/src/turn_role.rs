@@ -497,15 +497,14 @@ pub mod server {
             if !self.allow_private && is_blocked(target.ip()) {
                 return false;
             }
-            if let Some(total) = &self.total {
-                if !take(total, len) {
+            // This allocation's own limit first: a packet it is over its limit for must not be charged to the limit all
+            // allocations share, or one allocation sending far too fast would use up everybody's allowance.
+            if let Some(b) = &self.bucket {
+                if !take(b, len) {
                     return false;
                 }
             }
-            let Some(b) = &self.bucket else {
-                return true;
-            };
-            take(b, len)
+            self.total.as_ref().is_none_or(|total| take(total, len))
         }
     }
 
@@ -745,6 +744,40 @@ pub mod server {
             total: None,
             usage: crate::limits::Usage::unlimited(),
         }
+    }
+
+    #[test]
+    fn an_allocation_over_its_own_limit_does_not_use_up_the_shared_one() {
+        let bucket = |kbps: f64| {
+            Mutex::new(Bucket {
+                tokens: kbps * 125.0,
+                last: Instant::now(),
+                per_sec: kbps * 125.0,
+            })
+        };
+        let total = Arc::new(bucket(80.0)); // 10_000 bytes a second for everyone
+        let guard = |own: f64| Guard {
+            inner: Arc::new(MockConn::default()),
+            live: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            port: 0,
+            public_ip: "34.96.1.10"
+                .parse()
+                .unwrap_or(std::net::Ipv4Addr::LOCALHOST.into()),
+            allow_private: false,
+            bucket: Some(bucket(own)),
+            total: Some(total.clone()),
+            usage: crate::limits::Usage::unlimited(),
+        };
+        let (flood, call) = (guard(8.0), guard(40.0)); // 1_000 and 5_000 bytes a second
+        let to: SocketAddr = "8.8.8.8:3478"
+            .parse()
+            .unwrap_or(SocketAddr::from(([8, 8, 8, 8], 3478)));
+        let passed = (0..100).filter(|_| flood.allows(to, 500)).count();
+        assert_eq!(passed, 2, "the flood gets its own second's worth");
+        assert!(
+            call.allows(to, 4_000),
+            "and the other call still has the shared allowance"
+        );
     }
 
     pub struct TurnServer {

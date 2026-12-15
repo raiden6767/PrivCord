@@ -161,9 +161,34 @@ impl Core {
         Ok(())
     }
 
+    /// A new link replaces the one in progress: stop listening on its mailbox (it was left subscribed for the rest of the
+    /// run, one more of the few subscriptions a relay connection holds each time a code was made again).
+    fn drop_link(&mut self) {
+        if let Some(LinkState::Hosting { mailbox, .. } | LinkState::Joining { mailbox, .. }) =
+            self.link.take()
+        {
+            self.ports.transport.signal_unsubscribe(&mailbox);
+        }
+    }
+
+    /// Listens on the link mailbox and posts the request; on failure nothing is left subscribed.
+    fn open_join(&mut self, mailbox: &str, request: &str) -> Result<(), ErrorCode> {
+        self.drop_link();
+        self.ports
+            .transport
+            .signal_subscribe(mailbox)
+            .map_err(|_| ErrorCode::NoSignaling)?;
+        if !self.link_put(mailbox, STEP_REQUEST, request) {
+            self.ports.transport.signal_unsubscribe(mailbox);
+            return Err(ErrorCode::NoSignaling);
+        }
+        Ok(())
+    }
+
     fn begin_hosting(&mut self, secret: link::Secret) -> Result<(), ErrorCode> {
         let mailbox = link::mailbox(&secret);
         let host = Host::new(secret, &mut *self.ports.entropy)?;
+        self.drop_link();
         self.ports
             .transport
             .signal_subscribe(&mailbox)
@@ -191,13 +216,7 @@ impl Core {
         let now = self.now();
         let (joiner, request) =
             Joiner::start(secret, &device, name, now, &mut *self.ports.entropy)?;
-        self.ports
-            .transport
-            .signal_subscribe(&mailbox)
-            .map_err(|_| ErrorCode::NoSignaling)?;
-        if !self.link_put(&mailbox, STEP_REQUEST, &request) {
-            return Err(ErrorCode::NoSignaling);
-        }
+        self.open_join(&mailbox, &request)?;
         self.link = Some(LinkState::Joining {
             joiner,
             mailbox,
@@ -235,13 +254,7 @@ impl Core {
         let now = self.now();
         let (joiner, request) =
             Joiner::start(secret, &device, name, now, &mut *self.ports.entropy)?;
-        self.ports
-            .transport
-            .signal_subscribe(&mailbox)
-            .map_err(|_| ErrorCode::NoSignaling)?;
-        if !self.link_put(&mailbox, STEP_REQUEST, &request) {
-            return Err(ErrorCode::NoSignaling);
-        }
+        self.open_join(&mailbox, &request)?;
         self.link = Some(LinkState::Joining {
             joiner,
             mailbox,

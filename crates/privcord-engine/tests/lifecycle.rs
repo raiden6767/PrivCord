@@ -496,12 +496,21 @@ fn deleting_local_chat_history_preserves_the_contact_and_open_connection() {
     connect(&mut a, &mut b);
     let old = a.core.send_message(&b.uid, "old history", None).unwrap();
     pump(&mut a, &mut b);
+    let draft = r#"{"text":"half-written secret","expected":""}"#;
+    a.core
+        .chat_tool("set_draft", b.uid.as_str(), draft)
+        .unwrap();
 
     let report = a
         .core
         .kill_switch_conversation(ConversationId::Direct(b.uid.clone()), false);
     assert!(report.summarize().complete, "{report:?}");
     assert!(a.storage.messages().unwrap().is_empty());
+    assert_eq!(
+        a.core.chat_tool("draft", b.uid.as_str(), "").unwrap(),
+        r#""""#,
+        "the chat's unsent draft is deleted with it"
+    );
     assert!(a
         .core
         .snapshot()
@@ -2402,4 +2411,34 @@ fn a_reply_sent_through_the_relay_keeps_its_quote() {
     let quote = got.reply_to.expect("with its quote");
     assert_eq!(quote.id, id.as_str());
     assert_eq!(quote.preview, "read me");
+}
+
+#[test]
+fn deleting_a_chat_takes_back_the_messages_scheduled_for_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let at = 1_700_000_000_000 + 3_600_000;
+    a.core
+        .schedule_message(b.uid.as_str(), false, "secret plan", at)
+        .unwrap();
+    let own = a.core.own_uid().unwrap().clone();
+    a.core
+        .schedule_message(own.as_str(), false, "note", at)
+        .unwrap();
+    let report = a
+        .core
+        .kill_switch_conversation(ConversationId::Direct(b.uid.clone()), false);
+    assert!(report.summarize().complete, "{report:?}");
+    let left: Vec<String> = a.core.scheduled().into_iter().map(|s| s.text).collect();
+    assert_eq!(left, ["note"]);
+    // When the time comes nothing goes to Bob.
+    clock.advance(3_600_000);
+    a.core.tick();
+    assert!(a
+        .storage
+        .messages()
+        .unwrap()
+        .iter()
+        .all(|r| r.message.text != "secret plan"));
 }

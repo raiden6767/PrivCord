@@ -12,6 +12,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Weekly encrypted backups into a folder the person chose (on the phone, an SD card, or a synced cloud folder). The
@@ -47,7 +49,13 @@ object AutoBackup {
     }
 
     /** Makes a backup when one is due (or [force]). Returns null when nothing was due, else whether it worked. */
-    suspend fun runIfDue(c: Context, export: suspend (String) -> Result<String>, force: Boolean = false): Boolean? {
+    // The file is written through the folder's provider (often a cloud app) and can be tens of MB: never on the main
+    // thread, where "Back up now" used to freeze the screen until Android offered to close the app.
+    suspend fun runIfDue(c: Context, export: suspend (String) -> Result<String>, force: Boolean = false): Boolean? = withContext(Dispatchers.IO) {
+        runDue(c, export, force)
+    }
+
+    private suspend fun runDue(c: Context, export: suspend (String) -> Result<String>, force: Boolean): Boolean? {
         val tree = folder(c) ?: return null
         val now = System.currentTimeMillis()
         if (!force && now - lastAt(c) < EVERY_MS) return null

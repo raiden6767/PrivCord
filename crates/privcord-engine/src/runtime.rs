@@ -1206,6 +1206,13 @@ impl EngineHandle {
         reliable: bool,
         bytes: Vec<u8>,
     ) -> Result<(), ErrorCode> {
+        // Checked here, not only in the engine: a frame refused there is fire-and-forget and would vanish unreported.
+        if bytes.len()
+            > privcord_domain::limits::MAX_GAME_FRAME_BYTES
+                - privcord_crypto::game_channel::FRAME_OVERHEAD
+        {
+            return Err(ErrorCode::MessageTooLong);
+        }
         self.push(Command::SendGame {
             peer: peer.clone(),
             reliable,

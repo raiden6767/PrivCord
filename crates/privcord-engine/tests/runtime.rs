@@ -286,3 +286,16 @@ async fn a_file_goes_in_from_a_path_and_out_to_a_path_in_pieces() {
     assert!(e.save_file_to(&unknown, &out).unwrap().is_none());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn an_oversized_game_frame_is_refused_to_the_caller_not_dropped_silently() {
+    let (h, _events) = EngineHandle::start(ports(Arc::new(Wire::default()))).unwrap();
+    h.create_identity().await.unwrap();
+    let me = h.snapshot().await.unwrap().own_uid.unwrap();
+    let too_big = vec![0u8; privcord_domain::limits::MAX_GAME_FRAME_BYTES];
+    assert_eq!(
+        h.send_game(&me, true, too_big),
+        Err(ErrorCode::MessageTooLong)
+    );
+    h.shutdown().await.unwrap();
+}
