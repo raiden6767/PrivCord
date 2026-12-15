@@ -90,11 +90,13 @@ object CrashLog {
             val readable = trace?.let { bytes ->
                 String(bytes, Charsets.ISO_8859_1).split(Regex("[^\\x20-\\x7e]+")).filter { it.length >= 6 }.joinToString("\n")
             }.orEmpty()
+            // The signal, fault address and frames with their library offsets (the text scrape below loses every number).
+            val decoded = trace?.let(Tombstone::summary)?.let { "$it\n" }.orEmpty()
             file(context).writeText(
                 "uptimeMs=0\n" +
                     "PrivCord ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
                     "${Build.MANUFACTURER} ${Build.MODEL} · ${if (native) "native crash" else "crash"}\n\n" +
-                    "${scrub(info.description.orEmpty())}\n\n" + scrub(readable).take(20_000),
+                    "${scrub(info.description.orEmpty())}\n\n" + decoded + scrub(readable).take(if (decoded.isEmpty()) 20_000 else 12_000),
             )
         }
     }
