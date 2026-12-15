@@ -2007,5 +2007,73 @@
       "changed": "The time a friend read your message is the first time they read it, and opening a direct chat clears its unread badge in the chat list straight away.",
       "why": "The read time moved later with every repeated receipt, and the badge stayed until something else changed."
     }
+  ],
+  "905d70d": [
+    {
+      "title": "A half-received file no longer sits below newer messages",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "An incoming file that stalls now stays in its place in the chat and clears itself after a while if the sender goes offline. The sender is tracked per person, so group chats behave the same way.",
+      "why": "A file that stopped at 96% could stay pinned at the bottom of a group chat with every newer message above it."
+    }
+  ],
+  "f6a8b63": [
+    {
+      "title": "Clearer progress, backups and erase report on Android",
+      "areas": [
+        "android"
+      ],
+      "changed": "Progress bars for half-sent files clear when the send ends, a saved backup no longer fails because tidying old ones failed, nearby (LAN) listening backs off after errors, and the erase report now describes file transfers and attachments accurately.",
+      "why": "Stuck bars, busy retry loops and an inaccurate erase report were confusing and could waste battery."
+    }
+  ],
+  "1806117": [
+    {
+      "title": "Daily bug hunt: 39 fixes",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "A batch of reliability fixes across chat, connections and file transfers, including a guard against a crash when a connection closes while it is still in use.",
+      "why": "Small bugs found by a daily review, fixed together."
+    }
+  ],
+  "2855f08": [
+    {
+      "title": "Crash reports show where a native crash happened",
+      "areas": [
+        "android"
+      ],
+      "changed": "When the app closes because of a native crash, the saved report now includes the crash type, address and the code location, instead of a scrape of raw text.",
+      "why": "Reports from crashes deep inside system libraries could not be traced to a cause."
+    }
+  ],
+  "f23d237": [
+    {
+      "title": "Groundwork for playing networked games with a friend",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "The engine can open two extra encrypted channels with a friend, one ordered and one fast, for game or app data. It is not exposed in the app screens yet.",
+      "why": "It lets apps send their own data directly between devices with no server in between."
+    }
+  ],
+  "9eecb4d": [
+    {
+      "title": "Fixes for the new friend-to-friend data channels",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "Oversized frames are refused instead of silently lost, and the ordered channel recovers when a frame is lost as the channel closes and reopens.",
+      "why": "Without this, a game session could fail for no visible reason."
+    }
   ]
 }
