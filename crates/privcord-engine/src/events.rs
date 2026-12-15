@@ -7,7 +7,7 @@
 
 use crate::api::EngineEvent;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
     mpsc::{
         sync_channel, Receiver, RecvError, RecvTimeoutError, SyncSender, TryRecvError, TrySendError,
     },
@@ -16,10 +16,15 @@ use std::sync::{
 use std::time::Duration;
 
 pub const SUBSCRIBER_QUEUE: usize = 256;
+/// Most queued `GameBytes` per subscriber. Game frames can arrive in floods; capping them leaves the rest of the queue
+/// free, so a notice like `GameFailed` or `GameClosed` is never lost behind them.
+const GAME_BYTES_QUEUE: usize = 192;
 
 struct Subscriber {
     tx: SyncSender<(u64, EngineEvent)>,
     missed: Arc<AtomicU64>,
+    /// `GameBytes` events queued and not yet read.
+    game_bytes: Arc<AtomicUsize>,
 }
 
 pub struct EventHub {
@@ -78,10 +83,19 @@ fn describe(e: &EngineEvent) -> (String, String) {
 pub struct EventStream {
     rx: Receiver<(u64, EngineEvent)>,
     missed: Arc<AtomicU64>,
+    game_bytes: Arc<AtomicUsize>,
     last_seq: u64,
 }
 
 impl EventStream {
+    fn note(&mut self, item: (u64, EngineEvent)) -> (u64, EngineEvent) {
+        self.last_seq = item.0;
+        if matches!(item.1, EngineEvent::GameBytes { .. }) {
+            self.game_bytes.fetch_sub(1, Ordering::SeqCst);
+        }
+        item
+    }
+
     fn lagged(&mut self) -> Option<(u64, EngineEvent)> {
         let missed = self.missed.swap(0, Ordering::SeqCst);
         (missed > 0).then_some((self.last_seq, EngineEvent::Lagged { missed }))
@@ -89,20 +103,14 @@ impl EventStream {
 
     pub fn try_recv(&mut self) -> Result<(u64, EngineEvent), TryRecvError> {
         match self.rx.try_recv() {
-            Ok(item) => {
-                self.last_seq = item.0;
-                Ok(item)
-            }
+            Ok(item) => Ok(self.note(item)),
             Err(e) => self.lagged().ok_or(e),
         }
     }
 
     pub fn recv(&mut self) -> Result<(u64, EngineEvent), RecvError> {
         match self.rx.recv() {
-            Ok(item) => {
-                self.last_seq = item.0;
-                Ok(item)
-            }
+            Ok(item) => Ok(self.note(item)),
             Err(e) => self.lagged().ok_or(e),
         }
     }
@@ -112,10 +120,7 @@ impl EventStream {
         timeout: Duration,
     ) -> Result<(u64, EngineEvent), RecvTimeoutError> {
         match self.rx.recv_timeout(timeout) {
-            Ok(item) => {
-                self.last_seq = item.0;
-                Ok(item)
-            }
+            Ok(item) => Ok(self.note(item)),
             Err(e) => self.lagged().ok_or(e),
         }
     }
@@ -134,13 +139,16 @@ impl EventHub {
     pub fn subscribe(&mut self) -> EventStream {
         let (tx, rx) = sync_channel(SUBSCRIBER_QUEUE);
         let missed = Arc::new(AtomicU64::new(0));
+        let game_bytes = Arc::new(AtomicUsize::new(0));
         self.subscribers.push(Subscriber {
             tx,
             missed: missed.clone(),
+            game_bytes: game_bytes.clone(),
         });
         EventStream {
             rx,
             missed,
+            game_bytes,
             last_seq: self.seq,
         }
     }
@@ -169,6 +177,13 @@ impl EventHub {
         self.seq += 1;
         let seq = self.seq;
         self.subscribers.retain_mut(|s| {
+            // Over its own cap, a game frame is counted as missed without a marker of its own (the marker rides with the
+            // next event that gets through), so a flood cannot use up the room kept for notices.
+            let is_game = matches!(event, EngineEvent::GameBytes { .. });
+            if is_game && s.game_bytes.load(Ordering::SeqCst) >= GAME_BYTES_QUEUE {
+                s.missed.fetch_add(1, Ordering::SeqCst);
+                return true;
+            }
             // If this subscriber fell behind and there is room again, say so first so the marker stays in order.
             let pending = s.missed.load(Ordering::SeqCst);
             if pending > 0 {
@@ -189,14 +204,57 @@ impl EventHub {
                     Err(TrySendError::Disconnected(_)) => return false,
                 }
             }
+            // Only this thread adds to the count (readers only subtract), so the check above cannot be overtaken.
+            if is_game {
+                s.game_bytes.fetch_add(1, Ordering::SeqCst);
+            }
             match s.tx.try_send((seq, event.clone())) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
+                    if is_game {
+                        s.game_bytes.fetch_sub(1, Ordering::SeqCst);
+                    }
                     s.missed.fetch_add(1, Ordering::SeqCst);
                     true
                 }
                 Err(TrySendError::Disconnected(_)) => false,
             }
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use privcord_domain::UserId;
+
+    fn game_bytes() -> EngineEvent {
+        EngineEvent::GameBytes {
+            peer: UserId::new("p").unwrap(),
+            reliable: true,
+            bytes: vec![1],
+        }
+    }
+
+    #[test]
+    fn a_full_queue_does_not_leak_game_slots() {
+        let mut hub = EventHub::default();
+        let mut stream = hub.subscribe();
+        for _ in 0..SUBSCRIBER_QUEUE + 1 {
+            hub.publish(EngineEvent::ContactAdded {
+                uid: UserId::new("c").unwrap(),
+            });
+        }
+        for _ in 0..GAME_BYTES_QUEUE + 50 {
+            hub.publish(game_bytes());
+        }
+        while stream.try_recv().is_ok() {}
+        // Drained: game frames flow again.
+        hub.publish(game_bytes());
+        assert!(matches!(
+            stream.try_recv(),
+            Ok((_, EngineEvent::GameBytes { .. }))
+        ));
     }
 }

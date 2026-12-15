@@ -468,16 +468,12 @@ fn a_reliable_flood_past_the_frame_budget_fails_only_the_game() {
     for _ in 0..4_100 {
         i.core.send_game(&au, true, b"x").unwrap();
     }
-    // Deliver in slices and drain as we go: the event queue is small and would drop the failure notice itself.
-    let mut failed = false;
-    for (peer, reliable, bytes) in i.transport.drain_binary() {
-        assert_eq!(peer, r.uid);
-        r.core.game_bytes_received(&iu, reliable, &bytes);
-        failed |= drain_events(&mut r)
-            .iter()
-            .any(|e| matches!(e, EngineEvent::GameFailed { peer, .. } if *peer == iu));
-    }
-    assert!(failed);
+    // Nobody reads events during the flood: the queue fills with game bytes, yet the failure notice must still arrive.
+    pump_binary(&mut i, &mut r);
+    let ev = drain_events(&mut r);
+    assert!(ev
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameFailed { peer, .. } if *peer == iu)));
     assert!(matches!(
         state_of(&r, &iu),
         ConnectionState::Connected { .. }
