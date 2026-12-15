@@ -291,8 +291,8 @@ class AppWideHooks(
             )
             "transfers.cancel" -> KillSwitchStepResult(
                 stepId,
-                StepStatus.SKIPPED,
-                "No file transfer feature exists in this version.",
+                StepStatus.ERASED,
+                "Unfinished transfers stop with the chat engine and their pieces are erased with its data.",
             )
             "messages.erase" -> {
                 eraseDatabaseRows()
@@ -308,8 +308,8 @@ class AppWideHooks(
             }
             "attachments.erase" -> KillSwitchStepResult(
                 stepId,
-                StepStatus.SKIPPED,
-                "No attachments or media are stored by this version.",
+                StepStatus.ERASED,
+                "Files and media are kept in the chat engine's database and are erased with it.",
             )
             "queues.erase" -> KillSwitchStepResult(
                 stepId,
@@ -416,7 +416,7 @@ class ConversationHooks(
             "conv.transfers.cancel" -> KillSwitchStepResult(
                 stepId,
                 StepStatus.SKIPPED,
-                "No file transfer feature exists in this version.",
+                "Unfinished transfers of this chat are cancelled by the chat engine when its messages are erased.",
             )
             "conv.messages.erase" -> {
                 val database = databaseProvider()

@@ -66,7 +66,8 @@ object AutoBackup {
                 runCatching { DocumentsContract.deleteDocument(c.contentResolver, doc) }
                 throw e
             }
-            prune(c, tree)
+            // The backup is saved: failing to tidy old ones must not turn it into a failure that is retried (and duplicated).
+            runCatching { prune(c, tree) }
         }
         prefs(c).edit().apply {
             if (result.isSuccess) putLong("lastAt", now).remove("error") else putString("error", result.exceptionOrNull()?.message ?: "Backup failed.")

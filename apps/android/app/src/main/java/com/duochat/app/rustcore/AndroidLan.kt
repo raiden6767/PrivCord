@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -107,7 +108,11 @@ class AndroidLan(
             val buf = ByteArray(2048)
             while (running && isActive) {
                 val packet = DatagramPacket(buf, buf.size)
-                if (runCatching { socket.receive(packet) }.isFailure || !discover()) continue
+                if (runCatching { socket.receive(packet) }.isFailure) {
+                    delay(RETRY_PAUSE_MS) // a socket that keeps failing must not spin the CPU
+                    continue
+                }
+                if (!discover()) continue
                 val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
                 val peer = seen(text) ?: continue
                 if (!peer.initiator || connections.containsKey(peer.address)) continue
@@ -129,7 +134,11 @@ class AndroidLan(
         // Connections in: only another device of ours, saying so with a beacon of its own.
         scope.launch(Dispatchers.IO) {
             while (running && isActive) {
-                val s = runCatching { listener.accept() }.getOrNull() ?: continue
+                val s = runCatching { listener.accept() }.getOrNull()
+                if (s == null) {
+                    delay(RETRY_PAUSE_MS)
+                    continue
+                }
                 val admitted = synchronized(connectionLock) {
                     running && discover() && handshakes.size < MAX_HANDSHAKES && handshakes.add(s)
                 }
@@ -257,6 +266,7 @@ class AndroidLan(
         const val IDLE_BEACON_MS = 30_000L
         const val CONNECTED_WINDOW_MS = 8_000L
         const val MAX_HANDSHAKES = 8
+        const val RETRY_PAUSE_MS = 250L
         const val MAX_LINE = 512 * 1024
 
         /** The longest first line (a beacon) taken from a connection that has proved nothing yet. */

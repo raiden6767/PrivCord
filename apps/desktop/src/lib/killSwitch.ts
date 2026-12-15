@@ -210,7 +210,7 @@ export function createConversationKillSwitchExecutor(
         case 'conv.transfers.cancel': {
           return {
             status: 'skipped',
-            details: 'No file transfer feature exists in this version.',
+            details: 'Unfinished transfers of this chat are cancelled by the chat engine when its messages are erased.',
           };
         }
         case 'conv.messages.erase': {
