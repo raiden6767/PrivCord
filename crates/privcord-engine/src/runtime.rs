@@ -7,7 +7,7 @@
 
 use crate::core::{free_space_needed, FileBody, InvitePreview};
 use crate::{
-    api::{DesktopWindow, MessagePage, SendRecipient, Snapshot},
+    api::{DesktopWindow, GameOpenAction, MessagePage, SendRecipient, Snapshot},
     core::{Core, LinkSecurity, Ports},
     error::ErrorCode,
     events::EventStream,
@@ -128,6 +128,30 @@ enum Command {
     Frame {
         peer: UserId,
         text: String,
+    },
+    OpenGame {
+        peer: UserId,
+        reply: Reply<GameOpenAction>,
+    },
+    CloseGame {
+        peer: UserId,
+    },
+    /// Fire-and-forget like `Frame`: game frames flow at frame rate, so they
+    /// queue like inbound frames and report trouble as events, not replies.
+    SendGame {
+        peer: UserId,
+        reliable: bool,
+        bytes: Vec<u8>,
+    },
+    GameBytes {
+        peer: UserId,
+        reliable: bool,
+        bytes: Vec<u8>,
+    },
+    GameChannel {
+        peer: UserId,
+        reliable: bool,
+        open: bool,
     },
     Snapshot(Reply<Snapshot>),
     SnapshotRecent(usize, Reply<Snapshot>),
@@ -659,6 +683,31 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
         } => drop(reply.send(core.link_up_with(&peer, path, security))),
         Command::LinkDown { peer } => core.link_down(&peer),
         Command::Frame { peer, text } => core.frame_received(&peer, &text),
+        Command::OpenGame { peer, reply } => drop(reply.send(core.open_game(&peer))),
+        Command::CloseGame { peer } => core.close_game(&peer),
+        Command::SendGame {
+            peer,
+            reliable,
+            bytes,
+        } => {
+            let _ = core.send_game(&peer, reliable, &bytes);
+        }
+        Command::GameBytes {
+            peer,
+            reliable,
+            bytes,
+        } => core.game_bytes_received(&peer, reliable, &bytes),
+        Command::GameChannel {
+            peer,
+            reliable,
+            open,
+        } => {
+            if open {
+                core.game_channel_open(&peer, reliable);
+            } else {
+                core.game_channel_closed(&peer, reliable);
+            }
+        }
         Command::Snapshot(r) => drop(r.send(Ok(core.snapshot()))),
         Command::SnapshotRecent(n, r) => drop(r.send(Ok(core.snapshot_recent(n)))),
         Command::DesktopSnapshot {
@@ -1133,6 +1182,55 @@ impl EngineHandle {
         self.push(Command::Frame {
             peer: peer.clone(),
             text,
+        })
+    }
+
+    /// Ask for linked play with a peer (the binary game channels). The reply
+    /// says what the platform must do next; see `GameOpenAction`.
+    pub async fn open_game(&self, peer: &UserId) -> Result<GameOpenAction, ErrorCode> {
+        self.ask(|reply| Command::OpenGame {
+            peer: peer.clone(),
+            reply,
+        })
+        .await
+    }
+    /// Stop wanting linked play with a peer.
+    pub fn close_game(&self, peer: &UserId) -> Result<(), ErrorCode> {
+        self.push(Command::CloseGame { peer: peer.clone() })
+    }
+    /// Send one game frame (`reliable` picks the ordered channel). Fire and
+    /// forget: failures surface as `GameFailed` events.
+    pub fn send_game(
+        &self,
+        peer: &UserId,
+        reliable: bool,
+        bytes: Vec<u8>,
+    ) -> Result<(), ErrorCode> {
+        self.push(Command::SendGame {
+            peer: peer.clone(),
+            reliable,
+            bytes,
+        })
+    }
+    /// An adapter hands over a binary game frame it received.
+    pub fn game_bytes_received(
+        &self,
+        peer: &UserId,
+        reliable: bool,
+        bytes: Vec<u8>,
+    ) -> Result<(), ErrorCode> {
+        self.push(Command::GameBytes {
+            peer: peer.clone(),
+            reliable,
+            bytes,
+        })
+    }
+    /// An adapter reports one of a peer's game channels open or closed.
+    pub fn game_channel(&self, peer: &UserId, reliable: bool, open: bool) -> Result<(), ErrorCode> {
+        self.push(Command::GameChannel {
+            peer: peer.clone(),
+            reliable,
+            open,
         })
     }
 

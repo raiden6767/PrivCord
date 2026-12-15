@@ -85,7 +85,7 @@ fn hello_payload(
     Ok(format!("duochat-sc-v1|{own_uid}|{peer_uid}|{thumb}|{nonce}").into_bytes())
 }
 
-fn frame_iv(counter: u64) -> [u8; 12] {
+pub(crate) fn frame_iv(counter: u64) -> [u8; 12] {
     let mut iv = crate::kdf::blank::<12>();
     iv[4..].copy_from_slice(&counter.to_be_bytes());
     iv

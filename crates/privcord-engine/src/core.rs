@@ -64,6 +64,7 @@ mod chat_tools;
 mod devices;
 mod diag;
 mod filestream;
+mod game;
 mod health;
 mod invites;
 mod keys;
@@ -254,6 +255,20 @@ struct Peer {
     offer_out_at: i64,
     offer_in: Option<String>,
     offer_in_at: i64,
+    /// Linked-play renegotiation: same bookkeeping as the first offer, kept
+    /// apart so a renegotiation never disturbs the connection setup above.
+    roffer_out: Option<String>,
+    roffer_out_at: i64,
+    roffer_in: Option<String>,
+    roffer_in_at: i64,
+    /// The peer said it supports linked play, and with which game crypto.
+    /// Capabilities belong to the peer (their app version), so this survives
+    /// a relink; the session keys in `game` do not.
+    game_caps: Option<String>,
+    /// Linked play with this peer was asked for and not closed or failed.
+    game_wanted: bool,
+    /// This link session's game channels (keyed at PQ establishment).
+    game: Option<game::GameLink>,
     /// Protocol v2: the post-quantum channel inside the link. The link carries nothing else until it is ready.
     pq: Option<Box<PqChannel>>,
     /// The handshake above must be done by this time, or the link is dropped and made again.
@@ -286,6 +301,13 @@ impl Peer {
             linked_at: 0,
             offer_in: None,
             offer_in_at: 0,
+            roffer_out: None,
+            roffer_out_at: 0,
+            roffer_in: None,
+            roffer_in_at: 0,
+            game_caps: None,
+            game_wanted: false,
+            game: None,
             as_me: None,
         }
     }
@@ -1097,6 +1119,7 @@ impl Core {
     /// The adapter lost the link. Identity and message state are untouched; only the session ends.
     pub fn link_down(&mut self, peer: &UserId) {
         self.diag("link", "link down", peer.as_str());
+        self.game_link_down(peer);
         self.media_link_down(peer);
         if let Some(p) = self.peers.get_mut(peer) {
             p.session = None;
@@ -1121,6 +1144,7 @@ impl Core {
 
     fn fail(&mut self, peer: &UserId, reason: ConnectionFailure) {
         self.diag("link", "link failed", &format!("{peer} reason={reason:?}"));
+        self.game_link_down(peer);
         self.media_link_down(peer);
         if let Some(p) = self.peers.get_mut(peer) {
             p.session = None;
@@ -1309,6 +1333,8 @@ impl Core {
             p.attempts = 0;
         }
         self.step(peer, ConnectionEvent::Established(path));
+        // Key this session's game channels and announce linked-play support.
+        self.game_established(peer);
         self.keys_on_link(peer);
         if self.is_own_person(peer) {
             // Another device of ours: only sync and files travel here.
@@ -1542,6 +1568,8 @@ impl Core {
                     &json!({ "v": PROTOCOL_VERSION, "kind": "pong", "at": at }),
                 );
             }
+            // Linked-play support. Unknown to older apps, which ignore it.
+            Some("game_caps") => self.on_game_caps(peer, frame),
             _ => {}
         }
     }
@@ -2205,6 +2233,8 @@ impl Core {
             self.fail(&peer, ConnectionFailure::Timeout);
             self.ports.transport.close(&peer);
         }
+        // A linked-play opening that never completes fails the game only.
+        self.game_timeouts();
         let ready: Vec<UserId> = self
             .peers
             .iter()

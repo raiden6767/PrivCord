@@ -16,6 +16,7 @@ use crate::{
     aead,
     canonical::canonical_json,
     error::CryptoError,
+    game_channel::GameKeys,
     identity::{jwk_of, public_key_from_jwk, verify_signature, Identity},
     kdf::hkdf_expand,
     pq::{
@@ -192,6 +193,9 @@ pub struct PqChannel {
     got: Option<(Vec<u8>, Zeroizing<[u8; 32]>)>,
     send: Option<Chain>,
     recv: Option<Chain>,
+    /// Directional keys for the binary game channels, derived from the same
+    /// root as the chains when the handshake finishes (`finish`).
+    game_keys: Option<GameKeys>,
     /// The handshake is over (its ML-KEM secrets were dropped); a repeated hello or ciphertext is refused.
     done: bool,
 }
@@ -234,12 +238,20 @@ impl PqChannel {
             got: None,
             send: None,
             recv: None,
+            game_keys: None,
             done: false,
         })
     }
 
     pub fn ready(&self) -> bool {
         self.send.is_some() && self.recv.is_some()
+    }
+
+    /// The directional keys for this side's binary game channels, once the
+    /// handshake is done. They are derived from the PQ root with their own
+    /// labels, so they never coincide with a chat chain key.
+    pub fn game_keys(&self) -> Option<GameKeys> {
+        self.game_keys.clone()
     }
 
     /// Our signed hello.
@@ -330,6 +342,41 @@ impl PqChannel {
         )?;
         let low = Zeroizing::new(hkdf_expand::<32>(&root, b"duocord-pq-v2|low->high")?);
         let high = Zeroizing::new(hkdf_expand::<32>(&root, b"duocord-pq-v2|high->low")?);
+        // The game channels' keys come from the same root under their own
+        // labels. They are static for this session (no ratchet): see
+        // `game_channel` for the trade-off.
+        let rel_low = Zeroizing::new(hkdf_expand::<32>(
+            &root,
+            b"duocord-pq-v2-game|rel|low->high",
+        )?);
+        let rel_high = Zeroizing::new(hkdf_expand::<32>(
+            &root,
+            b"duocord-pq-v2-game|rel|high->low",
+        )?);
+        let unrel_low = Zeroizing::new(hkdf_expand::<32>(
+            &root,
+            b"duocord-pq-v2-game|unrel|low->high",
+        )?);
+        let unrel_high = Zeroizing::new(hkdf_expand::<32>(
+            &root,
+            b"duocord-pq-v2-game|unrel|high->low",
+        )?);
+        let (game_rel_send, game_rel_recv) = if low_is_me {
+            (rel_low, rel_high)
+        } else {
+            (rel_high, rel_low)
+        };
+        let (game_unrel_send, game_unrel_recv) = if low_is_me {
+            (unrel_low, unrel_high)
+        } else {
+            (unrel_high, unrel_low)
+        };
+        self.game_keys = Some(GameKeys {
+            reliable_send: game_rel_send,
+            reliable_recv: game_rel_recv,
+            unreliable_send: game_unrel_send,
+            unreliable_recv: game_unrel_recv,
+        });
         let (send, recv) = if low_is_me { (low, high) } else { (high, low) };
         self.send = Some(Chain {
             key: send,
@@ -446,6 +493,35 @@ mod tests {
             );
             let back = cb.encrypt(&m).unwrap();
             assert_eq!(ca.decrypt(&back).unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn game_keys_agree_in_both_directions_and_differ_from_chat_and_each_other() {
+        let (mut ca, mut cb, a, b) = pair();
+        assert!(
+            ca.game_keys().is_none(),
+            "no game keys before the handshake"
+        );
+        connect(&mut ca, &mut cb, &a, &b);
+        let ka = ca.game_keys().unwrap();
+        let kb = cb.game_keys().unwrap();
+        // Each side's send key is the other's receive key, per channel.
+        assert_eq!(*ka.reliable_send, *kb.reliable_recv);
+        assert_eq!(*ka.reliable_recv, *kb.reliable_send);
+        assert_eq!(*ka.unreliable_send, *kb.unreliable_recv);
+        assert_eq!(*ka.unreliable_recv, *kb.unreliable_send);
+        // The four keys are all different (no label collisions).
+        let all = [
+            &*ka.reliable_send,
+            &*ka.reliable_recv,
+            &*ka.unreliable_send,
+            &*ka.unreliable_recv,
+        ];
+        for i in 0..all.len() {
+            for j in (i + 1)..all.len() {
+                assert_ne!(all[i], all[j], "game keys {i} and {j} collide");
+            }
         }
     }
 

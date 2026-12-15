@@ -308,6 +308,19 @@ pub trait Transport: Send + Sync {
         Err(TransportError::NotConnected)
     }
 
+    /// Queue one binary game frame. `reliable` selects the ordered game
+    /// channel; without it the latency-sensitive unordered one. A transport
+    /// with no WebRTC game channels keeps this default and linked play over
+    /// it simply fails; text sending is unaffected either way.
+    fn send_binary(
+        &self,
+        _peer: &UserId,
+        _frame: &[u8],
+        _reliable: bool,
+    ) -> Result<(), TransportError> {
+        Err(TransportError::NotConnected)
+    }
+
     /// The engine decided a link is dead (nothing heard for too long): drop it so the adapter can dial again.
     fn close(&self, _peer: &UserId) {}
 

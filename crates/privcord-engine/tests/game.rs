@@ -1,0 +1,397 @@
+//! Linked play (binary game channels) through two engines with fake radios
+//! and a fake signaling service. The platform's part — creating channels on
+//! a live WebRTC connection after renegotiation — is played by the test:
+//! fake descriptions go through the real sealed signaling, and the test
+//! reports the channels open, exactly as an adapter will.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use privcord_crypto::rng::SeededEntropy;
+use privcord_domain::{
+    privacy::ContactTrust,
+    signaling::PutKind,
+    state::{ConnectionPath, ConnectionState},
+    ConversationId, UserId,
+};
+use privcord_engine::SignalMessage;
+use privcord_engine::{Core, EngineEvent, EventStream, GameFailReason, GameOpenAction, Ports};
+use privcord_ports::testing::{
+    FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport, SignalOp,
+};
+use std::sync::Arc;
+
+struct Node {
+    core: Core,
+    transport: Arc<RecordingTransport>,
+    clock: Arc<FakeClock>,
+    events: EventStream,
+    uid: UserId,
+}
+
+fn node(seed: &str, clock: &Arc<FakeClock>) -> Node {
+    let (storage, secure, transport) = (
+        MemoryStorage::new(),
+        MemorySecureStore::new(),
+        RecordingTransport::new(),
+    );
+    let mut core = Core::new(Ports {
+        storage: storage.clone(),
+        secure: secure.clone(),
+        transport: transport.clone(),
+        clock: clock.clone(),
+        notifier: RecordingNotifier::new(),
+        entropy: Box::new(SeededEntropy::new(seed)),
+    })
+    .unwrap();
+    let events = core.subscribe();
+    core.create_identity().unwrap();
+    let uid = core.own_uid().unwrap().clone();
+    Node {
+        core,
+        transport,
+        clock: clock.clone(),
+        events,
+        uid,
+    }
+}
+
+fn befriend(a: &mut Node, b: &mut Node) {
+    let (ac, bc) = (
+        a.core.own_card(Some("A")).unwrap(),
+        b.core.own_card(Some("B")).unwrap(),
+    );
+    a.core.add_contact(&bc, ContactTrust::Verified).unwrap();
+    b.core.add_contact(&ac, ContactTrust::Verified).unwrap();
+}
+
+fn pump(a: &mut Node, b: &mut Node) {
+    loop {
+        let (fa, fb) = (a.transport.drain(), b.transport.drain());
+        if fa.is_empty() && fb.is_empty() {
+            return;
+        }
+        for (_, f) in fa {
+            b.core.frame_received(&a.uid, &f);
+        }
+        for (_, f) in fb {
+            a.core.frame_received(&b.uid, &f);
+        }
+    }
+}
+
+fn connect(a: &mut Node, b: &mut Node) {
+    a.transport.set_connected(&b.uid, true);
+    b.transport.set_connected(&a.uid, true);
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    a.core.link_up(&b.uid, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&a.uid, ConnectionPath::DirectLan).unwrap();
+    pump(a, b);
+}
+
+fn pass_time(a: &mut Node, b: &mut Node, ms: i64) {
+    let mut left = ms;
+    while left > 0 {
+        let step = left.min(2_000);
+        a.clock.advance(step);
+        left -= step;
+        a.core.tick();
+        b.core.tick();
+        pump(a, b);
+    }
+}
+
+fn drain_events(n: &mut Node) -> Vec<EngineEvent> {
+    let mut out = Vec::new();
+    while let Ok((_, e)) = n.events.try_recv() {
+        out.push(e);
+    }
+    out
+}
+
+fn put_blobs(n: &Node) -> Vec<(String, String, PutKind)> {
+    n.transport
+        .drain_signals()
+        .into_iter()
+        .filter_map(|o| match o {
+            SignalOp::Put {
+                mailbox,
+                blob,
+                kind,
+                ..
+            } => Some((mailbox, blob, kind)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The two nodes as (initiator, answerer): the lower uid offers.
+fn sides<'a>(a: &'a mut Node, b: &'a mut Node) -> (&'a mut Node, &'a mut Node) {
+    if a.uid.as_str() < b.uid.as_str() {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// Play the platform's part of the renegotiation: the initiator asks to
+/// open, fake descriptions travel sealed, and both sides report their game
+/// channels open.
+fn negotiate(initiator: &mut Node, answerer: &mut Node) {
+    assert_eq!(
+        answerer.core.open_game(&initiator.uid).unwrap(),
+        GameOpenAction::WaitForPeer
+    );
+    assert_eq!(
+        initiator.core.open_game(&answerer.uid).unwrap(),
+        GameOpenAction::OfferRenegotiation
+    );
+    initiator.transport.drain_signals();
+    initiator
+        .core
+        .send_signal(
+            &answerer.uid,
+            &SignalMessage::RenegotiateOffer("v=0 roffer".into()),
+        )
+        .unwrap();
+    let puts = put_blobs(initiator);
+    assert_eq!(puts.len(), 1);
+    assert_eq!(puts[0].2, PutKind::Sig);
+    answerer.core.signal_blob(&puts[0].0, &puts[0].1);
+    assert!(drain_events(answerer).iter().any(|e| matches!(
+        e,
+        EngineEvent::SignalReceived {
+            message: SignalMessage::RenegotiateOffer(s), ..
+        } if s == "v=0 roffer"
+    )));
+
+    answerer.transport.drain_signals();
+    answerer
+        .core
+        .send_signal(
+            &initiator.uid,
+            &SignalMessage::RenegotiateAnswer("v=0 roanswer".into()),
+        )
+        .unwrap();
+    let back = put_blobs(answerer);
+    assert_eq!(back.len(), 1);
+    initiator.core.signal_blob(&back[0].0, &back[0].1);
+    assert!(drain_events(initiator).iter().any(|e| matches!(
+        e,
+        EngineEvent::SignalReceived {
+            message: SignalMessage::RenegotiateAnswer(s), ..
+        } if s == "v=0 roanswer"
+    )));
+
+    let (iu, au) = (initiator.uid.clone(), answerer.uid.clone());
+    for n in [&mut *initiator, &mut *answerer] {
+        let peer = if n.uid == iu { &au } else { &iu };
+        n.core.game_channel_open(peer, true);
+        n.core.game_channel_open(peer, false);
+    }
+}
+
+fn pump_binary(from: &mut Node, to: &mut Node) {
+    for (peer, reliable, bytes) in from.transport.drain_binary() {
+        assert_eq!(peer, to.uid);
+        to.core.game_bytes_received(&from.uid, reliable, &bytes);
+    }
+}
+
+fn state_of(n: &Node, who: &UserId) -> ConnectionState {
+    n.core
+        .snapshot()
+        .contacts
+        .iter()
+        .find(|c| &c.uid == who)
+        .unwrap()
+        .connection
+}
+
+fn texts(n: &Node, with: &UserId) -> Vec<String> {
+    n.core
+        .snapshot()
+        .messages
+        .into_iter()
+        .find(|(c, _)| c == &ConversationId::Direct(with.clone()))
+        .map(|(_, v)| v.into_iter().map(|m| m.text).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn linked_play_flows_on_both_game_channels_and_chat_is_untouched() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    // Both sides announced game support during link-up, inside PQ.
+    assert!(drain_events(&mut a)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameCaps { .. })));
+    assert!(drain_events(&mut b)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameCaps { .. })));
+
+    let (initiator, answerer) = sides(&mut a, &mut b);
+    let (iu, au) = (initiator.uid.clone(), answerer.uid.clone());
+    negotiate(initiator, answerer);
+    assert!(drain_events(initiator)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameReady { peer } if *peer == au)));
+    assert!(drain_events(answerer)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameReady { peer } if *peer == iu)));
+
+    // Reliable bytes one way, unordered the other; both arrive intact.
+    initiator
+        .core
+        .send_game(&au, true, b"hello-reliable")
+        .unwrap();
+    pump_binary(initiator, answerer);
+    assert!(drain_events(answerer).iter().any(|e| matches!(
+        e,
+        EngineEvent::GameBytes { reliable: true, bytes, .. } if bytes == b"hello-reliable"
+    )));
+    answerer.core.send_game(&iu, false, b"snapshot-7").unwrap();
+    pump_binary(answerer, initiator);
+    assert!(drain_events(initiator).iter().any(|e| matches!(
+        e,
+        EngineEvent::GameBytes { reliable: false, bytes, .. } if bytes == b"snapshot-7"
+    )));
+
+    // Chat over the same link still works as before.
+    initiator.core.send_message(&au, "hi bob", None).unwrap();
+    pump(initiator, answerer);
+    assert_eq!(texts(answerer, &iu), vec!["hi bob".to_string()]);
+    assert!(matches!(
+        state_of(initiator, &au),
+        ConnectionState::Connected { .. }
+    ));
+}
+
+#[test]
+fn a_renegotiation_offer_from_the_wrong_side_is_ignored() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let (initiator, answerer) = sides(&mut a, &mut b);
+    drain_events(initiator);
+    drain_events(answerer);
+
+    // The answerer (not the initiator) tries to renegotiate: dropped.
+    answerer.transport.drain_signals();
+    answerer
+        .core
+        .send_signal(
+            &initiator.uid,
+            &SignalMessage::RenegotiateOffer("v=0 wrong way".into()),
+        )
+        .unwrap();
+    let puts = put_blobs(answerer);
+    assert_eq!(puts.len(), 1);
+    initiator.core.signal_blob(&puts[0].0, &puts[0].1);
+    assert!(drain_events(initiator)
+        .iter()
+        .all(|e| !matches!(e, EngineEvent::SignalReceived { .. })));
+}
+
+#[test]
+fn garbage_on_the_reliable_channel_fails_the_game_not_the_chat() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let (initiator, answerer) = sides(&mut a, &mut b);
+    let (iu, au) = (initiator.uid.clone(), answerer.uid.clone());
+    negotiate(initiator, answerer);
+    drain_events(initiator);
+    drain_events(answerer);
+
+    answerer
+        .core
+        .game_bytes_received(&iu, true, b"garbage-frame-bytes-1234");
+    assert!(drain_events(answerer).iter().any(|e| matches!(
+        e,
+        EngineEvent::GameFailed { peer, reason }
+            if *peer == iu && *reason == GameFailReason::CryptoMismatch
+    )));
+
+    // The chat link never noticed.
+    initiator
+        .core
+        .send_message(&au, "still here", None)
+        .unwrap();
+    pump(initiator, answerer);
+    assert_eq!(texts(answerer, &iu), vec!["still here".to_string()]);
+    assert!(matches!(
+        state_of(answerer, &iu),
+        ConnectionState::Connected { .. }
+    ));
+}
+
+#[test]
+fn an_opening_that_never_completes_times_out() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let (initiator, answerer) = sides(&mut a, &mut b);
+    assert_eq!(
+        initiator.core.open_game(&answerer.uid).unwrap(),
+        GameOpenAction::OfferRenegotiation
+    );
+    drain_events(initiator);
+    // No renegotiation, no channels: 16 s of ticks fail the game only.
+    pass_time(initiator, answerer, 16_000);
+    assert!(drain_events(initiator).iter().any(|e| matches!(
+        e,
+        EngineEvent::GameFailed { reason, .. } if *reason == GameFailReason::ChannelsTimeout
+    )));
+}
+
+#[test]
+fn a_relink_rekeys_the_game_and_reopens_it_when_wanted() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let (initiator, answerer) = sides(&mut a, &mut b);
+    let (iu, au) = (initiator.uid.clone(), answerer.uid.clone());
+    negotiate(initiator, answerer);
+    initiator
+        .core
+        .send_game(&au, true, b"first-session")
+        .unwrap();
+    pump_binary(initiator, answerer);
+    drain_events(initiator);
+    drain_events(answerer);
+
+    // The link drops on both ends (as adapters report), then comes back.
+    initiator.core.link_down(&au);
+    answerer.core.link_down(&iu);
+    assert!(drain_events(initiator)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameClosed { .. })));
+    connect(initiator, answerer);
+    // The wish stood, so the initiator is asked to renegotiate again, and
+    // the new session's keys carry the next match.
+    assert!(drain_events(initiator).iter().any(|e| matches!(
+        e,
+        EngineEvent::GameRenegotiationRequested { peer } if *peer == au
+    )));
+    negotiate(initiator, answerer);
+    initiator
+        .core
+        .send_game(&au, true, b"second-session")
+        .unwrap();
+    pump_binary(initiator, answerer);
+    assert!(drain_events(answerer).iter().any(|e| matches!(
+        e,
+        EngineEvent::GameBytes { bytes, .. } if bytes == b"second-session"
+    )));
+}

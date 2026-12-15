@@ -371,6 +371,8 @@ impl Core {
             SignalMessage::Ready => "Ready",
             SignalMessage::Offer(_) => "Offer",
             SignalMessage::Answer(_) => "Answer",
+            SignalMessage::RenegotiateOffer(_) => "RenegotiateOffer",
+            SignalMessage::RenegotiateAnswer(_) => "RenegotiateAnswer",
         };
         self.diag(
             "link",
@@ -403,7 +405,31 @@ impl Core {
                     None => json!({ "t": "answer", "sdp": sdp }),
                 }
             }
+            SignalMessage::RenegotiateOffer(sdp) => {
+                // Linked play: like an offer, but on the connection that is
+                // already up. Its id bookkeeping is kept apart (roffer_*), so
+                // a renegotiation never disturbs connection setup.
+                let mut raw = [0u8; 8];
+                self.ports.entropy.fill(&mut raw)?;
+                let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+                let link = self
+                    .peers
+                    .entry(peer.clone())
+                    .or_insert_with(super::Peer::offline);
+                link.roffer_out = Some(id.clone());
+                link.roffer_out_at = now.max(link.roffer_out_at.saturating_add(1));
+                json!({ "t": "roffer", "sdp": sdp, "o": id, "at": link.roffer_out_at })
+            }
+            SignalMessage::RenegotiateAnswer(sdp) => {
+                match self.peers.get(peer).and_then(|p| p.roffer_in.clone()) {
+                    Some(id) => json!({ "t": "roanswer", "sdp": sdp, "o": id }),
+                    None => json!({ "t": "roanswer", "sdp": sdp }),
+                }
+            }
         };
+        if matches!(message, SignalMessage::RenegotiateOffer(_)) {
+            self.game_roffer_sent(peer);
+        }
         self.put_sealed(peer, &payload, PutKind::Sig, LIVE_TTL_SEC)
     }
 
@@ -612,6 +638,57 @@ impl Core {
                     self.hub.publish(EngineEvent::SignalReceived {
                         peer: from,
                         message: SignalMessage::Answer(sdp.to_owned()),
+                    });
+                }
+            }
+            Some("roffer") => {
+                // Linked play: the initiator renegotiates the connection that
+                // is already up to add the game channels. Accepted only from
+                // the initiator, only with negotiated game support, and only
+                // on a ready (PQ-established) link — unlike a first offer, a
+                // busy talking link is exactly what this expects.
+                let Some(sdp) = text("sdp") else { return };
+                if is_initiator(own.as_str(), from.as_str()) {
+                    return;
+                }
+                let Some(peer) = self.peers.get(&from) else {
+                    return;
+                };
+                if peer.game_caps.is_none() || !peer.ready() {
+                    return;
+                }
+                let at = payload.get("at").and_then(Value::as_i64);
+                if let (Some(at), prev) = (at, peer.roffer_in_at) {
+                    if at < prev && prev - at < OFFER_REPLAY_WINDOW_MS {
+                        return;
+                    }
+                }
+                if let Some(p) = self.peers.get_mut(&from) {
+                    p.roffer_in = text("o").map(str::to_owned);
+                    if let Some(at) = at {
+                        p.roffer_in_at = at;
+                    }
+                }
+                self.game_roffer_received(&from);
+                self.hub.publish(EngineEvent::SignalReceived {
+                    peer: from,
+                    message: SignalMessage::RenegotiateOffer(sdp.to_owned()),
+                });
+            }
+            Some("roanswer") => {
+                // Only an answer to the renegotiation offer we are waiting on.
+                let waiting = self.peers.get(&from).and_then(|p| p.roffer_out.as_deref());
+                if text("o").is_none() || text("o") != waiting {
+                    return;
+                }
+                if let (true, Some(sdp)) = (is_initiator(own.as_str(), from.as_str()), text("sdp"))
+                {
+                    if let Some(p) = self.peers.get_mut(&from) {
+                        p.roffer_out = None;
+                    }
+                    self.hub.publish(EngineEvent::SignalReceived {
+                        peer: from,
+                        message: SignalMessage::RenegotiateAnswer(sdp.to_owned()),
                     });
                 }
             }

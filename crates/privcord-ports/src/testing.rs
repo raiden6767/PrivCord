@@ -457,6 +457,7 @@ impl SecureStore for MemorySecureStore {
 #[derive(Debug, Default)]
 pub struct RecordingTransport {
     sent: Mutex<Vec<(UserId, String)>>,
+    binary: Mutex<Vec<(UserId, bool, Vec<u8>)>>,
     connected: Mutex<Vec<UserId>>,
     raw: Mutex<Vec<(String, String)>>,
     closed: Mutex<Vec<UserId>>,
@@ -512,6 +513,10 @@ impl RecordingTransport {
     pub fn drain(&self) -> Vec<(UserId, String)> {
         std::mem::take(&mut *lock(&self.sent))
     }
+    /// Every binary game frame (`peer`, `reliable`, bytes) since the last call.
+    pub fn drain_binary(&self) -> Vec<(UserId, bool, Vec<u8>)> {
+        std::mem::take(&mut *lock(&self.binary))
+    }
 }
 
 impl Transport for RecordingTransport {
@@ -524,6 +529,18 @@ impl Transport for RecordingTransport {
     }
     fn send_raw(&self, link: &str, frame: &str) -> Result<(), TransportError> {
         lock(&self.raw).push((link.to_owned(), frame.to_owned()));
+        Ok(())
+    }
+    fn send_binary(
+        &self,
+        peer: &UserId,
+        frame: &[u8],
+        reliable: bool,
+    ) -> Result<(), TransportError> {
+        if !lock(&self.connected).contains(peer) {
+            return Err(TransportError::NotConnected);
+        }
+        lock(&self.binary).push((peer.clone(), reliable, frame.to_vec()));
         Ok(())
     }
     fn close(&self, peer: &UserId) {

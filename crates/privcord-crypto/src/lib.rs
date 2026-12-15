@@ -19,6 +19,7 @@ pub mod channel;
 pub mod devices;
 pub mod e2ee;
 pub mod error;
+pub mod game_channel;
 pub mod group;
 pub mod group_coordinator;
 pub mod identity;

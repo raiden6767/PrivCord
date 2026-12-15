@@ -278,6 +278,9 @@ pub enum SignalKindDto {
     Ready,
     Offer,
     Answer,
+    /// Linked-play renegotiation of the live connection (adds game channels).
+    RenegotiateOffer,
+    RenegotiateAnswer,
 }
 
 /// How long a published blob should live.
@@ -926,6 +929,33 @@ pub enum EventDto {
         missed: u64,
     },
     ShutDown,
+    /// A peer said it supports linked play (binary game channels).
+    GameCaps {
+        peer: String,
+    },
+    /// We must create the game channels on the live connection and renegotiate.
+    GameRenegotiationRequested {
+        peer: String,
+    },
+    /// Both binary game channels to this peer are open and keyed.
+    GameReady {
+        peer: String,
+    },
+    /// Linked play with this peer failed; `reason` is a stable code.
+    GameFailed {
+        peer: String,
+        reason: String,
+    },
+    /// The game channels to this peer closed.
+    GameClosed {
+        peer: String,
+    },
+    /// One decrypted game frame from a peer.
+    GameBytes {
+        peer: String,
+        reliable: bool,
+        bytes: Vec<u8>,
+    },
 }
 
 fn event_dto(e: EngineEvent) -> EventDto {
@@ -1031,6 +1061,12 @@ fn event_dto(e: EngineEvent) -> EventDto {
                 privcord_engine::SignalMessage::Ready => (SignalKindDto::Ready, None),
                 privcord_engine::SignalMessage::Offer(s) => (SignalKindDto::Offer, Some(s)),
                 privcord_engine::SignalMessage::Answer(s) => (SignalKindDto::Answer, Some(s)),
+                privcord_engine::SignalMessage::RenegotiateOffer(s) => {
+                    (SignalKindDto::RenegotiateOffer, Some(s))
+                }
+                privcord_engine::SignalMessage::RenegotiateAnswer(s) => {
+                    (SignalKindDto::RenegotiateAnswer, Some(s))
+                }
             };
             EventDto::SignalReceived {
                 peer: peer.to_string(),
@@ -1040,6 +1076,31 @@ fn event_dto(e: EngineEvent) -> EventDto {
         }
         EngineEvent::Lagged { missed } => EventDto::Lagged { missed },
         EngineEvent::ShutDown => EventDto::ShutDown,
+        EngineEvent::GameCaps { peer } => EventDto::GameCaps {
+            peer: peer.to_string(),
+        },
+        EngineEvent::GameRenegotiationRequested { peer } => EventDto::GameRenegotiationRequested {
+            peer: peer.to_string(),
+        },
+        EngineEvent::GameReady { peer } => EventDto::GameReady {
+            peer: peer.to_string(),
+        },
+        EngineEvent::GameFailed { peer, reason } => EventDto::GameFailed {
+            peer: peer.to_string(),
+            reason: reason.code().to_string(),
+        },
+        EngineEvent::GameClosed { peer } => EventDto::GameClosed {
+            peer: peer.to_string(),
+        },
+        EngineEvent::GameBytes {
+            peer,
+            reliable,
+            bytes,
+        } => EventDto::GameBytes {
+            peer: peer.to_string(),
+            reliable,
+            bytes,
+        },
     }
 }
 
@@ -1496,6 +1557,12 @@ impl PrivcordEngine {
             (SignalKindDto::Ready, _) => privcord_engine::SignalMessage::Ready,
             (SignalKindDto::Offer, Some(s)) => privcord_engine::SignalMessage::Offer(s),
             (SignalKindDto::Answer, Some(s)) => privcord_engine::SignalMessage::Answer(s),
+            (SignalKindDto::RenegotiateOffer, Some(s)) => {
+                privcord_engine::SignalMessage::RenegotiateOffer(s)
+            }
+            (SignalKindDto::RenegotiateAnswer, Some(s)) => {
+                privcord_engine::SignalMessage::RenegotiateAnswer(s)
+            }
             _ => return Err(FfiError::InvalidArgument),
         };
         self.misc(Op::SendSignal {

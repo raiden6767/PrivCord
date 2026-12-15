@@ -28,6 +28,14 @@ pub const MAX_FILE_NAME: usize = 120;
 pub const MAX_INCOMING_PER_PEER: usize = 2;
 pub const MAX_FILE_CHUNKS: usize = MAX_FILE_BYTES.div_ceil(FILE_CHUNK_BYTES);
 pub const MAX_CHANNEL_NAME: usize = 32;
+/// The reliable binary game channel on a peer's WebRTC connection (linked play; carries the fps-net reliable stream).
+pub const GAME_CHANNEL_RELIABLE: &str = "duochat-game";
+/// The unreliable binary game channel: ordered:false with no retransmits, for latency-sensitive snapshots and inputs.
+pub const GAME_CHANNEL_UNRELIABLE: &str = "duochat-game-unrel";
+/// Largest binary game frame (counter prefix included in what the sender hands over is the plaintext; this bounds the wire frame).
+pub const MAX_GAME_FRAME_BYTES: usize = 64 * 1024;
+/// The game crypto negotiation string in the `game_caps` frame: directional keys derived from the established PQ root.
+pub const GAME_CRYPTO_V1: &str = "pq-game-v1";
 pub const MAX_CHANNEL_TEXT: usize = 500;
 pub const MESH_MAX_TTL: u32 = 7;
 pub const MESH_CARRY_MS: u64 = 30 * 60 * 1000;
