@@ -609,7 +609,10 @@ class RustChatEngine(
         val e = engine ?: return
         withContext(Dispatchers.IO) { sendZone(e); loadPrefs(e) }
         val active = openChat
-        val snapshot = runCatching { readChatWindow(e, active) }.getOrNull() ?: return
+        val snapshot = runCatching { readChatWindow(e, active) }
+            // A snapshot that cannot be read leaves the screen as it was: say so in the diagnostics instead of nowhere.
+            .onFailure { com.duochat.app.engine.Diag.log("engine", "snapshot failed", it.message.orEmpty().take(120)) }
+            .getOrNull() ?: return
         if (visible && active != null && active == openChat) {
             val before = last?.conversations?.firstOrNull { it.id == active }?.unread ?: 0u
             val after = snapshot.conversations.firstOrNull { it.id == active }?.unread ?: 0u
