@@ -457,3 +457,29 @@ fn probe_b_reliable_frame_lost_across_a_channel_close_fails_the_next_game() {
         "after a close and reopen the next frame was not delivered; events: {ev:?}"
     );
 }
+
+#[test]
+fn a_reliable_flood_past_the_frame_budget_fails_only_the_game() {
+    let (mut i, mut r) = ready_pair();
+    let (iu, au) = (i.uid.clone(), r.uid.clone());
+    negotiate(&mut i, &mut r);
+    drain_events(&mut i);
+    drain_events(&mut r);
+    for _ in 0..4_100 {
+        i.core.send_game(&au, true, b"x").unwrap();
+    }
+    // Deliver in slices and drain as we go: the event queue is small and would drop the failure notice itself.
+    let mut failed = false;
+    for (peer, reliable, bytes) in i.transport.drain_binary() {
+        assert_eq!(peer, r.uid);
+        r.core.game_bytes_received(&iu, reliable, &bytes);
+        failed |= drain_events(&mut r)
+            .iter()
+            .any(|e| matches!(e, EngineEvent::GameFailed { peer, .. } if *peer == iu));
+    }
+    assert!(failed);
+    assert!(matches!(
+        state_of(&r, &iu),
+        ConnectionState::Connected { .. }
+    ));
+}
