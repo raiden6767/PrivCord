@@ -188,6 +188,14 @@ fn reconnect_recovers_older_and_same_time_items_from_each_relay() {
         let expected = json!({ "op": "sub", "mailbox": mailbox, "since": 0 });
         assert_eq!(sends(&action.actions, url), [expected.to_string()]);
     }
+    // A fresh socket's replay is passed on again (the engine drops true repeats, and retries what it could not handle
+    // before); within one socket a repeat is still one blob.
+    assert_eq!(
+        m.socket_message(RELAY, &frame(&first, 500), 40_002)
+            .events
+            .len(),
+        1
+    );
     assert!(m
         .socket_message(RELAY, &frame(&first, 500), 40_002)
         .events

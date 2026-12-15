@@ -890,8 +890,11 @@ impl Core {
                         .get(&(o.message_id.clone(), o.recipient.clone()))
                     {
                         None => true,
+                        // After the list runs out, keep posting at its last interval: a friend offline for
+                        // longer than the relay keeps a copy still gets the message.
                         Some((at, tries)) => RELAY_REPOST_AFTER_MS
                             .get(tries.saturating_sub(1))
+                            .or(RELAY_REPOST_AFTER_MS.last())
                             .is_some_and(|wait| now - at >= *wait),
                     }
             })

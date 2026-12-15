@@ -19,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let relay = Relay::new(cfg.relay.clone(), None, 1_700_000_000_000).with_nostr(Arc::new(nostr));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
-    let conn = Conn { id: 1, tx, pending: Arc::new(AtomicUsize::new(0)), total: Arc::new(AtomicUsize::new(0)), limit: 1 << 20 };
+    let conn = Conn { id: 1, tx, pending: Arc::new(AtomicUsize::new(0)), total: Arc::new(AtomicUsize::new(0)), limit: 1 << 20, kick: Arc::new(std::sync::atomic::AtomicBool::new(false)) };
     let mut session = Session::default();
     let mut now = 1_700_000_000_000i64;
     for line in data.split(|b| *b == b'\n').take(200) {

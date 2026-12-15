@@ -71,7 +71,8 @@ internal fun ShareToChatDialog(
             state.groups.any { it.groupId == chat.id && it.iAmMember }
     }.sortedBy { it.id != state.uid }
     val target = draft.destination
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    // Keyed by what is shared: a new share from another app starts with no chat picked, not the last share's.
+    var chosen by rememberSaveable(draft.text, draft.files) { mutableStateOf<String?>(null) }
     val destination = destinations.firstOrNull { it.id == (target ?: chosen) }
     AlertDialog(
         onDismissRequest = { if (!sending) dismiss() },

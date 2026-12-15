@@ -237,6 +237,8 @@ struct Peer {
     early_hello: Option<(Value, i64)>,
     /// Files arriving from them right now.
     files: FileAssembler,
+    /// When each of those last moved (an offer or a chunk): a sender that paused or deleted one tells us nothing.
+    file_seen: HashMap<MessageId, i64>,
     /// When anything last arrived on this link.
     liveness: LivenessMonitor,
     last_ping_at: i64,
@@ -271,6 +273,7 @@ impl Peer {
             group_only: None,
             early_hello: None,
             files: FileAssembler::new(),
+            file_seen: HashMap::new(),
             liveness: LivenessMonitor::new(0),
             last_ping_at: 0,
             attempts: 0,
@@ -982,7 +985,9 @@ impl Core {
             Some(_) => privcord_crypto::identity::uid_from_keys(&sign, &dh)?.to_string(),
             None => peer.to_string(),
         };
-        // A new link replaces any older state for this person.
+        // A new link replaces any older state for this person. A hello that overtook this link-up
+        // report is kept across that reset: the peer sends it only once.
+        let early_hello = self.peers.get_mut(peer).and_then(|p| p.early_hello.take());
         if self
             .peers
             .get(peer)
@@ -1064,10 +1069,8 @@ impl Core {
             return Ok(());
         }
         let now = self.now();
-        let early = self
-            .peers
-            .get_mut(peer)
-            .and_then(|p| p.early_hello.take())
+        let early = early_hello
+            .or_else(|| self.peers.get_mut(peer).and_then(|p| p.early_hello.take()))
             .filter(|(_, at)| now - at <= EARLY_HELLO_MS);
         if let Some((hello, _)) = early {
             self.handshake_frame(peer, &hello);
@@ -1103,6 +1106,7 @@ impl Core {
         self.checkpoint_files(peer);
         if let Some(p) = self.peers.get_mut(peer) {
             p.files.clear();
+            p.file_seen.clear();
         }
         self.retry_files_now(peer);
         self.step(peer, ConnectionEvent::Closed);
@@ -1125,6 +1129,7 @@ impl Core {
         self.checkpoint_files(peer);
         if let Some(p) = self.peers.get_mut(peer) {
             p.files.clear();
+            p.file_seen.clear();
         }
         self.retry_files_now(peer);
         self.step(peer, ConnectionEvent::Failed(reason));
@@ -1672,7 +1677,9 @@ impl Core {
         if others_pending && matches!(next, DeliveryState::Delivered | DeliveryState::Read) {
             next = current;
         }
-        let read_at = (next == DeliveryState::Read).then(|| self.now());
+        // The first READ sets the time; a later one (another device, a resent receipt) keeps it.
+        let read_at =
+            (next == DeliveryState::Read && current != DeliveryState::Read).then(|| self.now());
         let ops = [
             StorageOp::SetDelivery {
                 id: id.clone(),
@@ -1733,9 +1740,9 @@ impl Core {
         let current = self.messages.meta(&id).map(|m| m.delivery_state);
         // In a group one person refusing does not make the message a failure for everybody else: it only fails when
         // nobody else has it and nobody else is still to get it.
-        let fail = !in_group
-            || (!others_pending
-                && matches!(current, Some(DeliveryState::Queued | DeliveryState::Sent)));
+        // A device that declines after another of the person's devices already took the message does not undo that.
+        let fail = matches!(current, Some(DeliveryState::Queued | DeliveryState::Sent))
+            && (!in_group || !others_pending);
         let mut ops = vec![StorageOp::RemoveOutbox {
             message_id: id.clone(),
             recipient: who.clone(),
@@ -2001,6 +2008,7 @@ impl Core {
                 sender == peer
             });
         let now = self.now();
+        let any = !ids.is_empty();
         for id in ids {
             self.ports.storage.apply(&[StorageOp::SetDelivery {
                 id: id.clone(),
@@ -2012,6 +2020,10 @@ impl Core {
             if !self.send_read_receipt(peer, &id, now) {
                 self.owe_read_receipt(peer, &id, now);
             }
+        }
+        // Like a group being read: screens that only follow events (the chat list, another window) clear the unread badge.
+        if any {
+            self.hub.publish(EngineEvent::SettingsChanged);
         }
         Ok(())
     }
@@ -3228,6 +3240,9 @@ impl Core {
             self.decline(peer, &id, DeclineReason::TooLarge);
             return;
         }
+        if !continuing {
+            self.free_quiet_transfers(peer);
+        }
         let outcome = if continuing {
             BeginOutcome::Ok
         } else {
@@ -3257,6 +3272,10 @@ impl Core {
         };
         match outcome {
             BeginOutcome::Ok => {
+                let now = self.now();
+                if let Some(p) = self.peers.get_mut(peer) {
+                    p.file_seen.insert(id.clone(), now);
+                }
                 let conversation = match group {
                     None => Some(ConversationId::Direct(who.clone())),
                     Some(g) => GroupId::new(g.as_str()).ok().map(ConversationId::Group),
@@ -3274,6 +3293,37 @@ impl Core {
             }
             BeginOutcome::TooLarge => self.decline(peer, &id, DeclineReason::TooLarge),
             BeginOutcome::Busy => self.decline(peer, &id, DeclineReason::Busy),
+        }
+    }
+
+    /// Transfers from this person that have not moved for a while (the sender paused or deleted them, which nothing
+    /// tells us) give up their slot: kept as a checkpoint, so they go on from there if the sender comes back. Without
+    /// this, two paused files blocked every other file from that person until the link dropped.
+    fn free_quiet_transfers(&mut self, peer: &UserId) {
+        const QUIET_MS: i64 = 60_000;
+        let now = self.now();
+        let quiet: Vec<MessageId> = self
+            .peers
+            .get(peer)
+            .map(|p| {
+                p.files
+                    .active_ids()
+                    .into_iter()
+                    .filter(|id| now - p.file_seen.get(id).copied().unwrap_or(0) > QUIET_MS)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(p) = self.peers.get_mut(peer) {
+            let active: HashSet<MessageId> = p.files.active_ids().into_iter().collect();
+            p.file_seen.retain(|id, _| active.contains(id));
+        }
+        for id in quiet {
+            self.save_partial(peer, &id);
+            if let Some(p) = self.peers.get_mut(peer) {
+                p.files.abort(&id);
+                p.file_seen.remove(&id);
+            }
+            self.finish_progress(&id);
         }
     }
 
@@ -3302,8 +3352,12 @@ impl Core {
             self.send_ack(peer, &id, at);
             return;
         }
+        let now = self.now();
         let result = match self.peers.get_mut(peer) {
-            Some(p) => p.files.chunk(&chunk),
+            Some(p) => {
+                p.file_seen.insert(id.clone(), now);
+                p.files.chunk(&chunk)
+            }
             None => return,
         };
         match result {

@@ -57,6 +57,14 @@ export function Composer({
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const changeText = useLinkedDraft(draftTool, draftConversation, draftRevision, setText, setError);
+  /** What the box holds right now, for code that resumes after a send and must not wipe what was typed meanwhile. */
+  const textNow = useRef(text);
+  textNow.current = text;
+  /** After a send or schedule, clear what went out and keep anything typed after it. */
+  function clearSent(sent: string) {
+    const now = textNow.current;
+    changeText(now === sent ? '' : now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
+  }
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sendingRef = useRef(false);
@@ -77,9 +85,10 @@ export function Composer({
 
   async function submit() {
     if (disabled || sending) return;
+    const sent = text;
     const result = await onSend(outgoing);
     if (result.ok) {
-      changeText('');
+      clearSent(sent);
       setError(null);
       requestAnimationFrame(() => textareaRef.current?.focus());
     } else {
@@ -94,15 +103,23 @@ export function Composer({
 
   async function schedule(chosen?: number) {
     const at = chosen ?? new Date(when).getTime();
-    if (!onSchedule || !text.trim() || overLimit || !Number.isFinite(at)) return;
-    const result = await onSchedule(outgoing, at);
-    if (result.ok) {
-      changeText('');
-      setError(null);
-      setPicking(false);
-      setWhen('');
-    } else {
-      setError(result.error);
+    if (!onSchedule || !text.trim() || overLimit || !Number.isFinite(at) || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    const sent = text;
+    try {
+      const result = await onSchedule(outgoing, at);
+      if (result.ok) {
+        clearSent(sent);
+        setError(null);
+        setPicking(false);
+        setWhen('');
+      } else {
+        setError(result.error);
+      }
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   }
 
@@ -282,7 +299,7 @@ export function Composer({
       {picking ? (
         <div className="schedule-picker">
           {quick.map((q) => (
-            <button key={q.label} type="button" className="button secondary small" disabled={!text.trim() || overLimit} onClick={() => void schedule(q.at)}>
+            <button key={q.label} type="button" className="button secondary small" disabled={sending || !text.trim() || overLimit} onClick={() => void schedule(q.at)}>
               {q.label}
             </button>
           ))}
@@ -293,7 +310,7 @@ export function Composer({
           <button
             type="button"
             className="button primary small"
-            disabled={!when || !text.trim() || overLimit}
+            disabled={sending || !when || !text.trim() || overLimit}
             onClick={() => void schedule()}
           >
             Schedule

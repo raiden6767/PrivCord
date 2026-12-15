@@ -108,42 +108,52 @@ function failure(e: unknown): string {
 
 /** The engine as the screens use it, with every action a person takes written to the log: what, how long, how it ended. */
 export function withDiag(engine: ChatEngineApi): ChatEngineApi {
+  // One wrapper per method, so a screen sees the same function on every render and its effects don't re-run.
+  const made = new Map<string, { value: unknown; fn: unknown }>();
   return new Proxy(engine, {
     get(target, prop) {
       const value = Reflect.get(target, prop, target) as unknown;
       if (typeof value !== 'function' || typeof prop !== 'string') return value;
-      const bound = (value as (...a: unknown[]) => unknown).bind(target);
-      if (QUIET.has(prop) || prop.startsWith('get') || prop.startsWith('on')) return bound;
-      return (...args: unknown[]) => {
-        const started = performance.now();
-        diag('call', `${prop}: asked`, describeArgs(args));
-        const done = () => {
-          const ms = Math.round(performance.now() - started);
-          diag('call', `${prop}: done`, `${ms} ms${ms > 2000 ? ' (slow)' : ''}`);
-        };
-        try {
-          const result = bound(...args);
-          if (result && typeof (result as Promise<unknown>).then === 'function') {
-            return (result as Promise<unknown>).then(
-              (v) => {
-                done();
-                return v;
-              },
-              (e) => {
-                diag('error', `${prop}: failed`, failure(e));
-                throw e;
-              },
-            );
-          }
-          done();
-          return result;
-        } catch (e) {
-          diag('error', `${prop}: threw`, failure(e));
-          throw e;
-        }
-      };
+      const hit = made.get(prop);
+      if (hit && hit.value === value) return hit.fn;
+      const fn = wrap(target, prop, value as (...a: unknown[]) => unknown);
+      made.set(prop, { value, fn });
+      return fn;
     },
   });
+}
+
+function wrap(target: ChatEngineApi, prop: string, value: (...a: unknown[]) => unknown): unknown {
+  const bound = value.bind(target);
+  if (QUIET.has(prop) || prop.startsWith('get') || prop.startsWith('on')) return bound;
+  return (...args: unknown[]) => {
+    const started = performance.now();
+    diag('call', `${prop}: asked`, describeArgs(args));
+    const done = () => {
+      const ms = Math.round(performance.now() - started);
+      diag('call', `${prop}: done`, `${ms} ms${ms > 2000 ? ' (slow)' : ''}`);
+    };
+    try {
+      const result = bound(...args);
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        return (result as Promise<unknown>).then(
+          (v) => {
+            done();
+            return v;
+          },
+          (e) => {
+            diag('error', `${prop}: failed`, failure(e));
+            throw e;
+          },
+        );
+      }
+      done();
+      return result;
+    } catch (e) {
+      diag('error', `${prop}: threw`, failure(e));
+      throw e;
+    }
+  };
 }
 
 /** Titles of dialogs that are the same for everyone; a dialog named after a friend or group is logged as "a dialog". */

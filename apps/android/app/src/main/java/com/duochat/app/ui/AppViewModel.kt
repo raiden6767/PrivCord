@@ -22,6 +22,7 @@ import com.duochat.app.security.LocalCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -441,6 +442,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val previous = attachJob
         attachJob = viewModelScope.launch {
             previous?.join()
+            var allSent = false
             try {
             val app = getApplication<Application>()
             var replyTo = replyToId
@@ -491,10 +493,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Only the first five are taken at once: say so, instead of dropping the rest without a word.
             _attaching.value = if (uris.size > 5) Attaching(chatId, error = "Sent the first 5 of ${uris.size} files. Pick the rest again.") else null
+            allSent = true
             } finally {
-                // A photo taken from the attach menu lives in our cache only until it has been read (sent, failed or cancelled).
-                uris.filter { it.authority == "${getApplication<Application>().packageName}.camera" }.forEach { u ->
-                    u.lastPathSegment?.let { java.io.File(java.io.File(getApplication<Application>().cacheDir, "camera"), it).delete() }
+                // A photo taken from the attach menu lives in our cache only until it has been read. It exists nowhere else,
+                // so when it could not be sent it is kept in the gallery first instead of being lost.
+                val app = getApplication<Application>()
+                val keep = !allSent && !attachCancelled && isActive
+                var kept = false
+                uris.filter { it.authority == "${app.packageName}.camera" }.forEach { u ->
+                    val file = u.lastPathSegment?.let { java.io.File(java.io.File(app.cacheDir, "camera"), it) } ?: return@forEach
+                    if (keep && file.length() > 0) {
+                        kept = runCatching { saveToDevice(app, file.name, "image/jpeg", file)?.isSuccess == true }.getOrDefault(false) || kept
+                    }
+                    file.delete()
+                }
+                if (kept) {
+                    val shown = _attaching.value
+                    val note = "The photo was saved to your gallery."
+                    _attaching.value = Attaching(chatId, error = shown?.error?.let { "$it $note" } ?: note)
                 }
             }
         }
@@ -554,8 +570,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeBlocker(uid: String): String? = engine?.removeBlocker(uid)
 
-    fun createGroup(name: String, memberUids: List<String>, onResult: (Result<String>) -> Unit) =
-        withEngine(onResult) { it.createGroup(name, memberUids) }
+    /**
+     * A group being created and the one just made, kept here rather than on the screen: turning the phone rebuilds the
+     * screen, which would enable Create again (a second group) and send the jump to the new chat to the old screen.
+     */
+    private val _creatingGroup = MutableStateFlow(false)
+    internal val creatingGroup = _creatingGroup.asStateFlow()
+    private val _createdGroup = MutableStateFlow<String?>(null)
+    internal val createdGroup = _createdGroup.asStateFlow()
+    fun createdGroupShown() { _createdGroup.value = null }
+
+    fun createGroup(name: String, memberUids: List<String>, onResult: (Result<String>) -> Unit) {
+        if (_creatingGroup.value) return
+        _creatingGroup.value = true
+        withEngine<String>({ result ->
+            _creatingGroup.value = false
+            result.onSuccess { _createdGroup.value = it }
+            onResult(result)
+        }) { it.createGroup(name, memberUids) }
+    }
 
     fun recreateLegacyGroup(oldId: String, onResult: (Result<String>) -> Unit) =
         withEngine(onResult) { it.recreateLegacyGroup(oldId) }

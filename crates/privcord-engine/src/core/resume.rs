@@ -92,8 +92,20 @@ impl Core {
             let mut ids = self.part_ids();
             ids.retain(|i| *i != key);
             ids.push(key);
+            // The oldest checkpoints go first, but never one of a file still arriving: dropping its staged bytes would
+            // make it fail its hash check at the end (several files can arrive at once in a group).
             while ids.len() > MAX_PARTS {
-                let old = ids.remove(0);
+                let Some(pos) = ids.iter().position(|i| {
+                    MessageId::new(i.as_str()).map_or(true, |m| {
+                        !self
+                            .peers
+                            .values()
+                            .any(|p| p.files.active_offer(&m).is_some())
+                    })
+                }) else {
+                    break;
+                };
+                let old = ids.remove(pos);
                 ops.extend(self.part_removals(&old));
                 if let Ok(old) = MessageId::new(old) {
                     let _ = self.ports.storage.part_drop(&old);

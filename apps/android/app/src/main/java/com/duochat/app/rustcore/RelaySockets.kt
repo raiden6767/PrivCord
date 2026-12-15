@@ -313,15 +313,25 @@ class RelaySockets(
                     }
                 }
 
+                // A server that closes politely only triggers onClosing; until the app answers, OkHttp stops reading and the
+                // link looks open for minutes. Answer, and count the link as gone now.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    ended(webSocket)
+                }
+
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = ended(webSocket)
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
                     ended(webSocket, response?.code?.takeIf { it != 101 })
 
                 // A handshake the server answered with a status (login refused, server busy) is waited out for minutes.
+                private var over = false
+
                 private fun ended(webSocket: WebSocket, status: Int? = null) {
                     synchronized(this@RelaySockets) {
-                        if (!current()) return
+                        if (over || !current()) return
+                        over = true
                         sockets.remove(url, webSocket)
                         apply(
                             client,

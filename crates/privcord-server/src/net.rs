@@ -955,7 +955,9 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
         pending: pending.clone(),
         total: relay.out_total().clone(),
         limit: relay.out_limit().0,
+        kick: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
+    let kick = conn.kick.clone();
     let total = relay.out_total().clone();
     let writer_pending = pending.clone();
     // When the last write to this client completed: a client that takes nothing for a long time is cut off.
@@ -1088,6 +1090,10 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
                 }
             }
             _ = reaper.tick() => {
+                // Over its output limit: end it now rather than after the queue in front of the close is written.
+                if kick.load(Ordering::Acquire) {
+                    break;
+                }
                 if stall_ms > 0
                     && pending.load(Ordering::Relaxed) > 0
                     && now_ms().unsigned_abs().saturating_sub(progress.load(Ordering::Relaxed)) > stall_ms

@@ -192,6 +192,18 @@ pub fn import(
     };
     let mut ops: Vec<StorageOp> = Vec::new();
     let mut pending_messages = 0usize;
+    // Messages already stored are left as they are: importing the same backup again (or a replayed sync entry) must
+    // not queue a delivered message again, nor put back old reactions or file bytes.
+    let wanted: BTreeSet<MessageId> = bundle
+        .messages
+        .iter()
+        .filter_map(|m| MessageId::new(m.id.as_str()).ok())
+        .collect();
+    let present: BTreeSet<MessageId> = storage
+        .messages_by_id(&wanted)?
+        .into_iter()
+        .map(|row| row.message.message_id)
+        .collect();
     for m in &bundle.messages {
         let Some((conversation, message)) = convert_message(
             m,
@@ -205,6 +217,13 @@ pub fn import(
         };
         let to_self = matches!(&conversation, ConversationId::Direct(peer) if peer == own_uid);
         let id = message.message_id.clone();
+        if present.contains(&id) {
+            // A deletion still applies (it never brings anything back).
+            if m.deleted {
+                ops.push(StorageOp::Tombstone(id));
+            }
+            continue;
+        }
         ops.push(StorageOp::InsertMessage(StoredMessage {
             conversation,
             message: message.clone(),

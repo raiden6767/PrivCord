@@ -35,7 +35,7 @@ class WebRtcTransport(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var peerConnection: PeerConnection? = null
+    @Volatile private var peerConnection: PeerConnection? = null
     @Volatile private var dataChannel: DataChannel? = null
     @Volatile private var closedByUs = false
     // Scope signaling retries to this connection. A duplicate from a second relay must not replace it.
@@ -65,8 +65,11 @@ class WebRtcTransport(
         val channel = pc.createDataChannel("duochat", init)
         bindChannel(channel)
         val offer = pc.createOfferSuspending()
+        stillOurs(pc)
         pc.setLocalDescriptionSuspending(offer)
+        stillOurs(pc)
         val gathered = waitForIceGathering(pc)
+        stillOurs(pc)
         return (pc.localDescription?.description
             ?: throw IllegalStateException("Failed to create a connection offer.")).also {
             lastCandidates = com.duochat.app.data.countSdpCandidates(it)
@@ -82,15 +85,27 @@ class WebRtcTransport(
         pc.setRemoteDescriptionSuspending(
             SessionDescription(SessionDescription.Type.OFFER, offerSdp),
         )
+        stillOurs(pc)
         val answer = pc.createAnswerSuspending()
+        stillOurs(pc)
         pc.setLocalDescriptionSuspending(answer)
+        stillOurs(pc)
         val gathered = waitForIceGathering(pc)
+        stillOurs(pc)
         return (pc.localDescription?.description
             ?: throw IllegalStateException("Failed to create a connection answer.")).also {
             if (!closedByUs && !isOpen) localAnswer = it
             lastCandidates = com.duochat.app.data.countSdpCandidates(it)
             if (!gathered) logIceGatherTimeout(lastCandidates)
         }
+    }
+
+    /**
+     * Each WebRTC step waits, and close() may free the connection meanwhile (a second offer, the network changing). Touching
+     * a freed connection crashes in native code, so stop the attempt instead; callers drop a failed attempt.
+     */
+    private fun stillOurs(pc: PeerConnection) {
+        if (closedByUs || peerConnection !== pc) throw kotlinx.coroutines.CancellationException("The connection was closed.")
     }
 
     suspend fun applyAnswer(answerSdp: String) {
@@ -175,14 +190,15 @@ class WebRtcTransport(
     }
 
     override fun close() {
-        val detached = synchronized(this) {
+        val (detached, detachedPc) = synchronized(this) {
             closedByUs = true
             incomingOffer = null
             localAnswer = null
             isOpen = false
             iceChanges.incrementAndGet()
             iceState = null
-            dataChannel.also { dataChannel = null }
+            // Taken under the lock so two close() calls at once can't both free it.
+            Pair(dataChannel.also { dataChannel = null }, peerConnection.also { peerConnection = null })
         }
         val gather = synchronized(iceGatherLock) {
             iceGatherContinuation.also { iceGatherContinuation = null }
@@ -197,7 +213,7 @@ class WebRtcTransport(
                 // Ignore double-close.
             }
         }
-        peerConnection?.let { pc ->
+        detachedPc?.let { pc ->
             try {
                 pc.close()
                 pc.dispose()
@@ -205,7 +221,6 @@ class WebRtcTransport(
                 // Ignore double-close.
             }
         }
-        peerConnection = null
     }
 
     private fun createPeerConnection(): PeerConnection {

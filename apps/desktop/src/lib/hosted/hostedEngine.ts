@@ -295,14 +295,24 @@ export class HostedChatEngine implements ChatEngineApi {
         ...this.deps.runtimeOverrides,
       });
       await this.runtime.attach();
-      this.off = await this.engine.on('event', (e) => this.onEvent(e));
+      // Stopped while starting (a reload, the account ending): stopAndWait has already run its cleanup, so nothing more may
+      // be added here, and the shell must not be told to start an engine it was just told to stop.
+      if (this.stopped) return;
+      const off = await this.engine.on('event', (e) => this.onEvent(e));
+      if (this.stopped) {
+        off();
+        return;
+      }
+      this.off = off;
       await this.engine.start();
+      if (this.stopped) return;
       this.updateDialFocus();
       const name = this.deps.ownName();
       if (name) await this.engine.call('set_display_name', { name }).catch(() => undefined);
       // The engine keeps quiet in quiet hours itself, in the person's own time (daylight saving and travel included).
       const zone = () => void this.engine.call('set_utc_offset', { minutes: -new Date().getTimezoneOffset() }).catch(() => undefined);
       zone();
+      if (this.stopped) return;
       if (typeof window !== 'undefined') {
         window.addEventListener('focus', zone);
         this.offFocus = () => window.removeEventListener('focus', zone);

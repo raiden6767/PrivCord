@@ -870,11 +870,8 @@ impl Core {
         let Some(blob) = SealedBlob::decode(encoded) else {
             return;
         };
-        if !self
-            .invites
-            .seen
-            .first_time(&privcord_crypto::seal::replay_id(&blob))
-        {
+        let outer_id = privcord_crypto::seal::replay_id(&blob);
+        if !self.invites.seen.first_time(&outer_id) {
             return;
         }
         // An anonymous envelope: only on our own mailboxes, opened with one of our standing keys; what is inside goes
@@ -882,7 +879,15 @@ impl Core {
         if blob.v == 3 {
             if self.own_mailboxes().iter().any(|m| m == mailbox) {
                 match self.open_anon_blob(&blob) {
-                    Some(inner) => self.signal_blob(mailbox, &inner.encode()),
+                    Some(inner) => {
+                        let inner_id = privcord_crypto::seal::replay_id(&inner);
+                        self.signal_blob(mailbox, &inner.encode());
+                        // The inner message could not be handled yet and was forgotten: the envelope must be
+                        // forgotten too, or the relay's next hand-over is dropped as seen before.
+                        if !self.invites.seen.contains(&inner_id) {
+                            self.invites.seen.forget(&outer_id);
+                        }
+                    }
                     None => self.diag(
                         "relay",
                         "an envelope on our mailbox could not be opened",

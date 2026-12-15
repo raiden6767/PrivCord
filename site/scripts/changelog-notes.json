@@ -1933,5 +1933,79 @@
       "changed": "Opening a chat on Android removes its notification from the shade, and tapping a notification opens the app in its own task. When many messages arrive at once, only the first few make a sound on Android, and the desktop shows three notifications and then one summary.",
       "why": "Notifications stayed after the messages were read, and syncing after being offline buried the screen in alerts."
     }
+  ],
+  "daily-bug-hunt-2026-12-15": [
+    {
+      "title": "Reconnects, early messages and delivery states are more reliable",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A reconnecting friend no longer stalls on Connecting when their handshake arrives early. A message that arrives before its keys gets another try when the relay hands it over again, and messages to a friend who stays offline keep being re-posted. A message already delivered no longer flips to Failed when another of the friend's devices declines it, and restoring the same backup twice does not send old messages again.",
+      "why": "These races could leave chats stuck, drop early messages until a restart, or show a false failure."
+    },
+    {
+      "title": "Emergency chat deletion also clears the sync history",
+      "areas": ["android", "windows", "linux", "security", "fix"],
+      "changed": "Deleting a chat with the emergency option now records each message as deleted, so its text leaves this device's sync history and later encrypted snapshots.",
+      "why": "The text stayed in the sync log and was copied into new snapshots after the chat was gone from the screen."
+    },
+    {
+      "title": "Notifications: no floods from the tray, nothing left after clearing a chat",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "With the desktop window closed to the tray, a backlog shows three notifications and then one summary. On Android, clearing a chat, leaving a group, removing a friend or deleting a message also removes the chat's notification. The copied-image button only checks whether an image is on the clipboard, without reading it.",
+      "why": "Waking with a backlog showed one notification per message, old message text stayed readable in the shade, and Android kept saying the app pasted from the clipboard."
+    },
+    {
+      "title": "Steadier desktop connections and account removal",
+      "areas": ["windows", "linux", "fix"],
+      "changed": "Changing a setting such as the theme no longer reconnects every relay, local network sync starts again after relinking, and a computer removed from the account by another device goes back to the start screen.",
+      "why": "Connections being set up could stall on any settings change, LAN sync could stay off, and a removed computer showed an empty chat list until restarted."
+    },
+    {
+      "title": "Android: clearer file states and no lost photos",
+      "areas": ["android", "fix"],
+      "changed": "Your own file waiting for an offline friend says Waiting for them to come online, a big file under 1% shows its progress, and a photo taken from the attach menu is saved to your gallery when it cannot be sent.",
+      "why": "Outgoing files said Waiting for the sender, and a photo whose send failed was deleted."
+    },
+    {
+      "title": "Server: one address cannot fill the store or exhaust memory",
+      "areas": ["server", "security", "fix"],
+      "changed": "Each sending address may hold at most a sixteenth of the offline-message store, one subscription replays at most a quarter of a connection's output limit, a connection over its limit is closed at once, and a full Nostr store removes only the oldest events it needs.",
+      "why": "One address could fill the store for a week, repeated subscriptions could run the server out of memory, and a full Nostr store slowed every request."
+    },
+    {
+      "title": "Files and groups: no stuck transfers, no lost resumes, less resent",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A file transfer that has gone quiet for a minute is set aside so the next one can start, a paused download is no longer thrown away while it is still being offered, dropping a download removes its saved pieces, and deleting a message also removes a file it was still receiving. Group changes already delivered are not sent again, and the group outbox is tidied after a successful sync.",
+      "why": "A stalled transfer could block every later file from that friend, resumes could start over, and leftover pieces stayed on disk."
+    },
+    {
+      "title": "Fewer crashes and lost words on Android and desktop",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "On Android, a relay that closes the connection politely is noticed at once, and a call link closed mid-setup no longer crashes the app. On the desktop, text typed while a message is sending is kept, a double click on Send later schedules once, and the draft is no longer rewritten on every incoming update.",
+      "why": "The phone could stop receiving for minutes after a relay restart, a rare native crash could close the app, and quick follow-up lines could vanish."
+    },
+    {
+      "title": "Server: TURN relay ports are shared fairly",
+      "areas": ["server", "security", "fix"],
+      "changed": "One address may hold at most a sixteenth of the TURN relay ports, and the relay drops packets aimed at ports on its own address that no call is using.",
+      "why": "A handful of addresses could take every relay port, and a phone could aim traffic at other services on the server's own address."
+    },
+    {
+      "title": "Restoring another account on a computer starts clean",
+      "areas": ["windows", "linux", "security", "fix"],
+      "changed": "Restoring a different recovery phrase now also turns off the previous person's automatic backups and removes their display name and relay login. Stopping the app while it is still starting no longer leaves the engine running, and cancelling a Bluetooth connection stops it at once.",
+      "why": "The new person's chats could be backed up into the previous person's folder with their passphrase, and a cancelled Bluetooth scan could still connect."
+    },
+    {
+      "title": "Android: safer group creation, shares and deletes",
+      "areas": ["android", "fix"],
+      "changed": "Turning the phone while a group is being created no longer lets you create it twice, a new share starts with no chat picked, and Delete for everyone asks before it removes the message for everyone.",
+      "why": "A second tap after rotating made a second group, a share could go to the chat picked for the previous one, and one mis-tap deleted a message from everyone's phone."
+    },
+    {
+      "title": "Read times stay put and unread badges clear at once",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "The time a friend read your message is the first time they read it, and opening a direct chat clears its unread badge in the chat list straight away.",
+      "why": "The read time moved later with every repeated receipt, and the badge stayed until something else changed."
+    }
   ]
 }

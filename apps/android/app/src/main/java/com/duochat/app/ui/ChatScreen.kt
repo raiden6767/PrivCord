@@ -817,6 +817,19 @@ private fun MessageBubble(
     val showDelivery = message.conversationId != selfUid
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    // Delete for everyone removes the message from their phones too and can't be undone: ask once before it goes.
+    var confirmEveryone by remember { mutableStateOf(false) }
+    if (confirmEveryone) {
+        AlertDialog(
+            onDismissRequest = { confirmEveryone = false },
+            title = { Text("Delete for everyone?") },
+            text = { Text("This removes the message from everyone's chat. It can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = { confirmEveryone = false; onDelete(message.messageId, true) }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEveryone = false }) { Text("Cancel") } },
+        )
+    }
 
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -947,7 +960,7 @@ private fun MessageBubble(
                     if (message.deleted) {
                         Text("This message was deleted", style = MaterialTheme.typography.bodyMedium, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = bodyColor.copy(alpha = 0.7f))
                     } else if (message.type == MessageType.FILE && message.file != null) {
-                        FileContent(message, bodyColor, loadFile, progress, onSave = save, onLongPress = openMenu)
+                        FileContent(message, bodyColor, loadFile, progress, own = own, onSave = save, onLongPress = openMenu)
                     } else {
                         if (message.mentionsMe) Text("Mentioned you", style = MaterialTheme.typography.labelMedium, color = bodyColor)
                         var pendingLink by remember { mutableStateOf<String?>(null) }
@@ -1062,7 +1075,7 @@ private fun MessageBubble(
                 )
                 if (own && !message.deleted && canReply) DropdownMenuItem(
                     text = { Text("Delete for everyone") },
-                    onClick = { menuOpen = false; onDelete(message.messageId, true) },
+                    onClick = { menuOpen = false; confirmEveryone = true },
                 )
                 if (message.type == MessageType.TEXT && !message.deleted) DropdownMenuItem(
                     text = { Text("Copy message") },
@@ -1092,6 +1105,7 @@ private fun FileContent(
     color: Color,
     loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?,
     progress: Float?,
+    own: Boolean,
     onSave: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -1249,9 +1263,19 @@ private fun FileContent(
             ) {
                 // Nothing has arrived yet: the sender is offline or still connecting, so say that rather than a bare 0%.
                 val modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape).semantics { contentDescription = "Transfer progress" }
-                if (percent == 0) LinearProgressIndicator(modifier = modifier, color = color, trackColor = color.copy(alpha = 0.2f))
+                // Only nothing at all counts as waiting: a big file under 1% is already moving. Our own file waits for
+                // the other side, not for a sender.
+                val waiting = safe == 0f
+                if (waiting) LinearProgressIndicator(modifier = modifier, color = color, trackColor = color.copy(alpha = 0.2f))
                 else LinearProgressIndicator(progress = { safe }, modifier = modifier, color = color, trackColor = color.copy(alpha = 0.2f), drawStopIndicator = {})
-                Text(if (percent == 0) "Waiting for the sender" else "$percent%", style = MaterialTheme.typography.labelSmall, color = color)
+                Text(
+                    when {
+                        !waiting -> "$percent%"
+                        own -> "Waiting for them to come online"
+                        else -> "Waiting for the sender"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = color,
+                )
             }
         }
     }
@@ -1518,12 +1542,15 @@ private fun Composer(
     var attachMenu by remember { mutableStateOf(false) }
     // An image on the clipboard (copied in the gallery, a browser or the keyboard) is offered as a one-tap send:
     // the text field itself cannot receive pasted images.
-    var clipImage by remember { mutableStateOf<Uri?>(null) }
-    var clipUsed by remember { mutableStateOf<Uri?>(null) }
+    // Only the clip's description is read to decide whether to offer it (that shows no "pasted from your clipboard"
+    // notice and pulls no copied text into the app); the image itself is read when the person taps the chip. The clip is
+    // told apart by its timestamp, kept across rotation so an image already sent is not offered again.
+    var clipImage by remember { mutableStateOf<Long?>(null) }
+    var clipUsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     val clipboard = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
     fun lookAtClipboard() {
-        val clip = runCatching { clipboard?.primaryClip }.getOrNull()
-        clipImage = if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) clip.getItemAt(0).uri else null
+        val d = runCatching { clipboard?.primaryClipDescription }.getOrNull()
+        clipImage = if (d != null && d.hasMimeType("image/*")) d.timestamp else null
     }
     androidx.compose.runtime.DisposableEffect(clipboard) {
         val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { lookAtClipboard() }
@@ -1689,7 +1716,12 @@ private fun Composer(
                 }
             }
             if (!isChannel && clipImage != null && clipImage != clipUsed && recorder == null) androidx.compose.material3.AssistChip(
-                onClick = { clipImage?.let { clipUsed = it; onSendPicked(listOf(it)) } },
+                onClick = {
+                    val stamp = clipImage
+                    val uri = runCatching { clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri }.getOrNull()
+                    clipUsed = stamp
+                    if (uri != null) onSendPicked(listOf(uri))
+                },
                 label = { Text("Send the copied image") },
                 leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.padding(bottom = 8.dp),

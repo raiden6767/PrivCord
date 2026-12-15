@@ -44,6 +44,14 @@ export function useChatEngine(): UseChatEngine {
     let created: ChatEngineApi | undefined;
     let unsubscribe: (() => void) | undefined;
 
+    // The account can end while the app runs (another device removed this one, or a kill switch): the engine then has
+    // no uid, and the first-run screen must come back instead of an empty chat list.
+    let hadUid = false;
+    const watchState = (s: ChatState | null) => {
+      setState(s);
+      if (s?.uid) hadUid = true;
+      else if (hadUid && s?.phase === 'ready') setNeedsIdentity(true);
+    };
     void (async () => {
       await stopping;
       const identity = await loadIdentity();
@@ -62,7 +70,7 @@ export function useChatEngine(): UseChatEngine {
         }
         setEngine(withDiag(hosted));
         attachDiag(hosted);
-        unsubscribe = hosted.subscribe(setState);
+        unsubscribe = hosted.subscribe(watchState);
         await hosted.start();
         setNeedsIdentity(!hosted.getState().uid);
         await pushNativeConfig();
@@ -77,7 +85,7 @@ export function useChatEngine(): UseChatEngine {
       }
       setEngine(withDiag(hosted));
       attachDiag(hosted);
-      unsubscribe = hosted.subscribe(setState);
+      unsubscribe = hosted.subscribe(watchState);
       await hosted.start();
       // The shell's relay sockets get the settings once the engine runs (and, after a start at sign-in, the hidden
       // window can then go).

@@ -219,6 +219,11 @@ impl SeenSet {
         }
     }
 
+    /// True while `id` counts as seen.
+    pub fn contains(&self, id: &str) -> bool {
+        self.set.contains(id)
+    }
+
     /// True the first time `id` is offered.
     pub fn first_time(&mut self, id: &str) -> bool {
         if !self.set.insert(id.to_owned()) {

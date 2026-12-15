@@ -679,7 +679,13 @@ class RustChatEngine(
             is EventDto.FileTurnedAway -> say("A file from a friend (${event.name}) was turned away: this phone has no room for it. Free some space (delete old files) and ask your friend to send it again.")
             is EventDto.FileQueued -> senders[event.peer]?.beginTransfer(event.messageId, event.frames.toLong())
             is EventDto.PeerStateChanged -> requestRefresh()
-            is EventDto.ContactRemoved -> { forgetPeerState(event.uid); requestRefresh() }
+            is EventDto.ContactRemoved -> { forgetPeerState(event.uid); com.duochat.app.notifications.DuoNotifications.clear(app, event.uid); requestRefresh() }
+            // A removed message (deleted here or on a linked device) must not stay readable in its chat's notification.
+            is EventDto.MessageRemoved -> {
+                _state.value.messages.entries.firstOrNull { (_, list) -> list.any { it.messageId == event.messageId } }
+                    ?.key?.let { com.duochat.app.notifications.DuoNotifications.clear(app, it) }
+                requestRefresh()
+            }
             is EventDto.DeviceLink -> {
                 if (event.stage == "done") lan?.refreshPolicy()
                 _state.update { it.copy(deviceLink = com.duochat.app.data.DeviceLinkState(event.stage, event.code, event.name)) }
@@ -1266,6 +1272,15 @@ class RustChatEngine(
         }
         summaries.sortByDescending { it.lastAt }
 
+        // A message deleted for everyone since the last look must not stay readable in its chat's notification.
+        val before = _state.value.messages
+        shaped.forEach { (conversation, list) ->
+            val was = before[conversation]?.associateBy { it.messageId } ?: return@forEach
+            if (list.any { m -> m.deleted && was[m.messageId]?.deleted == false }) {
+                com.duochat.app.notifications.DuoNotifications.clear(app, conversation)
+            }
+        }
+
         _state.update {
             it.copy(
                 prefs = prefs, meshHops = meshHops, contacts = contacts, groups = groups, chats = summaries, messages = shaped,
@@ -1522,7 +1537,8 @@ class RustChatEngine(
     override suspend fun createGroup(name: String, memberUids: List<String>): Result<String> = call { createGroup(name, memberUids) }
     override suspend fun addToGroup(groupId: String, uids: List<String>): Result<Unit> = call { uids.forEach { addGroupMember(groupId, it) } }
     override suspend fun removeFromGroup(groupId: String, uid: String): Result<Unit> = call { removeGroupMember(groupId, uid) }
-    override suspend fun leaveGroup(groupId: String): Result<Unit> = call { leaveGroup(groupId) }
+    override suspend fun leaveGroup(groupId: String): Result<Unit> =
+        call { leaveGroup(groupId) }.onSuccess { com.duochat.app.notifications.DuoNotifications.clear(app, groupId) }
 
     override suspend fun recreateLegacyGroup(oldId: String): Result<String> = call { recreateLegacyGroup(oldId) }
 
@@ -1687,6 +1703,8 @@ class RustChatEngine(
 
     override suspend fun clearChat(conversationId: String) {
         val report = call { wipeConversation(conversationId, false) }.getOrNull()
+        // The chat's notification holds the latest messages as text: it goes with them.
+        com.duochat.app.notifications.DuoNotifications.clear(app, conversationId)
         if (report?.complete != true) say("Could not delete all chat history. You can try again.")
     }
 
@@ -1696,6 +1714,7 @@ class RustChatEngine(
         val s = state.value
         val ids = (s.chats.map { it.id } + s.contacts.map { it.uid } + s.groups.map { it.groupId }).distinct()
         val failed = ids.count { id -> call { wipeConversation(id, false) }.getOrNull()?.complete != true }
+        ids.forEach { com.duochat.app.notifications.DuoNotifications.clear(app, it) }
         requestRefresh()
         check(failed == 0) { "Could not clear $failed chat(s). You can try again." }
     }

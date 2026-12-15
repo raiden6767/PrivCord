@@ -136,6 +136,13 @@ private fun RootScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
 
     var route by rememberSaveable { mutableStateOf(HOME) }
+    val creatingGroup by viewModel.creatingGroup.collectAsStateWithLifecycle()
+    val createdGroup by viewModel.createdGroup.collectAsStateWithLifecycle()
+    // A group made while the phone turned: its own screen's callback went to the old screen, so open the chat from here.
+    LaunchedEffect(createdGroup) {
+        createdGroup?.let { route = "chat:$it" }
+        if (createdGroup != null) viewModel.createdGroupShown()
+    }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var manualOpen by rememberSaveable { mutableStateOf(false) }
     var nukeOpen by rememberSaveable { mutableStateOf(false) }
@@ -443,6 +450,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                         onCreate = viewModel::createGroup,
                         onBack = back,
                         onCreated = { route = "chat:$it" },
+                        creating = creatingGroup,
                     )
                 }
 

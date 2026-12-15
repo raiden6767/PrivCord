@@ -142,16 +142,26 @@ impl Core {
             .map(|(label, _)| label.clone())
             .collect();
         for label in labels {
-            let Some((id, _)) = self.media.fetching.remove(&label) else {
+            if self.media.fetching.remove(&label).is_none() {
                 continue;
-            };
+            }
             if self.media.subscribed.remove(&label) {
                 self.ports.transport.signal_unsubscribe(&label);
             }
             self.media.asked.retain(|(l, _), _| *l != label);
-            if let Some((_, w)) = dropped.iter().find(|(k, _)| k.as_str() == id.as_str()) {
-                self.clear_partial_media(&label, w.reference.chunks);
-            }
+        }
+        // Saved pieces are cleared for every dropped download, also one not loaded yet (the media tick waits for Wi-Fi
+        // or a charger): nothing else ever removes them.
+        let partials: Vec<(String, u32)> = dropped
+            .iter()
+            .filter_map(|(_, w)| {
+                MediaBox::of(&w.reference)
+                    .ok()
+                    .map(|b| (b.label, w.reference.chunks))
+            })
+            .collect();
+        for (label, chunks) in partials {
+            self.clear_partial_media(&label, chunks);
         }
         for (k, _) in &dropped {
             self.media.asked_relay.remove(k);
