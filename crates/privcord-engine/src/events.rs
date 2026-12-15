@@ -180,8 +180,7 @@ impl EventHub {
             // Over its own cap, a game frame is counted as missed without a marker of its own (the marker rides with the
             // next event that gets through), so a flood cannot use up the room kept for notices.
             let is_game = matches!(event, EngineEvent::GameBytes { .. });
-            if is_game && s.game_bytes.fetch_add(1, Ordering::SeqCst) >= GAME_BYTES_QUEUE {
-                s.game_bytes.fetch_sub(1, Ordering::SeqCst);
+            if is_game && s.game_bytes.load(Ordering::SeqCst) >= GAME_BYTES_QUEUE {
                 s.missed.fetch_add(1, Ordering::SeqCst);
                 return true;
             }
@@ -205,6 +204,10 @@ impl EventHub {
                     Err(TrySendError::Disconnected(_)) => return false,
                 }
             }
+            // Only this thread adds to the count (readers only subtract), so the check above cannot be overtaken.
+            if is_game {
+                s.game_bytes.fetch_add(1, Ordering::SeqCst);
+            }
             match s.tx.try_send((seq, event.clone())) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
@@ -217,5 +220,40 @@ impl EventHub {
                 Err(TrySendError::Disconnected(_)) => false,
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use privcord_domain::UserId;
+
+    fn game_bytes() -> EngineEvent {
+        EngineEvent::GameBytes {
+            peer: UserId::new("p").unwrap(),
+            reliable: true,
+            bytes: vec![1],
+        }
+    }
+
+    #[test]
+    fn a_full_queue_does_not_leak_game_slots() {
+        let mut hub = EventHub::default();
+        let mut stream = hub.subscribe();
+        for _ in 0..SUBSCRIBER_QUEUE + 1 {
+            hub.publish(EngineEvent::ContactAdded {
+                uid: UserId::new("c").unwrap(),
+            });
+        }
+        for _ in 0..GAME_BYTES_QUEUE + 50 {
+            hub.publish(game_bytes());
+        }
+        while stream.try_recv().is_ok() {}
+        // Drained: game frames flow again.
+        hub.publish(game_bytes());
+        assert!(matches!(
+            stream.try_recv(),
+            Ok((_, EngineEvent::GameBytes { .. }))
+        ));
     }
 }
