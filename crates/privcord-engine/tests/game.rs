@@ -395,3 +395,65 @@ fn a_relink_rekeys_the_game_and_reopens_it_when_wanted() {
         EngineEvent::GameBytes { bytes, .. } if bytes == b"second-session"
     )));
 }
+
+fn ready_pair() -> (Node, Node) {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let (i, r) = if a.uid.as_str() < b.uid.as_str() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    (i, r)
+}
+
+#[test]
+fn probe_a_largest_allowed_plaintext_frame_arrives() {
+    let (mut i, mut r) = ready_pair();
+    let au = r.uid.clone();
+    negotiate(&mut i, &mut r);
+    drain_events(&mut i);
+    drain_events(&mut r);
+    let cap = privcord_domain::limits::MAX_GAME_FRAME_BYTES;
+    // The counter and tag count against the cap, so a full-cap plaintext is refused up front.
+    assert!(i.core.send_game(&au, true, &vec![7u8; cap]).is_err());
+    let big = vec![7u8; cap - privcord_crypto::game_channel::FRAME_OVERHEAD];
+    i.core.send_game(&au, true, &big).expect("send accepted");
+    pump_binary(&mut i, &mut r);
+    let ev = drain_events(&mut r);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, EngineEvent::GameBytes { bytes, .. } if bytes.len() == big.len())),
+        "the receiver never got an accepted max-size frame"
+    );
+}
+
+#[test]
+fn probe_b_reliable_frame_lost_across_a_channel_close_fails_the_next_game() {
+    let (mut i, mut r) = ready_pair();
+    let (iu, au) = (i.uid.clone(), r.uid.clone());
+    negotiate(&mut i, &mut r);
+    i.core.send_game(&au, true, b"one").unwrap();
+    pump_binary(&mut i, &mut r); // counter 0 delivered
+    i.core.send_game(&au, true, b"two").unwrap();
+    let _ = i.transport.drain_binary(); // counter 1 lost with the closing channel
+    for (n, peer) in [(&mut i, &au), (&mut r, &iu)] {
+        n.core.game_channel_closed(peer, true);
+    }
+    for (n, peer) in [(&mut i, &au), (&mut r, &iu)] {
+        n.core.game_channel_open(peer, true);
+        n.core.game_channel_open(peer, false);
+    }
+    drain_events(&mut i);
+    drain_events(&mut r);
+    i.core.send_game(&au, true, b"three").unwrap();
+    pump_binary(&mut i, &mut r);
+    let ev = drain_events(&mut r);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, EngineEvent::GameBytes { bytes, .. } if bytes == b"three")),
+        "after a close and reopen the next frame was not delivered; events: {ev:?}"
+    );
+}

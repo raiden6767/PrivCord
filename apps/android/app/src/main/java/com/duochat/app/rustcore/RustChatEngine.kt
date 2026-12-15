@@ -880,6 +880,8 @@ class RustChatEngine(
                     dialStartedAt[peer] = maxOf(dialStartedAt[peer] ?: now, now - OFFER_TIMEOUT_MS + 12_000L)
                 }
             }
+            // Linked play renegotiation: the Android adapter for the game channels does not exist yet, so it is ignored.
+            SignalKindDto.RENEGOTIATE_OFFER, SignalKindDto.RENEGOTIATE_ANSWER -> Unit
         }
     }
 

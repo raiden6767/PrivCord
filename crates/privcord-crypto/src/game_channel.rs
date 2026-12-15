@@ -21,6 +21,8 @@ use crate::{
 use zeroize::Zeroizing;
 
 const MAX_COUNTER: u64 = 1 << 48;
+/// Bytes a sealed frame adds to its plaintext: the counter prefix and the AEAD tag.
+pub const FRAME_OVERHEAD: usize = 8 + 16;
 /// Frames the unreliable receiver remembers behind the newest accepted one.
 const WINDOW: u64 = 1024;
 const WINDOW_WORDS: usize = (WINDOW / 64) as usize;
@@ -124,6 +126,9 @@ pub struct GameReceiver {
     kind: GameChannelKind,
     /// Newest counter accepted so far; `None` until the first frame.
     highest: Option<u64>,
+    /// Strict channel only: the next frame may jump forward (frames were lost with a closed channel). Cleared by the
+    /// next frame that opens. Counters are never reset, so no nonce is reused and a replay is still refused.
+    resync: bool,
     /// For the unreliable channel: bit `o` (word `o / 64`, bit `o % 64`) is
     /// set when counter `highest - o` was accepted. Unused when strict.
     seen: [u64; WINDOW_WORDS],
@@ -135,8 +140,15 @@ impl GameReceiver {
             key: Zeroizing::new(key),
             kind,
             highest: None,
+            resync: false,
             seen: [0; WINDOW_WORDS],
         }
+    }
+
+    /// The channel was closed and will be reopened: frames sent just before it closed may never have arrived, so the
+    /// next reliable frame may skip ahead (but never back) instead of failing the link as out of step.
+    pub fn allow_resync(&mut self) {
+        self.resync = true;
     }
 
     /// Newest counter accepted so far.
@@ -147,7 +159,7 @@ impl GameReceiver {
     /// Open one frame. On any error the receiver's state is unchanged.
     pub fn decrypt(&mut self, frame: &[u8]) -> Result<Vec<u8>, ChannelError> {
         // Counter (8 bytes) plus at least the AEAD tag.
-        if frame.len() < 8 + 16 {
+        if frame.len() < FRAME_OVERHEAD {
             return Err(ChannelError::Decrypt);
         }
         let head = frame.get(..8).ok_or(ChannelError::Decrypt)?;
@@ -162,13 +174,14 @@ impl GameReceiver {
     /// In-order delivery: only the next counter is accepted. A duplicated
     /// or skipped counter means the sides are out of step.
     fn decrypt_strict(&mut self, n: u64, ct: &[u8]) -> Result<Vec<u8>, ChannelError> {
-        if let Some(h) = self.highest {
-            if n != h + 1 {
-                return Err(ChannelError::Replay);
-            }
+        // The first frame is counter 0; after that each is the next one. After a reopen (`resync`) it may skip ahead.
+        let expected = self.highest.map_or(0, |h| h.saturating_add(1));
+        if n != expected && !(self.resync && n > expected) {
+            return Err(ChannelError::Replay);
         }
         let plain = self.open(n, ct)?;
         self.highest = Some(n);
+        self.resync = false;
         Ok(plain)
     }
 
@@ -257,6 +270,47 @@ mod tests {
             GameSender::new(key(7), kind),
             GameReceiver::new(key(7), kind),
         )
+    }
+
+    #[test]
+    fn the_first_reliable_frame_must_be_counter_zero() {
+        let (mut tx, mut rx) = pair(GameChannelKind::Reliable);
+        let _lost = tx.encrypt(b"zero").unwrap();
+        let second = tx.encrypt(b"one").unwrap();
+        assert_eq!(rx.decrypt(&second), Err(ChannelError::Replay));
+    }
+
+    #[test]
+    fn after_a_reopen_the_reliable_receiver_may_skip_ahead_once_but_never_back() {
+        let (mut tx, mut rx) = pair(GameChannelKind::Reliable);
+        let first = tx.encrypt(b"a").unwrap();
+        assert!(rx.decrypt(&first).is_ok());
+        let _lost = tx.encrypt(b"b").unwrap();
+        let after = tx.encrypt(b"c").unwrap();
+        let later = tx.encrypt(b"d").unwrap();
+        // Without a reopen a gap is refused.
+        assert_eq!(rx.decrypt(&after), Err(ChannelError::Replay));
+        rx.allow_resync();
+        assert_eq!(rx.decrypt(&after).unwrap(), b"c");
+        // The allowance is used up: the next gap is refused again, and an old frame never comes back.
+        let skipped = tx.encrypt(b"e").unwrap();
+        let next = tx.encrypt(b"f").unwrap();
+        assert_eq!(rx.decrypt(&next), Err(ChannelError::Replay));
+        assert_eq!(rx.decrypt(&first), Err(ChannelError::Replay));
+        assert!(rx.decrypt(&later).is_ok());
+        assert!(rx.decrypt(&skipped).is_ok());
+    }
+
+    #[test]
+    fn a_resync_allowance_does_not_let_a_replay_back_in() {
+        let (mut tx, mut rx) = pair(GameChannelKind::Reliable);
+        let a = tx.encrypt(b"a").unwrap();
+        let b = tx.encrypt(b"b").unwrap();
+        assert!(rx.decrypt(&a).is_ok());
+        assert!(rx.decrypt(&b).is_ok());
+        rx.allow_resync();
+        assert_eq!(rx.decrypt(&a), Err(ChannelError::Replay));
+        assert_eq!(rx.decrypt(&b), Err(ChannelError::Replay));
     }
 
     #[test]

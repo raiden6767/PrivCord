@@ -13,7 +13,7 @@ use crate::{
     error::ErrorCode,
 };
 use privcord_crypto::{
-    game_channel::{GameChannelKind, GameReceiver, GameSender},
+    game_channel::{GameChannelKind, GameReceiver, GameSender, FRAME_OVERHEAD},
     secure_channel::ChannelError,
 };
 use privcord_domain::{
@@ -145,6 +145,7 @@ impl Core {
                 p.game_wanted = false;
                 if let Some(g) = p.game.as_mut() {
                     g.state = GameState::Idle;
+                    g.rel_recv.allow_resync();
                     g.rel_open = false;
                     g.unrel_open = false;
                     g.roffer_sent = false;
@@ -166,7 +167,8 @@ impl Core {
         reliable: bool,
         plaintext: &[u8],
     ) -> Result<(), ErrorCode> {
-        if plaintext.len() > MAX_GAME_FRAME_BYTES {
+        // The receiver drops sealed frames over the cap, so the counter and tag count against it too.
+        if plaintext.len() > MAX_GAME_FRAME_BYTES - FRAME_OVERHEAD {
             return Err(ErrorCode::MessageTooLong);
         }
         // Encrypt in a scope of its own, so a failure can be handled (as a
@@ -346,6 +348,7 @@ impl Core {
                     g.rel_open = false;
                     g.unrel_open = false;
                     g.state = GameState::Idle;
+                    g.rel_recv.allow_resync();
                     g.roffer_sent = false;
                 }
                 active
@@ -519,6 +522,7 @@ impl Core {
             p.roffer_out = None;
             if let Some(g) = p.game.as_mut() {
                 g.state = GameState::Idle;
+                g.rel_recv.allow_resync();
                 g.rel_open = false;
                 g.unrel_open = false;
                 g.roffer_sent = false;
