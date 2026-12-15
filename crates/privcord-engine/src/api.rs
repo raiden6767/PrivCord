@@ -95,6 +95,59 @@ pub enum SignalMessage {
     Ready,
     Offer(String),
     Answer(String),
+    /// Linked play: renegotiate the *existing* connection to add the binary
+    /// game channels. Only sent by the initiator, only after both sides said
+    /// they support linked play (`game_caps`); the platform creates the
+    /// channels on the live peer connection, then offers as usual.
+    RenegotiateOffer(String),
+    /// The answer to `RenegotiateOffer`.
+    RenegotiateAnswer(String),
+}
+
+/// Why a game link (the pair of binary channels to one peer) failed. The chat
+/// link is never affected: a failure here only ends linked play with that peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameFailReason {
+    /// The peer's app does not support linked play (it never sent `game_caps`).
+    NoGameSupport,
+    /// This kind of link cannot carry linked play (manual code link, own device).
+    UnsupportedLink,
+    /// The game channels did not open in time after renegotiation began.
+    ChannelsTimeout,
+    /// Game frames stopped decrypting: the sides are out of step.
+    CryptoMismatch,
+    /// The frame counter space for this session is used up; a fresh link is needed.
+    Exhausted,
+    /// The link went away while the game was opening or open.
+    NotConnected,
+}
+
+impl GameFailReason {
+    /// Stable code for DTOs and logs.
+    pub fn code(&self) -> &'static str {
+        match self {
+            GameFailReason::NoGameSupport => "no-game-support",
+            GameFailReason::UnsupportedLink => "unsupported-link",
+            GameFailReason::ChannelsTimeout => "channels-timeout",
+            GameFailReason::CryptoMismatch => "crypto-mismatch",
+            GameFailReason::Exhausted => "exhausted",
+            GameFailReason::NotConnected => "not-connected",
+        }
+    }
+}
+
+/// What to do after asking to open linked play with a peer (`Core::open_game`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameOpenAction {
+    /// We are the initiator and linked play is ready to negotiate: create the
+    /// game channels on the live connection and send `RenegotiateOffer`.
+    OfferRenegotiation,
+    /// Nothing for the platform to do now: we are waiting for the peer (their
+    /// channels, their caps, or the link itself). A `GameRenegotiationRequested`
+    /// event follows if that changes while the request stands.
+    WaitForPeer,
+    /// Both game channels are already open.
+    AlreadyReady,
 }
 
 /// Our open six-word invite.
@@ -339,4 +392,35 @@ pub enum EngineEvent {
         missed: u64,
     },
     ShutDown,
+    /// A peer said it supports linked play (binary game channels). Sent once
+    /// per link, inside the authenticated channel.
+    GameCaps {
+        peer: UserId,
+    },
+    /// Linked play with this peer is wanted and negotiated, and we are the
+    /// side that must create the channels: do so on the live connection,
+    /// then send `RenegotiateOffer` with the new description.
+    GameRenegotiationRequested {
+        peer: UserId,
+    },
+    /// Both binary game channels to this peer are open and keyed.
+    GameReady {
+        peer: UserId,
+    },
+    /// Linked play with this peer failed and is off; chat with them is unaffected.
+    GameFailed {
+        peer: UserId,
+        reason: GameFailReason,
+    },
+    /// The game channels to this peer closed (link down, or `close_game`).
+    GameClosed {
+        peer: UserId,
+    },
+    /// One decrypted game frame from a peer, on the reliable channel if
+    /// `reliable`, else the unordered one. Bytes are the game's own.
+    GameBytes {
+        peer: UserId,
+        reliable: bool,
+        bytes: Vec<u8>,
+    },
 }

@@ -9263,6 +9263,57 @@ sealed class EventDto {
     object ShutDown : EventDto()
     
     
+    /**
+     * A peer said it supports linked play (binary game channels).
+     */
+    data class GameCaps(
+        val `peer`: kotlin.String) : EventDto() {
+        companion object
+    }
+    
+    /**
+     * We must create the game channels on the live connection and renegotiate.
+     */
+    data class GameRenegotiationRequested(
+        val `peer`: kotlin.String) : EventDto() {
+        companion object
+    }
+    
+    /**
+     * Both binary game channels to this peer are open and keyed.
+     */
+    data class GameReady(
+        val `peer`: kotlin.String) : EventDto() {
+        companion object
+    }
+    
+    /**
+     * Linked play with this peer failed; `reason` is a stable code.
+     */
+    data class GameFailed(
+        val `peer`: kotlin.String, 
+        val `reason`: kotlin.String) : EventDto() {
+        companion object
+    }
+    
+    /**
+     * The game channels to this peer closed.
+     */
+    data class GameClosed(
+        val `peer`: kotlin.String) : EventDto() {
+        companion object
+    }
+    
+    /**
+     * One decrypted game frame from a peer.
+     */
+    data class GameBytes(
+        val `peer`: kotlin.String, 
+        val `reliable`: kotlin.Boolean, 
+        val `bytes`: kotlin.ByteArray) : EventDto() {
+        companion object
+    }
+    
 
     
     companion object
@@ -9361,6 +9412,27 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterULong.read(buf),
                 )
             29 -> EventDto.ShutDown
+            30 -> EventDto.GameCaps(
+                FfiConverterString.read(buf),
+                )
+            31 -> EventDto.GameRenegotiationRequested(
+                FfiConverterString.read(buf),
+                )
+            32 -> EventDto.GameReady(
+                FfiConverterString.read(buf),
+                )
+            33 -> EventDto.GameFailed(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            34 -> EventDto.GameClosed(
+                FfiConverterString.read(buf),
+                )
+            35 -> EventDto.GameBytes(
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9579,6 +9651,51 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 4UL
             )
         }
+        is EventDto.GameCaps -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+            )
+        }
+        is EventDto.GameRenegotiationRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+            )
+        }
+        is EventDto.GameReady -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+            )
+        }
+        is EventDto.GameFailed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+        }
+        is EventDto.GameClosed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+            )
+        }
+        is EventDto.GameBytes -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+                + FfiConverterBoolean.allocationSize(value.`reliable`)
+                + FfiConverterByteArray.allocationSize(value.`bytes`)
+            )
+        }
     }
 
     override fun write(value: EventDto, buf: ByteBuffer) {
@@ -9736,6 +9853,39 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
             }
             is EventDto.ShutDown -> {
                 buf.putInt(29)
+                Unit
+            }
+            is EventDto.GameCaps -> {
+                buf.putInt(30)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is EventDto.GameRenegotiationRequested -> {
+                buf.putInt(31)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is EventDto.GameReady -> {
+                buf.putInt(32)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is EventDto.GameFailed -> {
+                buf.putInt(33)
+                FfiConverterString.write(value.`peer`, buf)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is EventDto.GameClosed -> {
+                buf.putInt(34)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is EventDto.GameBytes -> {
+                buf.putInt(35)
+                FfiConverterString.write(value.`peer`, buf)
+                FfiConverterBoolean.write(value.`reliable`, buf)
+                FfiConverterByteArray.write(value.`bytes`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -10616,7 +10766,12 @@ enum class SignalKindDto {
     
     READY,
     OFFER,
-    ANSWER;
+    ANSWER,
+    /**
+     * Linked-play renegotiation of the live connection (adds game channels).
+     */
+    RENEGOTIATE_OFFER,
+    RENEGOTIATE_ANSWER;
     companion object
 }
 
