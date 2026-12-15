@@ -412,7 +412,7 @@ fn ready_pair() -> (Node, Node) {
 #[test]
 fn probe_a_largest_allowed_plaintext_frame_arrives() {
     let (mut i, mut r) = ready_pair();
-    let (iu, au) = (i.uid.clone(), r.uid.clone());
+    let au = r.uid.clone();
     negotiate(&mut i, &mut r);
     drain_events(&mut i);
     drain_events(&mut r);
@@ -426,7 +426,7 @@ fn probe_a_largest_allowed_plaintext_frame_arrives() {
     assert!(
         ev.iter()
             .any(|e| matches!(e, EngineEvent::GameBytes { bytes, .. } if bytes.len() == big.len())),
-        "the receiver never got an accepted max-size frame; events: {ev:?} ({iu})"
+        "the receiver never got an accepted max-size frame"
     );
 }
 
