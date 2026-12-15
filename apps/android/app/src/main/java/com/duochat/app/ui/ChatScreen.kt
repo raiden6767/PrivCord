@@ -817,6 +817,19 @@ private fun MessageBubble(
     val showDelivery = message.conversationId != selfUid
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    // Delete for everyone removes the message from their phones too and can't be undone: ask once before it goes.
+    var confirmEveryone by remember { mutableStateOf(false) }
+    if (confirmEveryone) {
+        AlertDialog(
+            onDismissRequest = { confirmEveryone = false },
+            title = { Text("Delete for everyone?") },
+            text = { Text("This removes the message from everyone's chat. It can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = { confirmEveryone = false; onDelete(message.messageId, true) }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEveryone = false }) { Text("Cancel") } },
+        )
+    }
 
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1062,7 +1075,7 @@ private fun MessageBubble(
                 )
                 if (own && !message.deleted && canReply) DropdownMenuItem(
                     text = { Text("Delete for everyone") },
-                    onClick = { menuOpen = false; onDelete(message.messageId, true) },
+                    onClick = { menuOpen = false; confirmEveryone = true },
                 )
                 if (message.type == MessageType.TEXT && !message.deleted) DropdownMenuItem(
                     text = { Text("Copy message") },

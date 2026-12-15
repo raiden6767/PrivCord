@@ -1988,6 +1988,24 @@
       "areas": ["server", "security", "fix"],
       "changed": "One address may hold at most a sixteenth of the TURN relay ports, and the relay drops packets aimed at ports on its own address that no call is using.",
       "why": "A handful of addresses could take every relay port, and a phone could aim traffic at other services on the server's own address."
+    },
+    {
+      "title": "Restoring another account on a computer starts clean",
+      "areas": ["windows", "linux", "security", "fix"],
+      "changed": "Restoring a different recovery phrase now also turns off the previous person's automatic backups and removes their display name and relay login. Stopping the app while it is still starting no longer leaves the engine running, and cancelling a Bluetooth connection stops it at once.",
+      "why": "The new person's chats could be backed up into the previous person's folder with their passphrase, and a cancelled Bluetooth scan could still connect."
+    },
+    {
+      "title": "Android: safer group creation, shares and deletes",
+      "areas": ["android", "fix"],
+      "changed": "Turning the phone while a group is being created no longer lets you create it twice, a new share starts with no chat picked, and Delete for everyone asks before it removes the message for everyone.",
+      "why": "A second tap after rotating made a second group, a share could go to the chat picked for the previous one, and one mis-tap deleted a message from everyone's phone."
+    },
+    {
+      "title": "Read times stay put and unread badges clear at once",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "The time a friend read your message is the first time they read it, and opening a direct chat clears its unread badge in the chat list straight away.",
+      "why": "The read time moved later with every repeated receipt, and the badge stayed until something else changed."
     }
   ]
 }

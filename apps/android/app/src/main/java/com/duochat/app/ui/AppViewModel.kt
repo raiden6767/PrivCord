@@ -570,8 +570,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeBlocker(uid: String): String? = engine?.removeBlocker(uid)
 
-    fun createGroup(name: String, memberUids: List<String>, onResult: (Result<String>) -> Unit) =
-        withEngine(onResult) { it.createGroup(name, memberUids) }
+    /**
+     * A group being created and the one just made, kept here rather than on the screen: turning the phone rebuilds the
+     * screen, which would enable Create again (a second group) and send the jump to the new chat to the old screen.
+     */
+    private val _creatingGroup = MutableStateFlow(false)
+    internal val creatingGroup = _creatingGroup.asStateFlow()
+    private val _createdGroup = MutableStateFlow<String?>(null)
+    internal val createdGroup = _createdGroup.asStateFlow()
+    fun createdGroupShown() { _createdGroup.value = null }
+
+    fun createGroup(name: String, memberUids: List<String>, onResult: (Result<String>) -> Unit) {
+        if (_creatingGroup.value) return
+        _creatingGroup.value = true
+        withEngine<String>({ result ->
+            _creatingGroup.value = false
+            result.onSuccess { _createdGroup.value = it }
+            onResult(result)
+        }) { it.createGroup(name, memberUids) }
+    }
 
     fun recreateLegacyGroup(oldId: String, onResult: (Result<String>) -> Unit) =
         withEngine(onResult) { it.recreateLegacyGroup(oldId) }

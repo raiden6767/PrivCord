@@ -122,16 +122,40 @@ mod ble_commands {
             payload["sessionId"] = serde_json::Value::String(event_session.clone());
             let _ = app.emit("duochat://ble", payload);
         });
+        {
+            let mut slot = state.0.lock().await;
+            if let Some((_, old)) = slot.take() {
+                old.disconnect().await;
+            }
+        }
+        // The lock is not held while scanning (up to two minutes), so Cancel (`ble_disconnect`) answers at once; a scan
+        // cancelled meanwhile, or replaced by a newer one, drops the link it found instead of connecting anyway.
+        *SCANNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session_id.clone());
+        let found =
+            scan_and_connect(tags, Duration::from_secs(timeout_secs.clamp(5, 120)), sink).await;
+        let wanted = {
+            let mut scanning = SCANNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let wanted = scanning.as_deref() == Some(session_id.as_str());
+            if wanted {
+                *scanning = None;
+            }
+            wanted
+        };
+        let link = found?;
+        if !wanted {
+            link.disconnect().await;
+            return Err("Bluetooth connection was cancelled".to_owned());
+        }
+        let max_chunk = link.max_chunk();
         let mut slot = state.0.lock().await;
-        if let Some((_, old)) = slot.take() {
+        if let Some((_, old)) = slot.replace((session_id, link)) {
             old.disconnect().await;
         }
-        let link =
-            scan_and_connect(tags, Duration::from_secs(timeout_secs.clamp(5, 120)), sink).await?;
-        let max_chunk = link.max_chunk();
-        *slot = Some((session_id, link));
         Ok(max_chunk)
     }
+
+    /// The session whose scan is running, if any; cleared when it is cancelled or a newer scan starts.
+    static SCANNING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
     #[tauri::command]
     pub async fn ble_write(
@@ -149,6 +173,12 @@ mod ble_commands {
 
     #[tauri::command]
     pub async fn ble_disconnect(state: State<'_, BleState>, session_id: String) -> Result<(), String> {
+        {
+            let mut scanning = SCANNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if scanning.as_deref() == Some(session_id.as_str()) {
+                *scanning = None;
+            }
+        }
         let mut slot = state.0.lock().await;
         if slot.as_ref().is_some_and(|(id, _)| id == &session_id) {
             if let Some((_, link)) = slot.take() {

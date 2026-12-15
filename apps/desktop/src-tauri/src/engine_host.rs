@@ -636,19 +636,9 @@ pub async fn engine_erase(app: AppHandle, state: State<'_, EngineState>) -> Resu
     stop_engine(&state).await?;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     erase_engine_files(&dir)?;
-    crate::autobackup::erase(&app);
     // The settings files (display name, relay password, flags) and the keys that open them go too. Deleting the database
     // key is what makes a file an undelete tool recovers unreadable.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for e in entries.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            // `.tmp` too: one left by a write that was cut off.
-            if name.contains(".sealed") || name.starts_with("network.json") {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
+    erase_account_settings(&app, &dir);
     // Only "deleted" or "was not there" will do: `load_identity` reads any keyring error as "no identity", so it cannot
     // tell a wipe that worked from a store that is locked.
     for key in [IDENTITY_KEY, DATABASE_KEY, NETWORK_FILE_KEY] {
@@ -660,6 +650,23 @@ pub async fn engine_erase(app: AppHandle, state: State<'_, EngineState>) -> Resu
         }
     }
     Ok(())
+}
+
+/// What belongs to the account beside its database: automatic backups (folder and passphrase) and the sealed settings
+/// files (display name, relay password, flags). Erased with the account, so a different account restored here neither
+/// keeps exporting to the previous person's backup folder with their passphrase nor takes their name and relay login.
+fn erase_account_settings(app: &AppHandle, dir: &std::path::Path) {
+    crate::autobackup::erase(app);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            // `.tmp` too: one left by a write that was cut off.
+            if name.contains(".sealed") || name.starts_with("network.json") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 /// Give the engine the identity the page holds. `secrets_hex` is the signing scalar then the agreement scalar (32 bytes
@@ -687,6 +694,7 @@ pub async fn engine_seed_identity(
             stop_engine(&state).await?;
             let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             erase_engine_files(&dir)?;
+            erase_account_settings(&app, &dir);
             secure.delete_identity();
         }
         None => {
@@ -698,6 +706,7 @@ pub async fn engine_seed_identity(
                 stop_engine(&state).await?;
                 let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
                 erase_engine_files(&dir)?;
+                erase_account_settings(&app, &dir);
             }
         }
     }

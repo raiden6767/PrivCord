@@ -46,6 +46,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,9 +71,15 @@ fun NewGroupScreen(
     onCreate: (String, List<String>, (Result<String>) -> Unit) -> Unit,
     onBack: () -> Unit,
     onCreated: (String) -> Unit,
+    creating: Boolean = false,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    val chosen = remember { mutableStateListOf<String>() }
+    val chosen = rememberSaveable(
+        saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<String>, String>(
+            save = { it.toList() },
+            restore = { it.toMutableStateList() },
+        ),
+    ) { mutableStateListOf<String>() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -98,7 +105,7 @@ fun NewGroupScreen(
                             result.onSuccess(onCreated).onFailure { error = it.message ?: "Could not create the group." }
                         }
                     },
-                    enabled = name.isNotBlank() && !busy,
+                    enabled = name.isNotBlank() && !busy && !creating,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (chosen.isEmpty()) "Create group" else "Create group with ${chosen.size} ${if (chosen.size == 1) "friend" else "friends"}")

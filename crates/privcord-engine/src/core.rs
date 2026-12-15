@@ -1677,7 +1677,9 @@ impl Core {
         if others_pending && matches!(next, DeliveryState::Delivered | DeliveryState::Read) {
             next = current;
         }
-        let read_at = (next == DeliveryState::Read).then(|| self.now());
+        // The first READ sets the time; a later one (another device, a resent receipt) keeps it.
+        let read_at =
+            (next == DeliveryState::Read && current != DeliveryState::Read).then(|| self.now());
         let ops = [
             StorageOp::SetDelivery {
                 id: id.clone(),
@@ -2006,6 +2008,7 @@ impl Core {
                 sender == peer
             });
         let now = self.now();
+        let any = !ids.is_empty();
         for id in ids {
             self.ports.storage.apply(&[StorageOp::SetDelivery {
                 id: id.clone(),
@@ -2017,6 +2020,10 @@ impl Core {
             if !self.send_read_receipt(peer, &id, now) {
                 self.owe_read_receipt(peer, &id, now);
             }
+        }
+        // Like a group being read: screens that only follow events (the chat list, another window) clear the unread badge.
+        if any {
+            self.hub.publish(EngineEvent::SettingsChanged);
         }
         Ok(())
     }
