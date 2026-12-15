@@ -1213,6 +1213,10 @@ impl EngineHandle {
         })
     }
     /// An adapter hands over a binary game frame it received.
+    ///
+    /// `Err(Busy)` means the frame was NOT delivered. For a reliable frame that leaves a counter gap, so the adapter
+    /// must then close the game channels (`game_channel(.., false)` once the queue has room); the link reopens with
+    /// a resync allowance instead of failing the next game.
     pub fn game_bytes_received(
         &self,
         peer: &UserId,

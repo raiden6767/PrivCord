@@ -30,6 +30,10 @@ const GAME_OPEN_TIMEOUT_MS: i64 = 15_000;
 const GAME_UNREL_BAD_LIMIT: u32 = 100;
 const GAME_UNREL_BAD_WINDOW_MS: i64 = 10_000;
 
+/// Most game frames one peer may deliver per second. A friend that floods past it cannot starve chat: surplus
+/// unreliable frames are dropped before decrypting, and a reliable flood fails the game link.
+const GAME_FRAMES_PER_SEC: u32 = 4_000;
+
 /// One peer's game-channel state: cipher halves for both channels, whether
 /// each channel has reported open, and where negotiation stands.
 pub(super) struct GameLink {
@@ -46,6 +50,9 @@ pub(super) struct GameLink {
     opened_at: i64,
     unrel_bad: u32,
     unrel_bad_since: i64,
+    /// Inbound frames counted in the current one-second window.
+    rate_count: u32,
+    rate_since: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +83,8 @@ impl GameLink {
             opened_at,
             unrel_bad: 0,
             unrel_bad_since: 0,
+            rate_count: 0,
+            rate_since: 0,
         }
     }
 
@@ -236,8 +245,10 @@ impl Core {
             FailReliable(GameFailReason),
             /// Unreliable failures are counted; this says the limit was hit.
             BadUnreliable(bool),
+            /// More frames than `GAME_FRAMES_PER_SEC` this second.
+            Flooded,
         }
-        let opened = {
+        let opened = 'open: {
             let Some(p) = self.peers.get_mut(peer) else {
                 return;
             };
@@ -246,6 +257,14 @@ impl Core {
             };
             if !g.active() {
                 return;
+            }
+            if now - g.rate_since >= 1_000 {
+                g.rate_since = now;
+                g.rate_count = 0;
+            }
+            g.rate_count = g.rate_count.saturating_add(1);
+            if g.rate_count > GAME_FRAMES_PER_SEC {
+                break 'open Opened::Flooded;
             }
             let receiver = if reliable {
                 &mut g.rel_recv
@@ -276,6 +295,13 @@ impl Core {
         };
         let plain = match opened {
             Opened::Plain(v) => v,
+            Opened::Flooded => {
+                if reliable {
+                    // Reliable frames cannot be skipped without breaking the counters: end this game session.
+                    self.fail_game(peer, GameFailReason::CryptoMismatch);
+                }
+                return;
+            }
             Opened::FailReliable(reason) => {
                 self.fail_game(peer, reason);
                 return;
