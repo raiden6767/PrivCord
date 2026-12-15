@@ -300,6 +300,16 @@ class RustChatEngine(
             }
         }
 
+        // However this sender ends (link dropped, replaced, stopped), a half-sent file leaves no progress bar behind.
+        init {
+            job.invokeOnCompletion {
+                transfer?.let { t ->
+                    transfer = null
+                    if (progress.remove(t.first) != null) _state.update { it.copy(transfers = progress.toMap()) }
+                }
+            }
+        }
+
         fun add(frame: String): Boolean = queue.trySend(frame).isSuccess.also { if (it) enqueued.incrementAndGet() }
 
         fun stop() {
@@ -1195,7 +1205,7 @@ class RustChatEngine(
 
         // Files still arriving: a bubble per file with its progress bar, replaced by the real message when it is whole.
         incoming.entries.removeIf { (id, f) ->
-            (System.currentTimeMillis() - f.seen > 45_000L).also { old -> if (old) progress.remove(id) }
+            (System.currentTimeMillis() - f.seen > 90_000L).also { old -> if (old) progress.remove(id) }
         }
         for ((id, f) in incoming) {
             val have = shaped[f.conversation].orEmpty()
