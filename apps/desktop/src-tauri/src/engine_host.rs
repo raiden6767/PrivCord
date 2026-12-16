@@ -11,6 +11,7 @@
 //! |--------------------------------|-------------------------------------------|-----------------------------------------------|
 //! | `privcord://event`             | an engine event (see `privcord-ffi`)      | refresh the snapshot, dial, show a toast, ... |
 //! | `privcord://frame`             | `{ peer, frame }`                         | write the frame to that peer's data channel   |
+//! | `privcord://game-frame`        | `{ peer, reliable, data }` (bytes as base64) | write to that peer's game channel  |
 //! | `privcord://close`             | `{ peer }`                                | close that peer's link                        |
 //! | `privcord://signal-subscribe`  | `{ mailbox }`                             | listen on that mailbox                        |
 //! | `privcord://signal-unsubscribe`| `{ mailbox }`                             | stop listening                                |
@@ -21,7 +22,8 @@ use privcord_desktop_host::{native_signaling::NativeSignaling, sealed_file, Desk
 use privcord_domain::network::{NetworkConfig, TransportMode};
 use privcord_domain::signaling::PutKind;
 use privcord_ffi::{
-    DatabaseKeyRead, NotifierCallbacks, SecureStoreCallbacks, SignalKind, TransportCallbacks,
+    DatabaseKeyRead, GameTransportCallbacks, NotifierCallbacks, SecureStoreCallbacks, SignalKind,
+    TransportCallbacks,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -405,6 +407,20 @@ impl TransportCallbacks for PageTransport {
     }
 }
 
+impl GameTransportCallbacks for PageTransport {
+    fn send_game_binary(&self, peer: String, reliable: bool, bytes: Vec<u8>) -> bool {
+        // Bytes ride as base64 text; the page turns them back into a Uint8Array for the data channel.
+        has_page(&self.0)
+            && self
+                .0
+                .emit(
+                    "privcord://game-frame",
+                    json!({ "peer": peer, "reliable": reliable, "data": privcord_desktop_host::encode_game_frame(&bytes) }),
+                )
+                .is_ok()
+    }
+}
+
 struct PageNotifier(AppHandle);
 
 impl NotifierCallbacks for PageNotifier {
@@ -530,6 +546,8 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
     .await
     .map_err(|e| e.to_string())??;
     let host = Arc::new(host);
+    // Binary game frames go to the page like chat frames do (see PageTransport).
+    let _ = host.set_game_transport(Arc::new(PageTransport(app.clone())));
     let stop = Arc::new(AtomicBool::new(false));
     // Weekly backups into the folder the person chose, while the engine runs (window open or not).
     crate::autobackup::start(app.clone(), host.clone(), stop.clone());

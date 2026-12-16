@@ -63,6 +63,7 @@ import kotlin.coroutines.coroutineContext
 import uniffi.privcord_ffi.AnswerState as FfiAnswerState
 import uniffi.privcord_ffi.Delivery
 import uniffi.privcord_ffi.EventDto
+import uniffi.privcord_ffi.GameTransportCallbacks
 import uniffi.privcord_ffi.LinkKind
 import uniffi.privcord_ffi.LinkState
 import uniffi.privcord_ffi.NotifierCallbacks
@@ -170,6 +171,8 @@ class RustChatEngine(
         class Up(val peer: String, val path: PathKind, val kind: LinkKind) : Inbound()
         class Down(val peer: String) : Inbound()
         class Frame(val peer: String, val text: String) : Inbound()
+        class GameFrame(val peer: String, val reliable: Boolean, val bytes: ByteArray) : Inbound()
+        class GameChannel(val peer: String, val reliable: Boolean, val open: Boolean) : Inbound()
         class RelayBlob(val mailbox: String, val blob: String) : Inbound()
         data object RefreshBackgroundPolicy : Inbound()
         class RefreshDialPolicy(val relayChanged: Boolean = false) : Inbound()
@@ -219,6 +222,19 @@ class RustChatEngine(
                 deliver { e.linkDown(op.peer) }
             }
             is Inbound.Frame -> deliver { e.frameReceived(op.peer, op.text) }
+            is Inbound.GameFrame -> {
+                // One attempt only, by contract: Busy means NOT delivered. A
+                // reliable frame then takes the channels down (they reopen
+                // with a resync); an unreliable one is simply dropped.
+                try {
+                    e.gameBytesReceived(op.peer, op.reliable, op.bytes)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    if (op.reliable) closeGameChannels(op.peer)
+                }
+            }
+            is Inbound.GameChannel -> runCatching { e.gameChannel(op.peer, op.reliable, op.open) }
             is Inbound.RelayBlob -> deliver { e.signalBlob(op.mailbox, op.blob) }
             Inbound.RefreshBackgroundPolicy -> deliver {
                 val plan = com.duochat.app.engine.BackgroundPolicy.plan
@@ -388,6 +404,48 @@ class RustChatEngine(
             sockets.put(mailbox, blob, kind == SignalKind.LIVE, ttlSec.toInt())
     }
 
+    /**
+     * Linked play (binary game channels): the engine hands sealed game frames
+     * here and they go to that peer's WebRTC game channel. The game module
+     * sets the listeners below when it mounts; until then frames are dropped
+     * (the engine still counts the link ready, so set a listener before
+     * opening play).
+     */
+    @Volatile var onGameBytes: ((peer: String, reliable: Boolean, bytes: ByteArray) -> Unit)? = null
+    @Volatile var onGameReady: ((peer: String) -> Unit)? = null
+    @Volatile var onGameFailed: ((peer: String, reason: String) -> Unit)? = null
+    @Volatile var onGameClosed: ((peer: String) -> Unit)? = null
+
+    private val gameTransport = object : GameTransportCallbacks {
+        override fun sendGameBinary(peer: String, reliable: Boolean, bytes: ByteArray): Boolean =
+            links[peer]?.sendGame(bytes, reliable) == true
+    }
+
+    /** Ask the engine to open linked play with [peer]; null when it refused. */
+    suspend fun openGame(peer: String): uniffi.privcord_ffi.GameOpenActionDto? =
+        io { runCatching { engine?.openGame(peer) }.getOrNull() }
+
+    fun closeGame(peer: String) {
+        scope.launch { io { runCatching { engine?.closeGame(peer) } } }
+    }
+
+    /** Send one plaintext game frame for the engine to seal. False when not taken. */
+    fun sendGame(peer: String, reliable: Boolean, bytes: ByteArray): Boolean {
+        val e = engine ?: return false
+        return runCatching { e.sendGame(peer, reliable, bytes) }.isSuccess
+    }
+
+    /**
+     * Take the game channels down after a reliable frame could not be delivered
+     * (the engine's queue was full): on reopen the engine resyncs instead of
+     * failing the next game.
+     */
+    private fun closeGameChannels(peer: String) {
+        links[peer]?.closeGameChannels()
+        inbound.trySend(Inbound.GameChannel(peer, true, false))
+        inbound.trySend(Inbound.GameChannel(peer, false, false))
+    }
+
     private val notifier = object : NotifierCallbacks {
         override fun messageReceived(conversation: String, sender: String, preview: String, silent: Boolean) {
             scope.launch {
@@ -465,6 +523,7 @@ class RustChatEngine(
             }
             engine = started
             unclaimedEngine = null
+            runCatching { started.setGameTransport(gameTransport) }
             // The diagnostic log: screens and the platform write to it through here; it is on unless the person turned it off.
             runCatching {
                 com.duochat.app.engine.Diag.on = org.json.JSONObject(started.diagStatusJson()).optBoolean("enabled", true)
@@ -751,6 +810,28 @@ class RustChatEngine(
                 _state.update { it.copy(deviceLink = com.duochat.app.data.DeviceLinkState(event.stage, event.code, event.name)) }
                 requestRefresh()
             }
+            is EventDto.GameRenegotiationRequested -> {
+                val t = links[event.peer]
+                if (t?.isOpen == true) {
+                    val sdp = runCatching { t.beginGameRenegotiation() }.getOrNull()
+                    if (sdp != null && links[event.peer] === t) {
+                        signal(event.peer, SignalKindDto.RENEGOTIATE_OFFER, sdp)
+                    }
+                }
+            }
+            is EventDto.GameBytes -> onGameBytes?.invoke(event.peer, event.reliable, event.bytes)
+            is EventDto.GameReady -> onGameReady?.invoke(event.peer)
+            is EventDto.GameFailed -> {
+                // The engine is done with this game: drop the channels too, or a later open would find them still
+                // there, see no "open" event for them, and time out.
+                links[event.peer]?.closeGameChannels()
+                onGameFailed?.invoke(event.peer, event.reason)
+            }
+            is EventDto.GameClosed -> {
+                links[event.peer]?.closeGameChannels()
+                onGameClosed?.invoke(event.peer)
+            }
+            is EventDto.GameCaps -> Unit
             else -> requestRefresh()
         }
     }
@@ -850,6 +931,20 @@ class RustChatEngine(
                     if (links[peer] === mine[0] && lan?.isOpen(peer) != true) inbound.trySend(Inbound.Frame(peer, data))
                 }
 
+                override fun onGameFrame(reliable: Boolean, data: ByteArray) {
+                    if (links[peer] === mine[0] && lan?.isOpen(peer) != true) {
+                        inbound.trySend(Inbound.GameFrame(peer, reliable, data))
+                    }
+                }
+
+                override fun onGameChannelOpen(reliable: Boolean) {
+                    if (links[peer] === mine[0]) inbound.trySend(Inbound.GameChannel(peer, reliable, true))
+                }
+
+                override fun onGameChannelClosed(reliable: Boolean) {
+                    if (links[peer] === mine[0]) inbound.trySend(Inbound.GameChannel(peer, reliable, false))
+                }
+
                 override fun onError(message: String) {
                     com.duochat.app.engine.Diag.log("link", "WebRTC transport error")
                     scope.launch { requestRefresh() }
@@ -940,8 +1035,20 @@ class RustChatEngine(
                     dialStartedAt[peer] = maxOf(dialStartedAt[peer] ?: now, now - OFFER_TIMEOUT_MS + 12_000L)
                 }
             }
-            // Linked play renegotiation: the Android adapter for the game channels does not exist yet, so it is ignored.
-            SignalKindDto.RENEGOTIATE_OFFER, SignalKindDto.RENEGOTIATE_ANSWER -> Unit
+            SignalKindDto.RENEGOTIATE_OFFER -> {
+                // Linked play: add the game channels to the live connection (no new link).
+                if (sdp == null || networkConfig().torMode) return
+                val t = links[peer] ?: return
+                if (!t.isOpen) return
+                val answer = runCatching { t.acceptGameRenegotiation(sdp) }.getOrNull() ?: return
+                if (links[peer] === t) signal(peer, SignalKindDto.RENEGOTIATE_ANSWER, answer)
+            }
+            SignalKindDto.RENEGOTIATE_ANSWER -> {
+                if (sdp == null) return
+                val t = links[peer] ?: return
+                if (!t.isOpen) return
+                runCatching { t.applyGameAnswer(sdp) }
+            }
         }
     }
 
@@ -1952,6 +2059,11 @@ class RustChatEngine(
                 override fun onError(message: String) {
                     if (manual === session) say(message)
                 }
+
+                // Linked play is not offered over manual-code links.
+                override fun onGameFrame(reliable: Boolean, data: ByteArray) = Unit
+                override fun onGameChannelOpen(reliable: Boolean) = Unit
+                override fun onGameChannelClosed(reliable: Boolean) = Unit
             },
         )
         val old = manual

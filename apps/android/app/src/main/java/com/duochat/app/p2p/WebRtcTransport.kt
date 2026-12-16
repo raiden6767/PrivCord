@@ -32,11 +32,19 @@ class WebRtcTransport(
         fun onClose()
         fun onFrame(data: String)
         fun onError(message: String)
+        /** One binary game frame arrived, on the reliable channel if [reliable]. */
+        fun onGameFrame(reliable: Boolean, data: ByteArray)
+        /** One of this peer's game channels opened. */
+        fun onGameChannelOpen(reliable: Boolean)
+        /** One of this peer's game channels closed (the chat channel is unaffected). */
+        fun onGameChannelClosed(reliable: Boolean)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var peerConnection: PeerConnection? = null
     @Volatile private var dataChannel: DataChannel? = null
+    @Volatile private var gameReliableChannel: DataChannel? = null
+    @Volatile private var gameUnreliableChannel: DataChannel? = null
     @Volatile private var closedByUs = false
     // Scope signaling retries to this connection. A duplicate from a second relay must not replace it.
     @Volatile var incomingOffer: String? = null
@@ -116,6 +124,60 @@ class WebRtcTransport(
     }
 
     /**
+     * Linked play: add the two binary game channels to the *live* connection
+     * and offer again. The chat channel, ICE and the peer are untouched; the
+     * new description goes to the friend through the existing signaling.
+     */
+    suspend fun beginGameRenegotiation(): String {
+        val pc = peerConnection ?: throw IllegalStateException("No live connection to add game channels to.")
+        if (gameReliableChannel == null) {
+            val init = DataChannel.Init().apply { ordered = true }
+            bindGameChannel(pc.createDataChannel(GAME_CHANNEL_RELIABLE, init), true)
+        }
+        if (gameUnreliableChannel == null) {
+            val init = DataChannel.Init().apply {
+                ordered = false
+                maxRetransmits = 0
+            }
+            bindGameChannel(pc.createDataChannel(GAME_CHANNEL_UNRELIABLE, init), false)
+        }
+        stillOurs(pc)
+        val offer = pc.createOfferSuspending()
+        stillOurs(pc)
+        pc.setLocalDescriptionSuspending(offer)
+        stillOurs(pc)
+        waitForIceGathering(pc)
+        stillOurs(pc)
+        return pc.localDescription?.description
+            ?: throw IllegalStateException("Failed to create a game renegotiation offer.")
+    }
+
+    /** Linked play, answering side: take the friend's renegotiation offer on the live connection. */
+    suspend fun acceptGameRenegotiation(offerSdp: String): String {
+        val pc = peerConnection ?: throw IllegalStateException("No live connection to renegotiate.")
+        pc.setRemoteDescriptionSuspending(
+            SessionDescription(SessionDescription.Type.OFFER, offerSdp),
+        )
+        stillOurs(pc)
+        val answer = pc.createAnswerSuspending()
+        stillOurs(pc)
+        pc.setLocalDescriptionSuspending(answer)
+        stillOurs(pc)
+        waitForIceGathering(pc)
+        stillOurs(pc)
+        return pc.localDescription?.description
+            ?: throw IllegalStateException("Failed to create a game renegotiation answer.")
+    }
+
+    /** Linked play, offering side: apply the renegotiation answer. */
+    suspend fun applyGameAnswer(answerSdp: String) {
+        val pc = peerConnection ?: throw IllegalStateException("No live connection to renegotiate.")
+        pc.setRemoteDescriptionSuspending(
+            SessionDescription(SessionDescription.Type.ANSWER, answerSdp),
+        )
+    }
+
+    /**
      * Waits while the channel's buffer is full. A slow connection is not an error: the wait only gives up (and the link
      * closes) when the buffer has not gone down at all for a minute.
      */
@@ -162,6 +224,47 @@ class WebRtcTransport(
     }
 
     /**
+     * Send one binary game frame. False means it could not be taken (channel
+     * missing/closed, or a reliable frame behind a full buffer); a dropped
+     * stale *unreliable* frame still returns true, by contract with the engine.
+     */
+    @Synchronized
+    fun sendGame(data: ByteArray, reliable: Boolean): Boolean {
+        val channel = (if (reliable) gameReliableChannel else gameUnreliableChannel) ?: return false
+        if (channel.state() != DataChannel.State.OPEN) return false
+        if (!reliable && channel.bufferedAmount() > GAME_UNRELIABLE_HIGH_WATER) return true
+        if (reliable && channel.bufferedAmount() > GAME_RELIABLE_HIGH_WATER) return false
+        return try {
+            channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), true))
+        } catch (error: Exception) {
+            handlers.onError("Direct game send failed: ${error.message}")
+            false
+        }
+    }
+
+    fun isGameOpen(reliable: Boolean): Boolean =
+        (if (reliable) gameReliableChannel else gameUnreliableChannel)?.state() == DataChannel.State.OPEN
+
+    /** Close just the game channels (the chat channel stays up). */
+    fun closeGameChannels() {
+        val detached = synchronized(this) {
+            val list = listOfNotNull(gameReliableChannel, gameUnreliableChannel)
+            gameReliableChannel = null
+            gameUnreliableChannel = null
+            list
+        }
+        detached.forEach { channel ->
+            try {
+                channel.unregisterObserver()
+                channel.close()
+                channel.dispose()
+            } catch (_: Exception) {
+                // Ignore double-close.
+            }
+        }
+    }
+
+    /**
      * Reads the nominated ICE candidate pair and classifies it. Returns null if
      * stats are not available yet. Never inferred from configuration.
      */
@@ -190,7 +293,7 @@ class WebRtcTransport(
     }
 
     override fun close() {
-        val (detached, detachedPc) = synchronized(this) {
+        val (detached, detachedPc, detachedGame) = synchronized(this) {
             closedByUs = true
             incomingOffer = null
             localAnswer = null
@@ -198,13 +301,29 @@ class WebRtcTransport(
             iceChanges.incrementAndGet()
             iceState = null
             // Taken under the lock so two close() calls at once can't both free it.
-            Pair(dataChannel.also { dataChannel = null }, peerConnection.also { peerConnection = null })
+            Triple(
+                dataChannel.also { dataChannel = null },
+                peerConnection.also { peerConnection = null },
+                listOfNotNull(
+                    gameReliableChannel.also { gameReliableChannel = null },
+                    gameUnreliableChannel.also { gameUnreliableChannel = null },
+                ),
+            )
         }
         val gather = synchronized(iceGatherLock) {
             iceGatherContinuation.also { iceGatherContinuation = null }
         }
         gather?.cancel()
         detached?.let { channel ->
+            try {
+                channel.unregisterObserver()
+                channel.close()
+                channel.dispose()
+            } catch (_: Exception) {
+                // Ignore double-close.
+            }
+        }
+        detachedGame.forEach { channel ->
             try {
                 channel.unregisterObserver()
                 channel.close()
@@ -270,7 +389,20 @@ class WebRtcTransport(
                 override fun onRemoveStream(stream: MediaStream?) = Unit
 
                 override fun onDataChannel(channel: DataChannel?) {
-                    channel?.let { bindChannel(it) }
+                    val ch = channel ?: return
+                    // Demultiplex by label: chat keeps its exact old behaviour,
+                    // game channels report separately, anything else is not ours.
+                    when (ch.label()) {
+                        GAME_CHANNEL_RELIABLE -> bindGameChannel(ch, true)
+                        GAME_CHANNEL_UNRELIABLE -> bindGameChannel(ch, false)
+                        "duochat" -> bindChannel(ch)
+                        else -> try {
+                            ch.close()
+                            ch.dispose()
+                        } catch (_: Exception) {
+                            // Ignore.
+                        }
+                    }
                 }
 
                 override fun onRenegotiationNeeded() = Unit
@@ -322,6 +454,39 @@ class WebRtcTransport(
                     data.get(bytes)
                     val text = String(bytes, Charsets.UTF_8)
                     mainHandler.post { if (dataChannel === channel) handlers.onFrame(text) }
+                }
+            },
+        )
+    }
+
+    private fun bindGameChannel(channel: DataChannel, reliable: Boolean) {
+        if (reliable) gameReliableChannel = channel else gameUnreliableChannel = channel
+        fun current() = if (reliable) gameReliableChannel else gameUnreliableChannel
+        channel.registerObserver(
+            object : DataChannel.Observer {
+                override fun onBufferedAmountChange(previousAmount: Long) = Unit
+
+                override fun onStateChange() {
+                    if (current() !== channel || closedByUs) return
+                    when (channel.state()) {
+                        DataChannel.State.OPEN -> mainHandler.post {
+                            if (current() === channel) handlers.onGameChannelOpen(reliable)
+                        }
+
+                        DataChannel.State.CLOSED -> mainHandler.post {
+                            if (current() === channel) handlers.onGameChannelClosed(reliable)
+                        }
+
+                        else -> Unit
+                    }
+                }
+
+                override fun onMessage(buffer: DataChannel.Buffer) {
+                    if (!buffer.binary) return
+                    val data = buffer.data
+                    val bytes = ByteArray(data.remaining())
+                    data.get(bytes)
+                    mainHandler.post { if (current() === channel) handlers.onGameFrame(reliable, bytes) }
                 }
             },
         )
@@ -476,6 +641,17 @@ private object PeerConnectionFactoryHolder {
         }
     }
 }
+
+/** The reliable binary game channel added by renegotiation (linked play). */
+private const val GAME_CHANNEL_RELIABLE = "duochat-game"
+/** The unordered, no-retransmit game channel for snapshots and inputs. */
+private const val GAME_CHANNEL_UNRELIABLE = "duochat-game-unrel"
+// An unreliable frame behind more buffer than this is stale before it sends:
+// dropping it (still "taken") beats queueing a snapshot nobody can use.
+private const val GAME_UNRELIABLE_HIGH_WATER = 256_000L
+// A reliable frame is never dropped silently: past this the caller takes the
+// channel down and reopens it with a resync instead.
+private const val GAME_RELIABLE_HIGH_WATER = 1_000_000L
 
 /** How long a link may stay ICE-disconnected before it is given up (a short blip recovers well within this). */
 private const val DISCONNECTED_GRACE_MS = 4_000L

@@ -6,7 +6,25 @@ export interface PeerTransportHandlers {
   onFrame: (data: string) => void;
   onStateChange: (state: RTCPeerConnectionState) => void;
   onError: (message: string) => void;
+  /** One binary game frame arrived, on the reliable channel if `reliable`. */
+  onGameFrame?: (reliable: boolean, data: ArrayBuffer) => void;
+  /** One of this peer's game channels opened. */
+  onGameChannelOpen?: (reliable: boolean) => void;
+  /** One of this peer's game channels closed (the chat channel is unaffected). */
+  onGameChannelClosed?: (reliable: boolean) => void;
 }
+
+/** The reliable binary game channel added by renegotiation (linked play). */
+export const GAME_CHANNEL_RELIABLE = 'duochat-game';
+/** The unordered, no-retransmit game channel for snapshots and inputs. */
+export const GAME_CHANNEL_UNRELIABLE = 'duochat-game-unrel';
+
+// An unreliable frame behind more buffer than this is stale before it sends:
+// dropping it (still "taken") beats queueing a snapshot nobody can use.
+const GAME_UNRELIABLE_HIGH_WATER = 256_000;
+// A reliable frame is never dropped silently: past this the caller takes the
+// channel down and reopens it with a resync instead.
+const GAME_RELIABLE_HIGH_WATER = 1_000_000;
 
 // Slow mobile networks can need several seconds to hear back from a STUN server.
 const ICE_GATHER_TIMEOUT_MS = 12_000;
@@ -20,6 +38,8 @@ export class PeerTransport {
   readonly kind = 'webrtc' as const;
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
+  private gameReliable: RTCDataChannel | null = null;
+  private gameUnreliable: RTCDataChannel | null = null;
   private closedByUs = false;
   /** Address kinds this side found while preparing the connection (host, srflx = via STUN, relay = TURN). */
   candidates: { host: number; srflx: number; relay: number } | null = null;
@@ -71,6 +91,91 @@ export class PeerTransport {
   async applyAnswer(answerSdp: string): Promise<void> {
     if (!this.pc) throw new Error('No pending connection offer.');
     await this.pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+  }
+
+  /**
+   * Linked play: add the two binary game channels to the *live* connection
+   * and offer again. The chat channel, ICE and the peer are untouched; the
+   * new description goes to the friend through the existing signaling.
+   */
+  async beginGameRenegotiation(): Promise<string> {
+    const pc = this.pc;
+    if (!pc) throw new Error('No live connection to add game channels to.');
+    if (!this.gameReliable) {
+      this.bindGameChannel(pc.createDataChannel(GAME_CHANNEL_RELIABLE, { ordered: true }), true);
+    }
+    if (!this.gameUnreliable) {
+      this.bindGameChannel(
+        pc.createDataChannel(GAME_CHANNEL_UNRELIABLE, { ordered: false, maxRetransmits: 0 }),
+        false,
+      );
+    }
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIceGathering(pc);
+    const sdp = pc.localDescription?.sdp;
+    if (!sdp) throw new Error('Failed to create a game renegotiation offer.');
+    return sdp;
+  }
+
+  /** Linked play, answering side: take the friend's renegotiation offer on the live connection. */
+  async acceptGameRenegotiation(offerSdp: string): Promise<string> {
+    const pc = this.pc;
+    if (!pc) throw new Error('No live connection to renegotiate.');
+    await pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await waitForIceGathering(pc);
+    const sdp = pc.localDescription?.sdp;
+    if (!sdp) throw new Error('Failed to create a game renegotiation answer.');
+    return sdp;
+  }
+
+  /** Linked play, offering side: apply the renegotiation answer. */
+  async applyGameAnswer(answerSdp: string): Promise<void> {
+    if (!this.pc) throw new Error('No live connection to renegotiate.');
+    await this.pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+  }
+
+  /**
+   * Send one binary game frame. False means it could not be taken (channel
+   * missing/closed, or a reliable frame behind a full buffer); a dropped
+   * stale *unreliable* frame still returns true, by contract with the engine.
+   */
+  sendGame(data: Uint8Array, reliable: boolean): boolean {
+    const channel = reliable ? this.gameReliable : this.gameUnreliable;
+    if (!channel || channel.readyState !== 'open') return false;
+    if (!reliable && channel.bufferedAmount > GAME_UNRELIABLE_HIGH_WATER) return true;
+    if (reliable && channel.bufferedAmount > GAME_RELIABLE_HIGH_WATER) return false;
+    try {
+      channel.send(data.slice());
+      return true;
+    } catch (error) {
+      this.handlers.onError(`Direct game send failed: ${String(error)}`);
+      return false;
+    }
+  }
+
+  isGameOpen(reliable: boolean): boolean {
+    return (reliable ? this.gameReliable : this.gameUnreliable)?.readyState === 'open';
+  }
+
+  /** Close just the game channels (the chat channel stays up). */
+  closeGameChannels(): void {
+    for (const channel of [this.gameReliable, this.gameUnreliable]) {
+      if (!channel) continue;
+      channel.onopen = null;
+      channel.onclose = null;
+      channel.onmessage = null;
+      channel.onerror = null;
+      try {
+        channel.close();
+      } catch {
+        // Ignore double-close.
+      }
+    }
+    this.gameReliable = null;
+    this.gameUnreliable = null;
   }
 
   /** Raw stats of the live connection, used to report whether it is direct or relayed. */
@@ -142,6 +247,7 @@ export class PeerTransport {
     this.closedByUs = true;
     for (const cancel of this.pendingDrains) cancel();
     this.clearDisconnectTimer();
+    this.closeGameChannels();
     if (this.channel) {
       this.channel.onopen = null;
       this.channel.onclose = null;
@@ -208,6 +314,24 @@ export class PeerTransport {
   }
 
   private bindChannel(channel: RTCDataChannel): void {
+    // Demultiplex by label: the chat channel keeps its exact old behaviour,
+    // the game channels report separately, anything else is not ours.
+    if (channel.label === GAME_CHANNEL_RELIABLE) {
+      this.bindGameChannel(channel, true);
+      return;
+    }
+    if (channel.label === GAME_CHANNEL_UNRELIABLE) {
+      this.bindGameChannel(channel, false);
+      return;
+    }
+    if (channel.label !== 'duochat') {
+      try {
+        channel.close();
+      } catch {
+        // Ignore.
+      }
+      return;
+    }
     this.channel = channel;
     channel.onopen = () => this.handlers.onOpen();
     channel.onclose = () => {
@@ -218,6 +342,22 @@ export class PeerTransport {
     };
     channel.onmessage = (event) => {
       if (typeof event.data === 'string') this.handlers.onFrame(event.data);
+    };
+  }
+
+  private bindGameChannel(channel: RTCDataChannel, reliable: boolean): void {
+    if (reliable) this.gameReliable = channel;
+    else this.gameUnreliable = channel;
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = () => this.handlers.onGameChannelOpen?.(reliable);
+    channel.onclose = () => {
+      if (!this.closedByUs) this.handlers.onGameChannelClosed?.(reliable);
+    };
+    channel.onerror = () => {
+      this.handlers.onError('The game channel reported an error.');
+    };
+    channel.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) this.handlers.onGameFrame?.(reliable, event.data);
     };
   }
 }
