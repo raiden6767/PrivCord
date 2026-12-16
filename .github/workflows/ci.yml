@@ -285,8 +285,9 @@ jobs:
           path: fuzz/artifacts
 
   windows-installer:
-    # Test builds compiles and publishes the Windows installer on main; here it runs only when asked for (see the top).
-    if: github.event_name == 'workflow_dispatch'
+    # Test builds is manual, so this is the only automatic installer build: on every merge to main and on request, not on
+    # pull requests (see the top).
+    if: github.event_name != 'pull_request'
     name: Windows installer (unsigned) build
     runs-on: windows-latest
     steps:

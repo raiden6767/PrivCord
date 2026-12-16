@@ -14,7 +14,7 @@ bug fixed so far and what guards each; read it before adding a service, a messag
 
 ## CI minutes are limited
 The budget is **2,000 GitHub Actions minutes a month** (Windows runners count double). Only run CI when it is needed.
-- Every merge to `main` starts CI and the Test builds (Windows and Android installers) again. Merge in as few pushes as
+- Every merge to `main` starts CI again, heavy jobs included (the Test builds that publish the Windows and Android installers are manual). Merge in as few pushes as
   possible: batch related changes into one PR, and cancel runs a later merge makes redundant (the cancel tool of the
   GitHub MCP server works; `gh` is blocked here).
 - Dependabot PRs cost a full CI run each when opened and again when merged: prefer grouped updates, merge several in one go,
