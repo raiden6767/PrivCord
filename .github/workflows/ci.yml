@@ -2,7 +2,13 @@ name: CI
 
 # The landing page (site/) has its own workflow (pages.yml, which builds and deploys it), so a change that touches only
 # site/ (or only a root-level .md file such as CLAUDE.md) does not need the app's tests.
+#
+# A pull request runs the light set (type-check, unit tests, Rust on both systems, the desktop page against the real
+# engine, the Android build and unit tests, CodeQL). The heavy jobs (the Android emulator launch, fuzzing, and the
+# Windows installer build) run on every merge to main, and on a pull request when asked for:
+#   gh api -X POST repos/raiden6767/PrivCord/actions/workflows/ci.yml/dispatches -f ref=<branch>
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths-ignore: ['site/**', '*.md', '.gitignore', '.github/workflows/pages.yml', '.github/workflows/test-builds.yml']
@@ -182,6 +188,7 @@ jobs:
           path: apps/android/app/build/outputs/apk/release/*.apk
 
   android-launch:
+    if: github.event_name != 'pull_request'
     name: Android release APK opens on an emulator
     runs-on: ubuntu-latest
     steps:
@@ -243,6 +250,7 @@ jobs:
           path: android-launch-logcat.txt
 
   fuzz:
+    if: github.event_name != 'pull_request'
     name: Fuzz everything that reads untrusted input
     runs-on: ubuntu-latest
     steps:
@@ -277,8 +285,8 @@ jobs:
           path: fuzz/artifacts
 
   windows-installer:
-    # Test builds compiles and publishes the Windows installer on main.
-    if: github.event_name == 'pull_request'
+    # Test builds compiles and publishes the Windows installer on main; here it runs only when asked for (see the top).
+    if: github.event_name == 'workflow_dispatch'
     name: Windows installer (unsigned) build
     runs-on: windows-latest
     steps:

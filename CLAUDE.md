@@ -27,6 +27,17 @@ The budget is **2,000 GitHub Actions minutes a month** (Windows runners count do
   there is a conflict or it is needed to merge.
 - Prefer draft pull requests while work is in progress; mark them ready when they are.
 - Do not add heavy jobs (end-to-end, fuzz, emulator, installer builds) to run on every pull request without asking.
+- **Pull requests run the light set only.** The Android emulator launch, fuzzing and the Windows installer build run on every
+  merge to `main`, and on a branch when asked for: `gh api -X POST repos/raiden6767/PrivCord/actions/workflows/ci.yml/dispatches -f ref=<branch>`.
+  Ask for them on a PR before merging when the change touches what they guard (Android start-up, anything reading untrusted
+  input, the Tauri shell or installer).
+- **Push once per PR.** Run `scripts/precheck.sh` and the desktop tests first, and answer review findings together in one push:
+  every push restarts the whole set.
+- **Merge in batches.** Every merge to `main` runs everything again (Windows twice over), so group related PRs and merge them
+  close together instead of one by one.
+- **Do not wait on the Windows jobs for a change that cannot differ on Windows** (engine logic, TypeScript, Kotlin, docs): merge
+  once every other check is green. They still run on `main`, so a miss shows up there. Wait for them when the change touches
+  the Tauri shell, file paths, the desktop host, storage or the installer.
 
 ## Site and credits
 The landing page (`site/`) does not show a credit for React Bits. Keep the licence notices in the copied component files and
