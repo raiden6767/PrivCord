@@ -14,7 +14,7 @@ bug fixed so far and what guards each; read it before adding a service, a messag
 
 ## CI minutes are limited
 The budget is **2,000 GitHub Actions minutes a month** (Windows runners count double). Only run CI when it is needed.
-- Every merge to `main` starts CI and the Test builds (Windows and Android installers) again. Merge in as few pushes as
+- Every merge to `main` starts CI again, heavy jobs included (the Test builds that publish the Windows and Android installers are manual). Merge in as few pushes as
   possible: batch related changes into one PR, and cancel runs a later merge makes redundant (the cancel tool of the
   GitHub MCP server works; `gh` is blocked here).
 - Dependabot PRs cost a full CI run each when opened and again when merged: prefer grouped updates, merge several in one go,
@@ -27,6 +27,17 @@ The budget is **2,000 GitHub Actions minutes a month** (Windows runners count do
   there is a conflict or it is needed to merge.
 - Prefer draft pull requests while work is in progress; mark them ready when they are.
 - Do not add heavy jobs (end-to-end, fuzz, emulator, installer builds) to run on every pull request without asking.
+- **Pull requests run the light set only.** The Android emulator launch, fuzzing and the Windows installer build run on every
+  merge to `main`, and on a branch when asked for: `gh api -X POST repos/raiden6767/PrivCord/actions/workflows/ci.yml/dispatches -f ref=<branch>`.
+  Ask for them on a PR before merging when the change touches what they guard (Android start-up, anything reading untrusted
+  input, the Tauri shell or installer).
+- **Push once per PR.** Run `scripts/precheck.sh` and the desktop tests first, and answer review findings together in one push:
+  every push restarts the whole set.
+- **Merge in batches.** Every merge to `main` runs everything again (Windows twice over), so group related PRs and merge them
+  close together instead of one by one.
+- **Do not wait on the Windows jobs for a change that cannot differ on Windows** (engine logic, TypeScript, Kotlin, docs): merge
+  once every other check is green. They still run on `main`, so a miss shows up there. Wait for them when the change touches
+  the Tauri shell, file paths, the desktop host, storage or the installer.
 
 ## Site and credits
 The landing page (`site/`) does not show a credit for React Bits. Keep the licence notices in the copied component files and
