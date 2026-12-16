@@ -37,6 +37,14 @@ export interface LinkTransport {
   drain(highWater?: number, timeoutMs?: number): Promise<boolean>;
   getStats(): Promise<RTCStatsReport | null>;
   close(): void;
+  // Linked play (optional so test fakes need not grow them): binary game
+  // channels added to the live connection by renegotiation.
+  beginGameRenegotiation?(): Promise<string>;
+  acceptGameRenegotiation?(sdp: string): Promise<string>;
+  applyGameAnswer?(sdp: string): Promise<void>;
+  sendGame?(data: Uint8Array, reliable: boolean): boolean;
+  isGameOpen?(reliable: boolean): boolean;
+  closeGameChannels?(): void;
 }
 
 /** What the runtime needs from a Bluetooth link (`BleTransport` is one; tests use a fake). */
@@ -73,6 +81,14 @@ export interface RuntimeOptions {
    * whether they are online from the shell (`signal-status` events, and this for the state when the page opens).
    */
   nativeSignaling?: () => Promise<boolean>;
+  /** Linked play: one decrypted game frame from a peer. Absent: frames are dropped. */
+  onGameBytes?: (peer: string, reliable: boolean, data: Uint8Array) => void;
+  /** Linked play: both game channels to a peer are open. */
+  onGameReady?: (peer: string) => void;
+  /** Linked play: the game link to a peer failed (`reason` is the engine's stable code). */
+  onGameFailed?: (peer: string, reason: string) => void;
+  /** Linked play: the game channels to a peer closed. */
+  onGameClosed?: (peer: string) => void;
 }
 
 // Both peers may gather candidates for 12 seconds each. Leave time for
@@ -142,6 +158,8 @@ export class HostedRuntime {
   private readonly queuedTotal = new Map<string, number>();
   /** Friends the engine sent a frame to with no link here, and was told so (until that `link_down` is done). */
   private readonly orphaned = new Set<string>();
+  /** Reliable game frames reach the engine in arrival order, through this chain (never retried: see deliverGameFrame). */
+  private gameInbound: Promise<void> = Promise.resolve();
 
   constructor(private readonly o: RuntimeOptions) {}
 
@@ -176,6 +194,10 @@ export class HostedRuntime {
     };
     await on('event', (e: unknown) => this.onEngineEvent(e));
     await on('frame', (p: { peer: string; frame: string }) => this.onFrame(p.peer, p.frame));
+    await on('game-frame', (p: { peer: string; reliable: boolean; data: number[] }) => {
+      const link = this.links.get(p.peer);
+      link?.transport.sendGame?.(Uint8Array.from(p.data ?? []), p.reliable === true);
+    });
     await on('close', (p: { peer: string }) => {
       const ble = this.ble.get(p.peer);
       this.closeLink(p.peer, true);
@@ -431,6 +453,68 @@ export class HostedRuntime {
     for (const [peer, link] of [...this.links]) if (link.manual && !link.transport.isOpen) this.closeLink(peer, false);
   }
 
+  /* ------------------------------------------------------------------ linked play (game channels) */
+
+  /** Ask the engine to open linked play with a peer. Resolves to its action string
+   * (`offer_renegotiation` when this side must create the channels, which the
+   * `GameRenegotiationRequested` event also drives). */
+  async openGame(peer: string): Promise<string> {
+    return String(await this.o.engine.call('open_game', { peer }));
+  }
+
+  closeGame(peer: string): void {
+    void this.o.engine.call('close_game', { peer }).catch(() => undefined);
+  }
+
+  /** Send one plaintext game frame. Resolves false when the engine did not take it. */
+  async sendGame(peer: string, reliable: boolean, data: Uint8Array): Promise<boolean> {
+    try {
+      await this.o.engine.sendGame(peer, reliable, data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Hand one arrived game frame to the engine. Unlike chat frames this is
+   * never retried on Busy: Busy means the frame was not delivered, and for a
+   * reliable frame the game channels then close and reopen with a resync
+   * (the engine's adapter contract). Unreliable frames are simply dropped.
+   * Reliable frames are chained so they reach the engine in arrival order.
+   */
+  private deliverGameFrame(peer: string, reliable: boolean, data: Uint8Array): Promise<void> {
+    const run = async () => {
+      try {
+        await this.o.engine.gameBytesReceived(peer, reliable, data);
+      } catch {
+        if (reliable) this.closeGameChannels(peer);
+      }
+    };
+    if (!reliable) return run();
+    const next = this.gameInbound.then(run, run);
+    this.gameInbound = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  private closeGameChannels(peer: string): void {
+    this.links.get(peer)?.transport.closeGameChannels?.();
+    void this.o.engine.call('game_channel', { peer, reliable: true, open: false }).catch(() => undefined);
+    void this.o.engine.call('game_channel', { peer, reliable: false, open: false }).catch(() => undefined);
+  }
+
+  private async beginGameRenegotiation(peer: string): Promise<void> {
+    const link = this.links.get(peer);
+    if (!link || !link.transport.isOpen || !link.transport.beginGameRenegotiation) return;
+    try {
+      const sdp = await link.transport.beginGameRenegotiation();
+      if (this.links.get(peer) !== link) return;
+      await this.send_signal(peer, 'renegotiate_offer', sdp);
+    } catch {
+      diag('link', 'game renegotiation could not start');
+    }
+  }
+
   /* ------------------------------------------------------------------ engine events */
 
   /** Engine events are serde JSON: unit variants are strings (`"Ready"`), the others `{ Name: {..} }`. */
@@ -445,6 +529,18 @@ export class HostedRuntime {
       else if (e.SignalReceived) {
         diag('link', 'signaling message received', String(e.SignalReceived.kind));
         void this.onSignal(String(e.SignalReceived.peer), String(e.SignalReceived.kind), (e.SignalReceived.sdp as string | null) ?? null);
+      }
+      else if (e.GameRenegotiationRequested) {
+        void this.beginGameRenegotiation(String(e.GameRenegotiationRequested.peer));
+      } else if (e.GameBytes) {
+        const g = e.GameBytes;
+        this.o.onGameBytes?.(String(g.peer), g.reliable === true, Uint8Array.from((g.bytes as number[]) ?? []));
+      } else if (e.GameReady) {
+        this.o.onGameReady?.(String(e.GameReady.peer));
+      } else if (e.GameFailed) {
+        this.o.onGameFailed?.(String(e.GameFailed.peer), String(e.GameFailed.reason));
+      } else if (e.GameClosed) {
+        this.o.onGameClosed?.(String(e.GameClosed.peer));
       }
       else if (e.FileProgress) {
         const id = String(e.FileProgress.message_id);
@@ -530,7 +626,7 @@ export class HostedRuntime {
     else await this.send_signal(peer, 'ready').catch(() => diag('link', 'ready signal failed'));
   }
 
-  private async send_signal(peer: string, kind: 'ready' | 'offer' | 'answer', sdp?: string): Promise<void> {
+  private async send_signal(peer: string, kind: 'ready' | 'offer' | 'answer' | 'renegotiate_offer' | 'renegotiate_answer', sdp?: string): Promise<void> {
     await this.o.engine.call('send_signal', { peer, kind, sdp });
   }
 
@@ -554,6 +650,15 @@ export class HostedRuntime {
       onClose: () => { if (current()) this.closeLink(peer, true); },
       onFrame: (data) => {
         if (current()) void this.o.engine.frameReceived(peer, data).catch(() => undefined);
+      },
+      onGameFrame: (reliable, data) => {
+        if (current()) void this.deliverGameFrame(peer, reliable, new Uint8Array(data));
+      },
+      onGameChannelOpen: (reliable) => {
+        if (current()) void this.o.engine.call('game_channel', { peer, reliable, open: true }).catch(() => undefined);
+      },
+      onGameChannelClosed: (reliable) => {
+        if (current()) void this.o.engine.call('game_channel', { peer, reliable, open: false }).catch(() => undefined);
       },
       onStateChange: () => { if (current()) this.o.changed(); },
       onError: () => { if (current()) diag('link', 'WebRTC transport error'); },
@@ -592,6 +697,25 @@ export class HostedRuntime {
       const existing = this.links.get(peer);
       const busy = existing && !existing.transport.isOpen && this.dialClock() - existing.startedAt < OFFER_TIMEOUT_MS;
       if (this.isInitiator(peer) && !busy) await this.offer(peer);
+    } else if (kind === 'RenegotiateOffer' && sdp) {
+      // Linked play: add the game channels to the live connection (no new link).
+      const link = this.links.get(peer);
+      if (!link || !link.transport.isOpen || !link.transport.acceptGameRenegotiation) return;
+      try {
+        const answer = await link.transport.acceptGameRenegotiation(sdp);
+        if (this.links.get(peer) !== link) return;
+        await this.send_signal(peer, 'renegotiate_answer', answer);
+      } catch {
+        diag('link', 'game renegotiation could not be answered');
+      }
+    } else if (kind === 'RenegotiateAnswer' && sdp) {
+      const link = this.links.get(peer);
+      if (!link || !link.transport.isOpen || !link.transport.applyGameAnswer) return;
+      try {
+        await link.transport.applyGameAnswer(sdp);
+      } catch {
+        diag('link', 'game renegotiation answer could not be applied');
+      }
     } else if (kind === 'Offer' && sdp) {
       // Another relay can deliver the same offer while we gather candidates or after the reply was lost.
       const existing = this.links.get(peer);

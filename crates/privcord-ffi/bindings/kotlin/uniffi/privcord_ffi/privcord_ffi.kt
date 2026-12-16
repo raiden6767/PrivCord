@@ -654,6 +654,9 @@ internal open class UniffiForeignFutureStructVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceGameTransportCallbacksMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peer`: RustBuffer.ByValue,`reliable`: Byte,`bytes`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceLegacyDecryptorMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`payload`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -698,6 +701,22 @@ internal interface UniffiCallbackInterfaceTransportCallbacksMethod5 : com.sun.jn
 }
 internal interface UniffiCallbackInterfaceTransportCallbacksMethod6 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`mailbox`: RustBuffer.ByValue,`blob`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`ttlSec`: Int,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("sendGameBinary", "uniffiFree")
+internal open class UniffiVTableCallbackInterfaceGameTransportCallbacks(
+    @JvmField internal var `sendGameBinary`: UniffiCallbackInterfaceGameTransportCallbacksMethod0? = null,
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+) : Structure() {
+    class UniffiByValue(
+        `sendGameBinary`: UniffiCallbackInterfaceGameTransportCallbacksMethod0? = null,
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    ): UniffiVTableCallbackInterfaceGameTransportCallbacks(`sendGameBinary`,`uniffiFree`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceGameTransportCallbacks) {
+        `sendGameBinary` = other.`sendGameBinary`
+        `uniffiFree` = other.`uniffiFree`
+    }
+
 }
 @Structure.FieldOrder("decryptText", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceLegacyDecryptor(
@@ -1184,6 +1203,23 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1194,6 +1230,7 @@ internal interface UniffiLib : Library {
             .also { lib: UniffiLib ->
                 uniffiCheckContractApiVersion(lib)
                 uniffiCheckApiChecksums(lib)
+                uniffiCallbackInterfaceGameTransportCallbacks.register(lib)
                 uniffiCallbackInterfaceLegacyDecryptor.register(lib)
                 uniffiCallbackInterfaceLegacyFiles.register(lib)
                 uniffiCallbackInterfaceNotifierCallbacks.register(lib)
@@ -1208,6 +1245,14 @@ internal interface UniffiLib : Library {
         }
     }
 
+    fun uniffi_privcord_ffi_fn_clone_gametransportcallbacks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_privcord_ffi_fn_free_gametransportcallbacks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_init_callback_vtable_gametransportcallbacks(`vtable`: UniffiVTableCallbackInterfaceGameTransportCallbacks,
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_gametransportcallbacks_send_game_binary(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`reliable`: Byte,`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_privcord_ffi_fn_clone_legacydecryptor(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
     fun uniffi_privcord_ffi_fn_free_legacydecryptor(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1264,6 +1309,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_clear_answer(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_close_game(`ptr`: Pointer,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_confirm_device_link(`ptr`: Pointer,`accept`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_create_group(`ptr`: Pointer,`name`: RustBuffer.ByValue,`members`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1295,6 +1342,10 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_finish_group_file_upload(`ptr`: Pointer,`group`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`size`: Long,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_frame_received(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`frame`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_game_bytes_received(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`reliable`: Byte,`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_game_channel(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`reliable`: Byte,`open`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_host_scanned_link(`ptr`: Pointer,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1339,6 +1390,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_messages_before(`ptr`: Pointer,`conversation`: RustBuffer.ByValue,`before`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_next_event(`ptr`: Pointer,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_open_game(`ptr`: Pointer,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_own_card(`ptr`: Pointer,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1388,6 +1441,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_file_path(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_privcord_ffi_fn_method_privcordengine_send_game(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`reliable`: Byte,`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_group_file(`ptr`: Pointer,`group`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_group_file_path(`ptr`: Pointer,`group`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1409,6 +1464,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_diag_enabled(`ptr`: Pointer,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_display_name(`ptr`: Pointer,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_set_game_transport(`ptr`: Pointer,`callbacks`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_group_only(`ptr`: Pointer,`value`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1670,6 +1727,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_func_server_verify_proof(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_gametransportcallbacks_send_game_binary(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_legacydecryptor_decrypt_text(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_legacyfiles_file_bytes(
@@ -1702,6 +1761,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_clear_answer(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_close_game(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_confirm_device_link(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_create_group(
@@ -1733,6 +1794,10 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_privcordengine_finish_group_file_upload(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_frame_received(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_game_bytes_received(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_game_channel(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_host_scanned_link(
     ): Short
@@ -1777,6 +1842,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_privcordengine_messages_before(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_next_event(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_open_game(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_own_card(
     ): Short
@@ -1826,6 +1893,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_file_path(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_send_game(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file_path(
@@ -1847,6 +1916,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_diag_enabled(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_display_name(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_set_game_transport(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_group_only(
     ): Short
@@ -1992,6 +2063,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_func_server_verify_proof() != 187.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_gametransportcallbacks_send_game_binary() != 42311.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_legacydecryptor_decrypt_text() != 19749.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2040,6 +2114,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_clear_answer() != 55739.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_close_game() != 33318.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_confirm_device_link() != 56402.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2086,6 +2163,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_frame_received() != 36264.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_game_bytes_received() != 34924.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_game_channel() != 36052.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_host_scanned_link() != 14647.toShort()) {
@@ -2152,6 +2235,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_next_event() != 14644.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_open_game() != 49151.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_own_card() != 46869.toShort()) {
@@ -2226,6 +2312,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_file_path() != 60374.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_game() != 31500.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_group_file() != 47013.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2257,6 +2346,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_display_name() != 298.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_game_transport() != 2502.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_group_only() != 19562.toShort()) {
@@ -2865,6 +2957,325 @@ private class JavaLangRefCleanable(
     override fun clean() = cleanable.clean()
 }
 /**
+ * Sends one binary game frame (linked play) over a peer's game channel:
+ * `reliable` selects the ordered channel, otherwise the unordered one.
+ * Returns false only when the frame could not be taken at all (no such
+ * channel, no page): deliberately dropping an *unreliable* frame (say, the
+ * channel buffer is already full of stale snapshots) still returns true,
+ * so the engine does not mistake a drop for a dead link.
+ */
+public interface GameTransportCallbacks {
+    
+    fun `sendGameBinary`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `bytes`: kotlin.ByteArray): kotlin.Boolean
+    
+    companion object
+}
+
+/**
+ * Sends one binary game frame (linked play) over a peer's game channel:
+ * `reliable` selects the ordered channel, otherwise the unordered one.
+ * Returns false only when the frame could not be taken at all (no such
+ * channel, no page): deliberately dropping an *unreliable* frame (say, the
+ * channel buffer is already full of stale snapshots) still returns true,
+ * so the engine does not mistake a drop for a dead link.
+ */
+open class GameTransportCallbacksImpl: Disposable, AutoCloseable, GameTransportCallbacks {
+
+    constructor(pointer: Pointer) {
+        this.pointer = pointer
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+
+    /**
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noPointer: NoPointer) {
+        this.pointer = null
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+
+    protected val pointer: Pointer?
+    protected val cleanable: UniffiCleaner.Cleanable
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the pointer being freed concurrently.
+        try {
+            return block(this.uniffiClonePointer())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
+        override fun run() {
+            pointer?.let { ptr ->
+                uniffiRustCall { status ->
+                    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_free_gametransportcallbacks(ptr, status)
+                }
+            }
+        }
+    }
+
+    fun uniffiClonePointer(): Pointer {
+        return uniffiRustCall() { status ->
+            UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_clone_gametransportcallbacks(pointer!!, status)
+        }
+    }
+
+    override fun `sendGameBinary`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `bytes`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_gametransportcallbacks_send_game_binary(
+        it, FfiConverterString.lower(`peer`),FfiConverterBoolean.lower(`reliable`),FfiConverterByteArray.lower(`bytes`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+    
+    companion object
+    
+}
+// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
+internal const val IDX_CALLBACK_FREE = 0
+// Callback return codes
+internal const val UNIFFI_CALLBACK_SUCCESS = 0
+internal const val UNIFFI_CALLBACK_ERROR = 1
+internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
+
+/**
+ * @suppress
+ */
+public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+    internal val handleMap = UniffiHandleMap<CallbackInterface>()
+
+    internal fun drop(handle: Long) {
+        handleMap.remove(handle)
+    }
+
+    override fun lift(value: Long): CallbackInterface {
+        return handleMap.get(value)
+    }
+
+    override fun read(buf: ByteBuffer) = lift(buf.getLong())
+
+    override fun lower(value: CallbackInterface) = handleMap.insert(value)
+
+    override fun allocationSize(value: CallbackInterface) = 8UL
+
+    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceGameTransportCallbacks {
+    internal object `sendGameBinary`: UniffiCallbackInterfaceGameTransportCallbacksMethod0 {
+        override fun callback(`uniffiHandle`: Long,`peer`: RustBuffer.ByValue,`reliable`: Byte,`bytes`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeGameTransportCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`sendGameBinary`(
+                    FfiConverterString.lift(`peer`),
+                    FfiConverterBoolean.lift(`reliable`),
+                    FfiConverterByteArray.lift(`bytes`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeGameTransportCallbacks.handleMap.remove(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceGameTransportCallbacks.UniffiByValue(
+        `sendGameBinary`,
+        uniffiFree,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_privcord_ffi_fn_init_callback_vtable_gametransportcallbacks(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGameTransportCallbacks: FfiConverter<GameTransportCallbacks, Pointer> {
+    internal val handleMap = UniffiHandleMap<GameTransportCallbacks>()
+
+    override fun lower(value: GameTransportCallbacks): Pointer {
+        return Pointer(handleMap.insert(value))
+    }
+
+    override fun lift(value: Pointer): GameTransportCallbacks {
+        return GameTransportCallbacksImpl(value)
+    }
+
+    override fun read(buf: ByteBuffer): GameTransportCallbacks {
+        // The Rust code always writes pointers as 8 bytes, and will
+        // fail to compile if they don't fit.
+        return lift(Pointer(buf.getLong()))
+    }
+
+    override fun allocationSize(value: GameTransportCallbacks) = 8UL
+
+    override fun write(value: GameTransportCallbacks, buf: ByteBuffer) {
+        // The Rust code always expects pointers written as 8 bytes,
+        // and will fail to compile if they don't fit.
+        buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// to the live Rust struct on the other side of the FFI.
+//
+// Each instance implements core operations for working with the Rust `Arc<T>` and the
+// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque pointer to the underlying Rust struct.
+//     Method calls need to read this pointer from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its pointer should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
+//      before it can pass the pointer over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
  * Asks the platform to decrypt what the old app stored. On Android this calls the Keystore, whose key never leaves
  * the device. Returns the plain text, or nothing if it cannot be decrypted.
  */
@@ -2979,38 +3390,7 @@ open class LegacyDecryptorImpl: Disposable, AutoCloseable, LegacyDecryptor {
     companion object
     
 }
-// Magic number for the Rust proxy to call using the same mechanism as every other method,
-// to free the callback once it's dropped by Rust.
-internal const val IDX_CALLBACK_FREE = 0
-// Callback return codes
-internal const val UNIFFI_CALLBACK_SUCCESS = 0
-internal const val UNIFFI_CALLBACK_ERROR = 1
-internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
 
-/**
- * @suppress
- */
-public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
-    internal val handleMap = UniffiHandleMap<CallbackInterface>()
-
-    internal fun drop(handle: Long) {
-        handleMap.remove(handle)
-    }
-
-    override fun lift(value: Long): CallbackInterface {
-        return handleMap.get(value)
-    }
-
-    override fun read(buf: ByteBuffer) = lift(buf.getLong())
-
-    override fun lower(value: CallbackInterface) = handleMap.insert(value)
-
-    override fun allocationSize(value: CallbackInterface) = 8UL
-
-    override fun write(value: CallbackInterface, buf: ByteBuffer) {
-        buf.putLong(lower(value))
-    }
-}
 
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceLegacyDecryptor {
@@ -3779,6 +4159,11 @@ public interface PrivcordEngineInterface {
     fun `clearAnswer`()
     
     /**
+     * Stop wanting linked play with `peer`.
+     */
+    fun `closeGame`(`peer`: kotlin.String)
+    
+    /**
      * After comparing the 6-digit codes, on the device holding the account key: let the new device in, or not.
      */
     fun `confirmDeviceLink`(`accept`: kotlin.Boolean)
@@ -3855,6 +4240,18 @@ public interface PrivcordEngineInterface {
      * A frame arrived from `peer`.
      */
     fun `frameReceived`(`peer`: kotlin.String, `frame`: kotlin.String)
+    
+    /**
+     * One sealed binary game frame arrived from `peer`'s adapter.
+     * `Busy` means it was NOT delivered: for a reliable frame the adapter
+     * must then close that peer's game channels (see the engine handle).
+     */
+    fun `gameBytesReceived`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `bytes`: kotlin.ByteArray)
+    
+    /**
+     * One of `peer`'s game channels opened or closed.
+     */
+    fun `gameChannel`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `open`: kotlin.Boolean)
     
     /**
      * On the device holding the account key: the person scanned the code a new device shows.
@@ -3955,6 +4352,11 @@ public interface PrivcordEngineInterface {
      * and turn it into a Flow; each call takes the next event in order.
      */
     fun `nextEvent`(`timeoutMs`: kotlin.UInt): EventDto?
+    
+    /**
+     * Ask for linked play with `peer`: binary game channels on the live link.
+     */
+    fun `openGame`(`peer`: kotlin.String): GameOpenActionDto
     
     fun `ownCard`(`name`: kotlin.String?): kotlin.String
     
@@ -4063,6 +4465,13 @@ public interface PrivcordEngineInterface {
     fun `sendFilePath`(`peer`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `path`: kotlin.String, `replyTo`: kotlin.String?): kotlin.String
     
     /**
+     * Send one plaintext game frame; the engine seals it onto the channel
+     * `reliable` selects. Fire and forget like inbound frames: `Busy` means
+     * the frame was not taken (and not sealed, so no counter was consumed).
+     */
+    fun `sendGame`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `bytes`: kotlin.ByteArray)
+    
+    /**
      * Send a file to every other member of a group.
      */
     fun `sendGroupFile`(`group`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `data`: kotlin.ByteArray, `replyTo`: kotlin.String?): kotlin.String
@@ -4111,6 +4520,12 @@ public interface PrivcordEngineInterface {
      * The name put on invite cards.
      */
     fun `setDisplayName`(`name`: kotlin.String)
+    
+    /**
+     * Install the sender for binary game frames (linked play). Until one is
+     * installed, game sends fail as not connected and chat is unaffected.
+     */
+    fun `setGameTransport`(`callbacks`: GameTransportCallbacks)
     
     fun `setGroupOnly`(`value`: kotlin.Boolean)
     
@@ -4508,6 +4923,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
+     * Stop wanting linked play with `peer`.
+     */
+    @Throws(FfiException::class)override fun `closeGame`(`peer`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_close_game(
+        it, FfiConverterString.lower(`peer`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * After comparing the 6-digit codes, on the device holding the account key: let the new device in, or not.
      */
     @Throws(FfiException::class)override fun `confirmDeviceLink`(`accept`: kotlin.Boolean)
@@ -4747,6 +5177,38 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_frame_received(
         it, FfiConverterString.lower(`peer`),FfiConverterString.lower(`frame`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * One sealed binary game frame arrived from `peer`'s adapter.
+     * `Busy` means it was NOT delivered: for a reliable frame the adapter
+     * must then close that peer's game channels (see the engine handle).
+     */
+    @Throws(FfiException::class)override fun `gameBytesReceived`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `bytes`: kotlin.ByteArray)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_game_bytes_received(
+        it, FfiConverterString.lower(`peer`),FfiConverterBoolean.lower(`reliable`),FfiConverterByteArray.lower(`bytes`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * One of `peer`'s game channels opened or closed.
+     */
+    @Throws(FfiException::class)override fun `gameChannel`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `open`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_game_channel(
+        it, FfiConverterString.lower(`peer`),FfiConverterBoolean.lower(`reliable`),FfiConverterBoolean.lower(`open`),_status)
 }
     }
     
@@ -5076,6 +5538,22 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_next_event(
         it, FfiConverterUInt.lower(`timeoutMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Ask for linked play with `peer`: binary game channels on the live link.
+     */
+    @Throws(FfiException::class)override fun `openGame`(`peer`: kotlin.String): GameOpenActionDto {
+            return FfiConverterTypeGameOpenActionDto.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_open_game(
+        it, FfiConverterString.lower(`peer`),_status)
 }
     }
     )
@@ -5441,6 +5919,23 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
+     * Send one plaintext game frame; the engine seals it onto the channel
+     * `reliable` selects. Fire and forget like inbound frames: `Busy` means
+     * the frame was not taken (and not sealed, so no counter was consumed).
+     */
+    @Throws(FfiException::class)override fun `sendGame`(`peer`: kotlin.String, `reliable`: kotlin.Boolean, `bytes`: kotlin.ByteArray)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_send_game(
+        it, FfiConverterString.lower(`peer`),FfiConverterBoolean.lower(`reliable`),FfiConverterByteArray.lower(`bytes`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Send a file to every other member of a group.
      */
     @Throws(FfiException::class)override fun `sendGroupFile`(`group`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `data`: kotlin.ByteArray, `replyTo`: kotlin.String?): kotlin.String {
@@ -5598,6 +6093,22 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_set_display_name(
         it, FfiConverterString.lower(`name`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Install the sender for binary game frames (linked play). Until one is
+     * installed, game sends fail as not connected and chat is unaffected.
+     */
+    @Throws(FfiException::class)override fun `setGameTransport`(`callbacks`: GameTransportCallbacks)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_set_game_transport(
+        it, FfiConverterTypeGameTransportCallbacks.lower(`callbacks`),_status)
 }
     }
     
@@ -10459,6 +10970,49 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
     }
 
 }
+
+
+
+/**
+ * What to do after asking to open linked play with a peer (`open_game`).
+ */
+
+enum class GameOpenActionDto {
+    
+    /**
+     * Create the game channels on the live connection and renegotiate.
+     */
+    OFFER_RENEGOTIATION,
+    /**
+     * Wait for the peer / link / caps; further events follow if that changes.
+     */
+    WAIT_FOR_PEER,
+    /**
+     * Both game channels are already open.
+     */
+    ALREADY_READY;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGameOpenActionDto: FfiConverterRustBuffer<GameOpenActionDto> {
+    override fun read(buf: ByteBuffer) = try {
+        GameOpenActionDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: GameOpenActionDto) = 4UL
+
+    override fun write(value: GameOpenActionDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 

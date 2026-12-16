@@ -20,8 +20,8 @@ pub mod update_guard;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use privcord_ffi::{
-    LinkKind, NotifierCallbacks, PathKind, PrivcordEngine, SecureStoreCallbacks, SignalKindDto,
-    TransportCallbacks,
+    GameOpenActionDto, GameTransportCallbacks, LinkKind, NotifierCallbacks, PathKind,
+    PrivcordEngine, SecureStoreCallbacks, SignalKindDto, TransportCallbacks,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, Weak};
@@ -204,6 +204,8 @@ fn signal_kind(name: &str) -> Result<SignalKindDto, HostError> {
         "ready" => Ok(SignalKindDto::Ready),
         "offer" => Ok(SignalKindDto::Offer),
         "answer" => Ok(SignalKindDto::Answer),
+        "renegotiate_offer" => Ok(SignalKindDto::RenegotiateOffer),
+        "renegotiate_answer" => Ok(SignalKindDto::RenegotiateAnswer),
         other => Err(format!("unknown signal `{other}`")),
     }
 }
@@ -265,6 +267,15 @@ impl DesktopHost {
             lan,
             chat_refresh: Mutex::default(),
         })
+    }
+
+    /// Install the sender for binary game frames (linked play): the shell
+    /// forwards each frame to the page, which writes it to the game channel.
+    pub fn set_game_transport(
+        &self,
+        callbacks: Arc<dyn GameTransportCallbacks>,
+    ) -> Result<(), HostError> {
+        self.engine.set_game_transport(callbacks).map_err(failed)
     }
 
     /// Find the account's other devices on the local network and link to them directly (no internet needed). Once.
@@ -497,6 +508,50 @@ impl DesktopHost {
                     text(args, "peer")?,
                     signal_kind(&text(args, "kind")?)?,
                     maybe_text(args, "sdp"),
+                )
+                .map_err(failed)?;
+                Ok(Value::Null)
+            }
+            // linked play: binary game channels on a live peer link. Bytes
+            // cross as base64, like file bytes. Unlike chat frames these are
+            // NOT retried on Busy here: Busy means not delivered, and the
+            // page must know (a reliable frame then takes the channels down
+            // and they reopen with a resync, see the engine's game contract).
+            "open_game" => {
+                let action = e.open_game(text(args, "peer")?).map_err(failed)?;
+                Ok(json!(match action {
+                    GameOpenActionDto::OfferRenegotiation => "offer_renegotiation",
+                    GameOpenActionDto::WaitForPeer => "wait_for_peer",
+                    GameOpenActionDto::AlreadyReady => "already_ready",
+                }))
+            }
+            "close_game" => {
+                e.close_game(text(args, "peer")?).map_err(failed)?;
+                Ok(Value::Null)
+            }
+            "send_game" => {
+                e.send_game(
+                    text(args, "peer")?,
+                    flag(args, "reliable")?,
+                    bytes(args, "data")?,
+                )
+                .map_err(failed)?;
+                Ok(Value::Null)
+            }
+            "game_bytes_received" => {
+                e.game_bytes_received(
+                    text(args, "peer")?,
+                    flag(args, "reliable")?,
+                    bytes(args, "data")?,
+                )
+                .map_err(failed)?;
+                Ok(Value::Null)
+            }
+            "game_channel" => {
+                e.game_channel(
+                    text(args, "peer")?,
+                    flag(args, "reliable")?,
+                    flag(args, "open")?,
                 )
                 .map_err(failed)?;
                 Ok(Value::Null)

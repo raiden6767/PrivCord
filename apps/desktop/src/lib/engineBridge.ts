@@ -49,6 +49,16 @@ const BUSY_GIVE_UP_TRIES = 4000; // about 20 s: the same patience as the Android
 const isBusy = (error: unknown) => String(error).includes('Busy');
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Bytes as base64 text (the JSON command boundary carries file bytes this way). */
+export function bytesToBase64(data: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < data.length; i += chunk) {
+    binary += String.fromCharCode(...data.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 /** Typed access to the hosted engine. */
 export class HostedEngine {
   /** Everything that flows INTO the engine from the links goes through this one chain, in order. */
@@ -130,6 +140,21 @@ export class HostedEngine {
 
   async frameReceived(peer: string, frame: string): Promise<void> {
     await this.ordered('frame_received', { peer, frame });
+  }
+
+  /**
+   * One binary game frame into the engine. Deliberately NOT retried on Busy
+   * (unlike chat frames): Busy means not delivered, and the caller acts on
+   * that (reliable: close and reopen the game channels; unreliable: drop).
+   */
+  async gameBytesReceived(peer: string, reliable: boolean, data: Uint8Array): Promise<void> {
+    await this.call('game_bytes_received', { peer, reliable, data: bytesToBase64(data) });
+  }
+
+  /** Send one plaintext game frame for the engine to seal. Busy means it was
+   * not taken (and not sealed, so no counter was consumed). */
+  async sendGame(peer: string, reliable: boolean, data: Uint8Array): Promise<void> {
+    await this.call('send_game', { peer, reliable, data: bytesToBase64(data) });
   }
 
   async signalBlob(mailbox: string, blob: string): Promise<void> {

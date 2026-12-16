@@ -19,8 +19,8 @@ use privcord_domain::{
     ConversationId, MessageId, UserId,
 };
 use privcord_engine::{
-    Answer, ChannelOp, EngineEvent, EngineHandle, ErrorCode, EventStream, FileTarget, GroupOp,
-    LinkSecurity, Op, Ports,
+    Answer, ChannelOp, EngineEvent, EngineHandle, ErrorCode, EventStream, FileTarget,
+    GameOpenAction, GroupOp, LinkSecurity, Op, Ports,
 };
 use privcord_ports::{
     Clock, IdentitySecrets, Notification, Notifier, SecureStore, SecureStoreError, Transport,
@@ -271,6 +271,39 @@ pub trait TransportCallbacks: Send + Sync {
     fn signal_put(&self, mailbox: String, blob: String, kind: SignalKind, ttl_sec: u32) -> bool;
 }
 
+/// Sends one binary game frame (linked play) over a peer's game channel:
+/// `reliable` selects the ordered channel, otherwise the unordered one.
+/// Returns false only when the frame could not be taken at all (no such
+/// channel, no page): deliberately dropping an *unreliable* frame (say, the
+/// channel buffer is already full of stale snapshots) still returns true,
+/// so the engine does not mistake a drop for a dead link.
+#[uniffi::export(with_foreign)]
+pub trait GameTransportCallbacks: Send + Sync {
+    fn send_game_binary(&self, peer: String, reliable: bool, bytes: Vec<u8>) -> bool;
+}
+
+/// What to do after asking to open linked play with a peer (`open_game`).
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GameOpenActionDto {
+    /// Create the game channels on the live connection and renegotiate.
+    OfferRenegotiation,
+    /// Wait for the peer / link / caps; further events follow if that changes.
+    WaitForPeer,
+    /// Both game channels are already open.
+    AlreadyReady,
+}
+
+impl From<GameOpenAction> for GameOpenActionDto {
+    fn from(action: GameOpenAction) -> Self {
+        match action {
+            GameOpenAction::OfferRenegotiation => GameOpenActionDto::OfferRenegotiation,
+            GameOpenAction::WaitForPeer => GameOpenActionDto::WaitForPeer,
+            GameOpenAction::AlreadyReady => GameOpenActionDto::AlreadyReady,
+        }
+    }
+}
+
 /// Connection setup sent to or received from a contact.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -328,37 +361,58 @@ impl SecureStore for SecureAdapter {
     }
 }
 
-struct TransportAdapter(Arc<dyn TransportCallbacks>);
+struct TransportAdapter {
+    inner: Arc<dyn TransportCallbacks>,
+    /// The game-channel sender, set after start (`set_game_transport`); shared
+    /// with the engine object so it can be installed then.
+    game: Arc<Mutex<Option<Arc<dyn GameTransportCallbacks>>>>,
+}
 impl Transport for TransportAdapter {
     fn send(&self, peer: &UserId, frame: &str) -> Result<(), TransportError> {
-        if self.0.send(peer.to_string(), frame.to_owned()) {
+        if self.inner.send(peer.to_string(), frame.to_owned()) {
             Ok(())
         } else {
             Err(TransportError::NotConnected)
         }
     }
     fn send_raw(&self, link: &str, frame: &str) -> Result<(), TransportError> {
-        if self.0.send_raw(link.to_owned(), frame.to_owned()) {
+        if self.inner.send_raw(link.to_owned(), frame.to_owned()) {
             Ok(())
         } else {
             Err(TransportError::NotConnected)
         }
     }
+    fn send_binary(
+        &self,
+        peer: &UserId,
+        frame: &[u8],
+        reliable: bool,
+    ) -> Result<(), TransportError> {
+        let game = self
+            .game
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        match game {
+            Some(cb) if cb.send_game_binary(peer.to_string(), reliable, frame.to_vec()) => Ok(()),
+            _ => Err(TransportError::NotConnected),
+        }
+    }
     fn close(&self, peer: &UserId) {
-        self.0.close(peer.to_string());
+        self.inner.close(peer.to_string());
     }
     fn signal_available(&self) -> bool {
-        self.0.signal_available()
+        self.inner.signal_available()
     }
     fn signal_subscribe(&self, mailbox: &str) -> Result<(), TransportError> {
-        if self.0.signal_subscribe(mailbox.to_owned()) {
+        if self.inner.signal_subscribe(mailbox.to_owned()) {
             Ok(())
         } else {
             Err(TransportError::NotConnected)
         }
     }
     fn signal_unsubscribe(&self, mailbox: &str) {
-        self.0.signal_unsubscribe(mailbox.to_owned());
+        self.inner.signal_unsubscribe(mailbox.to_owned());
     }
     fn signal_put(
         &self,
@@ -372,7 +426,7 @@ impl Transport for TransportAdapter {
             privcord_domain::signaling::PutKind::Msg => SignalKind::Stored,
         };
         if self
-            .0
+            .inner
             .signal_put(mailbox.to_owned(), blob.to_owned(), kind, ttl_sec)
         {
             Ok(())
@@ -1115,6 +1169,8 @@ fn user(s: &str) -> Result<UserId, FfiError> {
 pub struct PrivcordEngine {
     handle: EngineHandle,
     events: Mutex<EventStream>,
+    /// The game-channel sender slot shared with the transport adapter.
+    game: Arc<Mutex<Option<Arc<dyn GameTransportCallbacks>>>>,
 }
 
 impl std::fmt::Debug for PrivcordEngine {
@@ -1136,10 +1192,14 @@ impl PrivcordEngine {
         notifier: Arc<dyn NotifierCallbacks>,
     ) -> Result<Arc<Self>, FfiError> {
         let storage = open_encrypted_database(std::path::Path::new(&db_path), secure.as_ref())?;
+        let game = Arc::new(Mutex::new(None));
         let ports = Ports {
             storage: Arc::new(storage),
             secure: Arc::new(SecureAdapter(secure)),
-            transport: Arc::new(TransportAdapter(transport)),
+            transport: Arc::new(TransportAdapter {
+                inner: transport,
+                game: game.clone(),
+            }),
             clock: Arc::new(SystemClock),
             notifier: Arc::new(NotifierAdapter(notifier)),
             entropy: Box::new(OsEntropy),
@@ -1148,6 +1208,7 @@ impl PrivcordEngine {
         Ok(Arc::new(Self {
             handle,
             events: Mutex::new(events),
+            game,
         }))
     }
 
@@ -2000,6 +2061,57 @@ impl PrivcordEngine {
     /// A frame arrived from `peer`.
     pub fn frame_received(&self, peer: String, frame: String) -> Result<(), FfiError> {
         Ok(self.handle.frame_received(&user(&peer)?, frame)?)
+    }
+
+    /// Install the sender for binary game frames (linked play). Until one is
+    /// installed, game sends fail as not connected and chat is unaffected.
+    pub fn set_game_transport(
+        &self,
+        callbacks: Arc<dyn GameTransportCallbacks>,
+    ) -> Result<(), FfiError> {
+        *self
+            .game
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(callbacks);
+        Ok(())
+    }
+
+    /// Ask for linked play with `peer`: binary game channels on the live link.
+    pub fn open_game(&self, peer: String) -> Result<GameOpenActionDto, FfiError> {
+        Ok(GameOpenActionDto::from(pollster::block_on(
+            self.handle.open_game(&user(&peer)?),
+        )?))
+    }
+
+    /// Stop wanting linked play with `peer`.
+    pub fn close_game(&self, peer: String) -> Result<(), FfiError> {
+        Ok(self.handle.close_game(&user(&peer)?)?)
+    }
+
+    /// Send one plaintext game frame; the engine seals it onto the channel
+    /// `reliable` selects. Fire and forget like inbound frames: `Busy` means
+    /// the frame was not taken (and not sealed, so no counter was consumed).
+    pub fn send_game(&self, peer: String, reliable: bool, bytes: Vec<u8>) -> Result<(), FfiError> {
+        Ok(self.handle.send_game(&user(&peer)?, reliable, bytes)?)
+    }
+
+    /// One sealed binary game frame arrived from `peer`'s adapter.
+    /// `Busy` means it was NOT delivered: for a reliable frame the adapter
+    /// must then close that peer's game channels (see the engine handle).
+    pub fn game_bytes_received(
+        &self,
+        peer: String,
+        reliable: bool,
+        bytes: Vec<u8>,
+    ) -> Result<(), FfiError> {
+        Ok(self
+            .handle
+            .game_bytes_received(&user(&peer)?, reliable, bytes)?)
+    }
+
+    /// One of `peer`'s game channels opened or closed.
+    pub fn game_channel(&self, peer: String, reliable: bool, open: bool) -> Result<(), FfiError> {
+        Ok(self.handle.game_channel(&user(&peer)?, reliable, open)?)
     }
 
     /// Everything a recreated UI needs, so it never depends on having seen every event.

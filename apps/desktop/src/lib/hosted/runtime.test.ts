@@ -50,6 +50,32 @@ class FakeTransport implements LinkTransport {
     this.sent.push(text);
     return true;
   }
+  gameOfferStarted = false;
+  gameAnswerFor: string | null = null;
+  appliedGameAnswer: string | null = null;
+  sentGame: { reliable: boolean; bytes: number[] }[] = [];
+  gameChannelsClosed = false;
+  async beginGameRenegotiation() {
+    this.gameOfferStarted = true;
+    return 'GAME-OFFER-SDP';
+  }
+  async acceptGameRenegotiation(sdp: string) {
+    this.gameAnswerFor = sdp;
+    return 'GAME-ANSWER-SDP';
+  }
+  async applyGameAnswer(sdp: string) {
+    this.appliedGameAnswer = sdp;
+  }
+  sendGame(data: Uint8Array, reliable: boolean) {
+    this.sentGame.push({ reliable, bytes: [...data] });
+    return true;
+  }
+  isGameOpen() {
+    return true;
+  }
+  closeGameChannels() {
+    this.gameChannelsClosed = true;
+  }
   async drain() {
     return true;
   }
@@ -737,6 +763,104 @@ it('allows retry after a rejected answer but never submits the same offer twice'
     await expect(t.runtime.manualApply('bbb', 'another')).rejects.toThrow();
     expect(apply).toHaveBeenCalledTimes(2);
   } finally { t.runtime.stop(); }
+});
+
+describe('HostedRuntime linked play (game channels)', () => {
+  it('renegotiates on the live link, routes renegotiation signals, and carries frames both ways', async () => {
+    const onGameBytes = vi.fn();
+    const onGameReady = vi.fn();
+    const t = setup({}, { onGameBytes, onGameReady });
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+
+      // Engine asks us to offer: channels are created and the offer sealed out.
+      t.emit('event', { GameRenegotiationRequested: { peer: 'bbb' } });
+      await flush();
+      expect(transport.gameOfferStarted).toBe(true);
+      expect(sentSignals(t.calls).at(-1)).toEqual({ peer: 'bbb', kind: 'renegotiate_offer', sdp: 'GAME-OFFER-SDP' });
+
+      // Their renegotiation answer is applied to the same transport.
+      t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'RenegotiateAnswer', sdp: 'THEIR-GAME-ANSWER' } });
+      await flush();
+      expect(transport.appliedGameAnswer).toBe('THEIR-GAME-ANSWER');
+
+      // Engine -> page game frame lands on the transport's game channel.
+      t.emit('game-frame', { peer: 'bbb', reliable: false, data: [9, 8, 7] });
+      expect(transport.sentGame).toEqual([{ reliable: false, bytes: [9, 8, 7] }]);
+
+      // Page -> engine: an arrived reliable frame is handed over in order.
+      transport.handlers.onGameFrame?.(true, new Uint8Array([0, 0]).buffer);
+      await flush();
+      expect(t.calls).toContainEqual({
+        command: 'game_bytes_received',
+        args: { peer: 'bbb', reliable: true, data: 'AAA=' },
+      });
+
+      // Channel-open reports reach the engine; decrypted bytes reach the game.
+      transport.handlers.onGameChannelOpen?.(false);
+      await flush();
+      expect(t.calls).toContainEqual({
+        command: 'game_channel',
+        args: { peer: 'bbb', reliable: false, open: true },
+      });
+      t.emit('event', { GameBytes: { peer: 'bbb', reliable: true, bytes: [5, 6] } });
+      expect(onGameBytes).toHaveBeenCalledWith('bbb', true, new Uint8Array([5, 6]));
+      t.emit('event', { GameReady: { peer: 'bbb' } });
+      expect(onGameReady).toHaveBeenCalledWith('bbb');
+
+      // The answering side: their renegotiation offer is answered on the live link.
+      t.emit('event', { SignalReceived: { peer: 'ccc', kind: 'Offer', sdp: 'THEIR-OFFER' } });
+      await flush();
+      const answerer = t.transports.at(-1)!;
+      answerer.isOpen = true;
+      t.emit('event', { SignalReceived: { peer: 'ccc', kind: 'RenegotiateOffer', sdp: 'THEIR-GAME-OFFER' } });
+      await flush();
+      expect(answerer.gameAnswerFor).toBe('THEIR-GAME-OFFER');
+      expect(sentSignals(t.calls).at(-1)).toEqual({ peer: 'ccc', kind: 'renegotiate_answer', sdp: 'GAME-ANSWER-SDP' });
+    } finally { t.runtime.stop(); }
+  });
+
+  it('closes the game channels when a reliable frame cannot be delivered (Busy), and drops unreliable ones', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+      const invoke = t.bridge.invoke.bind(t.bridge);
+      t.bridge.invoke = async (command: string, args?: Record<string, unknown>) => {
+        if (command === 'game_bytes_received') throw new Error('Busy');
+        return invoke(command, args);
+      };
+
+      transport.handlers.onGameFrame?.(false, new Uint8Array([1]).buffer);
+      await flush();
+      expect(transport.gameChannelsClosed).toBe(false); // unreliable: silently dropped
+
+      transport.handlers.onGameFrame?.(true, new Uint8Array([2]).buffer);
+      await flush();
+      expect(transport.gameChannelsClosed).toBe(true);
+      expect(t.calls).toContainEqual({
+        command: 'game_channel',
+        args: { peer: 'bbb', reliable: true, open: false },
+      });
+      expect(t.calls).toContainEqual({
+        command: 'game_channel',
+        args: { peer: 'bbb', reliable: false, open: false },
+      });
+      // Chat link itself was not closed.
+      expect(transport.closed).toBe(false);
+    } finally { t.runtime.stop(); }
+  });
 });
 
 it('rejects cancelled replies and does not recreate a transport after shutdown', async () => {
