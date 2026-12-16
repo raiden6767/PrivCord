@@ -1056,6 +1056,49 @@ fn a_large_group_history_and_later_messages_sync_through_relays() {
 }
 
 #[test]
+fn a_group_and_its_first_message_reach_a_linked_device_together() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, friend) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..3 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    // The laptop is away while the group is made and first written to; it then gets both in one go.
+    let group = phone
+        .core
+        .create_group("Picnic", std::slice::from_ref(&friend))
+        .unwrap();
+    phone
+        .core
+        .send_group_message(&group, "first words in the picnic group", None)
+        .unwrap();
+    phone.online(&mut relay);
+    for _ in 0..3 {
+        laptop.online(&mut relay);
+    }
+    assert!(laptop
+        .core
+        .snapshot()
+        .groups
+        .iter()
+        .any(|g| g.group_id == group));
+    assert!(
+        laptop
+            .texts()
+            .contains(&"first words in the picnic group".to_owned()),
+        "the group's first message was dropped on the linked device"
+    );
+}
+
+#[test]
 fn local_log_write_failure_retries_before_the_entry_is_advertised() {
     let clock = FakeClock::at(1_700_000_000_000);
     let storage = MemoryStorage::new();
@@ -2005,6 +2048,39 @@ fn link_device(
         .get(laptop.core.this_device_id().unwrap())
         .is_some());
     laptop
+}
+
+#[test]
+fn a_failed_disk_write_while_confirming_a_link_leaves_the_new_device_unlinked() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = Device::new("laptop", &clock);
+    let mut laptop_events = laptop.core.subscribe();
+    let code = phone.core.start_device_link().unwrap();
+    laptop.core.join_device_link(&code, "laptop").unwrap();
+    for _ in 0..3 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    let (shown, _) = link_codes(&mut laptop_events);
+    assert_eq!(laptop.core.submit_link_code(&shown[0]), Ok(true));
+    phone.storage.fail_next_applies(1);
+    assert!(phone.core.confirm_device_link(true).is_err());
+    for _ in 0..4 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    // The phone never saved the laptop: the laptop must not believe it was let in.
+    assert_eq!(phone.core.device_list().unwrap().devices.len(), 1);
+    assert!(
+        laptop.core.own_uid().is_none(),
+        "half-linked: the laptop joined an account whose list does not have it"
+    );
+    // Trying again works.
+    let laptop = link_laptop(&mut phone, &mut relay, &clock);
+    assert_eq!(laptop.core.own_uid(), phone.core.own_uid());
 }
 
 fn delivery(d: &Device, text: &str) -> privcord_domain::message::DeliveryState {
@@ -3763,6 +3839,36 @@ fn a_removed_device_can_be_replaced_by_linking_a_fresh_one() {
 }
 
 #[test]
+fn keep_it_takes_back_every_request_to_remove_a_device() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let mut h = household();
+    // Two devices ask before either hears of the other's request.
+    h.laptop.core.request_device_removal(&h.tablet_id).unwrap();
+    h.clock.advance(60_000);
+    h.phone.core.request_device_removal(&h.tablet_id).unwrap();
+    for _ in 0..3 {
+        h.laptop.online(&mut h.relay);
+        h.phone.online(&mut h.relay);
+    }
+    h.phone.core.cancel_device_removal(&h.tablet_id).unwrap();
+    assert!(
+        h.phone.core.pending_removals().is_empty(),
+        "Keep it left the second request standing"
+    );
+    for _ in 0..3 {
+        h.phone.online(&mut h.relay);
+        h.laptop.online(&mut h.relay);
+    }
+    h.clock.advance(2 * DAY);
+    for _ in 0..3 {
+        h.phone.online(&mut h.relay);
+        h.laptop.online(&mut h.relay);
+    }
+    assert!(h.is_active(&h.phone, &h.tablet_id));
+    assert!(h.laptop.core.pending_removals().is_empty());
+}
+
+#[test]
 fn repeated_and_stray_removal_calls_are_harmless() {
     let mut h = household();
     let (phrase, tablet_id) = (h.phrase.clone(), h.tablet_id.clone());
@@ -5234,6 +5340,89 @@ fn a_file_too_big_for_the_relay_goes_to_the_other_device_over_a_direct_link() {
 }
 
 #[test]
+fn a_big_file_stops_coming_and_its_staged_bytes_go_when_its_chat_is_erased() {
+    use privcord_domain::state::ConnectionPath;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone-big-gone", &clock);
+    phone.core.create_identity().unwrap();
+    let pat = phone.core.own_uid().unwrap().clone();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let phone_addr =
+        UserId::new(format!("{pat}.{}", phone.core.this_device_id().unwrap())).unwrap();
+    let laptop_addr =
+        UserId::new(format!("{pat}.{}", laptop.core.this_device_id().unwrap())).unwrap();
+    let size = 400 * 32 * 1024 + 4099;
+    let bytes: Vec<u8> = (0..size).map(|i| (i * 37 % 251) as u8).collect();
+    let id = phone
+        .core
+        .send_file(&fran, "film.mkv", "video/x-matroska", bytes, None)
+        .unwrap();
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    phone.transport.set_connected(&laptop_addr, true);
+    laptop.transport.set_connected(&phone_addr, true);
+    phone
+        .core
+        .link_up(&laptop_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    laptop
+        .core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    laptop.core.tick();
+    // A few windows in, then the laptop erases the chat (removes the friend) mid-transfer.
+    for _ in 0..4 {
+        for (to, f) in laptop.transport.drain() {
+            if to == phone_addr {
+                phone.core.frame_received(&laptop_addr, &f);
+            }
+        }
+        for (to, f) in phone.transport.drain() {
+            if to == laptop_addr {
+                laptop.core.frame_received(&phone_addr, &f);
+            }
+        }
+    }
+    assert!(
+        laptop.storage.part_read(&id, 0, 1).unwrap().is_some(),
+        "part of the file was staged"
+    );
+    laptop.core.remove_contact(&fran).unwrap();
+    for _ in 0..6 {
+        clock.advance(31_000);
+        phone.core.tick();
+        laptop.core.tick();
+        for _ in 0..50 {
+            let (fa, fb) = (phone.transport.drain(), laptop.transport.drain());
+            if fa.is_empty() && fb.is_empty() {
+                break;
+            }
+            for (to, f) in fa {
+                if to == laptop_addr {
+                    laptop.core.frame_received(&phone_addr, &f);
+                }
+            }
+            for (to, f) in fb {
+                if to == phone_addr {
+                    phone.core.frame_received(&laptop_addr, &f);
+                }
+            }
+        }
+    }
+    assert!(
+        laptop.storage.part_read(&id, 0, 1).unwrap().is_none(),
+        "the erased chat's file is not kept staged"
+    );
+}
+
+#[test]
 fn a_big_file_from_before_a_device_was_linked_is_asked_for_and_streamed() {
     use privcord_domain::state::ConnectionPath;
     let clock = FakeClock::at(1_700_000_000_000);
@@ -5430,4 +5619,195 @@ fn making_a_new_link_code_stops_listening_for_the_old_one() {
     phone.core.cancel_device_link();
     phone.online(&mut relay);
     assert_eq!(phone.subscribed.len(), before);
+}
+
+#[test]
+fn an_older_snapshot_is_dropped_once_a_newer_one_is_the_base() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let (storage, secure) = (MemoryStorage::new(), MemorySecureStore::new());
+    let mut phone = Device::on("phone", &clock, storage.clone(), secure);
+    phone.core.create_identity().unwrap();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    laptop.core.set_sync_media(false).unwrap();
+    for i in 0..6 {
+        phone
+            .core
+            .send_message(&fran, &format!("old {i}"), None)
+            .unwrap();
+    }
+    phone
+        .core
+        .delete_message(&phone.message_id("old 5"), false)
+        .unwrap();
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let snapshots = |d: &Device| -> Vec<String> {
+        serde_json::from_str::<serde_json::Value>(&d.core.test_sync_state_dump()).unwrap()
+            ["snapshots"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let first = snapshots(&phone);
+    assert_eq!(first.len(), 1, "one snapshot so far");
+    let first: String = first[0].chars().take(32).collect();
+    let kept = storage.kv(&format!("sync.snap.{first}")).unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&kept).contains("old 3"));
+
+    // A later deletion makes a second snapshot; once it is the base, the first (which still holds "old 3") goes.
+    phone
+        .core
+        .delete_message(&phone.message_id("old 3"), false)
+        .unwrap();
+    clock.advance(7 * 3_600_000);
+    for _ in 0..10 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert_eq!(snapshots(&phone).len(), 2, "a second snapshot was made");
+    let left = storage
+        .kv(&format!("sync.snap.{first}"))
+        .unwrap()
+        .unwrap_or_default();
+    assert!(
+        !String::from_utf8_lossy(&left).contains("old 3"),
+        "the older snapshot kept a deleted message's text"
+    );
+    assert!(phone.texts().contains(&"old 4".to_owned()));
+}
+
+#[test]
+fn a_message_that_arrives_before_its_friend_from_another_device_shows_once_the_friend_does() {
+    use privcord_domain::state::ConnectionPath;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let pat = phone.core.own_uid().unwrap().clone();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let mut tablet = link_device(&mut phone, &mut relay, &clock, "tablet");
+    for _ in 0..3 {
+        clock.advance(10_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        tablet.online(&mut relay);
+    }
+    // Offline, the phone adds a friend and gives it to the laptop over a direct link.
+    let phone_addr =
+        UserId::new(format!("{pat}.{}", phone.core.this_device_id().unwrap())).unwrap();
+    let laptop_addr =
+        UserId::new(format!("{pat}.{}", laptop.core.this_device_id().unwrap())).unwrap();
+    phone.transport.set_signaling(false);
+    laptop.transport.set_signaling(false);
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    phone.transport.set_connected(&laptop_addr, true);
+    laptop.transport.set_connected(&phone_addr, true);
+    phone
+        .core
+        .link_up(&laptop_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    laptop
+        .core
+        .link_up(&phone_addr, ConnectionPath::DirectLan)
+        .unwrap();
+    for _ in 0..4 {
+        phone.core.tick();
+        laptop.core.tick();
+        pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
+    }
+    assert!(laptop
+        .core
+        .snapshot()
+        .contacts
+        .iter()
+        .any(|c| c.uid == fran));
+    // Back online, the laptop writes to the friend: the tablet hears of the message before the friend.
+    laptop
+        .core
+        .send_message(&fran, "written on the laptop", None)
+        .unwrap();
+    laptop.transport.set_signaling(true);
+    laptop.online(&mut relay);
+    tablet.online(&mut relay);
+    assert!(!tablet
+        .core
+        .snapshot()
+        .contacts
+        .iter()
+        .any(|c| c.uid == fran));
+    phone.transport.set_signaling(true);
+    for _ in 0..6 {
+        clock.advance(10_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+        tablet.online(&mut relay);
+    }
+    assert!(tablet
+        .core
+        .snapshot()
+        .contacts
+        .iter()
+        .any(|c| c.uid == fran));
+    assert!(
+        tablet.texts().contains(&"written on the laptop".to_owned()),
+        "a message that came before its friend was never shown"
+    );
+}
+
+#[test]
+fn removing_a_friend_also_removes_the_chat_on_linked_devices() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    phone
+        .core
+        .send_message(&fran, "a chat that should go with the friend", None)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..3 {
+        clock.advance(10_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let text = "a chat that should go with the friend".to_owned();
+    assert!(laptop.texts().contains(&text));
+    phone.core.remove_contact(&fran).unwrap();
+    assert!(!phone.texts().contains(&text));
+    for _ in 0..3 {
+        clock.advance(10_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(laptop
+        .core
+        .snapshot()
+        .contacts
+        .iter()
+        .all(|c| c.uid != fran));
+    assert!(
+        !laptop.texts().contains(&text),
+        "the removed friend's chat stayed on the linked device"
+    );
+    let left = laptop.storage.messages().unwrap();
+    assert!(left.iter().all(|m| m.message.text != text));
 }

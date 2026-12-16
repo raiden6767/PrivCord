@@ -230,7 +230,8 @@ impl Core {
         out
     }
 
-    /// Drops the checkpoints of staged transfers nobody went on from for a day (they hold the file's bytes).
+    /// Drops the checkpoints of staged transfers nobody went on from for a day (they hold the file's bytes). One that went
+    /// on from its checkpoint is arriving again and keeps its bytes, however old the checkpoint is.
     pub(super) fn expire_partials(&mut self) {
         let now = self.now();
         let old: Vec<String> = self
@@ -240,6 +241,14 @@ impl Core {
                 self.kv_json::<Value>(&head_key(id))
                     .and_then(|h| h.get("at").and_then(Value::as_i64))
                     .is_some_and(|at| now - at > PART_TTL_MS)
+            })
+            .filter(|id| {
+                MessageId::new(id.as_str()).map_or(true, |m| {
+                    !self
+                        .peers
+                        .values()
+                        .any(|p| p.files.active_offer(&m).is_some())
+                })
             })
             .collect();
         if old.is_empty() {

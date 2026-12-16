@@ -110,3 +110,39 @@ fn a_name_the_friend_was_given_by_us_is_kept() {
     pump(&mut ann, &mut bob);
     assert_eq!(name_of(&bob, &ann.uid), "Mum");
 }
+
+#[test]
+fn a_friend_removed_and_added_again_still_gets_their_new_names() {
+    let (mut ann, mut bob) = pair();
+    ann.core.set_display_name("Ann Lee").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Ann Lee");
+    // They part, and later become friends again from fresh cards.
+    bob.core.remove_contact(&ann.uid).unwrap();
+    ann.core.remove_contact(&bob.uid).unwrap();
+    ann.transport.drain();
+    bob.transport.drain();
+    ann.clock.advance(5_000);
+    ann.core.set_display_name("Annie").unwrap();
+    let (ac, bc) = (
+        ann.core.own_card(Some("Annie")).unwrap(),
+        bob.core.own_card(Some("Bob")).unwrap(),
+    );
+    bob.core.add_contact(&ac, ContactTrust::Verified).unwrap();
+    ann.core.add_contact(&bc, ContactTrust::Verified).unwrap();
+    // She changes her name again before the link comes up (her card is older than her name).
+    ann.clock.advance(5_000);
+    ann.core.set_display_name("Ann C").unwrap();
+    ann.core
+        .link_up(&bob.uid, ConnectionPath::DirectLan)
+        .unwrap();
+    bob.core
+        .link_up(&ann.uid, ConnectionPath::DirectLan)
+        .unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Ann C");
+    ann.clock.advance(5_000);
+    ann.core.set_display_name("Ann B").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Ann B");
+}

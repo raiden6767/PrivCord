@@ -734,6 +734,7 @@ fn a_message_for_an_offline_friend_waits_on_the_relay_only_when_allowed_and_is_a
     assert_eq!(status(&a), privcord_domain::message::DeliveryState::Sent);
     a.core.tick();
     assert!(put_blobs(&a).is_empty(), "handed over once, not every tick");
+    assert_eq!(a.core.test_relay_retries_held(), 1);
 
     // Bob gets it through the service, stores it as a relay message, and answers with a sealed receipt.
     for s in &sent {
@@ -762,6 +763,9 @@ fn a_message_for_an_offline_friend_waits_on_the_relay_only_when_allowed_and_is_a
         privcord_domain::message::DeliveryState::Delivered
     );
     assert_eq!(a.core.snapshot().queued, 0);
+    // Its repost schedule goes with it (kept for every message ever relayed, it grew for as long as the app ran).
+    a.core.tick();
+    assert_eq!(a.core.test_relay_retries_held(), 0);
 }
 
 /// Alice sent through the service and Bob has it (a relay message), with no link between them.
@@ -1126,6 +1130,122 @@ fn replayed_offers_and_answers_to_replaced_offers_are_ignored_and_a_quiet_link_g
         state_of(answerer, &offerer.uid),
         ConnectionState::Connected { .. }
     ));
+}
+
+#[test]
+fn a_request_turned_down_with_not_them_does_not_come_back() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    let bob_card = b.core.own_card(Some("Bob")).unwrap();
+    a.core.accept_invite(&bob_card).unwrap();
+    let bob_mailbox = privcord_crypto::seal::mailbox_for(b.uid.as_str());
+    let deliver =
+        |b: &mut Node, sent: Vec<(String, String, privcord_domain::signaling::PutKind)>| {
+            for (m, blob, _) in sent.iter().filter(|(m, _, _)| *m == bob_mailbox) {
+                b.core.signal_blob(m, blob);
+            }
+        };
+    deliver(&mut b, put_blobs(&a));
+    assert!(b.core.snapshot().requests.iter().any(|r| r.uid == a.uid));
+    b.core.dismiss_request(&a.uid);
+    b.core.tick();
+    drain_events(&mut b);
+
+    // Alice's app keeps asking (every minute at first): Bob said "Not them", so it stays gone, also after a restart.
+    clock.advance(60_000);
+    a.core.tick();
+    deliver(&mut b, put_blobs(&a));
+    assert!(
+        b.core.snapshot().requests.is_empty(),
+        "a turned-down request came back"
+    );
+    assert!(!drain_events(&mut b)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::InviteRequest { .. })));
+    b.core.tick();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&b.storage.kv("invites.pending.v1").unwrap().unwrap()).unwrap();
+    assert!(saved["declined"]
+        .as_array()
+        .is_some_and(|d| d.iter().any(|e| e[0] == a.uid.as_str())));
+
+    // A "Not them" holds for a day (closing the dialog by accident also turns a request down): then it may come back.
+    clock.advance(24 * 3600 * 1000);
+    a.core.tick();
+    deliver(&mut b, put_blobs(&a));
+    assert!(
+        b.core.snapshot().requests.iter().any(|r| r.uid == a.uid),
+        "a request turned down a day ago can come back"
+    );
+
+    // Bob changes his mind and adds Alice from her card himself: that clears it.
+    let alice_card = a.core.own_card(Some("Alice")).unwrap();
+    assert_eq!(b.core.accept_invite(&alice_card).unwrap(), a.uid);
+    b.core.tick();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&b.storage.kv("invites.pending.v1").unwrap().unwrap()).unwrap();
+    assert!(saved["declined"].as_array().is_none_or(Vec::is_empty));
+}
+
+#[test]
+fn what_a_new_friend_sent_before_being_added_is_asked_for_again_once_added() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    b.core.tick();
+    let bob_mailbox = privcord_crypto::seal::mailbox_for(b.uid.as_str());
+    assert!(b
+        .transport
+        .drain_signals()
+        .contains(&SignalOp::Subscribe(bob_mailbox.clone())));
+    // Alice scans Bob's QR code: her request and her keys (sealed through the relay) wait in Bob's mailbox.
+    let bob_card = b.core.own_card(Some("Bob")).unwrap();
+    a.core.accept_invite(&bob_card).unwrap();
+    a.core.tick();
+    let sent: Vec<_> = put_blobs(&a)
+        .into_iter()
+        .filter(|(m, _, _)| *m == bob_mailbox)
+        .collect();
+    for (m, blob, _) in &sent {
+        b.core.signal_blob(m, blob);
+    }
+    assert!(
+        b.core.test_inbox_of(&a.uid).is_none(),
+        "keys from a stranger are not taken"
+    );
+    assert_eq!(b.core.accept_request(&a.uid).unwrap(), a.uid);
+    b.transport.drain_signals();
+
+    // Bob's relay connection stays up, so it would not hand those keys over again by itself (it asks only for what is
+    // newer than the newest it gave): the engine listens on its mailbox afresh, which asks for the whole week again.
+    b.core.tick();
+    let ops = b.transport.drain_signals();
+    let unsub = ops
+        .iter()
+        .position(|o| *o == SignalOp::Unsubscribe(bob_mailbox.clone()));
+    let sub = ops
+        .iter()
+        .rposition(|o| *o == SignalOp::Subscribe(bob_mailbox.clone()));
+    assert!(
+        matches!((unsub, sub), (Some(u), Some(s)) if u < s),
+        "Bob's mailbox is listened on again: {ops:?}"
+    );
+    for (m, blob, _) in &sent {
+        b.core.signal_blob(m, blob);
+    }
+    assert!(
+        b.core.test_inbox_of(&a.uid).is_some(),
+        "Alice's keys are taken this time"
+    );
+    // Only once.
+    b.core.tick();
+    assert!(!b
+        .transport
+        .drain_signals()
+        .contains(&SignalOp::Unsubscribe(bob_mailbox.clone())));
 }
 
 #[test]

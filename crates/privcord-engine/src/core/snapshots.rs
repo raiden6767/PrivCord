@@ -42,6 +42,21 @@ fn ref_key(short: &str) -> String {
     format!("sync.snapref.{short}")
 }
 
+/// Whether an announced snapshot is older than the base (every stream it covers, the base covers as far).
+fn superseded(note: &Value, base_id: &str, upto: &privcord_crypto::synclog::Summary) -> bool {
+    let id = note.get("id").and_then(Value::as_str);
+    id.is_some_and(|id| id != base_id)
+        && note
+            .get("upto")
+            .and_then(Value::as_object)
+            .is_some_and(|cut| {
+                cut.iter().all(|(k, v)| {
+                    v.as_u64()
+                        .is_some_and(|v| upto.get(k).copied().unwrap_or(0) >= v)
+                })
+            })
+}
+
 impl Core {
     pub(super) fn stored_base(&self) -> Option<Snapshot> {
         let b = self.ports.storage.kv(KV_BASE).ok()??;
@@ -65,6 +80,8 @@ impl Core {
         let replica = s.replica();
         // Announced snapshots this install does not hold yet are fetched like files.
         let notes = replica.snapshot_notes();
+        let base = replica.base().map(|b| (b.id(), b.upto.clone()));
+        let newest = replica.state().latest_snapshot().map(|(id, _)| id.clone());
         for note in notes {
             let (Some(id), Some(r)) = (
                 note.get("id").and_then(Value::as_str),
@@ -74,6 +91,14 @@ impl Core {
                 continue;
             };
             let sh = short(id);
+            // An older snapshot the base already covers is needed by nobody: it is not fetched (`prune_to` clears it).
+            if newest.as_deref() != Some(id)
+                && base
+                    .as_ref()
+                    .is_some_and(|(base_id, upto)| superseded(&note, base_id, upto))
+            {
+                continue;
+            }
             if self
                 .sync
                 .as_ref()
@@ -286,7 +311,27 @@ impl Core {
             key: KV_BASE.into(),
             value: snap.to_json().into_bytes(),
         });
+        // The snapshots before this one go too: each still holds the text of every message deleted since it was made.
+        let (base_id, older) = (snap.id(), s.replica().snapshot_notes());
+        let older: Vec<String> = older
+            .iter()
+            .filter(|n| superseded(n, &base_id, &snap.upto))
+            .filter_map(|n| n.get("id").and_then(Value::as_str).map(short))
+            .collect();
+        for sh in &older {
+            for key in [snap_key(sh), ref_key(sh)] {
+                ops.push(StorageOp::SetKv {
+                    key,
+                    value: Vec::new(),
+                });
+            }
+        }
         let _ = self.ports.storage.apply(&ops);
+        let fetches: Vec<privcord_domain::MessageId> = older
+            .iter()
+            .filter_map(|sh| privcord_domain::MessageId::new(format!("{SNAP_PREFIX}{sh}")).ok())
+            .collect();
+        self.forget_media(&fetches);
     }
 
     /// A device behind our base asked: make sure the snapshot's pieces are on the relay again.

@@ -2159,5 +2159,49 @@
       "changed": "Disconnects no longer slowly slow down every connection, a big backlog is delivered in full, one call over its speed limit no longer cuts others, the Nostr relay and block list no longer grow memory without limit, an internal error no longer leaks a connection slot, and the admin call to refuse an event kind works.",
       "why": "A busy server could slow down, run out of memory or lose queued messages."
     }
+  ],
+  "daily-bug-hunt-2026-12-17": [
+    {
+      "title": "Linked play starts and ends cleanly",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Opening a game with a friend you are already connected to now starts instead of timing out, a game your friend closed no longer comes back after a reconnect, Android no longer leaves games stuck as running when busy, a busy moment on the desktop closes the game cleanly instead of failing, and game frames no longer flood the diagnostic log or the desktop's memory.",
+      "why": "Games could time out, restart on their own or slow the app down."
+    },
+    {
+      "title": "Messages, reactions and friend requests",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A reaction removed while a friend was offline now goes from their side too, a message deleted for yourself stays gone, a friend request turned down with Not them stays away for a day instead of every minute, keys a new friend sent before you added them arrive without a restart, a friend removed and added again shows their new name, and relay waits no longer grow memory.",
+      "why": "Removed things could come back and requests could keep popping up."
+    },
+    {
+      "title": "Files arrive or stop as they should",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A file deleted by its sender while arriving stops and leaves nothing behind, group files reach someone who just joined at once, a group file one member has no room for no longer shows as failed, a file that resumes after a day no longer fails at the end, finished or refused sends no longer leave a stuck progress bar, and large files copying between your devices stop when their chat is erased.",
+      "why": "Files could get stuck, fail, or stay on disk after deletion."
+    },
+    {
+      "title": "Device linking and sync",
+      "areas": ["android", "windows", "linux", "fix", "security"],
+      "changed": "A failed disk write while linking no longer leaves a device half-linked, Keep it cancels every request to remove a device, messages a linked device hears about before their friend or group are no longer lost, removing a friend removes the chat on your other devices, and old sync snapshots holding deleted messages are cleared.",
+      "why": "Linked devices could lose messages, disagree, or keep deleted text."
+    },
+    {
+      "title": "Desktop privacy and safety fixes",
+      "areas": ["windows", "linux", "fix", "security"],
+      "changed": "Tray notifications hide message text when previews are off even without a keychain, the quick-send popup is hidden from screen capture, files dropped on the locked app are ignored, Erase everything can no longer write old settings back, closing the link window really cancels linking, a draft typed just before closing is kept, dropping several files where one is too big sends none twice, and a stale Remove member confirm no longer stays armed.",
+      "why": "Private content could show or be sent from the lock screen, and actions could misfire."
+    },
+    {
+      "title": "Android fixes",
+      "areas": ["android", "fix"],
+      "changed": "Replying from a notification works for groups joined in the background and shows their name, closing the app just after a background check keeps the connection for its grace minute, and turning the phone while picking a backup or diagnostics file no longer loses the passphrase or leaves an empty file.",
+      "why": "Replies, backups and exports could quietly fail."
+    },
+    {
+      "title": "Self-hosted server fixes",
+      "areas": ["server", "fix", "security"],
+      "changed": "The admin API log no longer grows without limit, interrupted backups no longer leave hidden copies, a failed copy to a full drive is cleaned up, S3 backups no longer report false failures and old ones are pruned, a tunnel stuck mid-handshake reconnects by itself, and repeated requests to vanish can no longer grow the relay's memory and disk.",
+      "why": "A server could fill its disk, report false failures or stay unreachable."
+    }
   ]
 }

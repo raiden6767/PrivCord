@@ -171,7 +171,7 @@ fn parse_response(raw: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
-fn dechunk(mut b: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn dechunk(mut b: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
         let eol = b.windows(2).position(|w| w == b"\r\n").ok_or("bad chunk")?;

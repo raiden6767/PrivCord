@@ -51,6 +51,11 @@ const REPAIR_MIN_GAP_MS: i64 = 15_000;
 const HELLO_FOR_MS: i64 = 30 * 24 * 3600 * 1000;
 /// Requests kept at once: someone who saw our QR code cannot fill the screen with them.
 const MAX_REQUESTS: usize = 20;
+/// People turned down with "Not them", remembered so their app's repeated requests (it asks for a month) stay away.
+const MAX_DECLINED: usize = 200;
+/// How long a "Not them" holds. Closing the dialog by accident also turns a request down, so it comes back the next day
+/// instead of every minute, rather than never.
+const DECLINED_FOR_MS: i64 = 24 * 3600 * 1000;
 const KV_PENDING: &str = "invites.pending.v1";
 const KV_ACTIVE: &str = "invites.active.v1";
 
@@ -116,6 +121,8 @@ pub(super) struct InviteState {
     answer: Option<Answer>,
     pub(super) requests: BTreeMap<UserId, Request>,
     hellos: BTreeMap<UserId, Hello>,
+    /// Turned down (oldest first): their requests are dropped instead of asking again every few minutes.
+    declined: VecDeque<(UserId, i64)>,
     /// When each friend's connection was last reset by hand: tapping again within a few seconds does nothing (each reset
     /// tears down the try the last one started).
     repaired_at: BTreeMap<UserId, i64>,
@@ -489,6 +496,7 @@ impl Core {
         let text = contact.card.encode()?;
         let uid = self.add_contact_from(&text, ContactTrust::Verified, None)?;
         self.invites.requests.remove(&uid);
+        self.invites.declined.retain(|(d, _)| *d != uid);
         if let Some(rv) = answer_with {
             self.run_answer(uid.clone(), rv);
         }
@@ -573,6 +581,24 @@ impl Core {
                     );
                 }
             }
+            // Added to what was turned down before this first load (a request can arrive before the first tick).
+            for (uid, until) in saved
+                .get("declined")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| {
+                    let e = e.as_array()?;
+                    Some((UserId::new(e.first()?.as_str()?).ok()?, e.get(1)?.as_i64()?))
+                })
+            {
+                if until > now
+                    && self.invites.declined.len() < MAX_DECLINED
+                    && !self.invites.declined.iter().any(|(d, _)| *d == uid)
+                {
+                    self.invites.declined.push_back((uid, until));
+                }
+            }
             for uid in woke {
                 self.hub.publish(EngineEvent::InviteRequest { uid });
             }
@@ -594,9 +620,18 @@ impl Core {
             .iter()
             .map(|(u, h)| (u.to_string(), serde_json::json!(h.until)))
             .collect();
-        let bytes =
-            serde_json::to_vec(&serde_json::json!({ "requests": requests, "hellos": hellos }))
-                .unwrap_or_default();
+        let now = self.now();
+        let declined: Vec<serde_json::Value> = self
+            .invites
+            .declined
+            .iter()
+            .filter(|(_, until)| *until > now)
+            .map(|(u, until)| serde_json::json!([u.as_str(), until]))
+            .collect();
+        let bytes = serde_json::to_vec(
+            &serde_json::json!({ "requests": requests, "hellos": hellos, "declined": declined }),
+        )
+        .unwrap_or_default();
         if bytes != self.invites.pending_saved
             && self
                 .ports
@@ -719,6 +754,15 @@ impl Core {
                 contact.uid.as_str(),
             );
             return false;
+        }
+        if self.is_declined(&contact.uid) {
+            // Handled (kept as seen): asked again by someone turned down with "Not them".
+            self.diag(
+                "invite",
+                "request dropped: turned down before",
+                contact.uid.as_str(),
+            );
+            return true;
         }
         if self.invites.requests.len() >= MAX_REQUESTS
             && !self.invites.requests.contains_key(&contact.uid)
@@ -860,8 +904,23 @@ impl Core {
         added
     }
 
+    /// Turned down with "Not them" less than a day ago.
+    fn is_declined(&self, uid: &UserId) -> bool {
+        let now = self.now();
+        self.invites
+            .declined
+            .iter()
+            .any(|(d, until)| d == uid && *until > now)
+    }
+
     pub fn dismiss_request(&mut self, uid: &UserId) {
         if self.invites.requests.remove(uid).is_some() {
+            let until = self.now() + DECLINED_FOR_MS;
+            self.invites.declined.retain(|(d, _)| d != uid);
+            if self.invites.declined.len() >= MAX_DECLINED {
+                self.invites.declined.pop_front();
+            }
+            self.invites.declined.push_back((uid.clone(), until));
             self.hub.publish(EngineEvent::InviteChanged);
         }
     }
@@ -951,7 +1010,11 @@ impl Core {
                 .contacts
                 .get(&contact.uid)
                 .is_some_and(|c| c.stored.trust == ContactTrust::Verified);
-            if Some(&contact.uid) == self.uid.as_ref() || already_friend {
+            // A stored reply handed over again (after a restart) from someone turned down with "Not them".
+            if Some(&contact.uid) == self.uid.as_ref()
+                || already_friend
+                || self.is_declined(&contact.uid)
+            {
                 return;
             }
             // Anyone holding the words can answer under any number of fresh identities: same cap as card requests.

@@ -683,6 +683,17 @@ impl State {
             .collect()
     }
 
+    /// Every request to remove `device` not taken back (two devices may have asked before hearing of each other).
+    pub fn standing_removals(&self, device: &str) -> Vec<i64> {
+        self.removals
+            .get(device)
+            .into_iter()
+            .flatten()
+            .filter(|at| !self.cancelled.contains(&format!("{device}@{at}")))
+            .copied()
+            .collect()
+    }
+
     /// Every message, as written (its body), by id.
     pub fn message_bodies(&self) -> impl Iterator<Item = (&String, Value)> {
         self.messages

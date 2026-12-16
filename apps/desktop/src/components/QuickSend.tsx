@@ -21,6 +21,15 @@ async function openMain(): Promise<void> {
   }
 }
 
+async function protectWindow(): Promise<void> {
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setContentProtected(true);
+  } catch {
+    /* not the desktop app */
+  }
+}
+
 type Phase = 'loading' | 'ready' | 'closed' | 'locked';
 
 /**
@@ -49,6 +58,9 @@ export function QuickSend() {
     void (async () => {
       try {
         const host = new HostedEngine(await tauriEngineBridge());
+        // "Hide this app from screenshots" covers this window too: it shows the friend list and the message typed.
+        const prefs = await host.call<{ secure_screen?: boolean } | null>('prefs').catch(() => null);
+        if (prefs?.secure_screen === true) await protectWindow();
         const recipients = await host.sendRecipients();
         if (cancelled) return;
         setEngine(host);

@@ -827,6 +827,27 @@ describe('HostedRuntime linked play (game channels)', () => {
     } finally { t.runtime.stop(); }
   });
 
+  it('starts the offer when opening a game on a live link says this side offers (no event follows then)', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+      const invoke = t.bridge.invoke.bind(t.bridge);
+      t.bridge.invoke = async (command: string, args?: Record<string, unknown>) => {
+        const out = await invoke(command, args);
+        return command === 'open_game' ? 'offer_renegotiation' : out;
+      };
+      expect(await t.runtime.openGame('bbb')).toBe('offer_renegotiation');
+      expect(transport.gameOfferStarted).toBe(true);
+      expect(sentSignals(t.calls).at(-1)).toEqual({ peer: 'bbb', kind: 'renegotiate_offer', sdp: 'GAME-OFFER-SDP' });
+    } finally { t.runtime.stop(); }
+  });
+
   it('takes the game channels down when a sealed reliable frame was not taken by the channel, not for an unreliable one', async () => {
     const t = setup();
     await t.runtime.attach();
@@ -909,6 +930,56 @@ describe('HostedRuntime linked play (game channels)', () => {
       });
       // Chat link itself was not closed.
       expect(transport.closed).toBe(false);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('drops reliable frames queued behind one the engine refused, so the game closes cleanly', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+      const invoke = t.bridge.invoke.bind(t.bridge);
+      let refuse = true;
+      t.bridge.invoke = async (command: string, args?: Record<string, unknown>) => {
+        if (command === 'game_bytes_received' && refuse) { refuse = false; throw new Error('Busy'); }
+        return invoke(command, args);
+      };
+      transport.handlers.onGameFrame?.(true, new Uint8Array([1]).buffer);
+      transport.handlers.onGameFrame?.(true, new Uint8Array([2]).buffer);
+      await flush();
+      expect(transport.gameChannelsClosed).toBe(true);
+      expect(t.calls.filter((c) => c.command === 'game_bytes_received')).toEqual([]);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('ends the game instead of queueing reliable frames without bound when the engine falls behind', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+      let release: () => void = () => undefined;
+      const stalled = new Promise<void>((resolve) => { release = resolve; });
+      const invoke = t.bridge.invoke.bind(t.bridge);
+      t.bridge.invoke = async (command: string, args?: Record<string, unknown>) => {
+        if (command === 'game_bytes_received') await stalled;
+        return invoke(command, args);
+      };
+      for (let i = 0; i < 300; i++) transport.handlers.onGameFrame?.(true, new Uint8Array([i & 0xff]).buffer);
+      expect(transport.gameChannelsClosed).toBe(true);
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The backlog went with the channels instead of reaching the engine late.
+      expect(t.calls.filter((c) => c.command === 'game_bytes_received')).toEqual([]);
     } finally { t.runtime.stop(); }
   });
 });

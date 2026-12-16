@@ -17,7 +17,25 @@ const WINDOW_SECS: i64 = 60;
 #[derive(Debug, Default)]
 pub struct Seen {
     map: std::sync::Mutex<std::collections::HashMap<Id, i64>>,
-    log: std::sync::Mutex<Option<std::fs::File>>,
+    /// The open log, how many lines it holds, and where it lives (to rewrite it when it has grown).
+    log: std::sync::Mutex<Option<(std::fs::File, usize, std::path::PathBuf)>>,
+}
+
+/// The log is rewritten from what is still remembered once it holds this many more lines than that.
+const COMPACT_SLACK: usize = 1024;
+
+/// Writes `map` as the whole log and opens it for appending.
+fn rewrite(
+    path: &std::path::Path,
+    map: &std::collections::HashMap<Id, i64>,
+) -> Option<(std::fs::File, usize, std::path::PathBuf)> {
+    let body: String = map
+        .iter()
+        .map(|(id, at)| format!("{} {at}\n", hex(id)))
+        .collect();
+    crate::fsutil::write_private_atomic(path, body.as_bytes()).ok()?;
+    let file = crate::fsutil::open_private_append(path).ok()?;
+    Some((file, map.len(), path.to_owned()))
 }
 
 const SEEN_FILE: &str = "nip98-seen.log";
@@ -40,13 +58,7 @@ impl Seen {
                 }
             }
         }
-        let body: String = map
-            .iter()
-            .map(|(id, at)| format!("{} {at}\n", hex(id)))
-            .collect();
-        let file = crate::fsutil::write_private_atomic(&path, body.as_bytes())
-            .ok()
-            .and_then(|()| crate::fsutil::open_private_append(&path).ok());
+        let file = rewrite(&path, &map);
         Self {
             map: std::sync::Mutex::new(map),
             log: std::sync::Mutex::new(file),
@@ -65,13 +77,28 @@ impl Seen {
         };
         if fresh {
             use std::io::Write;
-            if let Some(f) = self
+            let mut log = self
                 .log
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_mut()
-            {
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((f, lines, _)) = log.as_mut() {
                 let _ = writeln!(f, "{} {now}", hex(&id));
+                *lines += 1;
+            }
+            // Without this the file grew by a line per admin call until the next restart. Rewriting it from the map keeps
+            // every id still inside its window, so replay protection across a restart is unchanged.
+            let grown = log.as_ref().and_then(|(_, lines, path)| {
+                let map = self
+                    .map
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (*lines > map.len() + COMPACT_SLACK).then(|| (path.clone(), map.clone()))
+            });
+            if let Some((path, map)) = grown {
+                // On failure keep appending to the old file rather than lose the log.
+                if let Some(fresh) = rewrite(&path, &map) {
+                    *log = Some(fresh);
+                }
             }
         }
         fresh
@@ -173,6 +200,29 @@ mod tests {
         drop(after);
         let later = Seen::persistent(dir.path(), 5_000);
         assert!(later.first_use([7; 32], 5_000));
+    }
+
+    #[test]
+    fn the_seen_log_stays_small_while_the_server_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = Seen::persistent(dir.path(), 0);
+        let mut last = [0u8; 32];
+        for i in 0..5_000u32 {
+            let mut id = [0u8; 32];
+            id[..4].copy_from_slice(&i.to_be_bytes());
+            // One admin call a second: only the last two minutes need remembering.
+            assert!(seen.first_use(id, i64::from(i)));
+            last = id;
+        }
+        let lines = std::fs::read_to_string(dir.path().join(SEEN_FILE))
+            .unwrap()
+            .lines()
+            .count();
+        assert!(lines < 2_000, "the log kept {lines} lines");
+        drop(seen);
+        // The newest request is still refused after a restart.
+        let after = Seen::persistent(dir.path(), 5_000);
+        assert!(!after.first_use(last, 5_000));
     }
 
     #[test]

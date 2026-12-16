@@ -34,7 +34,8 @@ struct Inner {
     /// Events an administrator removed: refused whoever publishes them. Bounded.
     banned: HashSet<Id>,
     /// NIP-62: an author with events here asked to be forgotten up to a time: what they published before is gone and
-    /// refused. Never refused for lack of room (each needs events of theirs stored first).
+    /// refused. Bounded: the events that let an author in here are gone after the request, so fresh keys could add
+    /// entries for ever; past the bound new ones go to `pending_vanished`.
     vanished: HashMap<Id, i64>,
     /// The same, for authors with nothing here (anybody can make a key and ask): bounded, the oldest forgotten first.
     pending_vanished: Recent<Id, i64>,
@@ -153,7 +154,10 @@ impl Inner {
     /// NIP-62 request to vanish: everything the author published up to now goes, and so do the gift wraps (kind 1059) sent
     /// to them; older events of theirs that arrive later are refused.
     fn vanish(&mut self, req: &Event) {
-        if self.by_author.contains_key(&req.pubkey) || self.vanished.contains_key(&req.pubkey) {
+        let known = self.vanished.contains_key(&req.pubkey);
+        if known
+            || (self.by_author.contains_key(&req.pubkey) && self.vanished.len() < MAX_TOMBSTONES)
+        {
             let t = self.vanished.entry(req.pubkey).or_insert(0);
             *t = (*t).max(req.created_at);
         } else {
@@ -441,8 +445,10 @@ impl MemStore {
                             t.get(1).and_then(serde_json::Value::as_i64),
                         ) {
                             let mut w = store.inner.write().unwrap_or_else(PoisonError::into_inner);
-                            let t = w.vanished.entry(pk).or_insert(until);
-                            *t = (*t).max(until);
+                            if w.vanished.contains_key(&pk) || w.vanished.len() < MAX_TOMBSTONES {
+                                let t = w.vanished.entry(pk).or_insert(until);
+                                *t = (*t).max(until);
+                            }
                         }
                         n += 1;
                     } else if let Some(e) = Event::parse_trusted(&v) {
@@ -1011,5 +1017,49 @@ impl Store {
     }
     pub fn compact(&self, force: bool) {
         each!(self, s => s.compact(force));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn ev(pubkey: u8, n: u8, kind: u64, created_at: i64) -> Arc<Event> {
+        Arc::new(Event {
+            id: [n; 32],
+            pubkey: [pubkey; 32],
+            created_at,
+            kind,
+            tags: Vec::new(),
+            content: String::new(),
+            sig: [0; 64],
+            json: "{}".into(),
+        })
+    }
+
+    #[test]
+    fn requests_to_vanish_cannot_grow_the_record_for_ever() {
+        let store = MemStore::open(None, 0).unwrap();
+        {
+            let mut w = store.inner.write().unwrap();
+            for i in 0..MAX_TOMBSTONES as u64 {
+                let mut k = [0xee; 32];
+                k[..8].copy_from_slice(&i.to_be_bytes());
+                w.vanished.insert(k, 1);
+            }
+        }
+        // A fresh key publishes once, then asks to vanish: one more entry each time, without a bound.
+        assert_eq!(store.insert(ev(7, 1, 1, 100)), Put::Stored);
+        assert_eq!(store.insert(ev(7, 2, 62, 200)), Put::Stored);
+        let w = store.inner.read().unwrap();
+        assert_eq!(w.vanished.len(), MAX_TOMBSTONES);
+        assert!(
+            !w.by_id.contains_key(&[1; 32]),
+            "the author's event is gone"
+        );
+        drop(w);
+        // Still refused for now, from the bounded record of the rest.
+        assert_eq!(store.insert(ev(7, 3, 1, 150)), Put::Deleted);
     }
 }

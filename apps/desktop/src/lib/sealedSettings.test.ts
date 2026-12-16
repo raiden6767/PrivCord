@@ -77,4 +77,18 @@ describe('settings kept encrypted by the shell', () => {
     expect(s.getSealed('settings')).toBe('{"x":1}');
     expect(s.getSealed('network')).toBeNull();
   });
+
+  it('after everything is erased, forgets the copy and writes nothing back until the page reloads', async () => {
+    page(true);
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'settings_get' ? '{"turn":"hunter2"}' : undefined));
+    const s = await fresh();
+    await s.loadSealedSettings();
+    invoke.mockClear();
+    s.dropSealedSettings();
+    expect(s.getSealed('network')).toBeNull();
+    s.setSealed('network', '{"turn":"hunter2"}');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(s.getSealed('network')).toBeNull();
+  });
 });

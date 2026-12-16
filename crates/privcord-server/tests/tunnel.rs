@@ -290,3 +290,23 @@ async fn a_plain_server_is_not_an_edge() {
     assert_eq!(s, 404);
     r.stop().await;
 }
+
+#[tokio::test]
+async fn dialing_an_edge_that_stalls_the_secure_handshake_gives_up() {
+    // Takes the connection and then says nothing: the home server must give up and try again, not wait for ever.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let _held = tokio::spawn(async move {
+        let mut kept = Vec::new();
+        while let Ok((s, _)) = silent.accept().await {
+            kept.push(s);
+        }
+    });
+    let r = tokio::time::timeout(
+        Duration::from_secs(30),
+        privcord_server::tunnel::dial(&format!("wss://127.0.0.1:{port}/tunnel")),
+    )
+    .await
+    .expect("dial hung on a silent edge");
+    assert!(r.is_err());
+}

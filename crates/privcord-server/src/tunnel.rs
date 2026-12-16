@@ -126,11 +126,16 @@ pub async fn dial(url: &str) -> Result<Duplex, String> {
             .ok_or("secure connections are not available on this machine")?;
         let name = rustls::pki_types::ServerName::try_from(host.to_owned())
             .map_err(|_| "bad server name".to_owned())?;
+        // Bounded like the steps around it: an edge (or a box on the way) that takes the connection and then says nothing
+        // left the tunnel "connecting" for good, with no retry.
         Box::new(
-            tokio_rustls::TlsConnector::from(cfg)
-                .connect(name, tcp)
-                .await
-                .map_err(|e| format!("the secure connection to {host} failed: {e}"))?,
+            tokio::time::timeout(
+                HANDSHAKE,
+                tokio_rustls::TlsConnector::from(cfg).connect(name, tcp),
+            )
+            .await
+            .map_err(|_| format!("the secure connection to {host} timed out"))?
+            .map_err(|e| format!("the secure connection to {host} failed: {e}"))?,
         )
     } else {
         Box::new(tcp)

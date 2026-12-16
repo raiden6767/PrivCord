@@ -46,6 +46,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// The report waiting for the file picker: kept outside the composition, which is rebuilt if the phone turns meanwhile.
+private var pendingReport: String? = null
+
 /**
  * Settings > About tools: what is new in this version, a counts-only diagnostics report saved to a file you choose, and
  * the engine's quick self-test. All texts and checks come from the shared engine.
@@ -60,14 +63,17 @@ fun AboutTools(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val news by produceState<WhatsNew?>(null) { value = parseWhatsNew(insight("whats_new", jsonString(AppConfig.APP_VERSION))) }
-    var pending by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var tests by remember { mutableStateOf<List<SelfTestRow>?>(null) }
     var running by remember { mutableStateOf(false) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        val text = pending
-        pending = null
-        if (uri != null && text != null) scope.launch {
+        val text = pendingReport
+        pendingReport = null
+        if (uri != null && text == null) {
+            // The screen was rebuilt (the phone turned) while the picker was open: remove the empty file it made.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            status = "Report not saved. Try again."
+        } else if (uri != null && text != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") }.isSuccess
             }
@@ -84,7 +90,7 @@ fun AboutTools(
             scope.launch {
                 val relays = network.signaling.sumOf { s -> if (s is SignalingConfig.Nostr) s.relays.size else 1 }
                 val app = diagnosticsAppJson(AppConfig.APP_VERSION, android.os.Build.VERSION.SDK_INT, network.transportMode.name, relays, network.torMode)
-                pending = diagnosticsJson(app)
+                pendingReport = diagnosticsJson(app)
                 saver.launch("privcord-diagnostics.json")
             }
         }) { Text("Save a diagnostics report") }

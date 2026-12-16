@@ -544,3 +544,64 @@ fn leaving_a_group_takes_back_the_messages_scheduled_for_it() {
     let left: Vec<String> = a.core.scheduled().into_iter().map(|s| s.text).collect();
     assert_eq!(left, ["to bob"]);
 }
+
+#[test]
+fn a_group_file_one_member_has_no_room_for_is_not_a_failure_for_those_who_got_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    let mut all = [&mut a, &mut b, &mut c];
+    link(&mut all, 0, 1);
+    let [a, b, c] = all;
+    let id = a
+        .core
+        .send_group_file(&gid, "a.txt", "text/plain", b"hello".to_vec(), None)
+        .unwrap();
+    let settle = |a: &mut Node, b: &mut Node, c: &mut Node| {
+        for _ in 0..40 {
+            pump(&mut [&mut *a, &mut *b, &mut *c]);
+            clock.advance(4_000);
+            for n in [&mut *a, &mut *b, &mut *c] {
+                n.core.tick();
+            }
+        }
+        pump(&mut [&mut *a, &mut *b, &mut *c]);
+    };
+    settle(a, b, c);
+    assert!(b.core.file(&id).unwrap().is_some(), "Bob has the file");
+    // Carol's phone is full: she turns the file away once she is reachable.
+    c.storage.set_free_bytes(Some(0));
+    let mut all = [&mut *a, &mut *b, &mut *c];
+    link(&mut all, 0, 2);
+    let [a, b, c] = all;
+    let mut ev = c.core.subscribe();
+    let mut eva = a.core.subscribe();
+    settle(a, b, c);
+    while let Ok((_, e)) = ev.try_recv() {
+        eprintln!("C {e:?}");
+    }
+    while let Ok((_, e)) = eva.try_recv() {
+        eprintln!("A {e:?}");
+    }
+    assert!(c.core.file(&id).unwrap().is_none());
+    assert_eq!(a.core.snapshot().queued, 0);
+    let state = a
+        .core
+        .snapshot()
+        .messages
+        .into_iter()
+        .flat_map(|(_, v)| v)
+        .find(|m| m.message_id == id)
+        .unwrap()
+        .delivery_state;
+    assert_eq!(state, DeliveryState::Delivered);
+}

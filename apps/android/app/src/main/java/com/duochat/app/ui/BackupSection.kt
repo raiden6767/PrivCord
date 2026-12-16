@@ -32,6 +32,9 @@ private const val MIN_PASS = 12
 
 // The backup waiting for the file picker: kept outside the composition, which is rebuilt if the phone rotates meanwhile.
 private var pendingBackupText: String? = null
+// The passphrase a restore or the folder picker will use: the field above is cleared when the screen is rebuilt meanwhile.
+private var pendingRestorePass: String? = null
+private var pendingFolderPass: String? = null
 
 /**
  * Encrypted backup of chats, groups, photos and files to a file you choose, and automatic weekly backups to a folder.
@@ -60,13 +63,15 @@ fun BackupSection(
         }
     }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val typed = pendingRestorePass; pendingRestorePass = null
         if (uri == null) return@rememberLauncherForActivityResult
+        if (typed == null) { status = "Type the passphrase again, then restore."; return@rememberLauncherForActivityResult }
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openInputStream(uri)?.use { com.duochat.app.data.readCapped(it, -1, MAX_BACKUP_READ)?.let { b -> String(b) } } }.getOrNull()
             }
             if (text == null) { status = "Could not read that file (is it a PrivCord backup?)."; return@launch }
-            onImport(text, pass) { r -> status = r.fold({ it }, { it.message ?: "Could not restore." }) }
+            onImport(text, typed) { r -> status = r.fold({ it }, { it.message ?: "Could not restore." }) }
         }
     }
     Column(Modifier.fillMaxWidth()) {
@@ -86,7 +91,7 @@ fun BackupSection(
                 onExport(pass) { r -> r.onSuccess { pendingBackupText = it; saver.launch("privcord-backup.txt") }.onFailure { status = it.message ?: "Could not create the backup." } }
             }) { Text("Save backup") }
             Spacer(Modifier.width(8.dp))
-            OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { opener.launch(arrayOf("*/*")) }) { Text("Restore") }
+            OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { pendingRestorePass = pass; opener.launch(arrayOf("*/*")) }) { Text("Restore") }
         }
         status?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }
         Spacer(Modifier.height(16.dp))
@@ -105,8 +110,10 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
         kotlinx.coroutines.suspendCancellableCoroutine { cont -> onExport(p) { r -> if (cont.isActive) cont.resumeWith(Result.success(r)) } }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        val typed = pendingFolderPass; pendingFolderPass = null
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching { com.duochat.app.data.AutoBackup.enable(context, uri, pass) }
+        if (typed == null) { note = "Type the passphrase again, then choose the folder."; return@rememberLauncherForActivityResult }
+        runCatching { com.duochat.app.data.AutoBackup.enable(context, uri, typed) }
             .onSuccess {
                 folder = uri
                 scope.launch {
@@ -125,7 +132,7 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { picker.launch(null) }) { Text("Choose folder and turn on") }
+        OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { pendingFolderPass = pass; picker.launch(null) }) { Text("Choose folder and turn on") }
     } else {
         val last = com.duochat.app.data.AutoBackup.lastAt(context)
         Text(

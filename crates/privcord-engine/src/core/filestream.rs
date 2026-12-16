@@ -435,6 +435,7 @@ impl Core {
             let _ = self.ports.storage.part_sweep(&live);
         }
         let mut stalled = std::collections::HashSet::new();
+        let mut ended = Vec::new();
         let outbox = &self.outbox;
         self.file_streams.retain(|(peer, id), st| {
             let recipient = Self::person_of(peer);
@@ -442,6 +443,7 @@ impl Core {
                 .iter()
                 .any(|o| &o.message_id == id && o.recipient == recipient)
             {
+                ended.push(id.clone());
                 return false;
             }
             if now - st.at > STALL_MS {
@@ -452,6 +454,15 @@ impl Core {
         });
         self.file_sends
             .retain(|id, _| outbox.iter().any(|o| &o.message_id == id));
+        // A send that ended without its receipt (refused, deleted, taken by another of the person's devices, the member
+        // removed) leaves no progress bar behind once nobody else is still receiving it.
+        ended.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        ended.dedup();
+        for id in ended {
+            if !self.file_streams.keys().any(|(_, i)| *i == id) {
+                self.finish_progress(&id);
+            }
+        }
         if !stalled.is_empty() {
             for entry in &mut self.outbox {
                 if stalled.contains(&(entry.recipient.clone(), entry.message_id.clone())) {

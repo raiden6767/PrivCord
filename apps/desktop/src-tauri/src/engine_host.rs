@@ -170,6 +170,11 @@ pub fn engine_network(
     previews: bool,
 ) -> Result<(), String> {
     let saved = json!({ "network": network, "notify": notify, "previews": previews });
+    // Kept in memory too: with no credential store the file is not written, and the tray would not know the choices.
+    *NOTIFY_PREFS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(json!({ "notify": notify, "previews": previews }));
     // A cold start must not connect with server credentials from a prior verification.
     let startup = json!({ "network": startup_network.unwrap_or_else(|| "{}".into()),
         "notify": notify, "previews": previews, "base_only": true });
@@ -193,6 +198,8 @@ pub fn engine_network(
 }
 
 static HIDDEN_START_DONE: AtomicBool = AtomicBool::new(false);
+/// The notification choices the page last handed over (see `engine_network`).
+static NOTIFY_PREFS: Mutex<Option<Value>> = Mutex::new(None);
 
 /// The key the saved network settings are encrypted under, in the credential store (made on first use if `create`).
 fn network_file_key(create: bool) -> Option<[u8; 32]> {
@@ -447,16 +454,16 @@ impl NotifierCallbacks for PageNotifier {
             }
             b.1 == 4
         };
-        let saved = saved_network(&self.0).unwrap_or(Value::Null);
-        if saved.get("notify").and_then(Value::as_bool) == Some(false) {
+        let remembered = NOTIFY_PREFS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let saved = remembered
+            .or_else(|| saved_network(&self.0))
+            .unwrap_or(Value::Null);
+        let Some(body) = privcord_desktop_host::tray_notification_body(&saved, preview, summary)
+        else {
             return;
-        }
-        let body = if summary {
-            "More new messages. Open PrivCord to read them.".to_owned()
-        } else if saved.get("previews").and_then(Value::as_bool) == Some(false) {
-            "Open PrivCord to read it.".to_owned()
-        } else {
-            preview
         };
         use tauri_plugin_notification::NotificationExt;
         let builder = self
@@ -681,6 +688,9 @@ pub async fn engine_erase(app: AppHandle, state: State<'_, EngineState>) -> Resu
 /// keeps exporting to the previous person's backup folder with their passphrase nor takes their name and relay login.
 fn erase_account_settings(app: &AppHandle, dir: &std::path::Path) {
     crate::autobackup::erase(app);
+    *NOTIFY_PREFS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             let name = e.file_name();

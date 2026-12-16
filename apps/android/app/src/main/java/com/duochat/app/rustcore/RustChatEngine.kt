@@ -234,7 +234,9 @@ class RustChatEngine(
                     if (op.reliable) closeGameChannels(op.peer)
                 }
             }
-            is Inbound.GameChannel -> runCatching { e.gameChannel(op.peer, op.reliable, op.open) }
+            // Retried while the engine is busy, like the desktop: a lost report would leave the engine believing a dead
+            // game is ready, or never ready (and the close after a dropped reliable frame comes exactly when it is busy).
+            is Inbound.GameChannel -> deliver { e.gameChannel(op.peer, op.reliable, op.open) }
             is Inbound.RelayBlob -> deliver { e.signalBlob(op.mailbox, op.blob) }
             Inbound.RefreshBackgroundPolicy -> deliver {
                 val plan = com.duochat.app.engine.BackgroundPolicy.plan
@@ -421,9 +423,23 @@ class RustChatEngine(
             links[peer]?.sendGame(bytes, reliable) == true
     }
 
-    /** Ask the engine to open linked play with [peer]; null when it refused. */
-    suspend fun openGame(peer: String): uniffi.privcord_ffi.GameOpenActionDto? =
-        io { runCatching { engine?.openGame(peer) }.getOrNull() }
+    /**
+     * Ask the engine to open linked play with [peer]; null when it refused. When the engine says this side offers
+     * (the link and caps are already up, so no `GameRenegotiationRequested` event will come), the offer starts here.
+     */
+    suspend fun openGame(peer: String): uniffi.privcord_ffi.GameOpenActionDto? {
+        val action = io { runCatching { engine?.openGame(peer) }.getOrNull() }
+        if (action == uniffi.privcord_ffi.GameOpenActionDto.OFFER_RENEGOTIATION) beginGameRenegotiation(peer)
+        return action
+    }
+
+    /** Create the game channels on the live connection to [peer] and send the renegotiation offer. */
+    private suspend fun beginGameRenegotiation(peer: String) {
+        val t = links[peer] ?: return
+        if (!t.isOpen) return
+        val sdp = runCatching { t.beginGameRenegotiation() }.getOrNull() ?: return
+        if (links[peer] === t) signal(peer, SignalKindDto.RENEGOTIATE_OFFER, sdp)
+    }
 
     fun closeGame(peer: String) {
         scope.launch { io { runCatching { engine?.closeGame(peer) } } }
@@ -450,7 +466,13 @@ class RustChatEngine(
         override fun messageReceived(conversation: String, sender: String, preview: String, silent: Boolean) {
             scope.launch {
                 if (stopped || visible && openChat == conversation) return@launch
-                val snapshot = last
+                // With the screen closed [last] is not refreshed: a chat added since then is looked up, not titled "New message".
+                val known = last?.takeIf { s ->
+                    s.ownUid == conversation || s.contacts.any { it.uid == conversation } || s.groups.any { it.id == conversation }
+                }
+                val snapshot = known ?: engine?.takeUnless { conversation.startsWith("chan:") }
+                    ?.let { e -> io { runCatching { e.snapshotRecent(0u) }.getOrNull() } } ?: last
+                if (stopped) return@launch
                 val title = snapshot?.contacts?.firstOrNull { it.uid == conversation }?.displayName
                     ?: snapshot?.groups?.firstOrNull { it.id == conversation }?.name
                     ?: if (conversation.startsWith("chan:")) "#${conversation.removePrefix("chan:")}" else "New message"
@@ -810,15 +832,7 @@ class RustChatEngine(
                 _state.update { it.copy(deviceLink = com.duochat.app.data.DeviceLinkState(event.stage, event.code, event.name)) }
                 requestRefresh()
             }
-            is EventDto.GameRenegotiationRequested -> {
-                val t = links[event.peer]
-                if (t?.isOpen == true) {
-                    val sdp = runCatching { t.beginGameRenegotiation() }.getOrNull()
-                    if (sdp != null && links[event.peer] === t) {
-                        signal(event.peer, SignalKindDto.RENEGOTIATE_OFFER, sdp)
-                    }
-                }
-            }
+            is EventDto.GameRenegotiationRequested -> beginGameRenegotiation(event.peer)
             is EventDto.GameBytes -> onGameBytes?.invoke(event.peer, event.reliable, event.bytes)
             is EventDto.GameReady -> onGameReady?.invoke(event.peer)
             is EventDto.GameFailed -> {
@@ -1548,11 +1562,10 @@ class RustChatEngine(
 
     private fun markOpen(id: String) {
         scope.launch {
-            val groupOrChannel = id.startsWith("chan:") || isGroup(id)
             call {
                 if (visible && openChat == id) {
                     com.duochat.app.notifications.DuoNotifications.clear(app, id)
-                    if (groupOrChannel) markConversationRead(id) else markRead(id)
+                    if (id.startsWith("chan:") || isGroupNow(id)) markConversationRead(id) else markRead(id)
                 }
             }
         }
@@ -1745,8 +1758,7 @@ class RustChatEngine(
     }
 
     override suspend fun scheduleMessage(conversationId: String, text: String, at: Long): Result<Unit> {
-        val group = isGroup(conversationId)
-        return call { scheduleMessage(conversationId, group, text, at) }
+        return call { scheduleMessage(conversationId, isGroupNow(conversationId), text, at) }
     }
 
     override suspend fun cancelScheduled(id: String): Result<Unit> = call { cancelScheduled(id) }
@@ -1832,10 +1844,21 @@ class RustChatEngine(
 
     private fun isGroup(id: String): Boolean = last?.groups?.any { it.id == id } == true
 
+    /**
+     * [isGroup] from the engine itself when [last] does not know [id]: with the screen closed the snapshot is not
+     * refreshed, so a group joined since then (a reply from its notification) was sent as a message to a friend and failed.
+     */
+    private fun PrivcordEngine.isGroupNow(id: String): Boolean {
+        if (isGroup(id)) return true
+        val known = last
+        if (known != null && (id == known.ownUid || known.contacts.any { it.uid == id })) return false
+        return runCatching { snapshotRecent(0u).groups.any { it.id == id } }.getOrDefault(false)
+    }
+
     override suspend fun send(conversationId: String, rawText: String, replyToId: String?): Result<Unit> = call {
         when {
             conversationId.startsWith("chan:") -> sendChannelMessage(conversationId.removePrefix("chan:"), rawText)
-            isGroup(conversationId) -> sendGroupMessage(conversationId, rawText, replyToId)
+            isGroupNow(conversationId) -> sendGroupMessage(conversationId, rawText, replyToId)
             else -> sendMessage(conversationId, rawText, replyToId)
         }
         Unit
@@ -1844,7 +1867,7 @@ class RustChatEngine(
     override suspend fun sendFile(
         conversationId: String, rawName: String, mime: String, bytes: ByteArray, replyToId: String?,
     ): Result<Unit> = call {
-        if (isGroup(conversationId)) sendGroupFile(conversationId, rawName, mime, bytes, replyToId)
+        if (isGroupNow(conversationId)) sendGroupFile(conversationId, rawName, mime, bytes, replyToId)
         else sendFile(conversationId, rawName, mime, bytes, replyToId)
         Unit
     }
@@ -1852,7 +1875,7 @@ class RustChatEngine(
     override suspend fun sendFileFrom(
         conversationId: String, rawName: String, mime: String, file: java.io.File, replyToId: String?,
     ): Result<Unit> = call {
-        if (isGroup(conversationId)) sendGroupFilePath(conversationId, rawName, mime, file.absolutePath, replyToId)
+        if (isGroupNow(conversationId)) sendGroupFilePath(conversationId, rawName, mime, file.absolutePath, replyToId)
         else sendFilePath(conversationId, rawName, mime, file.absolutePath, replyToId)
         Unit
     }

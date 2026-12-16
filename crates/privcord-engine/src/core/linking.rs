@@ -356,15 +356,21 @@ impl Core {
                     privcord_crypto::devices::DeviceError::TooMany => ErrorCode::GroupFull,
                     _ => ErrorCode::Crypto,
                 })?;
-            // The grant goes out first: a device list that names a device which never received its grant would wait for
-            // it for ever (it would show as a device that never answers a sync check).
-            if !self.link_put(&mailbox, STEP_GRANT, &grant) {
-                return Ok(false);
-            }
+            // Saved before the grant goes out: a grant sent for a list that was never saved left the new device joined to
+            // an account that does not list it. A list naming a device that never received its grant would wait for it
+            // for ever, so when the grant cannot be posted the saved list is put back.
+            let previous = current.to_json().into_bytes();
             self.ports.storage.apply(&[StorageOp::SetKv {
                 key: super::devices::KV_DEVICE_LIST.into(),
                 value: list.to_json().into_bytes(),
             }])?;
+            if !self.link_put(&mailbox, STEP_GRANT, &grant) {
+                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                    key: super::devices::KV_DEVICE_LIST.into(),
+                    value: previous,
+                }]);
+                return Ok(false);
+            }
             self.device_list = Some(list.clone());
             if let Some(s) = self.sync.as_mut() {
                 s.devices_changed(&list);
