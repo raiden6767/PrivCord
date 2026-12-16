@@ -176,7 +176,9 @@ impl EventHub {
 
     /// `publish`, saying whether every subscriber got the event (false: some queue was full and dropped it).
     pub fn deliver(&mut self, event: EngineEvent) -> bool {
-        if self.tap_on && self.tap.len() < 400 {
+        // Game frames arrive at frame rate: noting each would push everything else out of the diagnostic log (and
+        // debug-format up to 64 KiB of payload per frame on the engine thread).
+        if self.tap_on && self.tap.len() < 400 && !matches!(event, EngineEvent::GameBytes { .. }) {
             self.tap.push(describe(&event));
         }
         self.seq += 1;
@@ -234,7 +236,7 @@ impl EventHub {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use privcord_domain::UserId;
@@ -245,6 +247,21 @@ mod tests {
             reliable: true,
             bytes: vec![1],
         }
+    }
+
+    #[test]
+    fn game_frames_are_not_noted_for_the_diagnostic_log() {
+        let mut hub = EventHub::default();
+        let _stream = hub.subscribe();
+        for _ in 0..500 {
+            hub.publish(game_bytes());
+        }
+        hub.publish(EngineEvent::ContactAdded {
+            uid: UserId::new("c").unwrap(),
+        });
+        let noted = hub.take_tap();
+        assert_eq!(noted.len(), 1);
+        assert_eq!(noted[0].0, "ContactAdded");
     }
 
     #[test]

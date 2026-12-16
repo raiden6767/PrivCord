@@ -388,7 +388,8 @@ impl W<'_> {
                 .next()
                 .is_some()
         };
-        if !known && !had {
+        let room = usize::try_from(self.vanished.len()?).unwrap_or(usize::MAX) < MAX_TOMBSTONES;
+        if !known && (!had || !room) {
             self.put_pending(b'v', &req.pubkey, req.created_at)?;
         } else {
             let before = self

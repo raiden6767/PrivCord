@@ -53,9 +53,17 @@ export function useLinkedDraft(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool, id, revision]);
 
-  useEffect(() => () => {
-    clearTimeout(timer.current);
-    if (dirty.current) write();
+  useEffect(() => {
+    // Closing the window drops the page without unmounting, so flush the last quiet period on pagehide too.
+    const flush = () => {
+      clearTimeout(timer.current);
+      if (dirty.current) write();
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
     // The composer is keyed by its conversation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool, id]);

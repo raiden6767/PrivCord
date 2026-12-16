@@ -217,9 +217,10 @@ impl Core {
         }
     }
 
-    /// A conversation is gone: no pin, archive, silence, mute or draft stays for it.
+    /// A conversation is gone: no pin, archive, silence, mute, draft or (for a friend) told name stays for it.
     pub(super) fn forget_chat_prefs(&mut self, conversation: &str) {
         self.forget_draft(conversation);
+        self.forget_profile_names(conversation);
         let (mut pins, mut archived, mut silent) = (
             self.prefs.pins.clone(),
             self.prefs.archived.clone(),

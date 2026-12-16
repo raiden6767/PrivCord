@@ -23,6 +23,7 @@ import {
   type KillSwitchPlanStep,
   type KillSwitchReport,
 } from '@duochat/protocol';
+import { dropSealedSettings } from './sealedSettings';
 
 export interface KillSwitchTargets {
   uid: string;
@@ -184,6 +185,7 @@ export function createAppKillSwitchExecutor(
         }
         case 'settings.erase': {
           purgeWebStorage(ctx.webStorage);
+          dropSealedSettings();
           return { status: 'erased' };
         }
         default:

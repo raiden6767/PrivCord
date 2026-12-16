@@ -1770,18 +1770,28 @@ impl Core {
             .any(|o| o.message_id == id && &o.recipient != who);
         let current = self.messages.meta(&id).map(|m| m.delivery_state);
         // In a group one person refusing does not make the message a failure for everybody else: it only fails when
-        // nobody else has it and nobody else is still to get it.
+        // nobody else has it and nobody else is still to get it. When the others already have it, it is delivered (as
+        // the last of their acknowledgements would have made it, had this person not been the last to answer).
         // A device that declines after another of the person's devices already took the message does not undo that.
-        let fail = matches!(current, Some(DeliveryState::Queued | DeliveryState::Sent))
-            && (!in_group || !others_pending);
+        let open = matches!(current, Some(DeliveryState::Queued | DeliveryState::Sent));
+        let delivered =
+            open && in_group && !others_pending && !self.message_receipts(&id).is_empty();
+        let fail = open && !delivered && (!in_group || !others_pending);
         let mut ops = vec![StorageOp::RemoveOutbox {
             message_id: id.clone(),
             recipient: who.clone(),
         }];
-        if fail {
+        let next = if fail {
+            Some(DeliveryState::Failed)
+        } else if delivered {
+            Some(DeliveryState::Delivered)
+        } else {
+            None
+        };
+        if let Some(state) = next {
             ops.push(StorageOp::SetDelivery {
                 id: id.clone(),
-                state: DeliveryState::Failed,
+                state,
                 read_at: None,
             });
         }
@@ -1794,6 +1804,13 @@ impl Core {
             self.messages.set_delivery(&id, DeliveryState::Failed, None);
             self.hub
                 .publish(EngineEvent::MessageRefused { message_id: id });
+        } else if delivered {
+            self.messages
+                .set_delivery(&id, DeliveryState::Delivered, None);
+            self.hub.publish(EngineEvent::MessageStatusChanged {
+                message_id: id,
+                status: DeliveryState::Delivered,
+            });
         }
     }
 
@@ -2568,15 +2585,22 @@ impl Core {
         }
         let now = self.now();
         let mut buffer = std::mem::take(&mut self.pending_group);
+        // A held file offer is kept under the address it came from (its transfer belongs to that link).
         let ready = buffer.release(now, |group, from| {
+            let who = UserId::new(from)
+                .map_or_else(|_| from.to_owned(), |u| Self::person_of(&u).to_string());
             self.groups
                 .as_ref()
-                .is_some_and(|g| g.check_message(from, group) == MessageVerdict::Ok)
+                .is_some_and(|g| g.check_message(&who, group) == MessageVerdict::Ok)
         });
         self.pending_group = buffer;
         for (_, from, frame) in ready {
             if let Ok(from) = UserId::new(from.as_str()) {
-                self.on_group_message(&from, &frame);
+                if frame.get("kind").and_then(Value::as_str) == Some("file_offer") {
+                    self.on_file_offer(&from, &frame);
+                } else {
+                    self.on_group_message(&from, &frame);
+                }
             }
         }
     }
@@ -3253,15 +3277,22 @@ impl Core {
                     return;
                 }
             }
-            Some(g) => {
-                let ok = self
-                    .groups
-                    .as_ref()
-                    .is_some_and(|c| c.check_message(who.as_str(), g) == MessageVerdict::Ok);
-                if !ok {
+            Some(g) => match self
+                .groups
+                .as_ref()
+                .map(|c| c.check_message(who.as_str(), g))
+            {
+                Some(MessageVerdict::Ok) => {}
+                Some(MessageVerdict::UnknownGroup) => {
+                    // As with a group message: held until the group's history catches up (taken up then, not at the
+                    // sender's next offer minutes later). A full buffer drops it, and the sender offers again.
+                    let now = self.now();
+                    self.pending_group
+                        .hold(g, peer.as_str(), frame.clone(), now);
                     return;
                 }
-            }
+                _ => return,
+            },
         }
         // Already have it or removed it: acknowledge again and store nothing.
         if self.messages.contains_key(&id) || self.synced_message_removed(&id) {

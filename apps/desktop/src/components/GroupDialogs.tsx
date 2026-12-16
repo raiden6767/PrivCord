@@ -161,6 +161,8 @@ export function GroupDetailsDialog({
     setAdding(false);
     setError(null);
     setConfirmLeave(false);
+    // A "Remove X?" armed in another group (or before closing) must not carry over: one click would remove them here.
+    setConfirmRemove(null);
     setName(group?.name ?? '');
     reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps

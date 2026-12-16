@@ -28,16 +28,18 @@ export function DropSendDialog({
 
   async function sendTo(convId: string) {
     if (!engine || busy) return;
+    // Every file is checked before any goes: one too big halfway would leave the first ones sent and the rest not, and
+    // picking someone again would send the first ones twice.
+    const limit = engine.sendBigFile ? MAX_DIRECT_FILE_BYTES : MAX_FILE_BYTES;
+    const tooBig = files.find((file) => file.size > limit);
+    if (tooBig) {
+      setError(`${tooBig.name}: files can be at most ${formatBytes(limit)}.`);
+      return;
+    }
     setBusy(true);
     setError(null);
     for (const file of files) {
       const big = file.size > MAX_FILE_BYTES && !!engine.sendBigFile;
-      const limit = big ? MAX_DIRECT_FILE_BYTES : MAX_FILE_BYTES;
-      if (file.size > limit) {
-        setError(`${file.name}: files can be at most ${formatBytes(limit)}.`);
-        setBusy(false);
-        return;
-      }
       // A file that cannot be read (moved or deleted after the drop) must end as an error, not leave the buttons disabled.
       const r = await (big
         ? engine.sendBigFile!(convId, file, undefined, { onProgress: (sent, total) => setStaging({ name: file.name, sent, total }) })

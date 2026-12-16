@@ -188,7 +188,8 @@ export function ChatLayout({
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (selected) return;
+      // Locked: the "send to…" dialog would open unseen under the lock screen and still take keys.
+      if (selected || locked) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length > 0) setDropped(files);
     };
@@ -198,7 +199,7 @@ export function ChatLayout({
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };
-  }, [selected]);
+  }, [selected, locked]);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState<string | null>(null);
   const [legacyError, setError] = useState<string | null>(null);

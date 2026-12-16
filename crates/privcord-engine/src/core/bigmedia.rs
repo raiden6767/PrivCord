@@ -268,6 +268,9 @@ impl Core {
                 self.save_big();
                 continue;
             }
+            if self.drop_big_if_gone(&id) {
+                continue;
+            }
             if self
                 .media
                 .big
@@ -315,6 +318,26 @@ impl Core {
                 _ => self.ask_window(&id),
             }
         }
+    }
+
+    /// The file's message is gone (its chat erased, the friend removed, every message erased): a fetch would go on for
+    /// ever, as the finished file can never be stored without its message, and keep the deleted file staged. Stopped
+    /// and what was staged dropped. Whether it was gone.
+    fn drop_big_if_gone(&mut self, id: &str) -> bool {
+        let Ok(mid) = MessageId::new(id) else {
+            return false;
+        };
+        let gone = self
+            .ports
+            .storage
+            .messages_by_id(&std::collections::BTreeSet::from([mid.clone()]))
+            .is_ok_and(|rows| rows.is_empty());
+        if gone {
+            self.media.big.forget(id);
+            let _ = self.ports.storage.part_drop(&mid);
+            self.save_big();
+        }
+        gone
     }
 
     /// Asks the first ready device of ours for the window that follows what is staged.
@@ -477,7 +500,9 @@ impl Core {
                 percent,
             });
             self.media.big.asked.remove(id);
-            self.ask_window(id);
+            if !self.drop_big_if_gone(id) {
+                self.ask_window(id);
+            }
         } else {
             // Pieces are still coming: the request is alive.
             let now = self.now();

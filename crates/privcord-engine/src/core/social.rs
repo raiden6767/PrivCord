@@ -17,6 +17,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(super) const KV_MUTED: &str = "muted.v1";
+/// Our reactions taken back (`[message id, emoji]`, newest last): said again when a link comes up, like the reactions we
+/// made, so a friend who was away when we took one back does not keep showing it.
+const KV_WITHDRAWN: &str = "reactions.withdrawn.v1";
+const MAX_WITHDRAWN: usize = 500;
 
 /// One search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +95,8 @@ impl Core {
     pub(super) fn delete_here(&mut self, ids: &[MessageId]) -> Result<(), ErrorCode> {
         let ops: Vec<StorageOp> = ids.iter().cloned().map(StorageOp::DeleteMessage).collect();
         self.ports.storage.apply(&ops)?;
+        // Into the sync log now, not on the next tick: until then a resend of the message would bring it back.
+        self.record();
         for id in ids {
             self.messages.remove(id);
             self.reactions.remove(id);
@@ -176,12 +182,38 @@ impl Core {
             .map(String::as_str)
             != Some(emoji);
         self.set_reaction(id, &own, on.then_some(emoji))?;
+        let mut withdrawn = self.withdrawn_reactions();
+        let before = withdrawn.len();
+        withdrawn.retain(|(m, _)| m != id.as_str());
+        if !on {
+            withdrawn.push((id.to_string(), emoji.to_owned()));
+            let drop = withdrawn.len().saturating_sub(MAX_WITHDRAWN);
+            withdrawn.drain(..drop);
+        }
+        if !on || withdrawn.len() != before {
+            if let Ok(value) = serde_json::to_vec(&withdrawn) {
+                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                    key: KV_WITHDRAWN.into(),
+                    value,
+                }]);
+            }
+        }
         for peer in self.conversation_others(&conversation) {
             for addr in self.ready_addresses(&peer) {
                 self.send_secure(&addr, &react_frame(id, emoji, on));
             }
         }
         Ok(())
+    }
+
+    fn withdrawn_reactions(&self) -> Vec<(String, String)> {
+        self.ports
+            .storage
+            .kv(KV_WITHDRAWN)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
     fn set_reaction(
@@ -224,6 +256,21 @@ impl Core {
             .is_some_and(|m| &m.sender_id == from && !self.deleted.contains(&id));
         if ok {
             let _ = self.apply_tombstone(&id);
+        } else if self.messages.meta(&id).is_none() && super::id_is_from(&id, from) {
+            // A file of theirs still arriving (or cut off earlier): the transfer ends and nothing of it is kept.
+            let mut arriving = false;
+            for (addr, p) in &mut self.peers {
+                if &Self::person_of(addr) == from && p.files.progress(&id).is_some() {
+                    p.files.abort(&id);
+                    p.file_seen.remove(&id);
+                    arriving = true;
+                }
+            }
+            self.drop_partial(&id);
+            let _ = self.ports.storage.part_drop(&id);
+            if arriving {
+                self.finish_progress(&id);
+            }
         }
     }
 
@@ -278,6 +325,7 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
+        let withdrawn: BTreeMap<String, String> = self.withdrawn_reactions().into_iter().collect();
         let mut frames: Vec<Value> = Vec::new();
         for (id, m) in self.messages.iter() {
             let relevant = match &m.conversation {
@@ -294,6 +342,8 @@ impl Core {
                 }
             } else if let Some(mine) = self.reactions.get(id).and_then(|r| r.get(&own)) {
                 frames.push(react_frame(id, mine, true));
+            } else if let Some(emoji) = withdrawn.get(id.as_str()) {
+                frames.push(react_frame(id, emoji, false));
             }
         }
         for f in frames {

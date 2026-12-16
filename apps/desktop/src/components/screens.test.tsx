@@ -12,6 +12,7 @@ import { Modal } from './Modal';
 import { SettingsDialog } from './SettingsDialog';
 import { AddFriendDialog } from './AddFriendDialog';
 import { QuickSend } from './QuickSend';
+import { GroupDetailsDialog } from './GroupDialogs';
 import { parseSettings } from '../lib/settings';
 import { baseState, contact, fakeEngine, group, message, type FakeEngine } from '../test/fakeEngine';
 import { NO_PREFS, type ChatState } from '../lib/chatTypes';
@@ -225,10 +226,27 @@ it('lists Quick Send recipients without asking the engine for any message bodies
     await settle();
     expect(qa('[role="option"]').map((option) => option.textContent)).toEqual(['Ann', 'Family group']);
   });
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('engine_invoke', {
-    command: 'send_recipients',
-    args: {},
-  }, undefined);
+  expect(invoke).toHaveBeenCalledWith('engine_invoke', { command: 'send_recipients', args: {} }, undefined);
+  const commands = invoke.mock.calls.map((call) => (call as unknown[])[1] as { command?: string } | undefined);
+  expect(commands.map((c) => c?.command)).toEqual(['prefs', 'send_recipients']);
+});
+
+it('hides Quick Send from screen capture when the app is hidden from screenshots', async () => {
+  const invoke = vi.fn(async (cmd: string, args?: { command?: string }) => {
+    if (cmd === 'engine_invoke' && args?.command === 'prefs') return { secure_screen: true };
+    if (cmd === 'engine_invoke') return [{ id: 'ann', name: 'Ann', group: false }];
+    return null;
+  });
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke, metadata: { currentWindow: { label: 'quick' }, currentWebview: { label: 'quick' } } });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root?.render(<QuickSend />));
+  await vi.waitFor(async () => {
+    await settle();
+    expect(qa('[role="option"]')).toHaveLength(1);
+  });
+  expect(invoke.mock.calls.some(([cmd]) => String(cmd).includes('set_content_protected'))).toBe(true);
 });
 
 it('fetches a small attachment only when it approaches the visible chat', async () => {
@@ -378,6 +396,24 @@ describe('groups', () => {
     await type(byLabel('Message text') as HTMLTextAreaElement, 'hello all');
     await click(byLabel('Send message'));
     expect(engine.calls.send).toHaveBeenCalledWith('g1', 'hello all', undefined);
+  });
+
+  it('a "Remove X?" armed in one group is not still armed in the next group opened', async () => {
+    const a = group('ga', 'Trip', 3, 3);
+    const b = group('gb', 'Work', 3, 3);
+    const engine = fakeEngine(baseState({ groups: [a, b] }));
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const r = root;
+    const render = (g: typeof a, open: boolean) =>
+      act(async () => r.render(<GroupDetailsDialog open={open} onClose={() => undefined} engine={engine} state={engine.getState()} group={g} onVerify={() => undefined} onMessage={() => undefined} />));
+    await render(a, true);
+    await click(qa('button').find((x) => x.textContent === 'Remove'));
+    expect(qa('button').some((x) => x.textContent === 'Remove Member 1?')).toBe(true);
+    await render(a, false);
+    await render(b, true);
+    expect(qa('button').some((x) => x.textContent === 'Remove Member 1?')).toBe(false);
   });
 
   it('a group you were removed from is read-only', async () => {

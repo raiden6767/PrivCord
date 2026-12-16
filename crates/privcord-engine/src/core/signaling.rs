@@ -72,7 +72,14 @@ pub(super) struct SealedState {
     owed_reads: Vec<(UserId, MessageId, i64)>,
     owed_loaded: bool,
     owed_try_at: i64,
+    /// People not added yet whose blobs were left for later (their keys, or messages sent before we added them). Once one
+    /// is added, our mailboxes are listened on afresh: an open relay connection asks only for what is newer than the
+    /// newest item it gave, so without that those blobs would come again only after a restart.
+    parked: std::collections::BTreeSet<UserId>,
 }
+
+/// Senders whose blobs wait for them to be added, kept at most (anyone can post to our public mailbox).
+const MAX_PARKED: usize = 50;
 
 const KV_SEEN: &str = "signaling.seen.v1";
 const KV_OWED_READS: &str = "receipts.owed-reads.v1";
@@ -146,6 +153,11 @@ impl Core {
         };
         let secret = key.derive_secret(&label).ok()?;
         Some(inbox_mailbox(&secret[..]))
+    }
+
+    #[doc(hidden)]
+    pub fn test_relay_retries_held(&self) -> usize {
+        self.sealed.relayed.len()
     }
 
     /// Acknowledge a delivered message: over the link if it came over the link, sealed through the service if not.
@@ -517,6 +529,9 @@ impl Core {
                 if !self.on_friend_request(&blob) {
                     self.sealed.seen.forget(&replay);
                     self.forget_seen_blob(&replay);
+                    if self.sealed.parked.len() < MAX_PARKED {
+                        self.sealed.parked.insert(person);
+                    }
                 }
             } else {
                 self.diag(
@@ -941,6 +956,16 @@ impl Core {
             }
             keep
         });
+        // Someone whose blobs were left for later has been added: ask the relays for the week again (handled ones are
+        // dropped as seen).
+        let before = self.sealed.parked.len();
+        let contacts = &self.contacts;
+        self.sealed.parked.retain(|p| !contacts.contains_key(p));
+        if self.sealed.parked.len() != before {
+            for m in std::mem::take(&mut self.sealed.subscribed) {
+                self.ports.transport.signal_unsubscribe(&m);
+            }
+        }
         for m in wanted {
             if !self.sealed.subscribed.contains(&m) {
                 if self.ports.transport.signal_subscribe(&m).is_ok() {
@@ -955,6 +980,15 @@ impl Core {
         {
             return;
         }
+        // Delivered (or no longer owed): its repost schedule goes too.
+        let owed: std::collections::HashSet<(&MessageId, &UserId)> = self
+            .outbox
+            .iter()
+            .map(|o| (&o.message_id, &o.recipient))
+            .collect();
+        self.sealed
+            .relayed
+            .retain(|(m, r), _| owed.contains(&(m, r)));
         let now = self.now();
         let due: Vec<_> = self
             .outbox

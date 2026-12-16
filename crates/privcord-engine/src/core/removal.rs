@@ -45,17 +45,21 @@ impl Core {
         Ok(())
     }
 
-    /// Takes back a removal asked for (from any device of the account).
+    /// Takes back a removal asked for (from any device of the account): every request standing for it, so one made
+    /// from another device before they heard of each other does not carry it out a day later.
     pub fn cancel_device_removal(&mut self, device: &str) -> Result<(), ErrorCode> {
-        let Some((_, at)) = self
-            .pending_removals()
-            .into_iter()
-            .find(|(d, _)| d == device)
-        else {
+        if !self.pending_removals().iter().any(|(d, _)| d == device) {
             return Ok(());
-        };
+        }
+        let ats = self
+            .sync
+            .as_ref()
+            .map(|s| s.replica().state().standing_removals(device))
+            .unwrap_or_default();
         self.append_items(
-            vec![(kind::REMOVE_CANCEL, json!({ "device": device, "at": at }))],
+            ats.into_iter()
+                .map(|at| (kind::REMOVE_CANCEL, json!({ "device": device, "at": at })))
+                .collect(),
             &[],
         );
         Ok(())

@@ -117,6 +117,10 @@ interface Link {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const STALLED_INCOMING_MS = 90_000;
+/** Most arrived reliable game frames from one peer waiting for the engine. A friend can push frames faster than
+ * the engine takes them (a data channel has no back-pressure on the receiving side); past this the game ends instead of
+ * the queue growing without bound. */
+const GAME_INBOUND_MAX = 256;
 
 export function isTransferUpdate(event: unknown): boolean {
   if (!event || typeof event !== 'object') return false;
@@ -160,6 +164,9 @@ export class HostedRuntime {
   private readonly orphaned = new Set<string>();
   /** Reliable game frames reach the engine in arrival order, through this chain (never retried: see deliverGameFrame). */
   private gameInbound: Promise<void> = Promise.resolve();
+  /** Per peer, bumped whenever the game channels are taken down: reliable frames queued before that are stale. */
+  private gameEpoch = new Map<string, number>();
+  private gameQueued = new Map<string, number>();
 
   constructor(private readonly o: RuntimeOptions) {}
 
@@ -458,11 +465,13 @@ export class HostedRuntime {
 
   /* ------------------------------------------------------------------ linked play (game channels) */
 
-  /** Ask the engine to open linked play with a peer. Resolves to its action string
-   * (`offer_renegotiation` when this side must create the channels, which the
-   * `GameRenegotiationRequested` event also drives). */
+  /** Ask the engine to open linked play with a peer. Resolves to its action string.
+   * `offer_renegotiation` (this side creates the channels) starts the offer here: with the link and caps already up,
+   * no `GameRenegotiationRequested` event follows. */
   async openGame(peer: string): Promise<string> {
-    return String(await this.o.engine.call('open_game', { peer }));
+    const action = String(await this.o.engine.call('open_game', { peer }));
+    if (action === 'offer_renegotiation') await this.beginGameRenegotiation(peer);
+    return action;
   }
 
   closeGame(peer: string): void {
@@ -487,7 +496,11 @@ export class HostedRuntime {
    * Reliable frames are chained so they reach the engine in arrival order.
    */
   private deliverGameFrame(peer: string, reliable: boolean, data: Uint8Array): Promise<void> {
+    const epoch = this.gameEpoch.get(peer) ?? 0;
     const run = async () => {
+      // After a refused reliable frame the channels went down; frames queued behind it would reach the engine with a
+      // gap in the counters (before the close report does) and end the game as a crypto mismatch, not a clean close.
+      if (reliable && (this.gameEpoch.get(peer) ?? 0) !== epoch) return;
       try {
         await this.o.engine.gameBytesReceived(peer, reliable, data);
       } catch {
@@ -495,12 +508,24 @@ export class HostedRuntime {
       }
     };
     if (!reliable) return run();
-    const next = this.gameInbound.then(run, run);
+    const waiting = this.gameQueued.get(peer) ?? 0;
+    if (waiting >= GAME_INBOUND_MAX) {
+      this.closeGameChannels(peer);
+      return Promise.resolve();
+    }
+    this.gameQueued.set(peer, waiting + 1);
+    const queued = () => run().finally(() => {
+      const left = (this.gameQueued.get(peer) ?? 1) - 1;
+      if (left > 0) this.gameQueued.set(peer, left);
+      else this.gameQueued.delete(peer);
+    });
+    const next = this.gameInbound.then(queued, queued);
     this.gameInbound = next.then(() => undefined, () => undefined);
     return next;
   }
 
   private closeGameChannels(peer: string): void {
+    this.gameEpoch.set(peer, (this.gameEpoch.get(peer) ?? 0) + 1);
     this.links.get(peer)?.transport.closeGameChannels?.();
     void this.o.engine.gameChannel(peer, true, false).catch(() => undefined);
     void this.o.engine.gameChannel(peer, false, false).catch(() => undefined);

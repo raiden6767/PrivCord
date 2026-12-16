@@ -77,6 +77,10 @@ const KV_SAVED_PROJECTED: &str = "sync.projected.saved.v1";
 /// Existing installs may have marked history backfilled before contacts were included.
 const KV_CONTACTS_BACKFILLED: &str = "sync.backfilled.contacts.v1";
 const MAX_PENDING_OPS: usize = 100_000;
+/// Synced messages whose friend or group had not reached this device yet, to be put in chat history when it does.
+const KV_UNPLACED: &str = "sync.unplaced.v1";
+// ponytail: past this many, newer stragglers are not retried; a pruned set by age if that ever matters.
+const MAX_UNPLACED: usize = 5_000;
 const SETTING_MUTED: &str = "muted";
 const HELLO_EVERY_MS: i64 = 10 * 60 * 1000;
 const MANUAL_CHECK_MS: i64 = 30_000;
@@ -2699,6 +2703,38 @@ impl Core {
         self.project_sync_changes(entries, &[])
     }
 
+    /// Messages of the sync log that could not go into chat history when they came (another device's history can
+    /// bring a message before its friend or group), in the conversations of the friends and groups these entries bring.
+    fn late_messages(&self, entries: &[Entry], unplaced: &BTreeSet<String>) -> Vec<Value> {
+        let convs: BTreeSet<&str> = entries
+            .iter()
+            .filter_map(|e| match e.kind.as_str() {
+                KIND_CONTACT => e.body.get("uid").and_then(Value::as_str),
+                KIND_GROUP => e.body.get("id").and_then(Value::as_str),
+                _ => None,
+            })
+            .collect();
+        let Some(sync) = self
+            .sync
+            .as_ref()
+            .filter(|_| !convs.is_empty() && !unplaced.is_empty())
+        else {
+            return Vec::new();
+        };
+        sync.replica
+            .state()
+            .message_bodies()
+            .filter(|(id, body)| {
+                unplaced.contains(id.as_str())
+                    && body
+                        .get("conv")
+                        .and_then(Value::as_str)
+                        .is_some_and(|c| convs.contains(c))
+            })
+            .map(|(_, body)| body)
+            .collect()
+    }
+
     fn project_sync_changes(&mut self, entries: &[Entry], saved: &[Value]) -> bool {
         if entries.is_empty() && saved.is_empty() {
             return true;
@@ -2719,10 +2755,12 @@ impl Core {
         let mut pref_settings: BTreeSet<String> = BTreeSet::new();
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut synced_groups: Vec<String> = Vec::new();
+        let mut unplaced: BTreeSet<String> = self.kv_json(KV_UNPLACED).unwrap_or_default();
+        let late = self.late_messages(entries, &unplaced);
         for (kind, body) in entries
             .iter()
             .map(|entry| (entry.kind.as_str(), &entry.body))
-            .chain(saved.iter().map(|body| (kind::MESSAGE, body)))
+            .chain(saved.iter().chain(&late).map(|body| (kind::MESSAGE, body)))
         {
             match kind {
                 kind::MESSAGE => {
@@ -2813,47 +2851,8 @@ impl Core {
         self.recorder.quiet(true);
         let saved = (|| -> Result<(), StorageError> {
             let now = self.now();
-            if !messages.is_empty() || !contacts.is_empty() {
-                let data =
-                    json!({ "v": 1, "uid": own, "contacts": contacts, "messages": messages });
-                let Some((_, bundle)) = read_bundle(&data) else {
-                    return Err(StorageError::Corrupt);
-                };
-                import(
-                    &bundle,
-                    Source::Sync,
-                    &NoFiles,
-                    &own,
-                    &*self.ports.storage,
-                    now,
-                )
-                .map_err(|privcord_import::ImportError::Storage(error)| error)?;
-            }
-            if !deleted_contacts.is_empty() {
-                self.ports.storage.apply(
-                    &deleted_contacts
-                        .iter()
-                        .cloned()
-                        .map(StorageOp::DeleteContact)
-                        .collect::<Vec<_>>(),
-                )?;
-            }
-            // A file message that came without a reference (written when its device was alone) is asked for by its id.
-            if messages.iter().any(|m| {
-                m.get("file").is_some() && m.get("media").is_none() && m.get("mediabig").is_none()
-            }) {
-                self.recheck_history_files();
-            }
-            for body in &with_media {
-                if let Some(id) = body
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .and_then(|i| MessageId::new(i).ok())
-                {
-                    self.want_media(&id, body);
-                }
-            }
-            // Groups: each event is checked again and added to what this install has (never replacing it).
+            // Groups: each event is checked again and added to what this install has (never replacing it). Before the
+            // messages, or a message to a group that came in the same batch was dropped as being to nobody we know.
             if !groups.is_empty() {
                 let mut saved: BTreeMap<String, Vec<Value>> = self
                     .ports
@@ -2892,6 +2891,53 @@ impl Core {
                     }])?;
                 }
             }
+            if !messages.is_empty() || !contacts.is_empty() {
+                let data =
+                    json!({ "v": 1, "uid": own, "contacts": contacts, "messages": messages });
+                let Some((_, bundle)) = read_bundle(&data) else {
+                    return Err(StorageError::Corrupt);
+                };
+                import(
+                    &bundle,
+                    Source::Sync,
+                    &NoFiles,
+                    &own,
+                    &*self.ports.storage,
+                    now,
+                )
+                .map_err(|privcord_import::ImportError::Storage(error)| error)?;
+            }
+            if !deleted_contacts.is_empty() {
+                // Removing a friend erases the chat with them (`remove_contact`): on every device, not just that one.
+                self.ports.storage.apply(
+                    &deleted_contacts
+                        .iter()
+                        .flat_map(|uid| {
+                            [
+                                StorageOp::Erase(privcord_ports::EraseScope::Conversation(
+                                    privcord_domain::ConversationId::Direct(uid.clone()),
+                                )),
+                                StorageOp::DeleteContact(uid.clone()),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                )?;
+            }
+            // A file message that came without a reference (written when its device was alone) is asked for by its id.
+            if messages.iter().any(|m| {
+                m.get("file").is_some() && m.get("media").is_none() && m.get("mediabig").is_none()
+            }) {
+                self.recheck_history_files();
+            }
+            for body in &with_media {
+                if let Some(id) = body
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|i| MessageId::new(i).ok())
+                {
+                    self.want_media(&id, body);
+                }
+            }
             // Deletes and reactions, as the merged state has them, for every message these entries touched (in any
             // order: a reaction that came before its message is applied now that the message is here).
             let mut ops: Vec<StorageOp> = Vec::new();
@@ -2908,6 +2954,29 @@ impl Core {
                 if Some(&message.sender_id) == self.uid.as_ref() {
                     own_rows.push(row);
                 }
+            }
+            // Messages that did not go in (their friend or group is not here yet) are tried again when it comes.
+            let before = unplaced.len();
+            unplaced.retain(|id| {
+                MessageId::new(id.as_str())
+                    .is_ok_and(|id| !present.contains(&id) && !self.synced_message_removed(&id))
+            });
+            let mut changed = unplaced.len() != before;
+            for id in messages
+                .iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str))
+            {
+                if MessageId::new(id).is_ok_and(|id| !present.contains(&id))
+                    && unplaced.len() < MAX_UNPLACED
+                {
+                    changed |= unplaced.insert(id.to_owned());
+                }
+            }
+            if changed {
+                ops.push(StorageOp::SetKv {
+                    key: KV_UNPLACED.into(),
+                    value: serde_json::to_vec(&unplaced).unwrap_or_default(),
+                });
             }
             let own_state: std::collections::HashMap<MessageId, DeliveryState> = own_rows
                 .iter()

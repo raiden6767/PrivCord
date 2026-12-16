@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatState } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { Modal } from './Modal';
@@ -41,9 +41,20 @@ export function DeviceLinkDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const link = state?.deviceLink ?? null;
+  // Starting can wait up to 15 s for a relay. One that finishes after this dialog closed must not leave a link open (or
+  // a join going on) that nobody sees: it is ended, unless the dialog was opened again and its own start replaces it.
+  const session = useRef(0);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  const current = (gen: number) => {
+    if (gen === session.current) return true;
+    if (!isOpen.current) engine?.cancelDeviceLink?.();
+    return false;
+  };
 
   useEffect(() => {
     if (!open) return;
+    const gen = ++session.current;
     setCode(null);
     setTyped('');
     setJoined(false);
@@ -51,9 +62,16 @@ export function DeviceLinkDialog({
     setOffer(null);
     setDigits('');
     setError(null);
+    setBusy(false);
     if (mode === 'host' && engine?.startDeviceLink) {
-      engine.startDeviceLink().then(setCode, (e: unknown) => setError(message(e)));
+      engine.startDeviceLink().then(
+        (c) => current(gen) && setCode(c),
+        (e: unknown) => gen === session.current && setError(message(e)),
+      );
     }
+    return () => {
+      session.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode]);
 
@@ -69,13 +87,14 @@ export function DeviceLinkDialog({
 
   const join = async () => {
     if (!engine?.joinDeviceLink) return;
+    const gen = session.current;
     setBusy(true);
     setError(null);
     try {
       await engine.joinDeviceLink(typed, name);
-      setJoined(true);
+      if (current(gen)) setJoined(true);
     } catch (e) {
-      setError(message(e));
+      if (gen === session.current) setError(message(e));
     } finally {
       setBusy(false);
     }
@@ -83,12 +102,14 @@ export function DeviceLinkDialog({
 
   const showQr = async () => {
     if (!engine?.startScanLinkOffer) return;
+    const gen = session.current;
     setBusy(true);
     setError(null);
     try {
-      setOffer(await engine.startScanLinkOffer(name));
+      const made = await engine.startScanLinkOffer(name);
+      if (current(gen)) setOffer(made);
     } catch (e) {
-      setError(message(e));
+      if (gen === session.current) setError(message(e));
     } finally {
       setBusy(false);
     }

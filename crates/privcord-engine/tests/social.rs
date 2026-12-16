@@ -637,3 +637,72 @@ fn the_chat_list_knows_the_newest_message_and_unread_and_a_group_message_is_deli
     assert_eq!(summary(b).last.as_ref().unwrap().text, "Message deleted");
     assert!(!b.core.snapshot().contacts[0].display_name.is_empty());
 }
+
+#[test]
+fn a_reaction_taken_back_while_apart_goes_from_the_friend_too_when_the_link_returns() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "lunch?", None).unwrap();
+    pump(&mut a, &mut b);
+    b.core.react(&id, "\u{1F44D}").unwrap();
+    pump(&mut a, &mut b);
+    assert_eq!(reactions_on(&a, &id).len(), 1);
+    a.core.link_down(&b.uid);
+    b.core.link_down(&a.uid);
+    // Taken back while apart (and survives a restart of Bob's app).
+    b.core.react(&id, "\u{1F44D}").unwrap();
+    assert!(reactions_on(&b, &id).is_empty());
+    let mut b2 = Core::new(Ports {
+        storage: b.storage.clone(),
+        secure: b.secure.clone(),
+        transport: b.transport.clone(),
+        clock: clock.clone(),
+        notifier: RecordingNotifier::new(),
+        entropy: Box::new(SeededEntropy::new("bob-restart")),
+    })
+    .unwrap();
+    std::mem::swap(&mut b.core, &mut b2);
+    connect(&mut a, &mut b);
+    assert!(reactions_on(&a, &id).is_empty());
+    // Reacting again with the same emoji later is not undone by the old withdrawal.
+    b.core.react(&id, "\u{1F44D}").unwrap();
+    pump(&mut a, &mut b);
+    a.core.link_down(&b.uid);
+    b.core.link_down(&a.uid);
+    connect(&mut a, &mut b);
+    assert_eq!(reactions_on(&a, &id).len(), 1);
+}
+
+#[test]
+fn a_message_deleted_for_me_stays_gone_when_the_sender_sends_it_again_at_once() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "delete me", None).unwrap();
+    // Bob gets it, but his acknowledgement is lost: Alice will send it again.
+    for (_, f) in a.transport.drain() {
+        b.core.frame_received(&a.uid, &f);
+    }
+    b.transport.drain();
+    assert_eq!(find(&b, "delete me"), id);
+    b.core.delete_message(&id, false).unwrap();
+    // Alice's retry comes before Bob's next tick.
+    for _ in 0..11 {
+        clock.advance(2_000);
+        a.core.tick();
+        for (_, f) in a.transport.drain() {
+            b.core.frame_received(&a.uid, &f);
+        }
+        for (_, f) in b.transport.drain() {
+            a.core.frame_received(&b.uid, &f);
+        }
+    }
+    assert!(
+        texts(&b).iter().all(|t| t != "delete me"),
+        "it came back: {:?}",
+        texts(&b)
+    );
+}

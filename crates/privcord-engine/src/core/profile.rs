@@ -145,6 +145,36 @@ impl Core {
         }
     }
 
+    /// A friend is gone: the names they told us, and what we told them, go too. Kept, the old name made a friend added
+    /// again look renamed by us, so none of their later names was ever shown (and the name stayed on the phone).
+    pub(super) fn forget_profile_names(&mut self, person: &str) {
+        let of_person = |a: &String| a.split('.').next() == Some(person);
+        let mut ops = Vec::new();
+        for key in [KV_NAMES, KV_NAME_TOLD, KV_NAME_POSTED] {
+            let Some(mut map) = self
+                .ports
+                .storage
+                .kv(key)
+                .ok()
+                .flatten()
+                .and_then(|b| serde_json::from_slice::<BTreeMap<String, Value>>(&b).ok())
+            else {
+                continue;
+            };
+            let before = map.len();
+            map.retain(|a, _| !of_person(a));
+            if map.len() != before {
+                ops.push(StorageOp::SetKv {
+                    key: key.into(),
+                    value: serde_json::to_vec(&map).unwrap_or_default(),
+                });
+            }
+        }
+        if !ops.is_empty() {
+            let _ = self.ports.storage.apply(&ops);
+        }
+    }
+
     /// A friend's new name: shown unless we named them ourselves.
     pub(super) fn on_profile_notice(&mut self, from: &UserId, notice: &Value) {
         let person = Self::person_of(from);

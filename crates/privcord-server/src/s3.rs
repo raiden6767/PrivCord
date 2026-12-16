@@ -276,12 +276,20 @@ async fn call(
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .ok_or("the storage sent no answer")?;
-    let status: u16 = String::from_utf8_lossy(raw.get(..end).unwrap_or_default())
+    let head = String::from_utf8_lossy(raw.get(..end).unwrap_or_default()).to_lowercase();
+    let status: u16 = head
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    Ok((status, raw.get(end + 4..).unwrap_or_default().to_vec()))
+    let body = raw.get(end + 4..).unwrap_or_default();
+    // S3 sends listings chunked: the chunk sizes would otherwise land in the middle of names and closing tags.
+    let body = if head.contains("transfer-encoding: chunked") {
+        crate::peers::dechunk(body, MAX_REPLY)?
+    } else {
+        body.to_vec()
+    };
+    Ok((status, body))
 }
 
 async fn exchange<S: tokio::io::AsyncWrite + Unpin>(
@@ -503,5 +511,38 @@ mod tests {
         bad = ok;
         bad.secret_key = String::new();
         assert!(check_target(&bad).is_err());
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn a_chunked_listing_is_read_whole() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            // The chunk boundary falls inside a name, as it can on a real listing.
+            let xml = "<ListBucketResult><Key>p/backup-1.enc</Key><Key>p/backup-2.enc</Key></ListBucketResult>";
+            let (a, b) = xml.split_at(30);
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n",
+                a.len(),
+                b.len()
+            );
+            s.write_all(reply.as_bytes()).await.unwrap();
+        });
+        let t = Target {
+            endpoint: format!("http://127.0.0.1:{port}"),
+            region: "eu".into(),
+            bucket: "b".into(),
+            access_key: "k".into(),
+            secret_key: "s".into(),
+            prefix: "p".into(),
+        };
+        assert_eq!(
+            list(&t, "backup-").await.unwrap(),
+            vec!["backup-1.enc".to_owned(), "backup-2.enc".to_owned()]
+        );
     }
 }

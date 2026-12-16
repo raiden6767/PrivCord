@@ -233,9 +233,26 @@ impl Drop for Scratch {
     }
 }
 
+/// Removes the scratch folders of a run that was cut short (a crash, a kill, a power cut). Only one run happens at a time and only
+/// one server owns the data folder, so none of them is in use. Without this each cut-short run left up to three copies of the
+/// data behind for good, and the disk usage shown leaves them out.
+fn clear_stale_scratch(data: &Path) {
+    let Ok(rd) = std::fs::read_dir(data) else {
+        return;
+    };
+    for e in rd.flatten() {
+        if e.file_name().to_string_lossy().starts_with(".backup-")
+            && e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Makes the archive and checks it. Returns (archive path, files, bytes) inside a scratch folder that the caller keeps alive.
 fn make_archive(app: &App, pass: &str, name: &str) -> Result<(PathBuf, u64, u64, Scratch), String> {
     let data = &app.cfg.server.data_dir;
+    clear_stale_scratch(data);
     let id = new_id();
     let stage = data.join(format!(".backup-stage-{id}"));
     let out_dir = data.join(format!(".backup-out-{id}"));
@@ -308,8 +325,16 @@ async fn deliver(d: &Dest, archive: &Path, name: &str, keep: usize) -> Result<St
             tokio::task::spawn_blocking(move || -> Result<(), String> {
                 std::fs::create_dir_all(&dir2).map_err(|e| e.to_string())?;
                 let partial = dir2.join(format!(".{n}.partial"));
-                std::fs::copy(&a, &partial).map_err(|e| format!("could not write there: {e}"))?;
-                std::fs::rename(&partial, dir2.join(&n)).map_err(|e| e.to_string())?;
+                // A copy cut short (a full drive) is removed, or it would keep the drive full and every later run would fail.
+                if let Err(e) = std::fs::copy(&a, &partial)
+                    .map_err(|e| format!("could not write there: {e}"))
+                    .and_then(|_| {
+                        std::fs::rename(&partial, dir2.join(&n)).map_err(|e| e.to_string())
+                    })
+                {
+                    let _ = std::fs::remove_file(&partial);
+                    return Err(e);
+                }
                 prune_folder(&dir2, keep)
             })
             .await
@@ -462,6 +487,25 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.replace('-', "").len(), 26);
         assert!(!a.contains(['0', 'o', '1', 'l', 'i']));
+    }
+
+    #[test]
+    fn scratch_left_by_a_cut_short_run_is_removed() {
+        let d = tempfile::tempdir().unwrap();
+        for n in [".backup-stage-aa", ".backup-out-aa", ".backup-verify-aa"] {
+            std::fs::create_dir_all(d.path().join(n).join("sub")).unwrap();
+            std::fs::write(d.path().join(n).join("sub/queue.jsonl"), b"x").unwrap();
+        }
+        std::fs::create_dir_all(d.path().join("keys")).unwrap();
+        std::fs::write(d.path().join("queue.jsonl"), b"x").unwrap();
+        clear_stale_scratch(d.path());
+        let mut left: Vec<String> = std::fs::read_dir(d.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["keys", "queue.jsonl"]);
     }
 
     #[test]

@@ -442,6 +442,10 @@ fn probe_b_reliable_frame_lost_across_a_channel_close_fails_the_next_game() {
     for (n, peer) in [(&mut i, &au), (&mut r, &iu)] {
         n.core.game_channel_closed(peer, true);
     }
+    // The next game is asked for again (a closed game is over), then its channels open.
+    for (n, peer) in [(&mut i, &au), (&mut r, &iu)] {
+        n.core.open_game(peer).unwrap();
+    }
     for (n, peer) in [(&mut i, &au), (&mut r, &iu)] {
         n.core.game_channel_open(peer, true);
         n.core.game_channel_open(peer, false);
@@ -538,4 +542,25 @@ fn a_clock_set_back_does_not_freeze_the_frame_budget() {
         );
         i.clock.advance(1_000);
     }
+}
+
+#[test]
+fn a_game_the_friend_closed_does_not_come_back_after_a_relink() {
+    let (mut i, mut r) = ready_pair();
+    let (iu, au) = (i.uid.clone(), r.uid.clone());
+    negotiate(&mut i, &mut r);
+    // The answering side quits; its adapter closes the channels, and the offering side hears them close.
+    r.core.close_game(&iu);
+    i.core.game_channel_closed(&au, true);
+    i.core.game_channel_closed(&au, false);
+    assert!(drain_events(&mut i)
+        .iter()
+        .any(|e| matches!(e, EngineEvent::GameClosed { .. })));
+    // The link drops and comes back: nobody asked to play again, so no renegotiation starts.
+    i.core.link_down(&au);
+    r.core.link_down(&iu);
+    connect(&mut i, &mut r);
+    assert!(drain_events(&mut i)
+        .iter()
+        .all(|e| !matches!(e, EngineEvent::GameRenegotiationRequested { .. })));
 }

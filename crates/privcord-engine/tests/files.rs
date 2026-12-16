@@ -1192,3 +1192,182 @@ fn a_member_who_turned_a_group_file_away_is_not_sent_it_anyway() {
         "{to_bob} frames went to Bob after he turned the file away"
     );
 }
+
+#[test]
+fn a_transfer_resumed_from_an_old_checkpoint_keeps_its_staged_bytes() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let data = sample(12_288 * 200);
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            data.clone(),
+            None,
+        )
+        .unwrap();
+    let (au, bu) = (a.uid.clone(), b.uid.clone());
+    a.transport.set_connected(&bu, true);
+    b.transport.set_connected(&au, true);
+    a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
+    assert!(pump_limited(&mut a, &mut b, 100) >= 90);
+    // The link goes (a checkpoint is saved) and comes back a day later, just before the sweep that would expire it.
+    b.core.link_down(&au);
+    a.core.link_down(&bu);
+    a.transport.drain();
+    b.transport.drain();
+    clock.advance(24 * 3_600_000 + 1_000);
+    a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
+    // It goes on from the checkpoint, and the sweep runs while it does.
+    let (mut chunks, mut ticked) = (0, false);
+    loop {
+        let (fa, fb) = (a.transport.drain(), b.transport.drain());
+        if fa.is_empty() && fb.is_empty() {
+            break;
+        }
+        for (_, f) in fa {
+            chunks += usize::from(f.len() > 10_000);
+            b.core.frame_received(&au, &f);
+            if chunks == 10 && !ticked {
+                ticked = true;
+                b.core.tick();
+            }
+        }
+        for (_, f) in fb {
+            a.core.frame_received(&bu, &f);
+        }
+    }
+    assert_eq!(file_of(&b, &id).expect("file arrived").bytes, data);
+}
+
+#[test]
+fn a_send_that_ends_without_its_receipt_leaves_no_progress_bar() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    link(&mut [&mut a, &mut b], 0, 1);
+    let mut events = a.core.subscribe();
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            sample(12_288 * 300),
+            None,
+        )
+        .unwrap();
+    // The offer, the answer, a window and its acknowledgements: the bar shows part of the file.
+    for _ in 0..3 {
+        for (_, f) in a.transport.drain() {
+            b.core.frame_received(&a.uid, &f);
+        }
+        for (_, f) in b.transport.drain() {
+            a.core.frame_received(&b.uid, &f);
+        }
+    }
+    a.transport.drain();
+    // Alice deletes it for everyone before it is through.
+    a.core.delete_message(&id, true).unwrap();
+    a.core.tick();
+    let mut last = None;
+    while let Ok((_, e)) = events.try_recv() {
+        if let privcord_engine::EngineEvent::FileProgress {
+            message_id,
+            percent,
+        } = e
+        {
+            if message_id == id {
+                last = Some(percent);
+            }
+        }
+    }
+    assert_eq!(last, Some(100), "the progress bar goes");
+}
+
+#[test]
+fn a_file_deleted_for_everyone_while_it_arrives_is_dropped_by_the_receiver() {
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    link(&mut [&mut a, &mut b], 0, 1);
+    let mut events = b.core.subscribe();
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "big.bin",
+            "application/octet-stream",
+            sample(12_288 * 300),
+            None,
+        )
+        .unwrap();
+    for _ in 0..3 {
+        for (_, f) in a.transport.drain() {
+            b.core.frame_received(&a.uid, &f);
+        }
+        for (_, f) in b.transport.drain() {
+            a.core.frame_received(&b.uid, &f);
+        }
+    }
+    assert!(b.storage.part_read(&id, 0, 1).unwrap().is_some(), "staged");
+    a.core.delete_message(&id, true).unwrap();
+    pump(&mut [&mut a, &mut b]);
+    assert!(file_of(&b, &id).is_none(), "never stored");
+    assert_eq!(
+        b.storage.part_read(&id, 0, 1).unwrap(),
+        None,
+        "nothing kept"
+    );
+    let mut last = None;
+    while let Ok((_, e)) = events.try_recv() {
+        if let privcord_engine::EngineEvent::FileProgress {
+            message_id,
+            percent,
+        } = e
+        {
+            if message_id == id {
+                last = Some(percent);
+            }
+        }
+    }
+    assert_eq!(last, Some(100), "the progress bar goes");
+}
+
+#[test]
+fn a_group_file_offered_before_the_member_knows_the_group_arrives_without_waiting_for_a_retry() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    befriend(&mut b, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    let mut all = [&mut a, &mut b, &mut c];
+    link(&mut all, 0, 1);
+    let [a, b, c] = all;
+    // Bob knows the group; Carol has not heard of it yet when Bob's file is offered to her.
+    let data = sample(20_000);
+    let id = b
+        .core
+        .send_group_file(&gid, "map.png", "image/png", data.clone(), None)
+        .unwrap();
+    let mut all = [&mut *a, &mut *b, &mut *c];
+    link(&mut all, 1, 2);
+    let [_, b, c] = all;
+    // No clock moves: nothing waits for the sender's retry.
+    pump(&mut [&mut *b, &mut *c]);
+    assert_eq!(file_of(c, &id).expect("arrived").bytes, data);
+}

@@ -80,13 +80,17 @@ object EngineHost {
         idleStop?.cancel()
         idleStop = shutdownScope.launch {
             delay(SCREEN_GRACE_MS)
-            withContext(Dispatchers.Main.immediate) { stopIfIdle(app) }
+            withContext(Dispatchers.Main.immediate) {
+                idleStop = null
+                stopIfIdle(app)
+            }
         }
     }
 
     fun stopIfIdle(app: Application) {
         val running = runnerOwner != null && SettingsRepository(app).settings.value.keepRunning
-        if (!screenStarted && replies == 0 && !running && !(activeChecks > 0 && allowsBackgroundChecks(app))) stop()
+        // Inside the grace period after the screen closed, the grace timer decides (a check or a reply ending then must not stop it early).
+        if (!screenStarted && idleStop?.isActive != true && replies == 0 && !running && !(activeChecks > 0 && allowsBackgroundChecks(app))) stop()
     }
 
     private fun allowsBackgroundChecks(app: Application): Boolean = SettingsRepository(app).settings.value.let {

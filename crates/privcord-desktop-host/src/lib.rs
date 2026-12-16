@@ -218,6 +218,22 @@ pub fn encode_game_frame(bytes: &[u8]) -> String {
     B64.encode(bytes)
 }
 
+/// The body of a notification the shell shows from the tray, or `None` when notifications are off. `saved` is the page's
+/// last notification choices (`{"notify": bool, "previews": bool}`); when they are unknown (no credential store to keep
+/// them, an unreadable file) the message text stays hidden, as it is by default in the app.
+pub fn tray_notification_body(saved: &Value, preview: String, summary: bool) -> Option<String> {
+    if saved.get("notify").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    Some(if summary {
+        "More new messages. Open PrivCord to read them.".to_owned()
+    } else if saved.get("previews").and_then(Value::as_bool) == Some(true) {
+        preview
+    } else {
+        "Open PrivCord to read it.".to_owned()
+    })
+}
+
 fn signal_kind(name: &str) -> Result<SignalKindDto, HostError> {
     match name {
         "ready" => Ok(SignalKindDto::Ready),
@@ -890,5 +906,34 @@ mod game_bytes_tests {
         let other = json!({ "GameReady": { "peer": "p" } });
         assert_eq!(game_bytes_as_base64(other.clone()), other);
         assert_eq!(encode_game_frame(&[9, 8, 7]), "CQgH");
+    }
+
+    #[test]
+    fn tray_notifications_hide_the_text_unless_previews_are_known_to_be_on() {
+        let hidden = Some("Open PrivCord to read it.".to_owned());
+        assert_eq!(
+            tray_notification_body(&Value::Null, "secret".into(), false),
+            hidden
+        );
+        assert_eq!(
+            tray_notification_body(&json!({ "notify": true }), "secret".into(), false),
+            hidden
+        );
+        assert_eq!(
+            tray_notification_body(
+                &json!({ "notify": true, "previews": true }),
+                "hi".into(),
+                false
+            ),
+            Some("hi".to_owned())
+        );
+        assert_eq!(
+            tray_notification_body(
+                &json!({ "notify": false, "previews": true }),
+                "hi".into(),
+                false
+            ),
+            None
+        );
     }
 }

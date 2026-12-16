@@ -378,6 +378,11 @@ impl Core {
         let was_active = match self.peers.get_mut(peer) {
             Some(p) => {
                 let active = p.game.as_ref().is_some_and(GameLink::active);
+                if active {
+                    // The game ended under a live link (the friend closed it, or the adapter took the channels down):
+                    // the wish goes too, or the next relink would renegotiate a game nobody asked to play again.
+                    p.game_wanted = false;
+                }
                 if let Some(g) = p.game.as_mut() {
                     g.rel_open = false;
                     g.unrel_open = false;

@@ -71,7 +71,19 @@ export function getSealed(name: SealedName): string | null {
   return inShell() ? null : readLocal(name);
 }
 
+/** Everything was erased: forget the copies, and keep nothing written until the page reloads. Otherwise the copy in
+ * memory (relay password, display name, servers) went back to disk on the next save, a server check or a setting. */
+let erased = false;
+export function dropSealedSettings(): void {
+  erased = true;
+  for (const name of Object.keys(KEYS) as SealedName[]) {
+    copy.set(name, null);
+    writeLocal(name, null);
+  }
+}
+
 export function setSealed(name: SealedName, text: string): void {
+  if (erased) return;
   copy.set(name, text);
   if (!inShell()) {
     writeLocal(name, text);
