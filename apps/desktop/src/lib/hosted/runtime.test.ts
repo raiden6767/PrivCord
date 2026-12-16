@@ -55,6 +55,7 @@ class FakeTransport implements LinkTransport {
   appliedGameAnswer: string | null = null;
   sentGame: { reliable: boolean; bytes: number[] }[] = [];
   gameChannelsClosed = false;
+  gameTaken = true;
   async beginGameRenegotiation() {
     this.gameOfferStarted = true;
     return 'GAME-OFFER-SDP';
@@ -68,7 +69,7 @@ class FakeTransport implements LinkTransport {
   }
   sendGame(data: Uint8Array, reliable: boolean) {
     this.sentGame.push({ reliable, bytes: [...data] });
-    return true;
+    return this.gameTaken;
   }
   isGameOpen() {
     return true;
@@ -791,7 +792,7 @@ describe('HostedRuntime linked play (game channels)', () => {
       expect(transport.appliedGameAnswer).toBe('THEIR-GAME-ANSWER');
 
       // Engine -> page game frame lands on the transport's game channel.
-      t.emit('game-frame', { peer: 'bbb', reliable: false, data: [9, 8, 7] });
+      t.emit('game-frame', { peer: 'bbb', reliable: false, data: 'CQgH' });
       expect(transport.sentGame).toEqual([{ reliable: false, bytes: [9, 8, 7] }]);
 
       // Page -> engine: an arrived reliable frame is handed over in order.
@@ -809,7 +810,7 @@ describe('HostedRuntime linked play (game channels)', () => {
         command: 'game_channel',
         args: { peer: 'bbb', reliable: false, open: true },
       });
-      t.emit('event', { GameBytes: { peer: 'bbb', reliable: true, bytes: [5, 6] } });
+      t.emit('event', { GameBytes: { peer: 'bbb', reliable: true, bytes: 'BQY=' } });
       expect(onGameBytes).toHaveBeenCalledWith('bbb', true, new Uint8Array([5, 6]));
       t.emit('event', { GameReady: { peer: 'bbb' } });
       expect(onGameReady).toHaveBeenCalledWith('bbb');
@@ -823,6 +824,55 @@ describe('HostedRuntime linked play (game channels)', () => {
       await flush();
       expect(answerer.gameAnswerFor).toBe('THEIR-GAME-OFFER');
       expect(sentSignals(t.calls).at(-1)).toEqual({ peer: 'ccc', kind: 'renegotiate_answer', sdp: 'GAME-ANSWER-SDP' });
+    } finally { t.runtime.stop(); }
+  });
+
+  it('takes the game channels down when a sealed reliable frame was not taken by the channel, not for an unreliable one', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+      transport.gameTaken = false;
+      t.emit('game-frame', { peer: 'bbb', reliable: false, data: 'CQgH' });
+      await flush();
+      expect(transport.gameChannelsClosed).toBe(false);
+      t.emit('game-frame', { peer: 'bbb', reliable: true, data: 'CQgH' });
+      await flush();
+      expect(transport.gameChannelsClosed).toBe(true);
+      expect(t.calls).toContainEqual({ command: 'game_channel', args: { peer: 'bbb', reliable: true, open: false } });
+    } finally { t.runtime.stop(); }
+  });
+
+  it('retries a channel report while the engine is busy, and drops the channels when the game closes or fails', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.hub.state = 'online';
+      t.emit('event', { DialRequested: { peer: 'bbb', initiator: true } });
+      await flush();
+      const transport = t.transports[0]!;
+      transport.isOpen = true;
+      let busy = 2;
+      const invoke = t.bridge.invoke.bind(t.bridge);
+      t.bridge.invoke = async (command: string, args?: Record<string, unknown>) => {
+        if (command === 'game_channel' && busy-- > 0) throw new Error('Busy');
+        return invoke(command, args);
+      };
+      transport.handlers.onGameChannelOpen?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(t.calls).toContainEqual({ command: 'game_channel', args: { peer: 'bbb', reliable: true, open: true } });
+
+      t.emit('event', { GameClosed: { peer: 'bbb' } });
+      expect(transport.gameChannelsClosed).toBe(true);
+      transport.gameChannelsClosed = false;
+      t.emit('event', { GameFailed: { peer: 'bbb', reason: 'CryptoMismatch' } });
+      expect(transport.gameChannelsClosed).toBe(true);
     } finally { t.runtime.stop(); }
   });
 

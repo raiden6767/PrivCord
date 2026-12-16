@@ -821,8 +821,16 @@ class RustChatEngine(
             }
             is EventDto.GameBytes -> onGameBytes?.invoke(event.peer, event.reliable, event.bytes)
             is EventDto.GameReady -> onGameReady?.invoke(event.peer)
-            is EventDto.GameFailed -> onGameFailed?.invoke(event.peer, event.reason)
-            is EventDto.GameClosed -> onGameClosed?.invoke(event.peer)
+            is EventDto.GameFailed -> {
+                // The engine is done with this game: drop the channels too, or a later open would find them still
+                // there, see no "open" event for them, and time out.
+                links[event.peer]?.closeGameChannels()
+                onGameFailed?.invoke(event.peer, event.reason)
+            }
+            is EventDto.GameClosed -> {
+                links[event.peer]?.closeGameChannels()
+                onGameClosed?.invoke(event.peer)
+            }
             is EventDto.GameCaps -> Unit
             else -> requestRefresh()
         }

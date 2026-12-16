@@ -199,6 +199,25 @@ fn link_kind(name: &str) -> Result<LinkKind, HostError> {
     }
 }
 
+/// Game frames reach the page as base64 text, not as a JSON array of numbers (about five times the size).
+fn game_bytes_as_base64(mut event: Value) -> Value {
+    if let Some(bytes) = event.get_mut("GameBytes").and_then(|g| g.get_mut("bytes")) {
+        if let Some(numbers) = bytes.as_array() {
+            let raw: Vec<u8> = numbers
+                .iter()
+                .filter_map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect();
+            *bytes = Value::String(B64.encode(raw));
+        }
+    }
+    event
+}
+
+/// One game frame as base64 text, for the page (see [`game_bytes_as_base64`]).
+pub fn encode_game_frame(bytes: &[u8]) -> String {
+    B64.encode(bytes)
+}
+
 fn signal_kind(name: &str) -> Result<SignalKindDto, HostError> {
     match name {
         "ready" => Ok(SignalKindDto::Ready),
@@ -844,6 +863,7 @@ impl DesktopHost {
         self.engine
             .next_event(timeout_ms)
             .and_then(|event| serde_json::to_value(event).ok())
+            .map(game_bytes_as_base64)
     }
 
     /// Stop the engine and wait for it to finish. Safe to call more than once.
@@ -853,5 +873,22 @@ impl DesktopHost {
             lan.stop();
         }
         let _ = self.engine.shutdown();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod game_bytes_tests {
+    use super::*;
+
+    #[test]
+    fn game_bytes_cross_to_the_page_as_base64_and_other_events_are_untouched() {
+        let event = json!({ "GameBytes": { "peer": "p", "reliable": true, "bytes": [5, 6] } });
+        let out = game_bytes_as_base64(event);
+        assert_eq!(out["GameBytes"]["bytes"], json!("BQY="));
+        assert_eq!(out["GameBytes"]["peer"], json!("p"));
+        let other = json!({ "GameReady": { "peer": "p" } });
+        assert_eq!(game_bytes_as_base64(other.clone()), other);
+        assert_eq!(encode_game_frame(&[9, 8, 7]), "CQgH");
     }
 }

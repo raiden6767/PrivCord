@@ -151,6 +151,14 @@ export class HostedEngine {
     await this.call('game_bytes_received', { peer, reliable, data: bytesToBase64(data) });
   }
 
+  /**
+   * One of a peer's game channels opened or closed. Retried while the engine is busy (and kept in order with the
+   * other inbound calls): a lost report would leave the engine believing a dead game is ready, or never ready.
+   */
+  async gameChannel(peer: string, reliable: boolean, open: boolean): Promise<void> {
+    await this.ordered('game_channel', { peer, reliable, open });
+  }
+
   /** Send one plaintext game frame for the engine to seal. Busy means it was
    * not taken (and not sealed, so no counter was consumed). */
   async sendGame(peer: string, reliable: boolean, data: Uint8Array): Promise<void> {

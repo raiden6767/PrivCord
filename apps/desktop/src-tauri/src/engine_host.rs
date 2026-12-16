@@ -11,7 +11,7 @@
 //! |--------------------------------|-------------------------------------------|-----------------------------------------------|
 //! | `privcord://event`             | an engine event (see `privcord-ffi`)      | refresh the snapshot, dial, show a toast, ... |
 //! | `privcord://frame`             | `{ peer, frame }`                         | write the frame to that peer's data channel   |
-//! | `privcord://game-frame`        | `{ peer, reliable, data }` (bytes as a JSON array) | write to that peer's game channel  |
+//! | `privcord://game-frame`        | `{ peer, reliable, data }` (bytes as base64) | write to that peer's game channel  |
 //! | `privcord://close`             | `{ peer }`                                | close that peer's link                        |
 //! | `privcord://signal-subscribe`  | `{ mailbox }`                             | listen on that mailbox                        |
 //! | `privcord://signal-unsubscribe`| `{ mailbox }`                             | stop listening                                |
@@ -409,14 +409,13 @@ impl TransportCallbacks for PageTransport {
 
 impl GameTransportCallbacks for PageTransport {
     fn send_game_binary(&self, peer: String, reliable: bool, bytes: Vec<u8>) -> bool {
-        // Bytes ride as a JSON number array; game frames are small and the
-        // page turns them back into a Uint8Array for the data channel.
+        // Bytes ride as base64 text; the page turns them back into a Uint8Array for the data channel.
         has_page(&self.0)
             && self
                 .0
                 .emit(
                     "privcord://game-frame",
-                    json!({ "peer": peer, "reliable": reliable, "data": bytes }),
+                    json!({ "peer": peer, "reliable": reliable, "data": privcord_desktop_host::encode_game_frame(&bytes) }),
                 )
                 .is_ok()
     }

@@ -194,9 +194,12 @@ export class HostedRuntime {
     };
     await on('event', (e: unknown) => this.onEngineEvent(e));
     await on('frame', (p: { peer: string; frame: string }) => this.onFrame(p.peer, p.frame));
-    await on('game-frame', (p: { peer: string; reliable: boolean; data: number[] }) => {
-      const link = this.links.get(p.peer);
-      link?.transport.sendGame?.(Uint8Array.from(p.data ?? []), p.reliable === true);
+    await on('game-frame', (p: { peer: string; reliable: boolean; data: string }) => {
+      const reliable = p.reliable === true;
+      const taken = this.links.get(p.peer)?.transport.sendGame?.(fromBase64(p.data ?? ''), reliable) ?? false;
+      // The engine already sealed this frame, so a reliable one that was not taken leaves a gap the friend would
+      // fail on: take the game channels down and let them reopen with a resync. A lost unreliable frame is just lost.
+      if (!taken && reliable) this.closeGameChannels(p.peer);
     });
     await on('close', (p: { peer: string }) => {
       const ble = this.ble.get(p.peer);
@@ -499,8 +502,8 @@ export class HostedRuntime {
 
   private closeGameChannels(peer: string): void {
     this.links.get(peer)?.transport.closeGameChannels?.();
-    void this.o.engine.call('game_channel', { peer, reliable: true, open: false }).catch(() => undefined);
-    void this.o.engine.call('game_channel', { peer, reliable: false, open: false }).catch(() => undefined);
+    void this.o.engine.gameChannel(peer, true, false).catch(() => undefined);
+    void this.o.engine.gameChannel(peer, false, false).catch(() => undefined);
   }
 
   private async beginGameRenegotiation(peer: string): Promise<void> {
@@ -534,12 +537,16 @@ export class HostedRuntime {
         void this.beginGameRenegotiation(String(e.GameRenegotiationRequested.peer));
       } else if (e.GameBytes) {
         const g = e.GameBytes;
-        this.o.onGameBytes?.(String(g.peer), g.reliable === true, Uint8Array.from((g.bytes as number[]) ?? []));
+        this.o.onGameBytes?.(String(g.peer), g.reliable === true, fromBase64(String(g.bytes ?? '')));
       } else if (e.GameReady) {
         this.o.onGameReady?.(String(e.GameReady.peer));
       } else if (e.GameFailed) {
+        // The engine is done with this game: drop the channels too, or a later open would find them still there,
+        // see no "open" event for them, and time out.
+        this.links.get(String(e.GameFailed.peer))?.transport.closeGameChannels?.();
         this.o.onGameFailed?.(String(e.GameFailed.peer), String(e.GameFailed.reason));
       } else if (e.GameClosed) {
+        this.links.get(String(e.GameClosed.peer))?.transport.closeGameChannels?.();
         this.o.onGameClosed?.(String(e.GameClosed.peer));
       }
       else if (e.FileProgress) {
@@ -655,10 +662,10 @@ export class HostedRuntime {
         if (current()) void this.deliverGameFrame(peer, reliable, new Uint8Array(data));
       },
       onGameChannelOpen: (reliable) => {
-        if (current()) void this.o.engine.call('game_channel', { peer, reliable, open: true }).catch(() => undefined);
+        if (current()) void this.o.engine.gameChannel(peer, reliable, true).catch(() => undefined);
       },
       onGameChannelClosed: (reliable) => {
-        if (current()) void this.o.engine.call('game_channel', { peer, reliable, open: false }).catch(() => undefined);
+        if (current()) void this.o.engine.gameChannel(peer, reliable, false).catch(() => undefined);
       },
       onStateChange: () => { if (current()) this.o.changed(); },
       onError: () => { if (current()) diag('link', 'WebRTC transport error'); },
@@ -976,4 +983,12 @@ export class HostedRuntime {
     }
     this.wasOnline = online;
   }
+}
+
+/** Game bytes cross the shell as base64 text: a JSON number array would be about five times the size. */
+function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
 }
