@@ -289,6 +289,9 @@ export function ChatLayout({
     engine?.openConversation(selected);
     setReplying(null);
   }, [engine, selected]);
+  /** A send finished: drop the quote it went out with, but not one picked since (a big file can take minutes, and the
+   * person may be replying in another chat by then). */
+  const replyDone = (used: UiMessage | null) => setReplying((now) => (now === used ? null : now));
 
   useEffect(() => {
     if (!newOpen) return;
@@ -859,23 +862,23 @@ export function ChatLayout({
                 reply={replying ? { name: replying.own ? 'yourself' : replying.senderName, preview: replying.text } : null}
                 onCancelReply={() => setReplying(null)}
                 onSend={async (text) => {
-                  const r = (await engine?.send(selected!, text, replying?.messageId)) ?? { ok: false as const, error: 'Not ready.' };
-                  if (r.ok) {
-                    setReplying(null);
-                  }
+                  const used = replying;
+                  const r = (await engine?.send(selected!, text, used?.messageId)) ?? { ok: false as const, error: 'Not ready.' };
+                  if (r.ok) replyDone(used);
                   return r;
                 }}
                 onSendFile={async (file, progress) => {
+                  const used = replying;
                   if (file.size > MAX_DIRECT_FILE_BYTES) return { ok: false as const, error: `Files can be at most ${formatBytes(MAX_DIRECT_FILE_BYTES)}.` };
                   if (file.size > MAX_FILE_BYTES && engine?.sendBigFile) {
-                    const r = await engine.sendBigFile(selected!, file, replying?.messageId, progress);
-                    if (r.ok) setReplying(null);
+                    const r = await engine.sendBigFile(selected!, file, used?.messageId, progress);
+                    if (r.ok) replyDone(used);
                     return r;
                   }
                   if (file.size > MAX_FILE_BYTES) return { ok: false as const, error: `Files can be at most ${formatBytes(MAX_FILE_BYTES)}.` };
                   const bytes = new Uint8Array(await file.arrayBuffer());
-                  const r = (await engine?.sendFile(selected!, { name: file.name, mime: file.type, bytes }, replying?.messageId)) ?? { ok: false as const, error: 'Not ready.' };
-                  if (r.ok) setReplying(null);
+                  const r = (await engine?.sendFile(selected!, { name: file.name, mime: file.type, bytes }, used?.messageId)) ?? { ok: false as const, error: 'Not ready.' };
+                  if (r.ok) replyDone(used);
                   return r;
                 }}
               />

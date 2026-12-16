@@ -53,6 +53,29 @@ describe('linking a new device by scanning', () => {
     expect((engine as unknown as { deviceLink: unknown }).deviceLink).toEqual({ stage: 'wrong-code' });
   });
 
+  it('clears the last link at once when a new one starts, so its "linked" never shows over the new one', async () => {
+    let answer: (code: string) => void = () => undefined;
+    const bridge: EngineBridge = {
+      start: async () => undefined,
+      stop: async () => undefined,
+      invoke: (command) => (command === 'start_device_link' ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(null)),
+      on: async () => () => undefined,
+    };
+    const engine = new HostedChatEngine({ bridge, ownName: () => '', network: () => ({ signaling: [], turn: [], storeForward: false }) } as never);
+    // Before the first snapshot the shaped state carries no link at all, so read the engine's own copy.
+    const inner = engine as unknown as { onEvent(e: unknown): void; deviceLink: { stage: string } | null };
+    inner.onEvent({ DeviceLink: { stage: 'done', name: 'Old laptop' } });
+    expect(inner.deviceLink?.stage).toBe('done');
+    let redraws = 0;
+    engine.subscribe(() => { redraws += 1; });
+    redraws = 0;
+    const code = engine.startDeviceLink();
+    expect(inner.deviceLink).toBeNull();
+    expect(redraws).toBeGreaterThanOrEqual(1);
+    answer('link-code');
+    expect(await code).toBe('link-code');
+  });
+
   it('waits for the relay sockets right after start instead of failing on the first tap', async () => {
     let tries = 0;
     const bridge: EngineBridge = {
@@ -81,5 +104,13 @@ describe('linking a new device by scanning', () => {
     await expect(other.engine.startScanLinkOffer('PC')).rejects.toBeInstanceOf(Error);
     expect(Date.now() - started).toBeLessThan(1000);
     expect(other.calls.length).toBe(1);
+  });
+});
+
+describe('public channels', () => {
+  it('hands back the conversation id the chat list uses, so joining opens the channel', async () => {
+    const { engine, calls } = make({ join_channel: 'general' });
+    expect(await engine.joinChannel(' General ')).toBe('chan:general');
+    expect(calls[0]).toEqual(['join_channel', { name: ' General ' }]);
   });
 });

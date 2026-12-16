@@ -253,6 +253,20 @@ impl Wipe<'_> {
                         self.core.forget_owed_reads(&peer);
                     }
                     self.forget_messages_where(|c| *c != conv);
+                    // The half-written draft is this chat's text too (and it syncs to the other devices).
+                    self.core.forget_draft(&conv.storage_key());
+                    // A message scheduled for this chat would otherwise still go out later (and its text stay here).
+                    let (group, target) = match &conv {
+                        ConversationId::Direct(u) => (false, u.as_str()),
+                        ConversationId::Group(g) => (true, g.as_str()),
+                        ConversationId::Channel(_) => (false, ""),
+                    };
+                    let mut waiting = self.core.scheduled();
+                    let before = waiting.len();
+                    waiting.retain(|s| s.group != group || s.target != target);
+                    if waiting.len() != before {
+                        let _ = self.core.save_scheduled_list(&waiting);
+                    }
                 }
                 r
             }

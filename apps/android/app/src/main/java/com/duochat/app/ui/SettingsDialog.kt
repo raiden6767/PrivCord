@@ -784,8 +784,10 @@ fun SettingsDialog(
                             } else {
                                 "Needs a relay (TURN) server, and none is set up. Add one below, or use Private mode (Tor), which needs none."
                             },
-                            settings.network.forceRelay && turnAvailable,
-                            enabled = turnAvailable && !settings.network.torMode,
+                            // Shown as it is stored: left on after its relay was removed, it still blocks every link and
+                            // update checks, so it must stay on screen and switchable off.
+                            settings.network.forceRelay,
+                            enabled = (turnAvailable || settings.network.forceRelay) && !settings.network.torMode,
                         ) { onUpdateSettings { copy(network = network.copy(forceRelay = it)) } }
                         ToggleRow(
                             "Private mode (Tor): hide my IP from everyone",

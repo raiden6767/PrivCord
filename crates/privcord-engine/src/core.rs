@@ -1678,7 +1678,8 @@ impl Core {
         if !ours {
             return;
         }
-        // The receiver has the whole file: the transfer is over, and its progress bar goes.
+        // The receiver has the whole file: the transfer is over, and its progress bar goes (and it is not sent again).
+        self.file_waits.remove(&(peer.clone(), id.clone()));
         if self
             .file_streams
             .remove(&(peer.clone(), id.clone()))
@@ -1742,6 +1743,8 @@ impl Core {
         if !ours {
             return;
         }
+        // Their "no" (or "not now") is the answer the file offer waited for: the whole file must not be sent anyway.
+        self.file_waits.remove(&(peer.clone(), id.clone()));
         // "Busy" is not a refusal of the message, only of this moment (they are already receiving other files): keep it
         // queued and offer it again shortly.
         if reason == DeclineReason::Busy {
@@ -2684,8 +2687,14 @@ impl Core {
         let result = groups
             .leave(&author, group_id, now)
             .map_err(|e| Self::group_error(&e))?;
-        // A group we have left has no pin, archive, silence or mute any more.
+        // A group we have left has no pin, archive, silence or mute any more, and no message waiting to go to it.
         self.forget_chat_prefs(group_id);
+        let mut waiting = self.scheduled();
+        let before = waiting.len();
+        waiting.retain(|s| !s.group || s.target != group_id);
+        if waiting.len() != before {
+            let _ = self.save_scheduled_list(&waiting);
+        }
         self.finish_group_result(result)
     }
 
@@ -2864,14 +2873,20 @@ impl Core {
                 next_try_ms: now,
             })
             .collect();
+        // Nobody else left in the group: nothing will acknowledge it, so it must not go back to "waiting to send".
+        let state = if entries.is_empty() {
+            DeliveryState::Sent
+        } else {
+            DeliveryState::Queued
+        };
         let mut ops = vec![StorageOp::SetDelivery {
             id: id.clone(),
-            state: DeliveryState::Queued,
+            state,
             read_at: None,
         }];
         ops.extend(entries.iter().cloned().map(StorageOp::PutOutbox));
         self.ports.storage.apply(&ops)?;
-        self.messages.set_delivery(id, DeliveryState::Queued, None);
+        self.messages.set_delivery(id, state, None);
         // It is owed to someone again, so its text comes back into memory (sealed) for the sends.
         if let Some(whole) = self.message(id) {
             self.messages.warm(whole);
@@ -2883,7 +2898,7 @@ impl Core {
         self.outbox.extend(entries);
         self.hub.publish(EngineEvent::MessageStatusChanged {
             message_id: id.clone(),
-            status: DeliveryState::Queued,
+            status: state,
         });
         for r in &recipients {
             self.flush_person(r);
@@ -3064,6 +3079,9 @@ impl Core {
             transport: TransportKind::P2p,
             delivery_state: if to_self {
                 DeliveryState::Read
+            } else if recipients.is_empty() {
+                // Alone in the group: nobody will acknowledge it, so it must not sit "waiting to send" for ever.
+                DeliveryState::Sent
             } else {
                 DeliveryState::Queued
             },

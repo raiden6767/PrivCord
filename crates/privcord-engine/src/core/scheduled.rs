@@ -197,6 +197,8 @@ impl Core {
                     if self.save_scheduled(&all).is_err() {
                         return;
                     }
+                    // Screens show the waiting list from the snapshot: without this it stayed on screen past its time.
+                    self.hub.publish(crate::api::EngineEvent::SettingsChanged);
                 }
                 Err(_) => {
                     all.insert(index, s);

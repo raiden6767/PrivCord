@@ -194,6 +194,9 @@ impl Core {
                             DeliveryState::Delivered | DeliveryState::Read
                         ) {
                             "complete"
+                        } else if !self.outbox.iter().any(|o| &o.message_id == id) {
+                            // Owed to nobody (alone in the group, or the others left): nothing more will happen.
+                            "complete"
                         } else if self.paused_files.contains(id) {
                             "paused"
                         } else if self.transfer_waits_for_wifi() {

@@ -505,3 +505,42 @@ fn messages_stop_being_owed_to_members_who_are_removed_or_to_anyone_once_we_leav
     assert_eq!(b.core.snapshot().queued, 0);
     assert!(b.core.retry_message(&id).is_err());
 }
+
+#[test]
+fn a_file_sent_to_a_group_with_nobody_else_left_is_not_stuck_waiting() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let gid = a.core.create_group("Trip", &[b.uid.clone()]).unwrap();
+    a.core.remove_group_member(&gid, &b.uid).unwrap();
+    let id = a
+        .core
+        .send_group_file(&gid, "a.txt", "text/plain", b"hello".to_vec(), None)
+        .unwrap();
+    let state = a
+        .core
+        .snapshot()
+        .messages
+        .into_iter()
+        .flat_map(|(_, v)| v)
+        .find(|m| m.message_id == id)
+        .unwrap()
+        .delivery_state;
+    assert_eq!(state, DeliveryState::Sent);
+}
+
+#[test]
+fn leaving_a_group_takes_back_the_messages_scheduled_for_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let gid = a.core.create_group("Trip", &[b.uid.clone()]).unwrap();
+    let at = 1_700_000_000_000 + 3_600_000;
+    a.core.schedule_message(&gid, true, "later", at).unwrap();
+    a.core
+        .schedule_message(b.uid.as_str(), false, "to bob", at)
+        .unwrap();
+    a.core.leave_group(&gid).unwrap();
+    let left: Vec<String> = a.core.scheduled().into_iter().map(|s| s.text).collect();
+    assert_eq!(left, ["to bob"]);
+}

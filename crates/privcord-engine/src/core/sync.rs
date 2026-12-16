@@ -2821,7 +2821,7 @@ impl Core {
                 };
                 import(
                     &bundle,
-                    Source::Backup,
+                    Source::Sync,
                     &NoFiles,
                     &own,
                     &*self.ports.storage,

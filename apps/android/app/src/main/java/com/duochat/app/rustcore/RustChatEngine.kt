@@ -398,7 +398,59 @@ class RustChatEngine(
                     ?: if (conversation.startsWith("chan:")) "#${conversation.removePrefix("chan:")}" else "New message"
                 val senderName = snapshot?.contacts?.firstOrNull { it.uid == sender }?.displayName ?: title
                 onNotify(IncomingNotice("", conversation, title, preview, silent = silent, sender = senderName, senderId = sender))
+                notified[conversation] = android.os.SystemClock.elapsedRealtime()
+                rememberShown(conversation)
             }
+        }
+    }
+
+    /**
+     * The newest messages from others in each chat whose notification this engine posted (what that notification may show).
+     * Most such chats are not open, so their messages are not in the screen's state: a message there deleted for everyone,
+     * or removed on a linked device, is found here instead and its notification goes.
+     */
+    private val shownIds = ConcurrentHashMap<String, Set<String>>()
+
+    private suspend fun rememberShown(conversation: String) {
+        val e = engine ?: return
+        val own = last?.ownUid
+        val page = io { runCatching { e.messagesBefore(conversation, null, SHOWN_MESSAGES.toUInt()) }.getOrNull() } ?: return
+        val ids = page.messages.filter { it.sender != own }.map { it.id }.toSet()
+        shownIds.merge(conversation, ids) { was, now -> if (was.size >= 4 * SHOWN_MESSAGES) now else was + now }
+    }
+
+    /** [messageId] changed ([removed]: is gone): if a notification may show it and it is deleted, the notification goes. */
+    private suspend fun clearShown(messageId: String, removed: Boolean) {
+        val conversation = shownIds.entries.firstOrNull { messageId in it.value }?.key ?: return
+        if (!removed) {
+            // A reaction changes a message too: only a deletion takes the notification.
+            val e = engine ?: return
+            val page = io { runCatching { e.messagesBefore(conversation, null, 50u) }.getOrNull() } ?: return
+            if (page.messages.none { it.id == messageId && it.deleted }) return
+        }
+        shownIds.remove(conversation)
+        notified.remove(conversation)
+        com.duochat.app.notifications.DuoNotifications.clear(app, conversation)
+    }
+
+    /**
+     * When this engine last posted each chat's notification (and each friend request's, keyed `request-<uid>`). A chat read on
+     * a linked device, or a request settled anywhere, takes its notification out of the shade at the next look.
+     */
+    private val notified = ConcurrentHashMap<String, Long>()
+
+    /** [readAt]: when [s] began to be read, so a notification posted after that is not taken by a snapshot without it. */
+    private fun clearSettledNotifications(s: SnapshotDto, readAt: Long) {
+        for ((id, at) in notified.entries.toList()) {
+            if (at >= readAt) continue
+            val settled = if (id.startsWith("request-")) {
+                s.requests.none { "request-${it.uid}" == id }
+            } else {
+                (s.conversations.firstOrNull { it.id == id }?.unread?.toInt() ?: 0) == 0
+            }
+            if (!settled || !notified.remove(id, at)) continue
+            if (id.startsWith("request-")) com.duochat.app.notifications.DuoNotifications.clearEvent(app, id)
+            else { shownIds.remove(id); com.duochat.app.notifications.DuoNotifications.clear(app, id) }
         }
     }
 
@@ -609,6 +661,7 @@ class RustChatEngine(
         val e = engine ?: return
         withContext(Dispatchers.IO) { sendZone(e); loadPrefs(e) }
         val active = openChat
+        val readAt = android.os.SystemClock.elapsedRealtime()
         val snapshot = runCatching { readChatWindow(e, active) }
             // A snapshot that cannot be read leaves the screen as it was: say so in the diagnostics instead of nowhere.
             .onFailure { com.duochat.app.engine.Diag.log("engine", "snapshot failed", it.message.orEmpty().take(120)) }
@@ -621,6 +674,7 @@ class RustChatEngine(
         }
         val rosterChanged = expectedLanPeers(last) != expectedLanPeers(snapshot)
         last = snapshot
+        clearSettledNotifications(snapshot, readAt)
         if (rosterChanged) lan?.refreshPolicy()
         if (snapshot.ownUid != null) {
             _state.update { it.copy(phase = EnginePhase.READY, uid = snapshot.ownUid!!) }
@@ -658,6 +712,7 @@ class RustChatEngine(
                 val name = e?.let { runCatching { withContext(Dispatchers.IO) { it.snapshotRecent(0u) } }.getOrNull() }
                     ?.requests?.firstOrNull { it.uid == event.uid }?.name ?: "Someone"
                 onNotify(IncomingNotice("request-${event.uid}", "", "$name wants to add you", "Open PrivCord to accept.", isMessage = false))
+                notified["request-${event.uid}"] = android.os.SystemClock.elapsedRealtime()
                 requestRefresh()
             }
             is EventDto.FileProgress -> {
@@ -684,6 +739,11 @@ class RustChatEngine(
             is EventDto.MessageRemoved -> {
                 _state.value.messages.entries.firstOrNull { (_, list) -> list.any { it.messageId == event.messageId } }
                     ?.key?.let { com.duochat.app.notifications.DuoNotifications.clear(app, it) }
+                clearShown(event.messageId, removed = true)
+                requestRefresh()
+            }
+            is EventDto.MessageChanged -> {
+                clearShown(event.messageId, removed = false)
                 requestRefresh()
             }
             is EventDto.DeviceLink -> {
@@ -2008,6 +2068,8 @@ class RustChatEngine(
         const val PUT_RETRY_MS = 100L
         const val MANUAL_PREFIX = "RUST1:"
         const val BLE_SEARCH_MS = 30_000L
+        /** As many messages as a chat's notification shows (DuoNotifications keeps the last six). */
+        const val SHOWN_MESSAGES = 6
         // Android's shared scan throttle can wait 30 seconds before letting a new scan start.
         const val BLE_MANUAL_SEARCH_MS = 60_000L
         const val BLE_RETRY_MS = 60_000L

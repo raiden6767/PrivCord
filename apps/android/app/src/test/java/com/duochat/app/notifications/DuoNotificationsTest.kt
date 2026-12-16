@@ -61,4 +61,16 @@ class DuoNotificationsTest {
         DuoNotifications.reconcilePrivacy(app, locked, locked.copy(notificationsEnabled = false))
         assertEquals(0, manager.activeNotifications.size)
     }
+
+    @Test fun aSettledFriendRequestLeavesTheShadeAndChatsStay() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val settings = AppSettings(notificationsEnabled = true, notificationPreviews = true, appLock = false)
+        DuoNotifications.showNotice(app, IncomingNotice("one", "Alice", "Alice", "Hello"), settings)
+        DuoNotifications.showNotice(app, IncomingNotice("request-bob", "", "Bob wants to add you", "Open PrivCord", isMessage = false), settings)
+
+        DuoNotifications.clearEvent(app, "request-bob")
+        assertEquals(listOf("chat:Alice"), manager.activeNotifications.map { it.tag })
+    }
 }

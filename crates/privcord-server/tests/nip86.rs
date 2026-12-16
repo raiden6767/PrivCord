@@ -397,6 +397,13 @@ async fn banning_and_allowing_keys_events_and_kinds_works_at_once_and_survives_a
             .await
             .0
     );
+    // disallowing the only allowed kind refuses it (an empty allow list alone would let every kind in)
+    assert_eq!(call(&g2, "disallowkind", json!([7])).await["result"], true);
+    assert!(
+        !publish_status(&url2, &make(&spammer, 7, now(), vec![], "another"))
+            .await
+            .0
+    );
     g2.r.stop().await;
 }
 

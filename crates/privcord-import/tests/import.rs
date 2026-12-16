@@ -486,6 +486,21 @@ fn a_restore_over_a_running_install_keeps_its_channels_names_and_introducers() {
     let find = |who: &str| contacts.iter().find(|c| c.uid == uid(&f, who)).unwrap();
     assert_eq!(find("bob").name.as_deref(), Some("Robert"));
     assert_eq!(find("carol").introduced_by, Some(uid(&f, "eve")));
+
+    // From sync the name given is a rename on another device: it replaces "Robert" (a backup never does).
+    let mut synced = bundle.clone();
+    for c in &mut synced.contacts {
+        if c.uid == uid(&f, "bob").as_str() {
+            c.nickname = Some("Bobby".into());
+        }
+    }
+    import(&synced, Source::Sync, &NoFiles, &me, &db, 3).unwrap();
+    import(&synced, Source::Backup, &NoFiles, &me, &db, 4).unwrap();
+    let contacts = db.contacts().unwrap();
+    let find = |who: &str| contacts.iter().find(|c| c.uid == uid(&f, who)).unwrap();
+    assert_eq!(find("bob").name.as_deref(), Some("Bobby"));
+    assert_eq!(find("carol").introduced_by, Some(uid(&f, "eve")));
+    assert!(db.kv("import.done.sync").unwrap().is_none());
 }
 
 #[test]

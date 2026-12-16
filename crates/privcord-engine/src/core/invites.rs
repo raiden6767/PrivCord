@@ -851,7 +851,13 @@ impl Core {
             .remove(uid)
             .ok_or(ErrorCode::InviteNotFound)?;
         let text = r.contact.card.encode()?;
-        self.add_contact_from(&text, ContactTrust::Verified, None)
+        let added = self.add_contact_from(&text, ContactTrust::Verified, None);
+        // A failed save (storage busy or full) must not lose the request: it stays to be accepted again. A forged card
+        // (another signing key for a friend we hold) is not worth keeping.
+        if matches!(&added, Err(e) if !matches!(e, ErrorCode::InvalidCard | ErrorCode::OwnCard)) {
+            self.invites.requests.insert(uid.clone(), r);
+        }
+        added
     }
 
     pub fn dismiss_request(&mut self, uid: &UserId) {

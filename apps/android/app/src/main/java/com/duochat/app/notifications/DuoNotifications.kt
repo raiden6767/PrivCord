@@ -54,6 +54,11 @@ object DuoNotifications {
         context.getSystemService(NotificationManager::class.java)?.cancel("chat:$conversationId", CHAT_NOTIFICATION_ID)
     }
 
+    /** An event notice (a friend request) that is settled: take it out of the shade. */
+    fun clearEvent(context: Context, id: String) {
+        context.getSystemService(NotificationManager::class.java)?.cancel("event:$id", CHAT_NOTIFICATION_ID)
+    }
+
     // When the phone catches up it hands over many messages at once: the first few make a sound, the rest arrive quietly.
     private val recentAlerts = ArrayDeque<Long>()
     private const val BURST_ALERTS = 3

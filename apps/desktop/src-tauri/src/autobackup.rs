@@ -7,13 +7,22 @@ use privcord_desktop_host::{autobackup, DesktopHost};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 
 const SERVICE: &str = "com.duochat.desktop";
 const PASSPHRASE_KEY: &str = "auto-backup-passphrase-v1";
 /// How often the shell checks whether a backup is due.
 const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// Held while the status file is written or removed, so a backup that finishes after backups were turned off, erased
+/// or moved does not write the old settings back.
+static STATUS_FILE: Mutex<()> = Mutex::new(());
+
+fn status_file_lock() -> std::sync::MutexGuard<'static, ()> {
+    STATUS_FILE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn status_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_data_dir().ok()?.join("auto-backup.json"))
@@ -49,7 +58,11 @@ fn run(app: &AppHandle, host: &DesktopHost, force: bool) -> autobackup::Status {
             .ok_or_else(|| "The backup could not be made.".to_owned())
     });
     if outcome.is_some() {
-        let _ = status.save(&path);
+        let _guard = status_file_lock();
+        // Turned off, erased or set to another folder while the backup ran: what is there now stands.
+        if autobackup::Status::load(&path).folder == status.folder {
+            let _ = status.save(&path);
+        }
     }
     status
 }
@@ -118,7 +131,10 @@ pub async fn auto_backup_enable(
         last_at: 0,
         error: None,
     };
-    status.save(&path).map_err(|e| e.to_string())?;
+    {
+        let _guard = status_file_lock();
+        status.save(&path).map_err(|e| e.to_string())?;
+    }
     let app2 = app.clone();
     let after = tauri::async_runtime::spawn_blocking(move || run(&app2, &host, true))
         .await
@@ -131,6 +147,7 @@ pub async fn auto_backup_enable(
 }
 
 fn disable(app: &AppHandle) {
+    let _guard = status_file_lock();
     if let Some(p) = status_path(app) {
         let _ = std::fs::remove_file(p);
     }

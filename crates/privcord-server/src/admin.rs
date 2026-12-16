@@ -587,6 +587,10 @@ impl AdminState {
                     }
                 } else {
                     p.allowed_kinds.retain(|x| *x != k);
+                    // Taken off the allow list alone, the last allowed kind left it empty, which accepts every kind.
+                    if !p.blocked_kinds.contains(&k) {
+                        p.blocked_kinds.push(k);
+                    }
                 }
                 json!(true)
             }

@@ -176,15 +176,17 @@ export function Composer({
   }
 
   // Leaving the chat (the composer is keyed by it) while recording: stop and drop the recording, and release the microphone.
-  useEffect(
-    () => () => {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (recorder.current) {
         cancelled.current = true;
         recorder.current.stop();
       }
-    },
-    [],
-  );
+    };
+  }, []);
 
   /** Voice note: record from the microphone, send as a small audio file when stopped. */
   async function toggleRecording(cancel = false) {
@@ -196,6 +198,12 @@ export function Composer({
     if (disabled || uploading) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // The microphone took a moment (or a permission prompt) to open: if the chat was left meanwhile, or a second click
+      // already started a recording, this one must not run unseen and be sent to that chat five minutes later.
+      if (!mounted.current || recorder.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const mimeType = 'audio/mp4;codecs=mp4a.40.2';
       const options = MediaRecorder.isTypeSupported(mimeType) ? { mimeType } : undefined;
       const rec = new MediaRecorder(stream, options);

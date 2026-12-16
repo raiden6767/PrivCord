@@ -95,6 +95,10 @@ pub struct Stats {
 #[derive(Default, Debug)]
 pub struct Session {
     pub mailboxes: HashSet<String>,
+    /// Mailboxes whose replay was cut short on this connection, with the time of the last item sent: the client is told to
+    /// ask again and the replay goes on from there, whatever `since` it sends (live events may have moved its position past
+    /// what was never replayed).
+    pub replay_from: HashMap<String, i64>,
     pub nostr: crate::nostr::Session,
 }
 
@@ -458,7 +462,20 @@ impl Relay {
         }
     }
 
+    /// A frame whose handling panics is dropped, not the connection's state: unwinding out of here (on the disk worker or
+    /// the connection's own task) lost the session, so `leave` never removed its subscriptions or gave back its slot.
     pub fn frame(&self, conn: &Conn, session: &mut Session, ip: &str, raw: &str, now: i64) {
+        let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.frame_inner(conn, session, ip, raw, now);
+        }));
+        if handled.is_err() {
+            log::error!("a frame could not be handled; it was dropped");
+        }
+    }
+
+    fn frame_inner(&self, conn: &Conn, session: &mut Session, ip: &str, raw: &str, now: i64) {
+        #[cfg(test)]
+        assert!(raw != "panic", "a test frame that panics");
         // A JSON array is a Nostr message, an object is ours.
         if let Some(n) = &self.nostr {
             if raw.trim_start().starts_with('[') {
@@ -519,6 +536,7 @@ impl Relay {
                 let Some(mailbox) = valid(obj.get("mailbox")) else {
                     return fail("bad mailbox");
                 };
+                session.replay_from.remove(mailbox);
                 if session.mailboxes.remove(mailbox) {
                     self.unsubscribe(mailbox, conn);
                 }
@@ -556,16 +574,23 @@ impl Relay {
             return fail("too many subscriptions");
         }
         session.mailboxes.insert(mailbox.to_owned());
-        let since = obj
-            .get("since")
-            .and_then(Value::as_f64)
-            .filter(|f| f.is_finite())
-            .unwrap_or(0.0);
+        let since = match session.replay_from.remove(mailbox) {
+            Some(ts) => ts as f64,
+            None => obj
+                .get("since")
+                .and_then(Value::as_f64)
+                .filter(|f| f.is_finite())
+                .unwrap_or(0.0),
+        };
         let mut replay: Vec<String> = Vec::new();
-        // One subscription replays at most a quarter of what the connection may have queued: the rest comes with the
-        // client's next `since` (the queue is in time order), so repeated subscriptions cannot pin memory.
+        // One subscription replays at most a quarter of what the connection may have queued, so repeated subscriptions
+        // cannot pin memory. A replay cut short ends with an `err` that asks the client to subscribe again (not "ok": the
+        // client takes that to mean everything stored has arrived), and goes on from `replay_from`. It is cut only between
+        // two different times, so nothing is skipped by a `since` equal to the last time sent.
         let budget = (conn.limit / 4).saturating_sub(conn.pending.load(Ordering::Acquire));
         let mut replay_bytes = 0usize;
+        let mut last_ts: Option<i64> = None;
+        let mut cut = false;
         {
             let mut shard = lock(self.shard(mailbox));
             let list = shard.subs.entry(mailbox.to_owned()).or_default();
@@ -578,11 +603,14 @@ impl Relay {
             if let Some(q) = shard.queues.get(mailbox) {
                 for it in q {
                     if it.exp > now && (it.ts as f64) > since {
-                        if replay_bytes.saturating_add(it.blob.len()) > budget && !replay.is_empty()
+                        if replay_bytes.saturating_add(it.blob.len()) > budget
+                            && last_ts.is_some_and(|t| t != it.ts)
                         {
+                            cut = true;
                             break;
                         }
                         replay_bytes += it.blob.len();
+                        last_ts = Some(it.ts);
                         replay.push(json!({ "op": "event", "mailbox": mailbox, "id": it.id, "blob": it.blob, "ts": it.ts }).to_string());
                     }
                 }
@@ -593,6 +621,13 @@ impl Relay {
             .fetch_add(replay.len() as u64, Ordering::Relaxed);
         for text in replay {
             conn.send(text);
+        }
+        if let (true, Some(ts)) = (cut, last_ts) {
+            session.replay_from.insert(mailbox.to_owned(), ts);
+            return conn.send(
+                json!({ "op": "err", "reason": "more stored messages: subscribe again", "mailbox": mailbox, "retry_ms": 1000 })
+                    .to_string(),
+            );
         }
         conn.send(json!({ "op": "ok", "mailbox": mailbox }).to_string());
     }
@@ -901,5 +936,100 @@ impl Relay {
 impl std::fmt::Debug for Relay {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Relay")
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replay_cut_short_asks_again_and_goes_on_where_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = RelayConfig {
+            rate_limit: 1_000_000,
+            ..RelayConfig::default()
+        };
+        let relay = Relay::new(cfg, Some(Store::open(dir.path()).unwrap()), 1_000);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let conn = Conn {
+            id: 1,
+            tx,
+            pending: Arc::new(AtomicUsize::new(0)),
+            total: Arc::new(AtomicUsize::new(0)),
+            // A quarter of this is a bit more than two blobs.
+            limit: 4 * 2_500,
+            kick: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let mut s = Session::default();
+        let blob = "A".repeat(1_000);
+        // Two at the same moment, then three more: a cut must not fall between the first two.
+        for (i, ts) in [(0, 10), (1, 10), (2, 11), (3, 12), (4, 13)] {
+            let put = json!({ "op": "put", "mailbox": "mb", "id": format!("m{i}"), "blob": blob, "ttl": 600, "kind": "msg" });
+            relay.frame(&conn, &mut s, "", &put.to_string(), ts);
+        }
+        let mut drain = |conn: &Conn| {
+            let mut got = Vec::new();
+            while let Ok(Out::Text(t)) = rx.try_recv() {
+                conn.pending.fetch_sub(t.len(), Ordering::AcqRel);
+                got.push(serde_json::from_str::<Value>(&t).unwrap());
+            }
+            got
+        };
+        drain(&conn);
+        let mut ids = Vec::new();
+        // A live event moved the client's position past everything: the continuation still wins.
+        let mut since = 0;
+        for _ in 0..10 {
+            let sub = json!({ "op": "sub", "mailbox": "mb", "since": since });
+            relay.frame(&conn, &mut s, "", &sub.to_string(), 20);
+            since = 13;
+            let got = drain(&conn);
+            ids.extend(
+                got.iter()
+                    .filter(|v| v["op"] == "event")
+                    .map(|v| v["id"].as_str().unwrap().to_owned()),
+            );
+            let last = got.last().unwrap();
+            if last["op"] == "ok" {
+                break;
+            }
+            assert_eq!(last["op"], "err");
+            assert_eq!(last["mailbox"], "mb");
+        }
+        assert_eq!(ids, ["m0", "m1", "m2", "m3", "m4"]);
+    }
+
+    #[test]
+    fn a_frame_that_panics_keeps_the_session_so_leaving_frees_its_subscriptions() {
+        let dir = tempfile::tempdir().unwrap();
+        let relay = Relay::new(
+            RelayConfig::default(),
+            Some(Store::open(dir.path()).unwrap()),
+            1_000,
+        );
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let conn = Conn {
+            id: 7,
+            tx,
+            pending: Arc::new(AtomicUsize::new(0)),
+            total: Arc::new(AtomicUsize::new(0)),
+            limit: 1 << 20,
+            kick: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let mut s = Session::default();
+        relay.frame(
+            &conn,
+            &mut s,
+            "",
+            &json!({ "op": "sub", "mailbox": "mb" }).to_string(),
+            1,
+        );
+        assert_eq!(relay.mailboxes.load(Ordering::Relaxed), 1);
+        relay.frame(&conn, &mut s, "", "panic", 2);
+        assert!(s.mailboxes.contains("mb"), "the session survived the panic");
+        relay.leave("", &conn, &mut s);
+        assert_eq!(relay.mailboxes.load(Ordering::Relaxed), 0);
     }
 }

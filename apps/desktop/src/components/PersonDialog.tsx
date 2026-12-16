@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ContactView } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { Modal } from './Modal';
@@ -31,6 +31,9 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
   const [resetting, setResetting] = useState(false);
   const [repairNote, setRepairNote] = useState<string | null>(null);
   const uid = person?.uid;
+  // The panel is reused for the next friend; a late reset result must not land on them.
+  const shownUid = useRef(uid);
+  shownUid.current = uid;
 
   useEffect(() => {
     if (!engine || !uid) return;
@@ -136,9 +139,12 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
           onClick={() => {
             setResetting(true);
             setRepairNote('Resetting…');
-            void engine.repairContact(person.uid).then(
-              () => setRepairNote('Reset. It can take up to a minute to connect; no need to tap again.'),
-              (caught) => setRepairNote(String(caught?.message ?? caught)),
+            const target = person.uid;
+            void engine.repairContact(target).then(
+              () =>
+                shownUid.current === target &&
+                setRepairNote('Reset. It can take up to a minute to connect; no need to tap again.'),
+              (caught) => shownUid.current === target && setRepairNote(String(caught?.message ?? caught)),
             );
           }}
         >

@@ -384,6 +384,16 @@ describe('connection replacement', () => {
     } finally { t.runtime.stop(); }
   });
 
+  it('tells the engine a link is down when it sends a frame to a friend this page has no link with (after a reload)', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    try {
+      for (const f of ['one', 'two']) t.emit('frame', { peer: 'bbb', frame: f });
+      await flush();
+      expect(t.calls.filter((c) => c.command === 'link_down')).toEqual([{ command: 'link_down', args: { peer: 'bbb' } }]);
+    } finally { t.runtime.stop(); }
+  });
+
   for (const ok of [true, false]) {
     it(`ignores a delayed buffer result (${ok}) and callbacks from a replaced transport`, async () => {
       const t = setup();

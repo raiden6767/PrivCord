@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -372,12 +373,14 @@ fun LinkJoinContent(
     onLinked: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var offer by remember { mutableStateOf<String?>(null) }
+    // Saved across a rotation (the activity is rebuilt): without them the screen forgot the link in progress, and a
+    // link that then finished never reached onLinked, leaving the new device on the setup screen until a restart.
+    var offer by rememberSaveable { mutableStateOf<String?>(null) }
     var digits by remember { mutableStateOf("") }
-    var manual by remember { mutableStateOf(false) }
+    var manual by rememberSaveable { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("My phone") }
-    var joined by remember { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("My phone") }
+    var joined by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scan = rememberQrScanner("Scan the code on your other device") { code = it.trim() }
