@@ -62,12 +62,16 @@ describe('linking a new device by scanning', () => {
       on: async () => () => undefined,
     };
     const engine = new HostedChatEngine({ bridge, ownName: () => '', network: () => ({ signaling: [], turn: [], storeForward: false }) } as never);
-    const inner = engine as unknown as { onEvent(e: unknown): void; emit(): void };
+    // Before the first snapshot the shaped state carries no link at all, so read the engine's own copy.
+    const inner = engine as unknown as { onEvent(e: unknown): void; deviceLink: { stage: string } | null };
     inner.onEvent({ DeviceLink: { stage: 'done', name: 'Old laptop' } });
-    inner.emit();
-    expect(engine.getState().deviceLink?.stage).toBe('done');
+    expect(inner.deviceLink?.stage).toBe('done');
+    let redraws = 0;
+    engine.subscribe(() => { redraws += 1; });
+    redraws = 0;
     const code = engine.startDeviceLink();
-    expect(engine.getState().deviceLink).toBeNull();
+    expect(inner.deviceLink).toBeNull();
+    expect(redraws).toBeGreaterThanOrEqual(1);
     answer('link-code');
     expect(await code).toBe('link-code');
   });

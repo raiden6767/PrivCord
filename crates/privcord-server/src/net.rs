@@ -931,9 +931,19 @@ async fn socket(
 
 /// Takes `n` from a byte count without ever going below zero.
 fn give_back(count: &AtomicUsize, n: usize) {
-    let _ = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
-        Some(c.saturating_sub(n))
-    });
+    // A plain compare-and-swap loop: `fetch_update` is deprecated on newer toolchains for `usize`.
+    let mut current = count.load(Ordering::Acquire);
+    loop {
+        match count.compare_exchange_weak(
+            current,
+            current.saturating_sub(n),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
 }
 
 /// A connection's output queue, owned by its writer. Each queued frame is counted out exactly once: by the writer when it
@@ -1009,13 +1019,15 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, ip: String, who: Who) {
     let writer_who = who.clone();
     let writer_app = app.clone();
     let mut writer_access = access_changed.clone();
+    // Built before the spawn, so a writer aborted before it was ever polled still counts its queued frames out.
+    let outbox = Outbox {
+        rx,
+        pending: writer_pending,
+        total,
+        inflight: 0,
+    };
     let writer = tokio::spawn(async move {
-        let mut outbox = Outbox {
-            rx,
-            pending: writer_pending,
-            total,
-            inflight: 0,
-        };
+        let mut outbox = outbox;
         let progress = writer_progress;
         while let Some(out) = outbox.rx.recv().await {
             match out {
