@@ -516,7 +516,9 @@ async fn join_challenge(
     if app.ip_blocked(ip) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let c = crate::abuse::make_challenge(&app.pow_secret, now_ms() / 1000, app.cfg.abuse.pow_bits);
+    let now = now_ms() / 1000;
+    let bits = app.guard.pow_bits(app.cfg.abuse.pow_bits, now);
+    let c = crate::abuse::make_challenge(&app.pow_secret, now, bits);
     Json(json!({ "nonce": c.nonce, "expires": c.expires, "bits": c.bits, "mac": c.mac }))
         .into_response()
 }
@@ -580,6 +582,9 @@ async fn join_post(
             app.cfg.abuse.pow_bits,
             now / 1000,
         ) {
+            if e == crate::abuse::BUSY {
+                return reply(StatusCode::SERVICE_UNAVAILABLE, e);
+            }
             app.strike(ip, "wrong sign-up proofs");
             return reply(StatusCode::BAD_REQUEST, e);
         }
