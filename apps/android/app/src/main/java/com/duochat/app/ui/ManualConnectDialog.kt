@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,11 +64,12 @@ fun ManualConnectDialog(
     onApplyAnswer: (String, (Result<Unit>) -> Unit) -> Unit,
     onAcceptOffer: ((String, (Result<String>) -> Unit) -> Unit),
 ) {
-    var mode by remember { mutableStateOf(ManualMode.HOST) }
-    var offerCode by remember { mutableStateOf("") }
-    var answerInput by remember { mutableStateOf("") }
-    var answerCode by remember { mutableStateOf("") }
-    var joinInput by remember { mutableStateOf("") }
+    // Kept when the phone turns: the dialog stays open (and the engine keeps the half-made connection), so the codes must too.
+    var mode by rememberSaveable { mutableStateOf(ManualMode.HOST) }
+    var offerCode by rememberSaveable { mutableStateOf("") }
+    var answerInput by rememberSaveable { mutableStateOf("") }
+    var answerCode by rememberSaveable { mutableStateOf("") }
+    var joinInput by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
