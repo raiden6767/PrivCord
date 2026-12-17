@@ -2613,3 +2613,37 @@ fn a_restart_does_not_leave_another_week_long_copy_of_the_add_me_back_request() 
     assert!(sent.iter().any(|(m, _, _)| *m == bob_mailbox));
     assert_eq!(kept(&sent), 0, "no second week-long copy");
 }
+
+#[test]
+fn reactions_and_delete_for_everyone_reach_a_friend_only_through_the_relay() {
+    let (_, mut a, mut b, id) = relayed_and_received();
+    let reaction = |n: &Node| {
+        n.core
+            .snapshot()
+            .reactions
+            .into_iter()
+            .find(|(m, _)| *m == id)
+            .map(|(_, r)| r)
+    };
+    // Bob reacts with no link to Alice: it goes through the relay.
+    b.core.react(&id, "👍").unwrap();
+    assert!(
+        relay_between(&b, &mut a) > 0,
+        "the reaction was handed to the relay"
+    );
+    let got = reaction(&a).expect("a reaction arrived");
+    assert!(
+        got.iter().any(|(who, e)| *who == b.uid && e == "👍"),
+        "Alice sees Bob's reaction: {got:?}"
+    );
+    // Alice deletes it for everyone: Bob's copy goes too.
+    a.core.delete_message(&id, true).unwrap();
+    assert!(
+        relay_between(&a, &mut b) > 0,
+        "the delete was handed to the relay"
+    );
+    assert!(
+        b.core.snapshot().deleted.contains(&id),
+        "Bob's copy is deleted"
+    );
+}
