@@ -607,3 +607,32 @@ fn a_group_file_one_member_has_no_room_for_is_not_a_failure_for_those_who_got_it
         .delivery_state;
     assert_eq!(state, DeliveryState::Delivered);
 }
+
+#[test]
+fn a_scheduled_message_for_a_group_we_were_removed_from_is_announced_when_dropped() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let gid = a.core.create_group("Trip", &[b.uid.clone()]).unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    let at = 1_700_000_000_000 + 3_600_000;
+    b.core
+        .schedule_message(&gid, true, "see you at eight", at)
+        .unwrap();
+    a.core.remove_group_member(&gid, &b.uid).unwrap();
+    let mut all = [&mut *a, &mut *b];
+    pump(&mut all);
+    let mut events = b.core.subscribe();
+    clock.advance(3_600_000);
+    b.core.tick();
+    assert!(b.core.scheduled().is_empty(), "taken off the list");
+    let mut dropped = Vec::new();
+    while let Ok((_, e)) = events.try_recv() {
+        if let privcord_engine::EngineEvent::ScheduledDropped { preview } = e {
+            dropped.push(preview);
+        }
+    }
+    assert_eq!(dropped, ["see you at eight"]);
+}

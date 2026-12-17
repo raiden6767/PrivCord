@@ -405,6 +405,8 @@ export class HostedChatEngine implements ChatEngineApi {
         this.lookup = null;
       } else if (e.StorageTrouble) {
         this.say('This computer could not save something. Check that its disk has free space, or your chats and settings may not be kept.');
+      } else if (e.ScheduledDropped) {
+        this.say(`A scheduled message ("${String(e.ScheduledDropped.preview)}") was not sent: the friend or group it was for is no longer here.`);
       } else if (e.FileTurnedAway) {
         this.say(`A file from a friend (${String(e.FileTurnedAway.name)}) was turned away: this device has no room for it. Free some space (delete old files) and ask your friend to send it again.`);
       } else if (e.DeviceLink) {

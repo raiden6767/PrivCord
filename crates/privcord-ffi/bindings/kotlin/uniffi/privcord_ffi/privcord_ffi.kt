@@ -9825,6 +9825,14 @@ sealed class EventDto {
         companion object
     }
     
+    /**
+     * A scheduled message could not be sent for good (the friend or group is gone) and was taken off the list.
+     */
+    data class ScheduledDropped(
+        val `preview`: kotlin.String) : EventDto() {
+        companion object
+    }
+    
 
     
     companion object
@@ -9943,6 +9951,9 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterByteArray.read(buf),
+                )
+            36 -> EventDto.ScheduledDropped(
+                FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -10207,6 +10218,13 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 + FfiConverterByteArray.allocationSize(value.`bytes`)
             )
         }
+        is EventDto.ScheduledDropped -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`preview`)
+            )
+        }
     }
 
     override fun write(value: EventDto, buf: ByteBuffer) {
@@ -10397,6 +10415,11 @@ public object FfiConverterTypeEventDto : FfiConverterRustBuffer<EventDto>{
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterBoolean.write(value.`reliable`, buf)
                 FfiConverterByteArray.write(value.`bytes`, buf)
+                Unit
+            }
+            is EventDto.ScheduledDropped -> {
+                buf.putInt(36)
+                FfiConverterString.write(value.`preview`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

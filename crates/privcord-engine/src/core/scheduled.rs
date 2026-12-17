@@ -199,6 +199,10 @@ impl Core {
                     }
                     // Screens show the waiting list from the snapshot: without this it stayed on screen past its time.
                     self.hub.publish(crate::api::EngineEvent::SettingsChanged);
+                    // It disappeared from the list without being sent: say so, or the person thinks it went.
+                    let preview = privcord_domain::text::take_code_points(&s.text, 40);
+                    self.hub
+                        .publish(crate::api::EngineEvent::ScheduledDropped { preview });
                 }
                 Err(_) => {
                     all.insert(index, s);

@@ -812,6 +812,7 @@ class RustChatEngine(
                 requestRefresh()
             }
             is EventDto.StorageTrouble -> say("This phone could not save something. Check that it has free storage, or your chats and settings may not be kept.")
+            is EventDto.ScheduledDropped -> say("A scheduled message (\"${event.preview}\") was not sent: the friend or group it was for is no longer here.")
             is EventDto.FileTurnedAway -> say("A file from a friend (${event.name}) was turned away: this phone has no room for it. Free some space (delete old files) and ask your friend to send it again.")
             is EventDto.FileQueued -> senders[event.peer]?.beginTransfer(event.messageId, event.frames.toLong())
             is EventDto.PeerStateChanged -> requestRefresh()
