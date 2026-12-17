@@ -123,6 +123,24 @@ impl Sessions {
     /// Whether `ip` may log in from `port` now: a port already in use always may (a refresh), a new one only while the
     /// address holds fewer than `MAX_SESSIONS_PER_ADDRESS`.
     pub fn admit(&self, ip: std::net::IpAddr, port: u16, now: std::time::Instant) -> bool {
+        self.check(ip, port, now, true)
+    }
+
+    /// Whether `admit` would let `ip` in from `port` now, without taking a slot. A login is only counted once the server
+    /// has checked its password (`count_answer`): a forged request in someone else's name, with any password, must not
+    /// fill their address's slots.
+    pub fn would_admit(&self, ip: std::net::IpAddr, port: u16, now: std::time::Instant) -> bool {
+        self.check(ip, port, now, false)
+    }
+
+    /// The server is answering an allocation (or its refresh) with success: its login was checked, so it now holds a slot.
+    pub fn count_answer(&self, packet: &[u8], to: std::net::SocketAddr, now: std::time::Instant) {
+        if is_allocation_success(packet) {
+            self.check(to.ip(), to.port(), now, true);
+        }
+    }
+
+    fn check(&self, ip: std::net::IpAddr, port: u16, now: std::time::Instant, take: bool) -> bool {
         let mut seen = self
             .seen
             .lock()
@@ -140,10 +158,15 @@ impl Sessions {
                 return false;
             }
         }
+        if !take && !seen.contains_key(&group) {
+            return true;
+        }
         let ports = seen.entry(group).or_default();
         ports.retain(|(_, at)| now.duration_since(*at) < SESSION_WINDOW);
         if let Some(entry) = ports.iter_mut().find(|(p, _)| *p == port) {
-            entry.1 = now;
+            if take {
+                entry.1 = now;
+            }
             return true;
         }
         let cap = if self.per_address == 0 {
@@ -154,15 +177,54 @@ impl Sessions {
         if ports.len() >= cap {
             return false;
         }
-        ports.push((port, now));
+        if take {
+            ports.push((port, now));
+        }
         true
     }
+}
+
+/// A STUN success answer to an Allocate (0x0103) or a Refresh (0x0104): sent only after the request's password checked out.
+fn is_allocation_success(packet: &[u8]) -> bool {
+    matches!(
+        packet.get(..8),
+        Some([0x01, 0x03 | 0x04, _, _, 0x21, 0x12, 0xa4, 0x42])
+    )
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_takes_a_slot_only_once_the_server_accepts_it() {
+        let s = Sessions::for_pool(64); // 4 per address
+        let ip: std::net::IpAddr = "203.0.113.9".parse().unwrap();
+        let now = std::time::Instant::now();
+        // Forged requests in this address's name, from many ports: none is answered with success, none takes a slot.
+        for port in 1000..1100 {
+            assert!(s.would_admit(ip, port, now));
+        }
+        let ok = [0x01, 0x03, 0, 0, 0x21, 0x12, 0xa4, 0x42, 0, 0, 0, 0];
+        let refused = [0x01, 0x13, 0, 0, 0x21, 0x12, 0xa4, 0x42, 0, 0, 0, 0];
+        s.count_answer(&refused, std::net::SocketAddr::new(ip, 2000), now);
+        assert!(
+            s.would_admit(ip, 5000, now),
+            "an error answer takes nothing"
+        );
+        for port in 2000..2004 {
+            s.count_answer(&ok, std::net::SocketAddr::new(ip, port), now);
+        }
+        assert!(
+            !s.would_admit(ip, 5000, now),
+            "four accepted logins fill it"
+        );
+        assert!(
+            s.would_admit(ip, 2001, now),
+            "a refresh from a counted port still may"
+        );
+    }
 
     #[test]
     fn one_address_holds_at_most_a_sixteenth_of_a_small_pool() {
@@ -414,7 +476,7 @@ pub mod server {
         stun_only: bool,
         secret: Vec<u8>,
         users: HashMap<String, String>,
-        sessions: super::Sessions,
+        sessions: Arc<super::Sessions>,
     }
 
     impl AuthHandler for Auth {
@@ -442,7 +504,10 @@ pub mod server {
                 None => password_if_valid(&self.secret, username, now)
                     .ok_or_else(|| turn::Error::Other("unknown or expired user".into()))?,
             };
-            if !self.sessions.admit(src.ip(), src.port(), Instant::now()) {
+            if !self
+                .sessions
+                .would_admit(src.ip(), src.port(), Instant::now())
+            {
                 return Err(turn::Error::Other(
                     "too many sessions from this address".into(),
                 ));
@@ -610,6 +675,45 @@ pub mod server {
         let s = socket2::SockRef::from(sock);
         let _ = s.set_recv_buffer_size(bytes);
         let _ = s.set_send_buffer_size(bytes);
+    }
+
+    /// A listening socket that counts a login's session slot when the server answers its allocation with success, that
+    /// is after its password was checked (`Sessions::count_answer`).
+    struct Counted {
+        inner: Arc<dyn Conn + Send + Sync>,
+        sessions: Arc<super::Sessions>,
+    }
+
+    #[async_trait]
+    impl Conn for Counted {
+        async fn connect(&self, addr: SocketAddr) -> webrtc_util::Result<()> {
+            self.inner.connect(addr).await
+        }
+        async fn recv(&self, buf: &mut [u8]) -> webrtc_util::Result<usize> {
+            self.inner.recv(buf).await
+        }
+        async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
+            self.inner.recv_from(buf).await
+        }
+        async fn send(&self, buf: &[u8]) -> webrtc_util::Result<usize> {
+            self.inner.send(buf).await
+        }
+        async fn send_to(&self, buf: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
+            self.sessions.count_answer(buf, target, Instant::now());
+            self.inner.send_to(buf, target).await
+        }
+        fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
+            self.inner.local_addr()
+        }
+        fn remote_addr(&self) -> Option<SocketAddr> {
+            self.inner.remote_addr()
+        }
+        async fn close(&self) -> webrtc_util::Result<()> {
+            self.inner.close().await
+        }
+        fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+            self.inner.as_any()
+        }
     }
 
     struct Gen {
@@ -858,8 +962,17 @@ pub mod server {
                 usage: usage.clone(),
             })
         };
+        let sessions = Arc::new(super::Sessions::for_pool(
+            usize::from(cfg.max_port.saturating_sub(cfg.min_port)) + 1,
+        ));
+        let counted = |conn: Arc<dyn Conn + Send + Sync>| -> Arc<dyn Conn + Send + Sync> {
+            Arc::new(Counted {
+                inner: conn,
+                sessions: sessions.clone(),
+            })
+        };
         let mut conn_configs = vec![ConnConfig {
-            conn: Arc::new(socket),
+            conn: counted(Arc::new(socket)),
             relay_addr_generator: generator(),
         }];
         let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -881,7 +994,7 @@ pub mod server {
         if !cfg.tcp_listen.is_empty() {
             let (mux, task, local) = stream_listener(&cfg.tcp_listen, None).await?;
             conn_configs.push(ConnConfig {
-                conn: mux,
+                conn: counted(mux),
                 relay_addr_generator: generator(),
             });
             listeners.push(task);
@@ -892,7 +1005,7 @@ pub mod server {
             let (mux, task, local) =
                 stream_listener(&cfg.tls_listen, Some(tls.turn.clone())).await?;
             conn_configs.push(ConnConfig {
-                conn: mux,
+                conn: counted(mux),
                 relay_addr_generator: generator(),
             });
             listeners.push(task);
@@ -907,9 +1020,7 @@ pub mod server {
                 stun_only: cfg.stun_only,
                 secret,
                 users,
-                sessions: super::Sessions::for_pool(
-                    usize::from(cfg.max_port.saturating_sub(cfg.min_port)) + 1,
-                ),
+                sessions,
             }),
             channel_bind_timeout: Duration::from_secs(0),
             alloc_close_notify: None,
