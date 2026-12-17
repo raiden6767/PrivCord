@@ -335,6 +335,17 @@ describe('HostedRuntime frames', () => {
     expect(t.changed()).toBe(1);
     t.runtime.stop();
   });
+
+  it('drops a sent file\'s progress after missed events, keeping arriving files', async () => {
+    const t = setup();
+    await t.runtime.attach();
+    t.emit('event', { FileProgress: { message_id: 'out-1', percent: 60 } });
+    t.emit('event', { FileIncoming: { conversation: 'bbb', sender: 'bbb', message_id: 'in-1', name: 'a.jpg', size: 10 } });
+    t.emit('event', { Lagged: { missed: 3 } });
+    expect(t.runtime.progress.has('out-1')).toBe(false);
+    expect(t.runtime.progress.has('in-1')).toBe(true);
+    t.runtime.stop();
+  });
 });
 
 describe('HostedRuntime relays', () => {

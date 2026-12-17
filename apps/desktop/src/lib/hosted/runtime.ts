@@ -574,6 +574,11 @@ export class HostedRuntime {
         this.links.get(String(e.GameClosed.peer))?.transport.closeGameChannels?.();
         this.o.onGameClosed?.(String(e.GameClosed.peer));
       }
+      else if (e.Lagged) {
+        // Missed events may include a transfer's closing 100%: an outgoing file's ring would then spin forever. Drop the
+        // bars nothing else expires; a transfer still moving shows again with its next progress event.
+        for (const id of this.progress.keys()) if (!this.incoming.has(id) && !this.sending.has(id)) this.progress.delete(id);
+      }
       else if (e.FileProgress) {
         const id = String(e.FileProgress.message_id);
         const percent = Number(e.FileProgress.percent);

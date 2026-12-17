@@ -769,7 +769,10 @@ class RustChatEngine(
         when (event) {
             EventDto.DraftsChanged -> _state.update { it.copy(draftRevision = it.draftRevision + 1) }
             is EventDto.Lagged -> {
-                _state.update { it.copy(draftRevision = it.draftRevision + 1) }
+                // Missed events may include a sent file's closing 100%: its ring would spin forever. Arriving files expire
+                // on their own; a transfer still moving shows again with its next progress event.
+                progress.keys.retainAll(incoming.keys)
+                _state.update { it.copy(draftRevision = it.draftRevision + 1, transfers = progress.toMap()) }
                 requestRefresh()
             }
             is EventDto.DialRequested -> {
