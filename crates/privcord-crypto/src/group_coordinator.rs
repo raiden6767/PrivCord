@@ -301,6 +301,8 @@ impl GroupCoordinator {
     pub fn export(&self) -> BTreeMap<String, Vec<Value>> {
         self.logs
             .iter()
+            // A group we hold only early events of (waiting for the rest) is not saved: nothing of it would load.
+            .filter(|(_, l)| !l.is_empty())
             .map(|(id, l)| {
                 (
                     id.clone(),
@@ -691,6 +693,14 @@ impl GroupCoordinator {
                             }
                         }
                     }
+                }
+                AddStatus::Buffered
+                    if is_new
+                        && self.logs.values().filter(|l| l.is_empty()).count()
+                            > MAX_HAVE_GROUPS =>
+                {
+                    // Too many groups we hold nothing of but early events: a contact could fill memory with them.
+                    self.logs.remove(&event.group_id);
                 }
                 AddStatus::Buffered => {
                     // We are missing earlier events: ask this peer for the whole group.

@@ -85,6 +85,11 @@ fun OnboardingScreen(
         }
     }
 
+    // System back steps back like the on-screen Back button, instead of closing the app and losing the words typed.
+    androidx.activity.compose.BackHandler(enabled = !busy && (step == Step.SHOW || step == Step.CONFIRM || step == Step.RESTORE)) {
+        step = if (step == Step.CONFIRM) Step.SHOW else Step.INTRO
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             // Clear of the status bar, the navigation bar and the keyboard (the phrase fields are typed into).
