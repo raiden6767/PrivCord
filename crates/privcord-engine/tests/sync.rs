@@ -5869,3 +5869,170 @@ fn a_restart_does_not_let_the_next_deletion_make_a_snapshot_at_once() {
     }
     assert!(phone.core.sync_log_len() < grown);
 }
+
+#[test]
+fn old_files_no_device_holds_are_asked_for_in_steps_and_not_again_every_minute() {
+    use privcord_domain::message::{ChatMessage, DeliveryState, MessageKind, TransportKind};
+    use privcord_domain::ConversationId;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    // Sixty file messages whose bytes no device of the account holds.
+    let me = laptop.core.own_uid().unwrap().clone();
+    let rows: Vec<StorageOp> = (0..60)
+        .map(|i| {
+            let id = MessageId::new(format!("lost-file-{i:03}")).unwrap();
+            StorageOp::InsertMessage(privcord_ports::StoredMessage {
+                conversation: ConversationId::Direct(me.clone()),
+                message: ChatMessage {
+                    message_id: id.clone(),
+                    client_message_id: id,
+                    sender_id: me.clone(),
+                    text: format!("f{i}.jpg"),
+                    client_created_at: 1_600_000_000_000 + i,
+                    kind: MessageKind::File,
+                    transport: TransportKind::P2p,
+                    delivery_state: DeliveryState::Sent,
+                    reply_to: None,
+                    read_at: None,
+                },
+            })
+        })
+        .collect();
+    laptop.storage.apply(&rows).unwrap();
+    // The next look through the history is due.
+    clock.advance(7 * 3600 * 1000);
+    let mut puts = Vec::new();
+    for _ in 0..6 {
+        laptop.core.tick();
+        let n = laptop
+            .transport
+            .drain_signals()
+            .into_iter()
+            .filter(|op| matches!(op, SignalOp::Put { .. }))
+            .count();
+        puts.push(n);
+        clock.advance(61_000);
+    }
+    let total: usize = puts.iter().sum();
+    assert!(
+        total < 80,
+        "the sixty files are asked for once each, not fifty every minute: {puts:?}"
+    );
+}
+
+#[test]
+fn a_forked_list_is_kept_once_however_many_posts_carry_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    let phrase = phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    // A tablet restored from the phrase starts a list of its own and says hello many times, on a relay where it never
+    // sees the others' posts (so it does not merge the two lists yet).
+    let mut other_relay = Relay::default();
+    let mut tablet = Device::new("tablet", &clock);
+    tablet.core.recover_identity(&phrase, "").unwrap();
+    for _ in 0..8 {
+        tablet.online(&mut other_relay);
+        clock.advance(11 * 60 * 1000);
+    }
+    // The laptop (no account key: it cannot merge the two lists) reads every one of those hellos at once.
+    laptop.read.clear();
+    laptop.online(&mut other_relay);
+    let lists: Vec<String> = laptop
+        .storage
+        .kv("sync.lists")
+        .unwrap()
+        .map(|b| serde_json::from_slice(&b).unwrap())
+        .unwrap_or_default();
+    assert!(!lists.is_empty(), "the tablet's list was vouched for");
+    let unique: BTreeSet<&String> = lists.iter().collect();
+    assert_eq!(unique.len(), lists.len(), "each list is kept once");
+}
+
+#[test]
+fn a_removal_asked_for_while_a_disk_write_failed_is_written_on_the_next_tick() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    let laptop_id = laptop.core.this_device_id().unwrap().to_owned();
+    // The write of the request fails once; nothing else is written afterwards.
+    phone.storage.fail_next_applies(1);
+    phone.core.request_device_removal(&laptop_id).unwrap();
+    assert!(phone.core.pending_removals().is_empty());
+    for _ in 0..2 {
+        clock.advance(2_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert_eq!(
+        phone
+            .core
+            .pending_removals()
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect::<Vec<_>>(),
+        vec![laptop_id.clone()],
+        "the request is written once the disk works again"
+    );
+    assert!(
+        laptop
+            .core
+            .pending_removals()
+            .iter()
+            .any(|(d, _)| d == &laptop_id),
+        "and every device shows it"
+    );
+}
+
+#[test]
+fn a_group_made_just_before_the_app_was_closed_still_reaches_the_linked_device() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    let gid = phone.core.create_group("Trip", &[]).unwrap();
+    // Closed before its next tick put the change in the sync log; started again.
+    let mut phone = Device::on(
+        "phone-2",
+        &clock,
+        phone.storage.clone(),
+        phone.secure.clone(),
+    );
+    for _ in 0..3 {
+        clock.advance(2_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(
+        laptop
+            .core
+            .snapshot()
+            .groups
+            .iter()
+            .any(|g| g.group_id == gid),
+        "the group reaches the laptop"
+    );
+}

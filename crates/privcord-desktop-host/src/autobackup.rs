@@ -56,7 +56,8 @@ pub fn run_if_due(
     export: impl FnOnce() -> Result<String, String>,
 ) -> Option<Result<PathBuf, String>> {
     let folder = PathBuf::from(status.folder.clone()?);
-    if !force && now - status.last_at < EVERY_MS {
+    // A last backup "in the future" (the clock was set back since) does not hold the next one off until then.
+    if !force && (0..EVERY_MS).contains(&(now - status.last_at)) {
         return None;
     }
     // A relative folder ("backups", "~/Backups") would be taken from wherever the app was started (the system folder
@@ -73,7 +74,7 @@ pub fn run_if_due(
         // Written whole and flushed to disk before the older backups are pruned, so a crash never leaves no good one.
         crate::sealed_file::write_atomic(&path, text.as_bytes())
             .map_err(|e| format!("Could not write the backup: {e}"))?;
-        prune(&folder);
+        prune(&folder, &path);
         Ok(path)
     });
     match &result {
@@ -86,18 +87,20 @@ pub fn run_if_due(
     Some(result)
 }
 
-/// Keeps the newest [`KEEP`] backups this made; older ones go. Other files in the folder are never touched.
-fn prune(folder: &Path) {
+/// Keeps `written` and the newest [`KEEP`] - 1 other backups this made; older ones go. Other files in the folder are
+/// never touched. `written` is kept whatever its name: after the clock was set back it sorts before older backups.
+fn prune(folder: &Path, written: &Path) {
+    let written = written.file_name().and_then(|n| n.to_str());
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     let mut ours: Vec<String> = entries
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(PREFIX) && n.ends_with(SUFFIX))
+        .filter(|n| n.starts_with(PREFIX) && n.ends_with(SUFFIX) && Some(n.as_str()) != written)
         .collect();
     // The names sort by time.
     ours.sort();
-    let extra = ours.len().saturating_sub(KEEP);
+    let extra = ours.len().saturating_sub(KEEP - 1);
     for name in ours.into_iter().take(extra) {
         let _ = std::fs::remove_file(folder.join(name));
     }
@@ -183,6 +186,22 @@ mod tests {
         let r = run_if_due(&mut relative, now, true, || Ok("x".into())).unwrap();
         assert!(r.is_err() && relative.error.is_some());
         assert!(!std::path::Path::new("backups").exists());
+
+        // The clock set back a year: a backup is due at once (not a year later) and the one written is kept, though
+        // its name sorts before the three from "the future".
+        let back = now - 365 * 86_400_000;
+        let kept = run_if_due(&mut status, back, false, || Ok("back".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "back");
+        let ours = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| {
+                let n = e.as_ref().unwrap().file_name().into_string().unwrap();
+                n.starts_with(PREFIX) && n.ends_with(SUFFIX)
+            })
+            .count();
+        assert_eq!(ours, KEEP);
 
         let path = dir.join("state.json");
         status.save(&path).unwrap();

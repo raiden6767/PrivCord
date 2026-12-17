@@ -245,8 +245,10 @@ impl Lan {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Ok(mut c) = self.conns.lock() {
-            for (_, s) in c.drain() {
+        // Left in the map: each reader takes its own out and tells the engine the link is down. (Turned off with the
+        // engine still running, the engine would otherwise keep those devices linked over sockets that are gone.)
+        if let Ok(c) = self.conns.lock() {
+            for s in c.values() {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
         }
@@ -457,7 +459,13 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             "b: a says initial frame"
         );
+        // Turning the local network off takes its links down for the engine too.
         b.stop();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "b: down a"
+        );
+        assert!(!b.connected("a"));
     }
 
     #[test]

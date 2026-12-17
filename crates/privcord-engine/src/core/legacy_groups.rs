@@ -13,6 +13,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const KV_LEGACY_GROUPS: &str = "groups.legacy";
+/// Old groups the person made again or dismissed: their history stays in the saved group logs until those are next
+/// written, so without this they were offered again at every start.
+const KV_LEGACY_DONE: &str = "groups.legacy.done";
 
 impl Core {
     /// Called with the saved group logs and the ids the group log kept: every other group with a readable history is
@@ -23,10 +26,11 @@ impl Core {
         live: &BTreeSet<String>,
     ) {
         let mut known = self.load_legacy_groups();
+        let done = self.legacy_done();
         let own = self.uid.clone();
         let mut changed = false;
         for (gid, events) in saved {
-            if live.contains(gid) || known.iter().any(|g| &g.old_id == gid) {
+            if live.contains(gid) || done.contains(gid) || known.iter().any(|g| &g.old_id == gid) {
                 continue;
             }
             if let Some(g) = legacy_group_of(gid, events, own.as_ref()) {
@@ -38,6 +42,16 @@ impl Core {
             self.save_legacy_groups(&known);
         }
         self.legacy_groups = known;
+    }
+
+    fn legacy_done(&self) -> BTreeSet<String> {
+        self.ports
+            .storage
+            .kv(KV_LEGACY_DONE)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
     fn load_legacy_groups(&self) -> Vec<LegacyGroupView> {
@@ -180,6 +194,15 @@ impl Core {
     fn forget_legacy_group(&mut self, old_id: &str) {
         let mut groups = std::mem::take(&mut self.legacy_groups);
         groups.retain(|g| g.old_id != old_id);
+        let mut done = self.legacy_done();
+        if done.insert(old_id.to_owned()) {
+            if let Ok(value) = serde_json::to_vec(&done) {
+                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                    key: KV_LEGACY_DONE.into(),
+                    value,
+                }]);
+            }
+        }
         self.save_legacy_groups(&groups);
         self.legacy_groups = groups;
         self.hub.publish(EngineEvent::GroupChanged {

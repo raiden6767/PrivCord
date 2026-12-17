@@ -790,12 +790,39 @@ impl Core {
         if let Some(list) = &self.device_list {
             others.extend(list.active().map(|d| d.id.clone()).filter(|d| d != &id));
         }
-        let group_sent = self
+        let mut group_sent: BTreeMap<String, BTreeSet<String>> = self
             .kv_json::<BTreeMap<String, Vec<Value>>>(super::KV_GROUPS)
             .unwrap_or_default()
             .into_iter()
             .map(|(id, events)| (id, event_ids(&events)))
             .collect();
+        // A group change stored but not yet put in the log when the app last stopped waits in the queue: its events are
+        // not in the log, so they must not count as sent (or the queued change went nowhere and linked devices missed it).
+        let queued_groups = self.recorder.pending().ok().and_then(|ops| {
+            ops.into_iter().rev().find_map(|op| match op {
+                StorageOp::SetKv { key, value } if key == super::KV_GROUPS => {
+                    serde_json::from_slice::<BTreeMap<String, Vec<Value>>>(&value).ok()
+                }
+                _ => None,
+            })
+        });
+        if let Some(queued) = queued_groups {
+            let logged: BTreeSet<String> = replica
+                .entries()
+                .filter(|e| e.kind == KIND_GROUP)
+                .filter_map(|e| e.body.get("events").and_then(Value::as_array).cloned())
+                .flat_map(|events| event_ids(&events))
+                .collect();
+            for (id, events) in queued {
+                if let Some(sent) = group_sent.get_mut(&id) {
+                    for e in event_ids(&events) {
+                        if !logged.contains(&e) {
+                            sent.remove(&e);
+                        }
+                    }
+                }
+            }
+        }
         self.sync = Some(SyncState {
             device,
             writer,
@@ -1012,7 +1039,20 @@ impl Core {
                 return;
             }
         };
-        if ops.is_empty() || self.sync.is_none() {
+        if ops.is_empty() {
+            // Items written straight to the log (a removal asked for, a snapshot ruling) whose write failed wait in
+            // memory: tried again here, or they were lost unless something else was stored before a restart.
+            if self
+                .sync
+                .as_ref()
+                .is_some_and(|s| !s.pending_items.is_empty())
+            {
+                let saved = self.append_items(Vec::new(), &[]);
+                self.sync_storage_status(saved);
+            }
+            return;
+        }
+        if self.sync.is_none() {
             return;
         }
         let mut items: Vec<(&'static str, Value)> = Vec::new();
@@ -2308,12 +2348,16 @@ impl Core {
             // A fork this device cannot sign a merge for: trust its devices until a holder of the account key does.
             if let Some(s) = self.sync.as_mut() {
                 s.replica.vouch(list);
-                s.lists.push(text.to_owned());
-                let value = serde_json::to_vec(&s.lists).unwrap_or_default();
-                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                    key: KV_LISTS.into(),
-                    value,
-                }]);
+                // Every post of that device carries the same list: kept once, not once per post (the saved copy grew
+                // with every hello until a holder of the account key merged the two).
+                if !s.lists.iter().any(|l| l == text) {
+                    s.lists.push(text.to_owned());
+                    let value = serde_json::to_vec(&s.lists).unwrap_or_default();
+                    let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                        key: KV_LISTS.into(),
+                        value,
+                    }]);
+                }
             }
             None
         };

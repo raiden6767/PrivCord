@@ -636,3 +636,46 @@ fn a_scheduled_message_for_a_group_we_were_removed_from_is_announced_when_droppe
     }
     assert_eq!(dropped, ["see you at eight"]);
 }
+
+#[test]
+fn a_dismissed_group_from_before_v2_is_not_offered_again_after_a_restart() {
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let live = a.core.create_group("Trip", &[]).unwrap();
+    // A group from before v2: its creator is named by the old (v1) id of the card's key.
+    let mut groups: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+        serde_json::from_slice(&a.storage.kv("groups.v1").unwrap().unwrap()).unwrap();
+    let mut old = groups[&live][0].clone();
+    let dh = privcord_domain::blob::PublicJwk::from_value(&old["card"]["dh"]).unwrap();
+    let v1 = privcord_crypto::identity::legacy_uid(&dh).unwrap();
+    let old_id = "ab".repeat(16);
+    old["groupId"] = serde_json::json!(old_id);
+    old["actor"] = serde_json::json!(v1.as_str());
+    old["name"] = serde_json::json!("Old trip");
+    groups.insert(old_id.clone(), vec![old]);
+    a.storage
+        .apply(&[privcord_ports::StorageOp::SetKv {
+            key: "groups.v1".into(),
+            value: serde_json::to_vec(&groups).unwrap(),
+        }])
+        .unwrap();
+    let restart = |n: &Node, seed: &str| {
+        start(
+            seed,
+            n.storage.clone(),
+            n.secure.clone(),
+            n.clock.clone(),
+            false,
+        )
+    };
+    let mut again = restart(&a, "alice-2");
+    assert_eq!(again.core.snapshot().legacy_groups.len(), 1);
+    again.core.dismiss_legacy_group(&old_id).unwrap();
+    assert!(again.core.snapshot().legacy_groups.is_empty());
+    let third = restart(&again, "alice-3");
+    assert!(
+        third.core.snapshot().legacy_groups.is_empty(),
+        "a dismissed old group stays dismissed"
+    );
+}
