@@ -5817,3 +5817,55 @@ fn removing_a_friend_also_removes_the_chat_on_linked_devices() {
     let left = laptop.storage.messages().unwrap();
     assert!(left.iter().all(|m| m.message.text != text));
 }
+
+#[test]
+fn a_restart_does_not_let_the_next_deletion_make_a_snapshot_at_once() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    laptop.core.set_sync_media(false).unwrap();
+    for i in 0..4 {
+        phone
+            .core
+            .send_message(&fran, &format!("old {i}"), None)
+            .unwrap();
+    }
+    phone
+        .core
+        .delete_message(&phone.message_id("old 3"), false)
+        .unwrap();
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let pruned = phone.core.sync_log_len();
+
+    // Both apps are closed and opened again; another message is deleted an hour later.
+    let restart = |d: Device, seed: &str| Device::on(seed, &clock, d.storage, d.secure);
+    let (mut phone, mut laptop) = (restart(phone, "phone2"), restart(laptop, "laptop2"));
+    clock.advance(3_600_000);
+    phone
+        .core
+        .delete_message(&phone.message_id("old 2"), false)
+        .unwrap();
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    // At most one snapshot every six hours for deletions: the new one waits (the log is not pruned again).
+    let grown = phone.core.sync_log_len();
+    assert!(grown > pruned, "{grown} after {pruned}");
+    clock.advance(6 * 3_600_000);
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(phone.core.sync_log_len() < grown);
+}

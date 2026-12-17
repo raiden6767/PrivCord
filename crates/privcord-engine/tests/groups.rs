@@ -191,6 +191,8 @@ fn group_messages_fan_out_are_stored_once_and_acknowledged() {
         .unwrap();
     assert_eq!(sent.delivery_state, DeliveryState::Delivered);
     assert_eq!(a.core.snapshot().queued, 0, "every member acknowledged");
+    // Each member's answer is listed on its own, not folded into one "account" row.
+    assert_eq!(a.core.message_receipts(&id).len(), 2);
 
     // A reply from Bob, relayed to Carol only through the group's own links? Bob has no link to Carol: it waits.
     clock.advance(1000);

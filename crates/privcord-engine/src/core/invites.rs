@@ -571,12 +571,20 @@ impl Core {
                     continue;
                 };
                 if until > now {
+                    // When the kept copy was last left: without it every restart left one more week-long copy in
+                    // their mailbox.
+                    let stored_at = saved
+                        .get("hellosStored")
+                        .and_then(|m| m.get(uid.as_str()))
+                        .and_then(serde_json::Value::as_i64)
+                        .filter(|at| *at <= now)
+                        .unwrap_or(0);
                     self.invites.hellos.insert(
                         uid,
                         Hello {
                             next_at: now,
                             until,
-                            stored_at: 0,
+                            stored_at,
                         },
                     );
                 }
@@ -620,6 +628,13 @@ impl Core {
             .iter()
             .map(|(u, h)| (u.to_string(), serde_json::json!(h.until)))
             .collect();
+        let hellos_stored: serde_json::Map<String, serde_json::Value> = self
+            .invites
+            .hellos
+            .iter()
+            .filter(|(_, h)| h.stored_at > 0)
+            .map(|(u, h)| (u.to_string(), serde_json::json!(h.stored_at)))
+            .collect();
         let now = self.now();
         let declined: Vec<serde_json::Value> = self
             .invites
@@ -629,7 +644,9 @@ impl Core {
             .map(|(u, until)| serde_json::json!([u.as_str(), until]))
             .collect();
         let bytes = serde_json::to_vec(
-            &serde_json::json!({ "requests": requests, "hellos": hellos, "declined": declined }),
+            &serde_json::json!({
+                "requests": requests, "hellos": hellos, "hellosStored": hellos_stored, "declined": declined,
+            }),
         )
         .unwrap_or_default();
         if bytes != self.invites.pending_saved
@@ -1221,9 +1238,13 @@ impl Core {
             self.ports.transport.close(a);
         }
         self.forget_keys_of_person(uid);
-        for p in self.peers.values_mut() {
-            p.attempts = 0;
-            p.last_attempt_at = 0;
+        // Only this friend's backoff: resetting everyone's re-dialed every offline friend at once, and with more than a
+        // few of them the one being reset could miss the few dial slots.
+        for (a, p) in &mut self.peers {
+            if Self::person_of(a) == *uid {
+                p.attempts = 0;
+                p.last_attempt_at = 0;
+            }
         }
         let now = self.now();
         self.invites.hellos.insert(
@@ -1276,6 +1297,13 @@ impl Core {
             self.peers.remove(&a);
         }
         self.contacts.remove(uid);
+        let gone: Vec<_> = self
+            .messages
+            .iter()
+            .filter(|(_, m)| m.conversation == ConversationId::Direct(uid.clone()))
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.forget_receipts(&gone);
         self.messages
             .retain(|m| m.conversation != ConversationId::Direct(uid.clone()));
         self.outbox

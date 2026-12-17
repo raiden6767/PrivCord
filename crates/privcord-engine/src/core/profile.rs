@@ -42,11 +42,21 @@ impl Core {
 
     /// Our name was set just now: friends have not had this version.
     pub(super) fn note_name_set(&mut self) {
-        let now = self.now();
-        let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-            key: KV_NAME_AT.into(),
-            value: now.to_string().into_bytes(),
-        }]);
+        // Always newer than the last name told: a clock set back (or two renames in one millisecond) must not give the new
+        // name an older `at`, which friends (and our own "already told" check) would take as stale and drop.
+        let before = self.name_notice().map_or(0, |(_, at)| at);
+        let now = self.now().max(before.saturating_add(1));
+        // A post of the old name says nothing about the new one: every address is due for it at once.
+        let _ = self.ports.storage.apply(&[
+            StorageOp::SetKv {
+                key: KV_NAME_AT.into(),
+                value: now.to_string().into_bytes(),
+            },
+            StorageOp::SetKv {
+                key: KV_NAME_POSTED.into(),
+                value: Vec::new(),
+            },
+        ]);
         // Friends whose link is up hear at once; the rest when it comes up, or through their mailbox.
         for person in self.contacts.keys().cloned().collect::<Vec<_>>() {
             for peer in self.ready_addresses(&person) {

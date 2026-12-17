@@ -249,6 +249,7 @@ impl Wipe<'_> {
                     .map_err(|e| e.to_string());
                 if r.is_ok() {
                     self.core.forget_media(&ids);
+                    self.core.forget_receipts(&ids);
                     if let Some(peer) = self.peer_of() {
                         self.core.forget_owed_reads(&peer);
                     }

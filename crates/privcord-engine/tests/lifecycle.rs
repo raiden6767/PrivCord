@@ -210,6 +210,24 @@ fn dials_are_requested_with_backoff_a_few_at_a_time_and_stop_when_connected() {
         .collect();
     assert_eq!(second.len(), 2);
     assert!(second.iter().all(|p| !dials.iter().any(|(d, _)| d == p)));
+
+    // A connection reset by hand dials that friend at the next tick; the others keep waiting out their backoff. (One we
+    // would send the offer to waits for their answer to the new request first, so one that offers to us is reset.)
+    let stuck = others
+        .iter()
+        .map(|o| o.uid.clone())
+        .find(|p| me.uid.as_str() > p.as_str())
+        .expect("a friend who offers to us");
+    me.core.repair_contact(&stuck).unwrap();
+    me.core.tick();
+    let after: Vec<UserId> = drain_events(&mut me)
+        .into_iter()
+        .filter_map(|e| match e {
+            EngineEvent::DialRequested { peer, .. } => Some(peer),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(after, [stuck], "only the reset friend is dialed");
 }
 
 #[test]
@@ -506,6 +524,15 @@ fn deleting_local_chat_history_preserves_the_contact_and_open_connection() {
         .kill_switch_conversation(ConversationId::Direct(b.uid.clone()), false);
     assert!(report.summarize().complete, "{report:?}");
     assert!(a.storage.messages().unwrap().is_empty());
+    assert!(
+        a.core.message_receipts(&old).is_empty()
+            && !a
+                .storage
+                .kv_dump()
+                .iter()
+                .any(|(k, v)| k == "receipts.v1" && v.contains(old.as_str())),
+        "its delivery records go with it"
+    );
     assert_eq!(
         a.core.chat_tool("draft", b.uid.as_str(), "").unwrap(),
         r#""""#,
@@ -2561,4 +2588,28 @@ fn deleting_a_chat_takes_back_the_messages_scheduled_for_it() {
         .unwrap()
         .iter()
         .all(|r| r.message.text != "secret plan"));
+}
+
+#[test]
+fn a_restart_does_not_leave_another_week_long_copy_of_the_add_me_back_request() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, b) = (node("alice", &clock), node("bob", &clock));
+    a.transport.set_signaling(true);
+    let bob_card = b.core.own_card(Some("Bob")).unwrap();
+    a.core.accept_invite(&bob_card).unwrap();
+    a.core.tick();
+    let bob_mailbox = privcord_crypto::seal::mailbox_for(b.uid.as_str());
+    let kept = |sent: &[(String, String, privcord_domain::signaling::PutKind)]| {
+        sent.iter()
+            .filter(|(m, _, k)| *m == bob_mailbox && *k == privcord_domain::signaling::PutKind::Msg)
+            .count()
+    };
+    assert!(kept(&put_blobs(&a)) > 0, "a copy is left for Bob");
+    // The app is closed and opened again a few minutes later: the live request goes again, the kept copy does not.
+    clock.advance(5 * 60_000);
+    let mut a = restart(a, "alice-2");
+    a.core.tick();
+    let sent = put_blobs(&a);
+    assert!(sent.iter().any(|(m, _, _)| *m == bob_mailbox));
+    assert_eq!(kept(&sent), 0, "no second week-long copy");
 }

@@ -146,3 +146,47 @@ fn a_friend_removed_and_added_again_still_gets_their_new_names() {
     pump(&mut ann, &mut bob);
     assert_eq!(name_of(&bob, &ann.uid), "Ann B");
 }
+
+#[test]
+fn a_name_set_after_the_clock_went_back_still_reaches_the_friend() {
+    let (mut ann, mut bob) = pair();
+    ann.core.set_display_name("Ann Lee").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Ann Lee");
+    // Her clock was ahead and is put right: the next name is set "earlier" than the last.
+    ann.clock.advance(-60_000);
+    ann.core.set_display_name("Annie").unwrap();
+    pump(&mut ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Annie");
+}
+
+/// Hands every blob Ann posted to Bob's side, as a relay would.
+fn deliver_posts(ann: &Node, bob: &mut Node) {
+    for op in ann.transport.drain_signals() {
+        if let privcord_ports::testing::SignalOp::Put { mailbox, blob, .. } = op {
+            bob.core.signal_blob(&mailbox, &blob);
+        }
+    }
+}
+
+#[test]
+fn a_second_new_name_is_posted_to_an_offline_friend_without_waiting_days() {
+    let clock = FakeClock::at(1_000_000);
+    let (mut ann, mut bob) = (node("ann", &clock), node("bob", &clock));
+    let (ac, bc) = (
+        ann.core.own_card(Some("Ann")).unwrap(),
+        bob.core.own_card(Some("Bob")).unwrap(),
+    );
+    ann.core.add_contact(&bc, ContactTrust::Verified).unwrap();
+    bob.core.add_contact(&ac, ContactTrust::Verified).unwrap();
+    ann.transport.set_signaling(true);
+    ann.core.set_display_name("Ann Lee").unwrap();
+    ann.core.tick();
+    deliver_posts(&ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Ann Lee");
+    clock.advance(3_600_000);
+    ann.core.set_display_name("Annie").unwrap();
+    ann.core.tick();
+    deliver_posts(&ann, &mut bob);
+    assert_eq!(name_of(&bob, &ann.uid), "Annie");
+}
