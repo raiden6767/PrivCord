@@ -91,6 +91,7 @@ impl std::fmt::Debug for Lan {
 pub struct Lan {
     conns: Conns,
     stop: Arc<AtomicBool>,
+    engine: Arc<dyn LanEngine>,
     /// The TCP port this device listens on.
     pub port: u16,
 }
@@ -116,6 +117,7 @@ impl Lan {
         let lan = Self {
             conns: Arc::new(Mutex::new(HashMap::new())),
             stop: Arc::new(AtomicBool::new(false)),
+            engine: engine.clone(),
             port,
         };
         // Beacons out.
@@ -245,12 +247,21 @@ impl Lan {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
-        // Left in the map: each reader takes its own out and tells the engine the link is down. (Turned off with the
-        // engine still running, the engine would otherwise keep those devices linked over sockets that are gone.)
-        if let Ok(c) = self.conns.lock() {
-            for s in c.values() {
-                let _ = s.shutdown(std::net::Shutdown::Both);
-            }
+        // Turned off with the engine still running, the engine would otherwise keep those devices linked over sockets
+        // that are gone. Told here rather than by the readers: a blocked read is not always woken by the shutdown (on
+        // Windows it can wait for the other side), and once out of the map a reader reports nothing itself.
+        let gone: Vec<String> = match self.conns.lock() {
+            Ok(mut c) => c
+                .drain()
+                .map(|(peer, s)| {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                    peer
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        for peer in gone {
+            self.engine.link_down(&peer);
         }
         // Wake the accept loop so it sees the stop.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
