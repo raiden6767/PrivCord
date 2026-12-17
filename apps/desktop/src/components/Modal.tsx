@@ -60,11 +60,12 @@ export function Modal({
           'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
         ) ?? [],
       );
-    if (topDialog() === dialog) {
+    if (topDialog() === dialog && !dialog?.closest('[inert]')) {
       (dialog?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || topDialog() !== dialog) return;
+      // Under the lock screen (made inert): Escape or Enter must not dismiss or answer a dialog nobody can see.
+      if (event.defaultPrevented || topDialog() !== dialog || dialog?.closest('[inert]')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (dismissibleRef.current) closeRef.current();

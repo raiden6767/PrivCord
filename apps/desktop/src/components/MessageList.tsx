@@ -208,6 +208,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   const [url, setUrl] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [missing, setMissing] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   // How many times the file has been looked for again: it may still be on its way from another of the person's devices.
   const [tries, setTries] = useState(0);
   const [manualRetry, setManualRetry] = useState(0);
@@ -222,6 +223,22 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   const wanted = (requested || (!!meta && meta.size <= AUTO_PREVIEW_BYTES)) && (!meta || meta.size <= DIRECT_SAVE_BYTES);
 
   const [reservedHeight, setReservedHeight] = useState(0);
+  // The full-screen picture: Escape closes it and the keyboard starts on Close, then goes back to the picture's button.
+  const closeViewer = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!viewing) return;
+    const opener = document.activeElement as HTMLElement | null;
+    closeViewer.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      // A dialog opened over it (Ctrl+K) takes its own Escape.
+      if (event.key === 'Escape' && !document.querySelector('.modal[data-dialog-depth]')) setViewing(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      opener?.focus();
+    };
+  }, [viewing]);
   useEffect(() => {
     const element = previewRef.current;
     if (!preview || !wanted || !element) return;
@@ -293,10 +310,14 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   async function save() {
     // Big files never pass through the page: the shell asks where to save and writes them straight to disk.
     if (saveFile && meta && meta.size > DIRECT_SAVE_BYTES) {
+      setSaveFailed(false);
       try {
         await saveFile(message.messageId, meta.name);
-      } catch {
-        setMissing(true);
+      } catch (caught) {
+        // Only a file the engine no longer has is "not on this device"; a failed write (a read-only folder, a full disk)
+        // is said as such, and the Save button stays so another folder can be picked.
+        if (String(caught instanceof Error ? caught.message : caught).includes('no longer stored')) setMissing(true);
+        else setSaveFailed(true);
       }
       return;
     }
@@ -332,7 +353,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
               <DownloadIcon size={15} />
               Save
             </button>
-            <button type="button" className="button ghost small" onClick={() => setViewing(false)}>
+            <button ref={closeViewer} type="button" className="button ghost small" onClick={() => setViewing(false)}>
               Close
             </button>
           </div>
@@ -371,6 +392,11 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
           </button>
         )}
       </div>
+      {saveFailed ? (
+        <p className="status-text error small" role="alert">
+          Could not save it there. Try another folder.
+        </p>
+      ) : null}
       {message.progress !== undefined ? (
         <ProgressRing value={message.progress} />
       ) : null}
@@ -556,13 +582,16 @@ export function MessageList({
     const last = messages[messages.length - 1];
     const isNew = !!last && last.messageId !== lastIdRef.current;
     const hadAny = lastIdRef.current !== undefined;
+    // Several messages can arrive in one update (coming back online): count them all, not just the newest.
+    const before = hadAny ? messages.findIndex((m) => m.messageId === lastIdRef.current) : -1;
+    const fresh = before >= 0 ? messages.slice(before + 1).filter((m) => !m.own).length : 1;
     lastIdRef.current = last?.messageId;
     if (!isNew) return;
     if (pinnedRef.current || last.own || !hadAny) {
       pinnedRef.current = true;
       toBottom();
-    } else if (!last.own) {
-      setUnseen((n) => n + 1);
+    } else {
+      setUnseen((n) => n + fresh);
     }
   }, [messages]);
 

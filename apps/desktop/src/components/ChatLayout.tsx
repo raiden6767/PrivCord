@@ -224,7 +224,8 @@ export function ChatLayout({
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const go = (section: SettingsSection) => () => { setSettingsSection(section); setDialog('settings'); };
     return [
-      ...(state?.contacts ?? []).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => setSelected(c.uid) })),
+      // Only people with a direct chat (as in the chat list): a group-only person has none to open.
+      ...(state?.contacts ?? []).filter((c) => c.direct).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => setSelected(c.uid) })),
       ...(state?.groups ?? []).map((g) => ({ id: `g-${g.groupId}`, label: g.name, kind: 'Group', run: () => setSelected(g.groupId) })),
       { id: 'add', label: 'Add a friend', kind: 'Action', run: () => setDialog('add') },
       { id: 'group', label: 'New group', kind: 'Action', run: () => setDialog('group') },

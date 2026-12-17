@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ChatState } from '../lib/chatTypes';
 import { NO_PREFS } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
-import { activeMutes, engineSignaling, markWhatsNewSeen, quietNow } from '../lib/insightInputs';
+import { activeMutes, engineSignaling, markWhatsNewSeen, quietNow, whatsNewPending } from '../lib/insightInputs';
 import { loadNetworkConfig, torModeActive } from '../lib/network';
 import { config, isTauri } from '../config';
 import { Modal } from './Modal';
@@ -85,10 +85,14 @@ export function DeliveryHealth({
   const [why, setWhy] = useState(false);
   useEffect(() => {
     if (!isTauri()) return;
-    void import('@tauri-apps/api/core')
+    const read = () => void import('@tauri-apps/api/core')
       .then(({ invoke }) => invoke<{ closeToTray: boolean }>('background_settings'))
       .then((v) => setBackground(v.closeToTray))
       .catch(() => undefined);
+    read();
+    // Turned on or off with the switch above this card: the check must not keep the old answer.
+    window.addEventListener('privcord:background-settings', read);
+    return () => window.removeEventListener('privcord:background-settings', read);
   }, []);
   const prefs = state.prefs ?? NO_PREFS;
   const input = {
@@ -178,7 +182,8 @@ export function WhatsNew({ engine, onDismiss }: { engine: ChatEngineApi | null; 
 
 /** Banner at the top of the chat list, once after an update. */
 export function WhatsNewBanner({ engine }: { engine: ChatEngineApi | null }) {
-  const [shown, setShown] = useState(true);
+  // Mounted again after a search clears: once dismissed it stays dismissed.
+  const [shown, setShown] = useState(() => whatsNewPending(config.appVersion));
   if (!shown || !engine?.insight) return null;
   return (
     <WhatsNew

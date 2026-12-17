@@ -16,17 +16,25 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
     if (!self) return;
     (document.activeElement as HTMLElement | null)?.blur?.();
     const touched: HTMLElement[] = [];
+    const cover = (el: Node) => {
+      if (!(el instanceof HTMLElement) || el.inert || el.contains(self)) return;
+      el.inert = true;
+      touched.push(el);
+    };
+    // A dialog that opens while locked (a friend request, an update) is added after this ran: cover it too, or it takes
+    // the keyboard under the lock screen.
+    const added = new MutationObserver((records) => {
+      for (const record of records) record.addedNodes.forEach(cover);
+    });
     for (let node: HTMLElement | null = self; node && node !== document.body; node = node.parentElement) {
       const parent: HTMLElement | null = node.parentElement;
       if (!parent) break;
-      for (const sibling of Array.from(parent.children)) {
-        if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert) continue;
-        sibling.inert = true;
-        touched.push(sibling);
-      }
+      for (const sibling of Array.from(parent.children)) cover(sibling);
+      added.observe(parent, { childList: true });
     }
     window.getSelection()?.removeAllRanges();
     return () => {
+      added.disconnect();
       for (const el of touched) el.inert = false;
     };
   }, []);

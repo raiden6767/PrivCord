@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal } from './Modal';
 import './palette.css';
 
@@ -14,6 +14,12 @@ export interface PaletteItem {
 export function CommandPalette({ open, onClose, items }: { open: boolean; onClose: () => void; items: PaletteItem[] }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  // Each Ctrl+K starts empty, not on the last search.
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setActive(0);
+  }, [open]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (q ? items.filter((i) => i.label.toLowerCase().includes(q) || i.kind.toLowerCase().includes(q)) : items).slice(0, 8);
