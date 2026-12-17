@@ -232,13 +232,13 @@ mod tests {
             }
         }
         assert_eq!(g.pow_bits(10, 0), 15);
-        let secret = [7u8; 32];
-        let c = make_challenge(&secret, 0, 1);
+        let secret = &fresh_secret()[..];
+        let c = make_challenge(secret, 0, 1);
         let n = solve(&c);
-        assert_eq!(g.check_proof(&secret, &c, n, 1, 0), Err(BUSY));
+        assert_eq!(g.check_proof(secret, &c, n, 1, 0), Err(BUSY));
         // Once those run out, room comes back and the work drops again.
         assert_eq!(g.pow_bits(10, 200), 10);
-        assert_eq!(g.check_proof(&secret, &c, n, 1, 200), Ok(()));
+        assert_eq!(g.check_proof(secret, &c, n, 1, 200), Ok(()));
     }
 
     /// A secret as the server makes at start-up: random, never written down.
