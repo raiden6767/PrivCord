@@ -3700,7 +3700,7 @@ impl Household {
 }
 
 #[test]
-fn a_removal_that_falls_due_while_the_key_holder_is_away_happens_when_it_returns() {
+fn a_removal_that_falls_due_while_the_key_holder_is_away_happens_a_day_after_it_returns() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let mut h = household();
     h.laptop.core.request_device_removal(&h.tablet_id).unwrap();
@@ -3724,7 +3724,13 @@ fn a_removal_that_falls_due_while_the_key_holder_is_away_happens_when_it_returns
         .find(|v| v.id == h.tablet_id)
         .and_then(|v| v.removal_at);
     assert!(shown.is_some(), "the screens still show it as pending");
-    // The phone comes back: the overdue removal is carried out at once, and the others follow.
+    // The phone comes back. It cannot tell an overdue request from one written by a device whose clock runs behind, so
+    // the day counts from when it first sees the request: nothing at once, the removal a day later.
+    for _ in 0..3 {
+        h.phone.online(&mut h.relay);
+    }
+    assert!(h.is_active(&h.phone, &h.tablet_id), "not forced early");
+    h.clock.advance(DAY);
     for _ in 0..3 {
         h.phone.online(&mut h.relay);
     }

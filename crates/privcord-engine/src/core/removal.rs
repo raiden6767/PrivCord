@@ -23,6 +23,8 @@ use serde_json::json;
 
 /// When each of our other devices last got in touch (`{ device: ms }`).
 const KV_DEVICE_SEEN: &str = "devices.seen";
+/// When this install first saw each removal request (`{ "device|at": ms }`), by its own clock.
+const KV_REMOVAL_SEEN: &str = "devices.removal_seen";
 
 /// How long a removal asked for from a device waits, so it can be seen and taken back (risks 45, 104).
 pub const REMOVE_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
@@ -171,12 +173,35 @@ impl Core {
         }
         let now = self.now();
         let own = self.device_id.clone();
-        let due: Vec<String> = self
-            .pending_removals()
+        // The day counts from the later of the time the asking device wrote and the time this install first saw the
+        // request: a device whose clock runs behind (or that lies about the time) cannot shorten the wait.
+        let pending = self.pending_removals();
+        let mut seen: std::collections::BTreeMap<String, i64> = self
+            .ports
+            .storage
+            .kv(KV_REMOVAL_SEEN)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let before = seen.clone();
+        seen.retain(|k, _| pending.iter().any(|(d, at)| *k == format!("{d}|{at}")));
+        let due: Vec<String> = pending
             .into_iter()
-            .filter(|(d, at)| now - at >= REMOVE_AFTER_MS && Some(d) != own.as_ref())
+            .filter(|(d, at)| {
+                let first = *seen.entry(format!("{d}|{at}")).or_insert(now);
+                now - (*at).max(first) >= REMOVE_AFTER_MS && Some(d) != own.as_ref()
+            })
             .map(|(d, _)| d)
             .collect();
+        if seen != before {
+            if let Ok(value) = serde_json::to_vec(&seen) {
+                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                    key: KV_REMOVAL_SEEN.into(),
+                    value,
+                }]);
+            }
+        }
         if due.is_empty() {
             return;
         }
