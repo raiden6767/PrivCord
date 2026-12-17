@@ -227,7 +227,36 @@ impl Core {
         // The removed device erases itself when this reaches it (if it ever does: that cannot be guaranteed).
         self.send_to_device(&removed, &json!({ "t": "wipe", "list": next.to_json() }));
         self.drop_device_keys(&self.uid.clone().ok_or(ErrorCode::NoIdentity)?, &next);
+        self.announce_devices_to_groups(account, &next);
         Ok(())
+    }
+
+    /// Every group we are in learns the new list now, signed with the account key: until a change of ours there carried
+    /// it, members still took group changes signed by the removed device (it keeps its key and the old list).
+    fn announce_devices_to_groups(&mut self, account: &Identity, list: &DeviceList) {
+        let Some(uid) = self.uid.clone() else { return };
+        let now = self.now();
+        let author = privcord_crypto::devices::Author {
+            list: Some(list),
+            ..privcord_crypto::devices::Author::account(&uid, account)
+        };
+        let Some(groups) = self.groups.as_mut() else {
+            return;
+        };
+        let ids: Vec<String> = groups
+            .my_groups()
+            .iter()
+            .map(|g| g.group_id.clone())
+            .collect();
+        let mut results = Vec::new();
+        for gid in ids {
+            if let Ok(r) = groups.announce_devices(&author, &gid, now) {
+                results.push(r);
+            }
+        }
+        for r in results {
+            let _ = self.finish_group_result(r);
+        }
     }
 
     /// Stores a new list of our own (already checked) and tells the sync log which devices write to it now.

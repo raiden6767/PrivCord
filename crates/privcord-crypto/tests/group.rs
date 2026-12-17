@@ -546,6 +546,38 @@ fn a_device_on_the_members_list_changes_the_group_and_a_removed_one_stops_at_its
     assert!(fresh.is_effective(add_bob["eventId"].as_str().unwrap()));
     assert!(!fresh.is_effective(&backdated_id));
     assert_eq!(roster(&fresh), roster(&log));
+
+    // Without a real change of Ann's to carry the new list, her "add" of herself carries it: nothing else changes, and
+    // what the laptop signed after its removal stops counting.
+    let mut quiet = GroupLog::new(&gid);
+    quiet.add(&create);
+    quiet.add(&add_bob);
+    let late2 = event(
+        &as_laptop,
+        &gid,
+        EventType::Add,
+        7000,
+        vec![add_bob["eventId"].as_str().unwrap().to_owned()],
+        Some(&cat),
+        None,
+    );
+    quiet.add(&late2);
+    let before = roster(&quiet);
+    let announce = event(
+        &as_ann_with_list,
+        &gid,
+        EventType::Add,
+        8000,
+        vec![add_bob["eventId"].as_str().unwrap().to_owned()],
+        Some(&ann),
+        None,
+    );
+    quiet.add(&announce);
+    assert!(quiet.is_effective(announce["eventId"].as_str().unwrap()));
+    assert!(!quiet.is_effective(late2["eventId"].as_str().unwrap()));
+    assert!(!roster(&quiet).contains(&cat.uid().unwrap().to_string()));
+    assert!(before.contains(&cat.uid().unwrap().to_string()));
+    assert!(roster(&quiet).contains(&au.to_string()));
 }
 
 #[test]
