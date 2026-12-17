@@ -2250,8 +2250,15 @@ async fn del_admin(
     let Some(target) = g.0.admins.iter().find(|x| x.id == id).cloned() else {
         return text(StatusCode::NOT_FOUND, "no such admin");
     };
-    let owners = g.0.admins.iter().filter(|x| x.role == Role::Owner).count();
-    if target.role == Role::Owner && owners <= 1 {
+    // An owner whose token ran out cannot sign in: counting them let the last working owner be removed, locking the panel
+    // until a restart.
+    let now = now_ms() / 1000;
+    let owners =
+        g.0.admins
+            .iter()
+            .filter(|x| x.role == Role::Owner && x.id != id && !a.state.expired(x, now))
+            .count();
+    if target.role == Role::Owner && owners == 0 {
         return text(StatusCode::CONFLICT, "there must always be one owner");
     }
     g.0.admins.retain(|x| x.id != id);

@@ -280,9 +280,14 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
                 .extend((cfg.turn.min_port..=cfg.turn.max_port).map(|p| (portmap::Proto::Udp, p)));
         }
     }
-    if let (Some(t), _) | (_, Some(t)) = turn_ports.unwrap_or((None, None)) {
-        mapped_ports.push((portmap::Proto::Tcp, t));
-    }
+    // TURN over TCP and over TLS each have their own port: both are forwarded (only the first one was).
+    let (turn_tcp, turn_tls) = turn_ports.unwrap_or((None, None));
+    mapped_ports.extend(
+        [turn_tcp, turn_tls]
+            .into_iter()
+            .flatten()
+            .map(|p| (portmap::Proto::Tcp, p)),
+    );
     let want_port_mapping = cfg.server.port_mapping;
     let https_listen = cfg.tls.https_listen.clone();
     let acme_cfg = cfg.tls.clone();
