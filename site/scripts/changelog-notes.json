@@ -2203,5 +2203,37 @@
       "changed": "The admin API log no longer grows without limit, interrupted backups no longer leave hidden copies, a failed copy to a full drive is cleaned up, S3 backups no longer report false failures and old ones are pruned, a tunnel stuck mid-handshake reconnects by itself, and repeated requests to vanish can no longer grow the relay's memory and disk.",
       "why": "A server could fill its disk, report false failures or stay unreachable."
     }
+  ],
+  "daily-bug-hunt-2026-12-18": [
+    {
+      "title": "Deletes and reactions reach friends through the relay",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Delete for everyone and reactions now reach friends you only reach through a relay, not only friends with a direct link. A scheduled message that can no longer be sent, for example after you were removed from the group, now tells you instead of quietly disappearing.",
+      "why": "A deleted message or a reaction could stay on a friend's screen, and a scheduled message could vanish unsent without a word."
+    },
+    {
+      "title": "Names, receipts and linked devices stay right",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A new name reaches friends after the clock was set back or when you rename twice in a few days, group message details list each member, erasing a chat also erases its delivery records, a newly linked device no longer asks for the same old files forever, device removals and group changes made just before closing are not lost, and a dismissed old group stays dismissed.",
+      "why": "Friends could see an old name, details could be wrong, and some changes never reached your other devices."
+    },
+    {
+      "title": "Desktop: typing, dialogs and settings",
+      "areas": ["windows", "linux", "fix"],
+      "changed": "Enter while typing Chinese, Japanese or Korean picks the word instead of sending, the new-messages button counts every message, Escape closes a full-screen photo, dialogs that open while the app is locked ignore the keyboard, Ctrl+K lists only people you can message, settings checkups update at once, saving to a folder that can't be written says so, backups keep running after a clock change, and turning the local network off shows the other device as no longer linked.",
+      "why": "Messages could be sent half typed, and several screens showed stale or wrong information."
+    },
+    {
+      "title": "Android: media, rotation and updates",
+      "areas": ["android", "fix"],
+      "changed": "Voice notes and short videos no longer load forever, avatars for names that start with an emoji show properly, turning the phone during a manual connection keeps the codes, photos over 48 MB send like any big file, and an update that fails its check says so.",
+      "why": "Media could hang, codes were lost and the error messages were wrong."
+    },
+    {
+      "title": "Server: fair limits and safer restores",
+      "areas": ["server", "security", "fix"],
+      "changed": "Fake call relay logins in someone else's name no longer use up their slots, IPv4 visitors on a dual-stack server are no longer counted as one, deletions survive a restart, a second restore with settings works, the TURN TLS port is opened on the router too, and the last owner who can sign in to the admin panel cannot be removed.",
+      "why": "One visitor could lock out others, and some server owners could lose deletions or access."
+    }
   ]
 }
