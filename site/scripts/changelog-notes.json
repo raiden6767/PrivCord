@@ -2235,5 +2235,13 @@
       "changed": "Fake call relay logins in someone else's name no longer use up their slots, IPv4 visitors on a dual-stack server are no longer counted as one, deletions survive a restart, a second restore with settings works, the TURN TLS port is opened on the router too, and the last owner who can sign in to the admin panel cannot be removed.",
       "why": "One visitor could lock out others, and some server owners could lose deletions or access."
     }
+  ],
+  "request-to-chat": [
+    {
+      "title": "Ask people from your groups to chat",
+      "areas": ["android", "windows", "linux"],
+      "changed": "People you only know from a group now have a Request to chat button. The request waits up to a week; they accept or say Not them. A new setting turns requests off, and then senders are not told.",
+      "why": "Group-only contacts could not become friends unless you met in person to swap invites."
+    }
   ]
 }

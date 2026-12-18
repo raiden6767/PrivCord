@@ -58,6 +58,8 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun removeFriend(uid: String) = tracked("remove a friend") { inner.removeFriend(uid) }
     override suspend fun repairFriend(uid: String) = tracked("reset a connection") { inner.repairFriend(uid) }
     override fun setGroupOnly(value: Boolean) { note("group-only switch", "on=$value"); inner.setGroupOnly(value) }
+    override suspend fun requestChat(uid: String) = tracked("ask a group member to chat") { inner.requestChat(uid) }
+    override fun setAcceptRequests(value: Boolean) { note("chat-requests switch", "on=$value"); inner.setAcceptRequests(value) }
     override suspend fun createGroup(name: String, memberUids: List<String>) = tracked("create a group", "members=${memberUids.size}") { inner.createGroup(name, memberUids) }
     override suspend fun addToGroup(groupId: String, uids: List<String>) = tracked("add to a group", "people=${uids.size}") { inner.addToGroup(groupId, uids) }
     override suspend fun removeFromGroup(groupId: String, uid: String) = tracked("remove from a group") { inner.removeFromGroup(groupId, uid) }

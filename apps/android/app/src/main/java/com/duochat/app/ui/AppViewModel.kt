@@ -251,6 +251,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (after.network != before.network || after.servers != before.servers) engine?.reloadNetwork()
         if (after.displayName != before.displayName) engine?.onOwnNameChanged()
         if (after.groupOnly != before.groupOnly) engine?.setGroupOnly(after.groupOnly)
+        if (after.acceptRequests != before.acceptRequests) engine?.setAcceptRequests(after.acceptRequests)
         if (after.mesh != before.mesh) engine?.setMeshEnabled(after.mesh)
         val app = getApplication<Application>()
         com.duochat.app.engine.BatteryTest.deliveryChanged(app, before, after)
@@ -568,6 +569,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeFriend(uid: String, onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.removeFriend(uid) }
+    fun requestChat(uid: String, onResult: (Result<Unit>) -> Unit = {}) = withEngine(onResult) { it.requestChat(uid) }
     fun repairFriend(uid: String, onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.repairFriend(uid) }
 
     fun removeBlocker(uid: String): String? = engine?.removeBlocker(uid)

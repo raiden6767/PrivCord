@@ -738,6 +738,8 @@ impl DesktopHost {
             "should_notify" => Ok(json!(e
                 .should_notify(text(args, "conversation")?)
                 .map_err(failed)?)),
+            "request_chat" => unit(e.request_chat(text(args, "uid")?)),
+            "set_accept_requests" => unit(e.set_accept_requests(flag(args, "value")?)),
             "set_group_only" => unit(e.set_group_only(flag(args, "value")?)),
             "set_store_forward" => unit(e.set_store_forward(flag(args, "value")?)),
             "accept_request" => Ok(json!(e

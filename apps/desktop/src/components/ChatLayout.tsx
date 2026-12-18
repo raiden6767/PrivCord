@@ -921,6 +921,7 @@ export function ChatLayout({
           engine={engine}
           person={person ?? null}
           group={group ?? null}
+          contacts={state.contacts}
           onClose={togglePanel}
           onManual={(uid) => { setManualUid(uid); setDialog('manual'); }}
           onRemoved={() => setSelected(null)}

@@ -57,6 +57,14 @@ enum Command {
         checked: bool,
         reply: Reply<()>,
     },
+    RequestChat {
+        uid: UserId,
+        reply: Reply<()>,
+    },
+    SetAcceptRequests {
+        value: bool,
+        reply: Reply<()>,
+    },
     SetGroupOnly {
         value: bool,
         reply: Reply<()>,
@@ -435,6 +443,10 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
             checked,
             reply,
         } => drop(reply.send(core.set_checked(&uid, checked))),
+        Command::RequestChat { uid, reply } => drop(reply.send(core.request_chat(&uid))),
+        Command::SetAcceptRequests { value, reply } => {
+            let _ = reply.send(core.set_accept_requests(value));
+        }
         Command::SetGroupOnly { value, reply } => drop(reply.send(core.set_group_only(value))),
         Command::SendMessage {
             peer,
@@ -856,6 +868,15 @@ impl EngineHandle {
         })
         .await
     }
+    pub async fn request_chat(&self, uid: UserId) -> Result<(), ErrorCode> {
+        self.ask(|reply| Command::RequestChat { uid, reply }).await
+    }
+
+    pub async fn set_accept_requests(&self, value: bool) -> Result<(), ErrorCode> {
+        self.ask(|reply| Command::SetAcceptRequests { value, reply })
+            .await
+    }
+
     pub async fn set_group_only(&self, value: bool) -> Result<(), ErrorCode> {
         self.ask(|reply| Command::SetGroupOnly { value, reply })
             .await

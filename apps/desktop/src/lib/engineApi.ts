@@ -54,6 +54,9 @@ export interface ChatEngineApi {
   repairContact(uid: string): Promise<void>;
   removeContact(uid: string): void;
   setGroupOnly(value: boolean): void;
+  /** Ask a person from a group to become a friend; they decide, and the request waits a week. */
+  requestChat(uid: string): Promise<void>;
+  setAcceptRequests(value: boolean): void;
 
   send(convId: string, rawText: string, replyToId?: string): Promise<SendResult>;
   sendFile(convId: string, file: { name: string; mime: string; bytes: Uint8Array }, replyToId?: string): Promise<SendResult>;

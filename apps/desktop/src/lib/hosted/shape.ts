@@ -51,6 +51,8 @@ export interface ContactJson {
   can_message: boolean;
   /** We added them from their card and they have not added us back yet. */
   awaiting_acceptance?: boolean;
+  /** We asked this group member to chat and wait for their answer. */
+  chat_requested?: boolean;
 }
 
 export interface MessageJson {
@@ -96,7 +98,7 @@ export interface SnapshotJson {
   channels: string[];
   muted: string[];
   invite: { words: string; expires_at: number } | null;
-  requests: { uid: string; name: string; safety_number: string }[];
+  requests: { uid: string; name: string; safety_number: string; in_group?: boolean }[];
   answer: { uid: string; status: 'Sent' | 'Failed' } | null;
   lookup_pending: boolean;
   queued: number;
@@ -340,6 +342,7 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
         c.display_name,
       ),
       direct: c.can_message,
+      chatRequested: c.chat_requested === true,
     };
   });
 
@@ -452,6 +455,7 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
     uid: r.uid,
     name: r.name || `Friend ${short(r.uid)}`,
     safetyNumber: r.safety_number,
+    inGroup: r.in_group === true,
   }));
   const channels: ChannelView[] = s.channels.map((name) => ({
     id: `chan:${name}`,

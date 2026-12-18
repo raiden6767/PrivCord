@@ -804,6 +804,19 @@ export class HostedChatEngine implements ChatEngineApi {
     void this.engine.call('remove_contact', { uid }).then(() => this.scheduleRefresh()).catch((e) => this.fail(e));
   }
 
+  async requestChat(uid: string): Promise<void> {
+    try {
+      await this.engine.call('request_chat', { uid });
+      this.scheduleRefresh();
+    } catch (e) {
+      throw new Error(friendly(e));
+    }
+  }
+
+  setAcceptRequests(value: boolean): void {
+    void this.engine.call('set_accept_requests', { value }).catch(() => undefined);
+  }
+
   setGroupOnly(value: boolean): void {
     void this.engine.call('set_group_only', { value }).then(() => this.scheduleRefresh()).catch(() => undefined);
   }

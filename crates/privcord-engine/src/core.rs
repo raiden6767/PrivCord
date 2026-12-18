@@ -153,6 +153,7 @@ const DIAL_GRACE_MS: i64 = 8_000;
 const RECONNECT_ON_SEND_AFTER_MS: i64 = 30_000;
 const KV_DEVICE_ID: &str = "device_id";
 const KV_GROUP_ONLY: &str = "settings.group_only";
+const KV_ACCEPT_REQUESTS: &str = "settings.accept_requests";
 pub(super) const KV_GROUPS: &str = "groups.v1";
 /// The channels joined. Kept as a preference ("pref." keys travel to the account's other devices), so a channel joined on
 /// the phone shows up on the laptop too. (Older installs kept it under `channels.v1`; that is read when this is not there.)
@@ -336,6 +337,8 @@ pub struct Core {
     outbox: Vec<OutboxEntry>,
     peers: HashMap<UserId, Peer>,
     group_only: bool,
+    /// People from a group may ask to chat (on unless turned off).
+    accept_requests: bool,
     hub: EventHub,
     shut_down: bool,
     /// Names the conversation in the legacy handshake challenge. Must equal the other app's setting ("duo" by default).
@@ -492,6 +495,7 @@ impl Core {
             outbox: Vec::new(),
             peers: HashMap::new(),
             group_only: false,
+            accept_requests: true,
             hub: EventHub::default(),
             shut_down: false,
             context: context.to_owned(),
@@ -635,6 +639,11 @@ impl Core {
             .storage
             .kv(KV_GROUP_ONLY)?
             .is_some_and(|v| v == b"1");
+        self.accept_requests = self
+            .ports
+            .storage
+            .kv(KV_ACCEPT_REQUESTS)?
+            .is_none_or(|v| v == b"1");
         self.ensure_devices()?;
         self.ensure_groups()?;
         let joined = match self.ports.storage.kv(KV_CHANNELS)? {
@@ -935,6 +944,16 @@ impl Core {
         for p in peers {
             self.send_privacy(&p);
         }
+        Ok(())
+    }
+
+    pub fn set_accept_requests(&mut self, value: bool) -> Result<(), ErrorCode> {
+        self.require_live()?;
+        self.ports.storage.apply(&[StorageOp::SetKv {
+            key: KV_ACCEPT_REQUESTS.into(),
+            value: vec![u8::from(value) + b'0'],
+        }])?;
+        self.accept_requests = value;
         Ok(())
     }
 
@@ -4001,6 +4020,7 @@ impl Core {
                 connection: self.person_state(&c.stored.uid),
                 can_message: self.may_start_direct(&c.stored.uid),
                 awaiting_acceptance: self.awaiting_acceptance(&c.stored.uid),
+                chat_requested: self.chat_requested(&c.stored.uid),
             })
             .collect();
         let groups = self.groups.as_ref().map_or_else(Vec::new, |g| {

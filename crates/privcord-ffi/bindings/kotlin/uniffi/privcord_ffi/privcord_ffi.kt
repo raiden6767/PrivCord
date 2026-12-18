@@ -1220,6 +1220,10 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1419,6 +1423,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_repair_contact(`ptr`: Pointer,`uid`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_request_chat(`ptr`: Pointer,`uid`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_request_device_removal(`ptr`: Pointer,`device`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_reset_dial_backoff(`ptr`: Pointer,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1452,6 +1458,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_message(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_privcord_ffi_fn_method_privcordengine_send_signal(`ptr`: Pointer,`peer`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_privcord_ffi_fn_method_privcordengine_set_accept_requests(`ptr`: Pointer,`value`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_privcord_ffi_fn_method_privcordengine_set_archived(`ptr`: Pointer,`conversation`: RustBuffer.ByValue,`archived`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1871,6 +1879,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_repair_contact(
     ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_request_chat(
+    ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_request_device_removal(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_reset_dial_backoff(
@@ -1904,6 +1914,8 @@ internal interface UniffiLib : Library {
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_message(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_send_signal(
+    ): Short
+    fun uniffi_privcord_ffi_checksum_method_privcordengine_set_accept_requests(
     ): Short
     fun uniffi_privcord_ffi_checksum_method_privcordengine_set_archived(
     ): Short
@@ -2279,6 +2291,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_repair_contact() != 35360.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_request_chat() != 33347.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_request_device_removal() != 59975.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2328,6 +2343,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_send_signal() != 24050.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_accept_requests() != 25055.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_privcord_ffi_checksum_method_privcordengine_set_archived() != 42606.toShort()) {
@@ -4411,6 +4429,11 @@ public interface PrivcordEngineInterface {
     fun `repairContact`(`uid`: kotlin.String)
     
     /**
+     * Ask a person from a group to become a friend (they decide; the request waits a week).
+     */
+    fun `requestChat`(`uid`: kotlin.String)
+    
+    /**
      * Ask for another device of the account to be removed: every device shows it, and it happens in 24 hours unless
      * taken back (a device holding the account key can only be removed with the phrase).
      */
@@ -4490,6 +4513,11 @@ public interface PrivcordEngineInterface {
      * `sdp` is the session description for an offer or an answer.
      */
     fun `sendSignal`(`peer`: kotlin.String, `kind`: SignalKindDto, `sdp`: kotlin.String?)
+    
+    /**
+     * Whether people from groups may ask to chat.
+     */
+    fun `setAcceptRequests`(`value`: kotlin.Boolean)
     
     /**
      * Archive a chat (hide it from the list), or bring it back. The same on all your devices.
@@ -5749,6 +5777,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
 
     
     /**
+     * Ask a person from a group to become a friend (they decide; the request waits a week).
+     */
+    @Throws(FfiException::class)override fun `requestChat`(`uid`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_request_chat(
+        it, FfiConverterString.lower(`uid`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Ask for another device of the account to be removed: every device shows it, and it happens in 24 hours unless
      * taken back (a device holding the account key can only be removed with the phrase).
      */
@@ -6003,6 +6046,21 @@ open class PrivcordEngine: Disposable, AutoCloseable, PrivcordEngineInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_send_signal(
         it, FfiConverterString.lower(`peer`),FfiConverterTypeSignalKindDto.lower(`kind`),FfiConverterOptionalString.lower(`sdp`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Whether people from groups may ask to chat.
+     */
+    @Throws(FfiException::class)override fun `setAcceptRequests`(`value`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_privcord_ffi_fn_method_privcordengine_set_accept_requests(
+        it, FfiConverterBoolean.lower(`value`),_status)
 }
     }
     
@@ -8046,7 +8104,11 @@ data class ContactDto (
     /**
      * We added them from their card and they have not added us back yet.
      */
-    var `awaitingAcceptance`: kotlin.Boolean
+    var `awaitingAcceptance`: kotlin.Boolean, 
+    /**
+     * We asked this group member to chat and wait for their answer (up to a week).
+     */
+    var `chatRequested`: kotlin.Boolean
 ) {
     
     companion object
@@ -8068,6 +8130,7 @@ public object FfiConverterTypeContactDto: FfiConverterRustBuffer<ContactDto> {
             FfiConverterTypeLinkState.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -8081,7 +8144,8 @@ public object FfiConverterTypeContactDto: FfiConverterRustBuffer<ContactDto> {
             FfiConverterString.allocationSize(value.`safetyNumber`) +
             FfiConverterTypeLinkState.allocationSize(value.`link`) +
             FfiConverterBoolean.allocationSize(value.`canMessage`) +
-            FfiConverterBoolean.allocationSize(value.`awaitingAcceptance`)
+            FfiConverterBoolean.allocationSize(value.`awaitingAcceptance`) +
+            FfiConverterBoolean.allocationSize(value.`chatRequested`)
     )
 
     override fun write(value: ContactDto, buf: ByteBuffer) {
@@ -8095,6 +8159,7 @@ public object FfiConverterTypeContactDto: FfiConverterRustBuffer<ContactDto> {
             FfiConverterTypeLinkState.write(value.`link`, buf)
             FfiConverterBoolean.write(value.`canMessage`, buf)
             FfiConverterBoolean.write(value.`awaitingAcceptance`, buf)
+            FfiConverterBoolean.write(value.`chatRequested`, buf)
     }
 }
 
@@ -8869,7 +8934,11 @@ public object FfiConverterTypeReactionChipDto: FfiConverterRustBuffer<ReactionCh
 data class RequestDto (
     var `uid`: kotlin.String, 
     var `name`: kotlin.String, 
-    var `safetyNumber`: kotlin.String
+    var `safetyNumber`: kotlin.String, 
+    /**
+     * They are in a group with us.
+     */
+    var `inGroup`: kotlin.Boolean
 ) {
     
     companion object
@@ -8884,19 +8953,22 @@ public object FfiConverterTypeRequestDto: FfiConverterRustBuffer<RequestDto> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: RequestDto) = (
             FfiConverterString.allocationSize(value.`uid`) +
             FfiConverterString.allocationSize(value.`name`) +
-            FfiConverterString.allocationSize(value.`safetyNumber`)
+            FfiConverterString.allocationSize(value.`safetyNumber`) +
+            FfiConverterBoolean.allocationSize(value.`inGroup`)
     )
 
     override fun write(value: RequestDto, buf: ByteBuffer) {
             FfiConverterString.write(value.`uid`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`safetyNumber`, buf)
+            FfiConverterBoolean.write(value.`inGroup`, buf)
     }
 }
 

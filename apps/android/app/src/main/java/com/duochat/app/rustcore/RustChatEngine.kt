@@ -1338,6 +1338,7 @@ class RustChatEngine(
                 direct = c.canMessage,
                 diagnosis = diagnosisOf(c),
                 stage = stageOf(c),
+                chatRequested = c.chatRequested,
             )
         }
         val groups = s.groups.map { g ->
@@ -1479,7 +1480,7 @@ class RustChatEngine(
                     ChannelView("chan:$name", name, s.conversations.firstOrNull { c -> c.id == "chan:$name" }?.unread?.toInt() ?: 0, online)
                 },
                 invite = s.invite?.let { inv -> ActiveInvite(inv.words, inv.expiresAt) },
-                requests = s.requests.map { r -> InviteRequest(r.uid, r.name, r.safetyNumber) },
+                requests = s.requests.map { r -> InviteRequest(r.uid, r.name, r.safetyNumber, r.inGroup) },
                 devices = s.devices.map { d ->
                     com.duochat.app.data.DeviceInfo(
                         d.id, d.name, d.addedAt, d.thisDevice, d.lastSeen, d.stale, d.removalAt, d.syncConfirmed,
@@ -1714,6 +1715,12 @@ class RustChatEngine(
     }
 
     override suspend fun repairFriend(uid: String): Result<Unit> = call { repairContact(uid) }.also { requestRefresh() }
+
+    override suspend fun requestChat(uid: String): Result<Unit> = call { requestChat(uid) }.also { requestRefresh() }
+
+    override fun setAcceptRequests(value: Boolean) {
+        scope.launch { call { setAcceptRequests(value) } }
+    }
 
     override fun setGroupOnly(value: Boolean) {
         groupOnly = value

@@ -71,6 +71,8 @@ export interface ContactView {
   stage?: ConnectionStage;
   /** Appears in the chat list and can be messaged. Group-only people do not until verified. */
   direct: boolean;
+  /** We asked this group member to chat and wait for their answer (up to a week). */
+  chatRequested?: boolean;
 }
 
 export interface MemberView {
@@ -129,6 +131,8 @@ export interface InviteRequest {
   uid: string;
   name: string;
   safetyNumber: string;
+  /** They asked from a group we share (not with our invite). */
+  inGroup?: boolean;
 }
 
 /** A public channel we have joined. */

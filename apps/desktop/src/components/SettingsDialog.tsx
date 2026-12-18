@@ -618,6 +618,15 @@ export function SettingsDialog({
                     engine?.setGroupOnly(value);
                   }}
                 />
+                <Toggle
+                  label="Let people from my groups ask to chat"
+                  description="They see a Request to chat button next to your name. You get the request in the app (it waits a week) and decide. Off: nobody can ask, and they are not told. Swapping invites still works."
+                  checked={settings.acceptRequests}
+                  onChange={(value) => {
+                    updateSettings({ acceptRequests: value });
+                    engine?.setAcceptRequests(value);
+                  }}
+                />
             <Toggle
               label="Panic wipe"
               description={`Press Ctrl+Shift+Backspace ${PANIC_PRESSES} times within ${PANIC_WINDOW_MS / 1000} seconds and everything on this device is erased immediately, with no confirmation. Your 12 recovery words are the only way back, so keep them somewhere safe first.`}
