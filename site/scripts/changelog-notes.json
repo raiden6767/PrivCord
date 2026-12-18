@@ -2,7 +2,11 @@
   "manual-code-retries": [
     {
       "title": "More reliable connections with manual codes",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord checks that a reply belongs to a waiting manual connection. Android also waits for a safety number before asking you to confirm.",
       "why": "Pasting a reply twice or cancelling while a code was being checked could interrupt a connection or leave you waiting."
     }
@@ -10,7 +14,9 @@
   "android-emergency-settings": [
     {
       "title": "Faster emergency erase and clearer update controls",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Erase everything now has a dedicated row at the top of Settings. Tap Erase now once to confirm. The update button is easier to spot, and you can retry an interrupted download.",
       "why": "In an emergency you can act quickly without scrolling through a checklist. The confirmation explains what stays on other devices."
     }
@@ -18,7 +24,11 @@
   "slow-upload-recovery": [
     {
       "title": "File transfers get more time on slow connections",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Desktop keeps sending while data is moving and stops waiting when you disconnect. Android checks less often when a transfer stalls.",
       "why": "A slow upload could cut off a working chat. Waiting more efficiently also saves work when mobile reception drops."
     }
@@ -26,13 +36,21 @@
   "idle-network-power": [
     {
       "title": "Relay-only mode takes effect in open chats",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Switching to relay-only mode closes direct internet connections. Chats already using a relay can stay connected.",
       "why": "An existing chat could keep using its old route until you restarted the app."
     },
     {
       "title": "Less background work and smoother settings",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Desktop checks for connection changes less often while idle and updates file progress in smaller batches. Android pauses between retries when busy. Settings and theme pages now ease into view.",
       "why": "This saves work while you wait for messages or send large files. The new transitions follow your device’s motion preferences."
     }
@@ -40,7 +58,11 @@
   "connection-recovery": [
     {
       "title": "More time for slow connections to open",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord gives a late reply time to connect and keeps repeated requests from restarting the same connection. Desktop also retries when a connection stays disconnected.",
       "why": "Switching networks or waiting for a distant friend to connect could leave a chat stuck. Brief interruptions now have time to recover."
     }
@@ -48,7 +70,9 @@
   "privacy-tour": [
     {
       "title": "Explore PrivCord before installing",
-      "areas": ["site"],
+      "areas": [
+        "site"
+      ],
       "changed": "Preview chats, groups and invites, watch the privacy film or follow a message between devices. Downloads highlight your platform and show file sizes when available.",
       "why": "You can see what a relay can read, find the right installer and watch either film without loading video on your first visit."
     }
@@ -56,7 +80,11 @@
   "linked-checks-removal": [
     {
       "title": "Clearer sync checks and safer device removal",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Sync now resets when the list of active devices changes. Recovery words are hidden as you type, and an incomplete phrase cannot start a removal. Cancel clears the removal form.",
       "why": "An older reply could make a new device look checked. Typing part of a recovery phrase could also leave the wrong removal option available."
     }
@@ -64,7 +92,11 @@
   "settings-theme-browser": [
     {
       "title": "Browse every theme in Settings",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Settings groups everyday options together. Appearance now shows color previews, a total count and page controls. The PrivCord logo blinks twice when the app opens with animations enabled.",
       "why": "You can see how many themes are available and return to your current choice without searching through a long list."
     }
@@ -72,7 +104,9 @@
   "homepage-demo": [
     {
       "title": "Watch PrivCord in action",
-      "areas": ["site"],
+      "areas": [
+        "site"
+      ],
       "changed": "The homepage now has a 92-second demo with captions, previews in the yellow theme and shortcuts to each platform’s downloads.",
       "why": "You can see how to start a conversation before installing the app. The video only loads when you choose to watch it."
     }
@@ -80,7 +114,11 @@
   "4e90d34": [
     {
       "title": "Checking themes and interrupted transfers",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "We updated the checks for finding color themes under Appearance and for switching devices when a file transfer stalls.",
       "why": "These checks help catch problems before an update reaches you. No new download is needed for this change."
     }
@@ -88,19 +126,30 @@
   "ec56fc7": [
     {
       "title": "Find everyday settings faster",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Settings are grouped by topic. Turn on advanced settings to see more connection and troubleshooting options. The logo now blinks when you open the app.",
       "why": "You can change your theme or notifications without scrolling past controls you rarely use."
     },
     {
       "title": "Pick up where you left off",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Chats show drafts and mentions. You can check what a delivery mark means, and wide Android screens can show the chat list beside a conversation.",
       "why": "It’s easier to find unfinished replies and follow a conversation when you switch chats."
     },
     {
       "title": "More options when you right-click a chat",
-      "areas": ["windows", "linux"],
+      "areas": [
+        "windows",
+        "linux"
+      ],
       "changed": "Right-click to pin, mute, mark as read, archive or clear a chat. Clearing asks for confirmation and keeps the connection.",
       "why": "Opening the menu used to pin the chat immediately, even when you wanted a different action."
     }
@@ -108,7 +157,11 @@
   "6228f0f": [
     {
       "title": "Keep chats moving when your connection changes",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord gives slow connections more time, retries interrupted deliveries and keeps active chats connected when your phone changes networks.",
       "why": "Switching between Wi-Fi and mobile data could interrupt a chat or leave a message waiting."
     }
@@ -116,7 +169,11 @@
   "573071d": [
     {
       "title": "Big files and device checks recover on their own",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "A big file is now asked for from each of your other devices in turn, and a device that does not have it says so at once. A file that nobody could send is asked for again later instead of being dropped until you restart. Sync checks work when two devices' clocks differ, count every linked device, and finish even if the answer arrives late or the other device runs an older version. Friend requests are noticed as soon as they are accepted, and the transfers list keeps every unfinished transfer.",
       "why": "Files and devices that were stuck waiting now carry on without a restart, and the status shown matches what is really happening."
     }
@@ -124,7 +181,11 @@
   "download-links-and-source": [
     {
       "title": "Find the right PrivCord installer",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "The GitHub project page now links directly to the Android, Windows, Debian, Fedora and Arch Linux downloads.",
       "why": "You can pick the package for your device without searching through release files."
     }
@@ -132,7 +193,11 @@
   "restart-delivery": [
     {
       "title": "Messages arrive after you reopen PrivCord",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord remembers which delivery keys it has already used and keeps friend request receipts separate from connection setup.",
       "why": "After a restart, an old connection update could prevent your friend from receiving your next message."
     }
@@ -140,13 +205,21 @@
   "connection-checks-and-recovery": [
     {
       "title": "A clearer answer when you sync",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Sync now waits through a retry and checks for a fresh reply from each device. Friend requests can show when they arrive.",
       "why": "An old reply or a slow connection could make it hard to tell whether your chats had caught up."
     },
     {
       "title": "Recover from interrupted connections and file saves",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord retries stalled connections and gives your device time to save a downloaded file after a temporary storage problem.",
       "why": "You can avoid restarting a connection or downloading a large file again."
     }
@@ -154,13 +227,21 @@
   "66106d5": [
     {
       "title": "PrivCord tells you when it cannot save",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "If a setting, receipt or key could not be saved (a full disk, say), you now see a notice once, instead of finding something missing later. A friend's file that your device had no room for says so. File names that Windows cannot save (such as CON or a name ending in a dot) are made safe.",
       "why": "A full disk or a refused file is explained instead of failing quietly, and saved files get names every system accepts."
     },
     {
       "title": "Big files now reach your other devices",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "A file over about 13 MB used to stay on the device that had it, with no message saying so. It now goes straight from one of your devices to the other, a piece at a time, when both are on together, and carries on where it stopped if the connection drops. Files over 50 MB are still left out of backups, and the app says so.",
       "why": "Large videos and archives were silently missing on your second device."
     }
@@ -168,7 +249,11 @@
   "d5c9cbb": [
     {
       "title": "Fewer leftovers, lighter backups",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "On Android, a decrypted copy made for Save that was never finished is now removed the next time the app starts, instead of staying in the cache. Making a backup no longer reads a big file into memory just to find it does not fit. A big file that another of your devices no longer has stops being asked for after about twenty minutes.",
       "why": "Big files left copies behind and made backups slow and memory-hungry."
     }
@@ -176,15 +261,21 @@
   "big-file-polish": [
     {
       "title": "Sending a big file shows its progress",
-      "areas": ["android", "windows", "linux"],
-      "changed": "While a big file is copied in before it is sent, you now see how far it is and can cancel. If there is not enough free space on your device for the file, PrivCord says so right away instead of failing partway. A big file that could not be delivered tells you your friend may need to update or free some room, and you are told when a friend\u2019s file was turned away because your own device is full of files. A phone can now send up to 2 GB, like the desktop app, and clears big-file copies a crash left behind.",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "While a big file is copied in before it is sent, you now see how far it is and can cancel. If there is not enough free space on your device for the file, PrivCord says so right away instead of failing partway. A big file that could not be delivered tells you your friend may need to update or free some room, and you are told when a friend’s file was turned away because your own device is full of files. A phone can now send up to 2 GB, like the desktop app, and clears big-file copies a crash left behind.",
       "why": "You are no longer left guessing during a long copy, and a full disk or an older app is explained instead of just failing."
     }
   ],
   "be3864e": [
     {
       "title": "Small files above a limit are turned away correctly",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "The check that stops a too-big picked file now holds for every size, including files whose size the phone does not report.",
       "why": "A file over the limit is refused or sent as a big file instead of slipping through."
     }
@@ -192,7 +283,9 @@
   "picked-file-limits": [
     {
       "title": "Picking big or odd files is safer",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "A file whose size the phone cannot report correctly is now sent whole, or as a big file, instead of being cut short. Choosing a huge file as a backup or as a QR picture now says no instead of crashing the app.",
       "why": "A file you send arrives complete, and a wrong pick cannot close the app."
     }
@@ -200,19 +293,31 @@
   "sync-reconnect-and-transfer-recovery": [
     {
       "title": "Check when your linked devices caught up",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Sync now checks each linked device. You can see when its chat history matched and whether it is still catching up.",
       "why": "You can tell whether your other device has the same chats without waiting for a friend to send another message."
     },
     {
       "title": "Reconnect sooner after a network change",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord tries connections again when your network changes or your computer wakes up.",
       "why": "Messages and requests can resume sooner after an interruption."
     },
     {
       "title": "Clearer invites and file transfers",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "You can resend a friend request while waiting for acceptance. File transfers show when they are waiting for a connection.",
       "why": "You can see when PrivCord is waiting and what you can retry."
     }
@@ -250,7 +355,9 @@
   "open-android-saved-messages": [
     {
       "title": "Saved Messages opens on Android",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Tapping Saved Messages opens your personal chat, even before you have added any friends or saved a note.",
       "why": "You can send yourself a note from the Chats screen."
     }
@@ -258,7 +365,11 @@
   "compact-theme-picker": [
     {
       "title": "A smaller color theme picker in Settings",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "The Color theme row shows your current palette and a small preview. Open it to choose any palette. Plum & Paper still includes light, dark, system, and accent controls.",
       "why": "Appearance takes up less space, so nearby settings are easier to reach."
     }
@@ -266,13 +377,18 @@
   "load-chat-history-on-demand": [
     {
       "title": "Android loads chat history as you need it",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "The chat list loads previews. Open a chat to see its newest messages, then scroll up to load older messages. Unchanged messages are reused during refreshes.",
       "why": "Large histories take less work to open and update."
     },
     {
       "title": "Desktop updates transfer progress with less work",
-      "areas": ["windows", "linux"],
+      "areas": [
+        "windows",
+        "linux"
+      ],
       "changed": "The app updates progress bars while a file moves and refreshes the chat when the file finishes.",
       "why": "Active file transfers need fewer chat refreshes."
     }
@@ -280,13 +396,17 @@
   "android-chat-list-actions": [
     {
       "title": "Hold an Android chat to manage it",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Long-press a chat to mute or unmute it, pin it, mark it as read, archive it, or delete its local history. Deleting history keeps the contact and connection.",
       "why": "You can manage a chat straight from the list."
     },
     {
       "title": "A cleaner Android Chats screen",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "The Transfers inbox is gone from Android. Wi-Fi-only uploads and resuming previously paused uploads are available under Connection in Settings.",
       "why": "The Chats screen has more room for conversations, and previously paused uploads can still be resumed."
     }
@@ -294,13 +414,19 @@
   "prioritize-android-reconnects": [
     {
       "title": "Chats with messages to send reconnect first",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "The open chat and waiting messages get first use of connection slots. While Android is idle on battery and the relay is connected, quiet chats retry less often.",
       "why": "Android does less connection work in the background while it keeps checking for messages."
     },
     {
       "title": "Linked devices use shorter Wi-Fi discovery windows",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Once all expected devices are connected on the local network, Android checks for other devices during short windows. A dropped connection or Sync now restarts discovery right away.",
       "why": "The phone spends less time keeping Wi-Fi discovery active while existing local connections can still sync."
     }
@@ -308,19 +434,28 @@
   "battery-test-and-background-delivery": [
     {
       "title": "Compare battery use from Android settings",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "The Battery test records how much charge your phone used and how much data PrivCord sent or received. You can keep two runs and compare background delivery modes.",
       "why": "You can see how your choice affects your own phone under the same conditions."
     },
     {
       "title": "PrivCord does less work while it waits",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Drafts update when a linked device changes them. Android does less idle connection work and scans for nearby friends less often when the screen is off.",
       "why": "Chats can stay up to date with fewer background wake-ups."
     },
     {
       "title": "Choose how Android receives messages in the background",
-      "areas": ["android", "server"],
+      "areas": [
+        "android",
+        "server"
+      ],
       "changed": "Choose an always-connected runner, periodic checks, or optional push wake from a self-hosted PrivCord relay.",
       "why": "You can decide how quickly alerts should arrive and how much work the app does when you leave it."
     }
@@ -328,31 +463,52 @@
   "transfers-linked-drafts-and-mentions": [
     {
       "title": "See your file transfers in one place",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Open Transfers to see recent files and their progress, pause outgoing transfers, and resume them later. Android can also wait for Wi-Fi before sending files.",
       "why": "You can keep track of files across chats and choose when to use your mobile data."
     },
     {
       "title": "Pick up a draft on a linked device",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Unsent text follows your linked devices. Settings also has a Sync now button for when you want to check for updates right away.",
       "why": "Start writing on your phone and finish on your computer."
     },
     {
       "title": "Mention people and choose which chats notify you",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "You can mention a member in a group, set a group to Mentions only, or mute individual chats.",
       "why": "Stay reachable in busy groups and get fewer alerts for conversations you are catching up on later."
     },
     {
       "title": "Save messages for yourself and share straight to PrivCord",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "Saved messages is a chat with yourself for notes and files. On Android, you can also share text or files into PrivCord from another app.",
       "why": "Keep something for later or send it to a friend without copying it into a chat first."
     },
     {
       "title": "Linked devices catch up more reliably",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Devices can ask for missed messages again if the first copy never arrived. Android reconnects more reliably when the active network changes.",
       "why": "Your other device can catch up without waiting for your friend to send another message."
     }
@@ -360,7 +516,11 @@
   "bluetooth-android-windows-reconnect": [
     {
       "title": "Bluetooth connections recover more reliably on Android and Windows",
-      "areas": ["android", "windows", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
       "changed": "Windows has Connect via Bluetooth in the chat menu for connecting to a nearby phone. Both apps handle interrupted Bluetooth setup and keep old connections from interrupting new ones.",
       "why": "You can start a nearby connection from the chat and get clearer feedback if the devices cannot connect."
     }
@@ -368,13 +528,20 @@
   "bluetooth-chat-and-settings-shortcut": [
     {
       "title": "Connect over Bluetooth from a chat",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Tap Connect via Bluetooth in a friend’s chat. Android asks for permission when needed and PrivCord starts looking as soon as you allow it. It also retries interrupted searches.",
       "why": "You can connect nearby without first visiting PrivCord settings, and a previous search can no longer interrupt the current one."
     },
     {
       "title": "Erase everything is easier to find",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "The erase action is at the top of Settings. It still opens the confirmation screen. Android keeps Bluetooth diagnostics behind a separate button.",
       "why": "You can find the action without scrolling through device and connection settings."
     }
@@ -382,7 +549,10 @@
   "windows-server-backup-restore": [
     {
       "title": "Server backups restore on Windows",
-      "areas": ["server", "fix"],
+      "areas": [
+        "server",
+        "fix"
+      ],
       "changed": "The server keeps its restore lock beside the data folder on Windows.",
       "why": "Windows can replace the data folder while the restore still prevents the server from starting."
     }
@@ -390,19 +560,30 @@
   "server-reliability-and-safe-recovery": [
     {
       "title": "Self-hosted servers restart and back up more reliably",
-      "areas": ["server", "fix"],
+      "areas": [
+        "server",
+        "fix"
+      ],
       "changed": "A stopped server releases its connection port, live backups save stable copies of queued messages, cloud backup retention checks every page of results, and restores wait until the server is stopped.",
       "why": "You can restart a server or recover its data with less risk of interrupting delivery or losing messages."
     },
     {
       "title": "Self-hosted connections handle traffic limits and interruptions better",
-      "areas": ["server", "fix"],
+      "areas": [
+        "server",
+        "fix"
+      ],
       "changed": "Active connections honor the monthly traffic limit. A tunnel can still deliver a reply after one side finishes sending, and closed or revoked connections are cleaned up.",
       "why": "This keeps hosting costs predictable and prevents valid replies from getting cut off."
     },
     {
       "title": "PrivCord rechecks trusted servers before using them",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "PrivCord verifies a saved server's identity before enabling that connection after starting the app.",
       "why": "Your server access details stay private if the saved address starts pointing to a different server."
     }
@@ -518,7 +699,10 @@
   "windows-server-queue-reliability": [
     {
       "title": "Self-hosted relays can open their message queue on Windows",
-      "areas": ["server", "fix"],
+      "areas": [
+        "server",
+        "fix"
+      ],
       "changed": "The server opens its queue and event log with the access Windows requires and protects queued messages through a restart.",
       "why": "A file access error could stop the server from starting, and an old server instance could interfere with queued messages after a restart."
     }
@@ -526,7 +710,9 @@
   "self-hosted-server-tools": [
     {
       "title": "Hosting your own PrivCord server is easier to manage",
-      "areas": ["server"],
+      "areas": [
+        "server"
+      ],
       "changed": "Your server can run scheduled backups, verify updates before installing them, and help you check that your apps are connecting to the right server.",
       "why": "People who host their own server can recover from problems and manage updates with fewer manual steps."
     }
@@ -740,7 +926,9 @@
   "96b0674": [
     {
       "title": "Fedora gets its own desktop package",
-      "areas": ["linux"],
+      "areas": [
+        "linux"
+      ],
       "changed": "The Linux release includes a Fedora RPM alongside the Debian and Ubuntu package and the Arch Linux package.",
       "why": "You can install PrivCord with your distribution’s package manager."
     }
@@ -748,7 +936,10 @@
   "d2028c9": [
     {
       "title": "Voice note waveforms line up with Play",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "The waveform and play button now sit on the same line. The time and speed stay below, and you can still tap the waveform to jump ahead.",
       "why": "The waveform used to sit above the center of the play button, which made the controls look misaligned."
     }
@@ -756,25 +947,38 @@
   "c7e5530": [
     {
       "title": "Linked devices recover missed messages more reliably",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "PrivCord requests missed messages again after reconnecting. A slow relay can no longer hold up another relay on desktop.",
       "why": "A brief outage or one slow connection could leave a phone or computer missing messages."
     },
     {
       "title": "Android groups notifications from the same chat",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Messages from the same conversation now share a notification. Background notifications use the PrivCord mark.",
       "why": "A busy chat could take up several separate spaces in the notification shade."
     },
     {
       "title": "The message box has more room on Windows",
-      "areas": ["windows", "fix"],
+      "areas": [
+        "windows",
+        "fix"
+      ],
       "changed": "The message box stays above the bottom of the chat window while the conversation scrolls.",
       "why": "The lower edge of the message box could be cut off."
     },
     {
       "title": "A new guide walks you through hosting your own server",
-      "areas": ["site"],
+      "areas": [
+        "site"
+      ],
       "changed": "The website’s Server tab has setup steps for Linux, Windows and macOS, with commands you can copy.",
       "why": "You can follow one guide to set up access and connect your devices."
     }
@@ -782,13 +986,17 @@
   "cbd08b7": [
     {
       "title": "Tap the waveform to skip in a voice note",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Tap anywhere on the voice note’s waveform to jump to that point. You can do it before or during playback.",
       "why": "It’s easier to find the part you want to hear again when the waveform itself is the control."
     },
     {
       "title": "PrivCord is available on Linux",
-      "areas": ["linux"],
+      "areas": [
+        "linux"
+      ],
       "changed": "The download page now has a Linux desktop app for 64-bit PCs. The first package was built for Ubuntu 24.04.",
       "why": "You can use PrivCord on a Linux computer alongside your phone or Windows PC."
     }
@@ -796,31 +1004,48 @@
   "35801fd": [
     {
       "title": "Turning off background mode stops background notifications",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "When you turn off Keep running in the background, PrivCord removes its persistent notification and stops checking for new messages after you leave the app.",
       "why": "Previously, a scheduled check could wake PrivCord again even after you turned it off."
     },
     {
       "title": "Two ticks mean a message was read",
-      "areas": ["android", "windows", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
       "changed": "A message keeps one tick when it arrives in the background. Two ticks appear after the recipient opens the conversation.",
       "why": "A notification can arrive while someone is away from their phone or computer. The ticks now tell you when they opened the chat."
     },
     {
       "title": "Phones and computers catch up on chats more reliably",
-      "areas": ["android", "windows", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
       "changed": "Linked devices can catch up on larger chat histories and continue receiving newer messages.",
       "why": "A long history could leave a linked device missing messages even though the two devices were connected."
     },
     {
       "title": "Erasing data on Windows waits for the app to finish closing it",
-      "areas": ["windows", "fix"],
+      "areas": [
+        "windows",
+        "fix"
+      ],
       "changed": "Erase everything waits for PrivCord to finish using its local data before trying to delete it.",
       "why": "Windows could block the deletion while PrivCord still had the file open, leaving the erase incomplete."
     },
     {
       "title": "The recovery setup checkmark is centered",
-      "areas": ["windows", "fix"],
+      "areas": [
+        "windows",
+        "fix"
+      ],
       "changed": "The confirmation after you save your recovery words shows a small, centered checkmark.",
       "why": "The confirmation badge could stretch across the whole screen and draw attention away from the next step."
     }
@@ -828,7 +1053,10 @@
   "4b134f3": [
     {
       "title": "Settings opens more reliably on Android",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Fixed a crash that could occur when opening Settings.",
       "why": "You should be able to change your preferences even if the app is still loading some information."
     }
@@ -836,7 +1064,10 @@
   "c1f4899": [
     {
       "title": "Files and voice notes follow you to linked devices",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "Files and voice notes can arrive on all your linked devices, including a device you add later.",
       "why": "You may want to open an attachment on a different device from the one that first received it."
     }
@@ -844,7 +1075,11 @@
   "65e4aa0": [
     {
       "title": "Dropped connections recover more reliably",
-      "areas": ["android", "windows", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
       "changed": "PrivCord can reconnect more reliably after a dropped connection. The friend details screen also makes it clearer when a connection needs attention.",
       "why": "A connection could look like it was still active after it had stopped working."
     }
@@ -852,7 +1087,10 @@
   "c499196": [
     {
       "title": "Friend requests can wait until you’re both available",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "PrivCord keeps friend requests and can hold encrypted messages for someone who is offline.",
       "why": "You can meet someone and exchange a code in person, then finish connecting days later."
     }
@@ -860,7 +1098,11 @@
   "b516bee": [
     {
       "title": "You can add a friend again after removing them",
-      "areas": ["android", "windows", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
       "changed": "Scanning a friend’s code again can create a new request after they were removed.",
       "why": "An old connection should not stop you from choosing to reconnect."
     }
@@ -868,7 +1110,10 @@
   "a942c43": [
     {
       "title": "Phones are less likely to get stuck while connecting",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "PrivCord retries connections that stall after two phones exchange their contact details.",
       "why": "Friends could add each other successfully but still be unable to exchange messages."
     }
@@ -876,7 +1121,10 @@
   "9b32c15": [
     {
       "title": "Settings is easier to browse",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "Settings has a simpler layout, and read confirmations arrive more reliably.",
       "why": "Common choices should be easy to find, and it should be clear when a friend has read your message."
     }
@@ -884,7 +1132,10 @@
   "decafd1": [
     {
       "title": "Deleted messages stay deleted across your devices",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "When your linked devices catch up with each other, PrivCord also carries over which messages you deleted.",
       "why": "An older device should not bring a deleted message back into your chat history."
     }
@@ -892,7 +1143,11 @@
   "11ef243": [
     {
       "title": "App updates refuse older versions",
-      "areas": ["android", "windows", "security"],
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
       "changed": "PrivCord checks that an offered update is newer than the version you have.",
       "why": "An older version could bring back problems that your current version already fixed."
     }
@@ -900,7 +1155,10 @@
   "6a2da26": [
     {
       "title": "A simpler Settings page",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "The app groups related preferences together and reduces clutter in Settings.",
       "why": "You can find everyday settings without sorting through as many options."
     }
@@ -908,7 +1166,11 @@
   "961b599": [
     {
       "title": "More privacy when connecting and showing notifications",
-      "areas": ["android", "windows", "security"],
+      "areas": [
+        "android",
+        "windows",
+        "security"
+      ],
       "changed": "PrivCord shares less information with the services that help devices connect, and new installs hide message previews by default.",
       "why": "Connection services and people near your screen need less information about your conversations."
     }
@@ -916,7 +1178,9 @@
   "30d0545": [
     {
       "title": "Less clutter while chatting on Android",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Removed the pop-up shown after sending and fixed the extra space above chats.",
       "why": "You have more room to read and can keep your attention on the conversation."
     }
@@ -924,7 +1188,10 @@
   "4429071": [
     {
       "title": "The Android update button no longer closes the app",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Tapping Install on a downloaded update now opens Android’s installer.",
       "why": "The app could close before you had a chance to install the update."
     }
@@ -932,7 +1199,9 @@
   "027cf4b": [
     {
       "title": "Android shows update download progress",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "A small indicator shows how far an update download has progressed.",
       "why": "It’s easier to tell that the download is still moving without interrupting what you’re doing."
     }
@@ -940,7 +1209,10 @@
   "aba7fa9": [
     {
       "title": "Android device linking is less likely to get stuck",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Fixed an issue that left the linking screen waiting even after the new device tried to connect.",
       "why": "You can finish adding another device without starting the whole process again."
     }
@@ -948,7 +1220,9 @@
   "1c524c1": [
     {
       "title": "Windows shows updates during setup too",
-      "areas": ["windows"],
+      "areas": [
+        "windows"
+      ],
       "changed": "The update notice can appear on the setup screens as well as in chats.",
       "why": "You can install a setup fix even if you haven’t finished setting up the app yet."
     }
@@ -956,7 +1230,10 @@
   "4d307fa": [
     {
       "title": "You can get update notices without restarting",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "PrivCord checks for updates again when you return to the app and while it stays open.",
       "why": "Leaving PrivCord open for a long time should not delay update notices."
     }
@@ -964,7 +1241,10 @@
   "52a8bf4": [
     {
       "title": "PrivCord has a new app icon",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "Android and Windows now show the teal PrivCord chat icon.",
       "why": "The same icon makes the app easier to recognize on your phone and computer."
     }
@@ -972,7 +1252,10 @@
   "69ac8ae": [
     {
       "title": "You can update PrivCord from inside the app",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "PrivCord can show when a new version is available and help you install it.",
       "why": "You don’t have to keep returning to the website to check for a newer version."
     }
@@ -980,7 +1263,10 @@
   "3e5a6d1": [
     {
       "title": "Send larger files without starting over after a disconnect",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "PrivCord supports files up to 50 MB, and a transfer can pick up where it left off after reconnecting.",
       "why": "A brief connection drop shouldn’t make you send the entire file again."
     }
@@ -988,7 +1274,10 @@
   "da06934": [
     {
       "title": "New looks for your chats",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "The built-in themes have refreshed colors.",
       "why": "You can choose a look that’s easier to read or better suits your preferences."
     }
@@ -996,7 +1285,10 @@
   "ca1c39b": [
     {
       "title": "More ways to organize chats and manage interruptions",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "You can pin or archive chats, mute them for a while, set quiet hours, and choose from simpler send-later options.",
       "why": "Important conversations stay easy to find, and messages can wait when you’re busy."
     }
@@ -1004,7 +1296,10 @@
   "89493b6": [
     {
       "title": "Link a device by scanning a code",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "Your new device shows a QR code. Scan it with your phone, then type the six digits shown on your phone into the new device.",
       "why": "It’s a simpler way to add a trusted device to your account."
     }
@@ -1012,7 +1307,10 @@
   "7eecd15": [
     {
       "title": "Text is easier to read across themes",
-      "areas": ["android", "windows"],
+      "areas": [
+        "android",
+        "windows"
+      ],
       "changed": "Text colors have more contrast against chat and settings backgrounds.",
       "why": "You should be able to read labels and messages clearly in your preferred theme."
     }
@@ -1020,7 +1318,9 @@
   "f2fd306": [
     {
       "title": "PrivCord has a website",
-      "areas": ["site"],
+      "areas": [
+        "site"
+      ],
       "changed": "You can browse features and find app downloads in one place.",
       "why": "It’s easier to get started and share PrivCord with a friend."
     }
@@ -1721,13 +2021,21 @@
   "d6a5218": [
     {
       "title": "A new look: black, grey and one yellow",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "PrivCord now looks like this website: ink and bone with a single signal yellow for your messages, the main buttons and unread counts. The app icon is the yellow P, and friends' avatars are quiet grey circles. Other accent colours are still in Settings > Appearance.",
       "why": "The apps, the icon and the website now look like one product."
     },
     {
       "title": "A simpler chat list and message box",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "The chat list has Unread, People and Groups filters and one New chat menu. The message box is a single rounded field with attach, a mic that turns into send, and a clear notice when a message was not delivered. Settings pages have titles, and members in a group's details look like your friends list.",
       "why": "Desktop and Android now work the same way, laid out for each screen."
     }
@@ -1791,7 +2099,10 @@
   "3e51437": [
     {
       "title": "The desktop app sends and saves files up to 2 GB",
-      "areas": ["windows", "linux"],
+      "areas": [
+        "windows",
+        "linux"
+      ],
       "changed": "A file of up to 2 GB goes to a friend in a direct chat, read from disk a piece at a time. Saving a big file opens the system save window and writes it straight to disk. Groups still take 50 MB and phones 500 MB.",
       "why": "Big videos and archives can be shared directly without running out of memory."
     }
@@ -1799,7 +2110,12 @@
   "5c343d4": [
     {
       "title": "Sturdier connections on your network",
-      "areas": ["android", "windows", "linux", "server"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "server"
+      ],
       "changed": "Someone on the same Wi-Fi who opens connections and says nothing can no longer hold up your devices finding each other. A relay can no longer make the desktop app buffer huge messages, a slow server can no longer keep \"Use my server\" waiting for ever on Android, and the self-hosted server checks its router's address exactly before opening ports. When a relay restarts, devices now come back a little apart instead of all at the same instant. The server's call relay (TURN) no longer lets one network address take all of its relay ports. It also refuses a call-relay login lifetime too short for the apps to renew in time.",
       "why": "Connections stay quick and predictable on shared networks and with misbehaving servers."
     }
@@ -1807,13 +2123,17 @@
   "438ef96": [
     {
       "title": "Attach files and photos from any app",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "Attaching now opens Android's document picker, so you can choose a photo or file from any app, not only the gallery. The gap beside the attach button is gone, and voice notes are a play button and waveform with a plain speed control.",
       "why": "Picking a file from Downloads used to return you to the chat without sending it, and the voice-note bubble took more room than it needed."
     },
     {
       "title": "Recovery phrase screen allows screenshots",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "The recovery phrase screen no longer asks you to tick a box before you can take a screenshot. Block screenshots in Settings still applies if you turn it on.",
       "why": "The extra checkbox was an extra step before you could save your words."
     }
@@ -1821,13 +2141,19 @@
   "500ef15": [
     {
       "title": "Advanced settings are always shown",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "The Show advanced settings switch is gone. Connection and Diagnostics are always in the list.",
       "why": "One less switch to find before reaching the settings you were looking for."
     },
     {
       "title": "Background runner is on by default and quieter",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "PrivCord keeps running in the background by default on a new install. Its notification is silent and has no status-bar icon, though Android still requires it to exist.",
       "why": "Messages arrive with the app closed without extra setup, and the notification stays out of the way."
     }
@@ -1835,7 +2161,12 @@
   "7b7675a": [
     {
       "title": "50 reliability and security fixes",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Clear local data on Android keeps your account. Restoring another recovery phrase on desktop asks before erasing chats. Groups, sync, backups, storage and the server handle bad or oversized data without losing information.",
       "why": "Several mistakes could lose a chat or an account, freeze a group, or leave data unprotected. These are now guarded."
     }
@@ -1843,7 +2174,12 @@
   "7cd579e": [
     {
       "title": "More reliability and security fixes",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Safety numbers can no longer be made to differ by re-encoding a key. Restoring another account's phrase on a linked computer warns first. Large files, backups and background delivery recover better from interruptions. Server certificates renew without stopping the server.",
       "why": "These closed rarer ways to lose data, break a transfer or stop delivery."
     }
@@ -1851,7 +2187,12 @@
   "ebad12c": [
     {
       "title": "Background runner on for new installs, lost sync replies, and old transfers",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "New Android installs now start with the background runner on. A device whose reply to a sync check was lost now answers when the check is retried. Old paused or failed uploads stay in the transfers list instead of dropping off after 1,000 rows.",
       "why": "The new default did not reach new installs, a lost reply left a device unconfirmed, and old unfinished uploads could be hidden."
     }
@@ -1859,13 +2200,20 @@
   "8b4fa66": [
     {
       "title": "Download progress fills the whole button",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "While an update downloads on Android, the whole Install button now fills with colour from left to right, in place of a thin line along its bottom edge.",
       "why": "The thin line was hard to see."
     },
     {
       "title": "Groups agree on which events to keep, and fewer lost files and replies",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Two devices that receive the same flood of group events in a different order now keep the same ones. On the desktop, dropping a file outside the message box no longer replaces the app with the file, and files that could not be sent now say so. On Android, a notification reply that app lock stopped now shows \"Reply not sent\".",
       "why": "Devices could disagree about a group, a stray drop could take over the window, and some files and replies were lost without a word."
     }
@@ -1873,7 +2221,10 @@
   "visible-buttons-background-runner": [
     {
       "title": "Outlined buttons are visible, and Android keeps running in the background by default",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Outlined buttons on dark themes, such as \"Why am I not receiving?\", now have a clear border, and tonal buttons have a stronger fill. The Android background runner is switched on once for everyone who had it off; if you turn it off later, that choice is kept. The delivery warning now points to \"Always connected\" under Background delivery.",
       "why": "The buttons were almost invisible on dark themes, and the old default left many phones without background delivery."
     }
@@ -1881,7 +2232,9 @@
   "lower-battery-background-runner": [
     {
       "title": "The Android background runner uses less battery",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "With the screen off, PrivCord now checks its relay connections every minute on Wi-Fi and every two minutes on mobile data, and less often again after an hour with no messages. With the app open it still checks every 30 seconds.",
       "why": "Each check wakes the phone's radio, which was the runner's main battery cost."
     }
@@ -1889,7 +2242,11 @@
   "display-name-updates-reach-friends": [
     {
       "title": "Friends see your new display name",
-      "areas": ["android", "windows", "linux"],
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
       "changed": "When you change your display name, friends who already have you now see the new name, straight away if you are connected and otherwise the next time they are online. A name a friend gave you themselves is kept.",
       "why": "The name only went out on invite cards, so friends who had already added you kept the old one for good."
     }
@@ -1897,7 +2254,9 @@
   "type-at-to-mention-and-tappable-links": [
     {
       "title": "Type @ to mention someone, and links in messages open",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "In a group chat, typing @ now suggests members to mention, replacing the Mention button. Web addresses in messages are tappable and ask before opening.",
       "why": "The button was easy to miss, and links could not be opened from a message."
     }
@@ -1905,7 +2264,9 @@
   "take-a-photo-from-attach": [
     {
       "title": "Take a photo or pick from the gallery with the attach button",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "The attach button in a chat now offers Take a photo (opens the camera and sends the picture), Choose from gallery and Choose a file.",
       "why": "Sending a picture meant leaving the chat to take it first, and the file browser did not show the gallery."
     }
@@ -1913,7 +2274,9 @@
   "big-emoji-without-bubble": [
     {
       "title": "A message of just emoji shows large, without a bubble",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "A message that is only one to three emoji is now drawn large with no bubble around it; its time and delivery ticks sit in a small pill underneath.",
       "why": "Emoji sent on their own looked small and lost inside a text bubble."
     }
@@ -1921,7 +2284,9 @@
   "592d8bd": [
     {
       "title": "Send an image you copied, and clearer waiting messages",
-      "areas": ["android"],
+      "areas": [
+        "android"
+      ],
       "changed": "When an image is on the clipboard, the chat offers a Send the copied image button. A file that has not started arriving says Waiting for the sender instead of 0%, and a message nobody has received yet says Waiting for N to come online.",
       "why": "The text field cannot take a pasted picture, and a bare 0% or Delivered to 0 of 3 looked like a stuck transfer."
     }
@@ -1929,7 +2294,10 @@
   "read-messages-clear-notifications-and-no-floods": [
     {
       "title": "Reading a chat clears its notification, and catching up no longer floods you",
-      "areas": ["android", "desktop"],
+      "areas": [
+        "android",
+        "desktop"
+      ],
       "changed": "Opening a chat on Android removes its notification from the shade, and tapping a notification opens the app in its own task. When many messages arrive at once, only the first few make a sound on Android, and the desktop shows three notifications and then one summary.",
       "why": "Notifications stayed after the messages were read, and syncing after being offline buried the screen in alerts."
     }
@@ -1937,73 +2305,127 @@
   "daily-bug-hunt-2026-12-15": [
     {
       "title": "Reconnects, early messages and delivery states are more reliable",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "A reconnecting friend no longer stalls on Connecting when their handshake arrives early. A message that arrives before its keys gets another try when the relay hands it over again, and messages to a friend who stays offline keep being re-posted. A message already delivered no longer flips to Failed when another of the friend's devices declines it, and restoring the same backup twice does not send old messages again.",
       "why": "These races could leave chats stuck, drop early messages until a restart, or show a false failure."
     },
     {
       "title": "Emergency chat deletion also clears the sync history",
-      "areas": ["android", "windows", "linux", "security", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "security",
+        "fix"
+      ],
       "changed": "Deleting a chat with the emergency option now records each message as deleted, so its text leaves this device's sync history and later encrypted snapshots.",
       "why": "The text stayed in the sync log and was copied into new snapshots after the chat was gone from the screen."
     },
     {
       "title": "Notifications: no floods from the tray, nothing left after clearing a chat",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "With the desktop window closed to the tray, a backlog shows three notifications and then one summary. On Android, clearing a chat, leaving a group, removing a friend or deleting a message also removes the chat's notification. The copied-image button only checks whether an image is on the clipboard, without reading it.",
       "why": "Waking with a backlog showed one notification per message, old message text stayed readable in the shade, and Android kept saying the app pasted from the clipboard."
     },
     {
       "title": "Steadier desktop connections and account removal",
-      "areas": ["windows", "linux", "fix"],
+      "areas": [
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Changing a setting such as the theme no longer reconnects every relay, local network sync starts again after relinking, and a computer removed from the account by another device goes back to the start screen.",
       "why": "Connections being set up could stall on any settings change, LAN sync could stay off, and a removed computer showed an empty chat list until restarted."
     },
     {
       "title": "Android: clearer file states and no lost photos",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Your own file waiting for an offline friend says Waiting for them to come online, a big file under 1% shows its progress, and a photo taken from the attach menu is saved to your gallery when it cannot be sent.",
       "why": "Outgoing files said Waiting for the sender, and a photo whose send failed was deleted."
     },
     {
       "title": "Server: one address cannot fill the store or exhaust memory",
-      "areas": ["server", "security", "fix"],
+      "areas": [
+        "server",
+        "security",
+        "fix"
+      ],
       "changed": "Each sending address may hold at most a sixteenth of the offline-message store, one subscription replays at most a quarter of a connection's output limit, a connection over its limit is closed at once, and a full Nostr store removes only the oldest events it needs.",
       "why": "One address could fill the store for a week, repeated subscriptions could run the server out of memory, and a full Nostr store slowed every request."
     },
     {
       "title": "Files and groups: no stuck transfers, no lost resumes, less resent",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "A file transfer that has gone quiet for a minute is set aside so the next one can start, a paused download is no longer thrown away while it is still being offered, dropping a download removes its saved pieces, and deleting a message also removes a file it was still receiving. Group changes already delivered are not sent again, and the group outbox is tidied after a successful sync.",
       "why": "A stalled transfer could block every later file from that friend, resumes could start over, and leftover pieces stayed on disk."
     },
     {
       "title": "Fewer crashes and lost words on Android and desktop",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "On Android, a relay that closes the connection politely is noticed at once, and a call link closed mid-setup no longer crashes the app. On the desktop, text typed while a message is sending is kept, a double click on Send later schedules once, and the draft is no longer rewritten on every incoming update.",
       "why": "The phone could stop receiving for minutes after a relay restart, a rare native crash could close the app, and quick follow-up lines could vanish."
     },
     {
       "title": "Server: TURN relay ports are shared fairly",
-      "areas": ["server", "security", "fix"],
+      "areas": [
+        "server",
+        "security",
+        "fix"
+      ],
       "changed": "One address may hold at most a sixteenth of the TURN relay ports, and the relay drops packets aimed at ports on its own address that no call is using.",
       "why": "A handful of addresses could take every relay port, and a phone could aim traffic at other services on the server's own address."
     },
     {
       "title": "Restoring another account on a computer starts clean",
-      "areas": ["windows", "linux", "security", "fix"],
+      "areas": [
+        "windows",
+        "linux",
+        "security",
+        "fix"
+      ],
       "changed": "Restoring a different recovery phrase now also turns off the previous person's automatic backups and removes their display name and relay login. Stopping the app while it is still starting no longer leaves the engine running, and cancelling a Bluetooth connection stops it at once.",
       "why": "The new person's chats could be backed up into the previous person's folder with their passphrase, and a cancelled Bluetooth scan could still connect."
     },
     {
       "title": "Android: safer group creation, shares and deletes",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Turning the phone while a group is being created no longer lets you create it twice, a new share starts with no chat picked, and Delete for everyone asks before it removes the message for everyone.",
       "why": "A second tap after rotating made a second group, a share could go to the chat picked for the previous one, and one mis-tap deleted a message from everyone's phone."
     },
     {
       "title": "Read times stay put and unread badges clear at once",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "The time a friend read your message is the first time they read it, and opening a direct chat clears its unread badge in the chat list straight away.",
       "why": "The read time moved later with every repeated receipt, and the badge stayed until something else changed."
     }
@@ -2163,43 +2585,76 @@
   "daily-bug-hunt-2026-12-17": [
     {
       "title": "Linked play starts and ends cleanly",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Opening a game with a friend you are already connected to now starts instead of timing out, a game your friend closed no longer comes back after a reconnect, Android no longer leaves games stuck as running when busy, a busy moment on the desktop closes the game cleanly instead of failing, and game frames no longer flood the diagnostic log or the desktop's memory.",
       "why": "Games could time out, restart on their own or slow the app down."
     },
     {
       "title": "Messages, reactions and friend requests",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "A reaction removed while a friend was offline now goes from their side too, a message deleted for yourself stays gone, a friend request turned down with Not them stays away for a day instead of every minute, keys a new friend sent before you added them arrive without a restart, a friend removed and added again shows their new name, and relay waits no longer grow memory.",
       "why": "Removed things could come back and requests could keep popping up."
     },
     {
       "title": "Files arrive or stop as they should",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "A file deleted by its sender while arriving stops and leaves nothing behind, group files reach someone who just joined at once, a group file one member has no room for no longer shows as failed, a file that resumes after a day no longer fails at the end, finished or refused sends no longer leave a stuck progress bar, and large files copying between your devices stop when their chat is erased.",
       "why": "Files could get stuck, fail, or stay on disk after deletion."
     },
     {
       "title": "Device linking and sync",
-      "areas": ["android", "windows", "linux", "fix", "security"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix",
+        "security"
+      ],
       "changed": "A failed disk write while linking no longer leaves a device half-linked, Keep it cancels every request to remove a device, messages a linked device hears about before their friend or group are no longer lost, removing a friend removes the chat on your other devices, and old sync snapshots holding deleted messages are cleared.",
       "why": "Linked devices could lose messages, disagree, or keep deleted text."
     },
     {
       "title": "Desktop privacy and safety fixes",
-      "areas": ["windows", "linux", "fix", "security"],
+      "areas": [
+        "windows",
+        "linux",
+        "fix",
+        "security"
+      ],
       "changed": "Tray notifications hide message text when previews are off even without a keychain, the quick-send popup is hidden from screen capture, files dropped on the locked app are ignored, Erase everything can no longer write old settings back, closing the link window really cancels linking, a draft typed just before closing is kept, dropping several files where one is too big sends none twice, and a stale Remove member confirm no longer stays armed.",
       "why": "Private content could show or be sent from the lock screen, and actions could misfire."
     },
     {
       "title": "Android fixes",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Replying from a notification works for groups joined in the background and shows their name, closing the app just after a background check keeps the connection for its grace minute, and turning the phone while picking a backup or diagnostics file no longer loses the passphrase or leaves an empty file.",
       "why": "Replies, backups and exports could quietly fail."
     },
     {
       "title": "Self-hosted server fixes",
-      "areas": ["server", "fix", "security"],
+      "areas": [
+        "server",
+        "fix",
+        "security"
+      ],
       "changed": "The admin API log no longer grows without limit, interrupted backups no longer leave hidden copies, a failed copy to a full drive is cleaned up, S3 backups no longer report false failures and old ones are pruned, a tunnel stuck mid-handshake reconnects by itself, and repeated requests to vanish can no longer grow the relay's memory and disk.",
       "why": "A server could fill its disk, report false failures or stay unreachable."
     }
@@ -2207,33 +2662,66 @@
   "491041c": [
     {
       "title": "Deletes and reactions reach friends through the relay",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Delete for everyone and reactions now reach friends you only reach through a relay, not only friends with a direct link. A scheduled message that can no longer be sent, for example after you were removed from the group, now tells you instead of quietly disappearing.",
       "why": "A deleted message or a reaction could stay on a friend's screen, and a scheduled message could vanish unsent without a word."
     },
     {
       "title": "Names, receipts and linked devices stay right",
-      "areas": ["android", "windows", "linux", "fix"],
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "A new name reaches friends after the clock was set back or when you rename twice in a few days, group message details list each member, erasing a chat also erases its delivery records, a newly linked device no longer asks for the same old files forever, device removals and group changes made just before closing are not lost, and a dismissed old group stays dismissed.",
       "why": "Friends could see an old name, details could be wrong, and some changes never reached your other devices."
     },
     {
       "title": "Desktop: typing, dialogs and settings",
-      "areas": ["windows", "linux", "fix"],
+      "areas": [
+        "windows",
+        "linux",
+        "fix"
+      ],
       "changed": "Enter while typing Chinese, Japanese or Korean picks the word instead of sending, the new-messages button counts every message, Escape closes a full-screen photo, dialogs that open while the app is locked ignore the keyboard, Ctrl+K lists only people you can message, settings checkups update at once, saving to a folder that can't be written says so, backups keep running after a clock change, and turning the local network off shows the other device as no longer linked.",
       "why": "Messages could be sent half typed, and several screens showed stale or wrong information."
     },
     {
       "title": "Android: media, rotation and updates",
-      "areas": ["android", "fix"],
+      "areas": [
+        "android",
+        "fix"
+      ],
       "changed": "Voice notes and short videos no longer load forever, avatars for names that start with an emoji show properly, turning the phone during a manual connection keeps the codes, photos over 48 MB send like any big file, and an update that fails its check says so.",
       "why": "Media could hang, codes were lost and the error messages were wrong."
     },
     {
       "title": "Server: fair limits and safer restores",
-      "areas": ["server", "security", "fix"],
+      "areas": [
+        "server",
+        "security",
+        "fix"
+      ],
       "changed": "Fake call relay logins in someone else's name no longer use up their slots, IPv4 visitors on a dual-stack server are no longer counted as one, deletions survive a restart, a second restore with settings works, the TURN TLS port is opened on the router too, and the last owner who can sign in to the admin panel cannot be removed.",
       "why": "One visitor could lock out others, and some server owners could lose deletions or access."
+    }
+  ],
+  "request-to-chat": [
+    {
+      "title": "Ask people from your groups to chat",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "People you only know from a group now have a Request to chat button. The request waits up to a week; they accept or say Not them. A new setting turns requests off, and then senders are not told.",
+      "why": "Group-only contacts could not become friends unless you met in person to swap invites."
     }
   ]
 }
