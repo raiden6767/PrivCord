@@ -127,6 +127,10 @@ pub(super) struct InviteState {
     declined: VecDeque<(UserId, i64)>,
     /// People from a group we asked to chat, and when each ask runs out (a week: how long the relay keeps it).
     chat_asked: BTreeMap<UserId, i64>,
+    /// When each request to chat we received runs out (a week after it arrived).
+    request_until: BTreeMap<UserId, i64>,
+    /// Acceptances we still have to get to the person who asked (retried until they go through, or a week).
+    accept_owed: BTreeMap<UserId, i64>,
     /// When each friend's connection was last reset by hand: tapping again within a few seconds does nothing (each reset
     /// tears down the try the last one started).
     repaired_at: BTreeMap<UserId, i64>,
@@ -231,6 +235,8 @@ impl Core {
                 safety_number,
             },
         );
+        let until = self.now() + CHAT_ASK_FOR_MS;
+        self.invites.request_until.insert(from.clone(), until);
         self.persist_pending();
         self.hub
             .publish(EngineEvent::InviteRequest { uid: from.clone() });
@@ -238,7 +244,16 @@ impl Core {
 
     /// They said yes to our request to chat: they are a friend now.
     pub(super) fn on_chat_accept(&mut self, from: &UserId, card_text: &str) {
-        if self.invites.chat_asked.remove(from).is_none() {
+        // The card must be the sender's own, with the keys we already hold for them: a group member cannot answer
+        // with someone else's card and make that person a friend.
+        let same = ContactCard::decode(card_text).is_some_and(|c| {
+            &c.uid == from
+                && self
+                    .contacts
+                    .get(from)
+                    .is_some_and(|k| k.contact.card.sign == c.card.sign)
+        });
+        if !same || self.invites.chat_asked.remove(from).is_none() {
             return;
         }
         if self
@@ -247,6 +262,29 @@ impl Core {
         {
             self.persist_pending();
             self.hub.publish(EngineEvent::InviteChanged);
+        }
+    }
+
+    /// Tell the people whose request we accepted (tried again each round until it goes through).
+    fn send_owed_accepts(&mut self) {
+        let now = self.now();
+        let owed: Vec<UserId> = self.invites.accept_owed.keys().cloned().collect();
+        for uid in owed {
+            let until = self.invites.accept_owed.get(&uid).copied().unwrap_or(0);
+            let sent = until > now
+                && self
+                    .own_card(self.display_name.clone().as_deref())
+                    .ok()
+                    .is_some_and(|card| {
+                        self.put_chat_message(
+                            &uid,
+                            &serde_json::json!({ "t": "chat_accept", "card": card }),
+                        )
+                        .is_ok()
+                    });
+            if sent || until <= now {
+                self.invites.accept_owed.remove(&uid);
+            }
         }
     }
 
@@ -703,6 +741,28 @@ impl Core {
                     }
                 }
             }
+            for (uid, until) in saved
+                .get("owed")
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(until), Ok(uid)) = (until.as_i64(), UserId::new(uid)) {
+                    if until > now {
+                        self.invites.accept_owed.entry(uid).or_insert(until);
+                    }
+                }
+            }
+            for uid in self.invites.requests.keys().cloned().collect::<Vec<_>>() {
+                if self.contacts.contains_key(&uid) {
+                    let until = saved
+                        .get("requestUntil")
+                        .and_then(|m| m.get(uid.as_str()))
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(now + CHAT_ASK_FOR_MS);
+                    self.invites.request_until.insert(uid, until);
+                }
+            }
             // Added to what was turned down before this first load (a request can arrive before the first tick).
             for (uid, until) in saved
                 .get("declined")
@@ -756,6 +816,18 @@ impl Core {
             .iter()
             .map(|(u, until)| (u.to_string(), serde_json::json!(until)))
             .collect();
+        let owed: serde_json::Map<String, serde_json::Value> = self
+            .invites
+            .accept_owed
+            .iter()
+            .map(|(u, until)| (u.to_string(), serde_json::json!(until)))
+            .collect();
+        let request_until: serde_json::Map<String, serde_json::Value> = self
+            .invites
+            .request_until
+            .iter()
+            .map(|(u, until)| (u.to_string(), serde_json::json!(until)))
+            .collect();
         let declined: Vec<serde_json::Value> = self
             .invites
             .declined
@@ -766,7 +838,7 @@ impl Core {
         let bytes = serde_json::to_vec(
             &serde_json::json!({
                 "requests": requests, "hellos": hellos, "hellosStored": hellos_stored, "declined": declined,
-                "asked": asked,
+                "asked": asked, "owed": owed, "requestUntil": request_until,
             }),
         )
         .unwrap_or_default();
@@ -1038,13 +1110,12 @@ impl Core {
             .get(uid)
             .is_some_and(|c| c.stored.trust == ContactTrust::Introduced);
         let added = self.add_contact_from(&text, ContactTrust::Verified, None);
+        self.invites.request_until.remove(uid);
         if was_group && added.is_ok() {
-            if let Ok(card) = self.own_card(self.display_name.clone().as_deref()) {
-                let _ = self.put_chat_message(
-                    uid,
-                    &serde_json::json!({ "t": "chat_accept", "card": card }),
-                );
-            }
+            let until = self.now() + CHAT_ASK_FOR_MS;
+            self.invites.accept_owed.insert(uid.clone(), until);
+            self.send_owed_accepts();
+            self.persist_pending();
         }
         // A failed save (storage busy or full) must not lose the request: it stays to be accepted again. A forged card
         // (another signing key for a friend we hold) is not worth keeping.
@@ -1064,6 +1135,7 @@ impl Core {
     }
 
     pub fn dismiss_request(&mut self, uid: &UserId) {
+        self.invites.request_until.remove(uid);
         if self.invites.requests.remove(uid).is_some() {
             let until = self.now() + DECLINED_FOR_MS;
             self.invites.declined.retain(|(d, _)| d != uid);
@@ -1235,9 +1307,21 @@ impl Core {
         let now = self.now();
         let before = self.invites.chat_asked.len();
         self.invites.chat_asked.retain(|_, until| *until > now);
-        if self.invites.chat_asked.len() != before {
+        let stale: Vec<UserId> = self
+            .invites
+            .request_until
+            .iter()
+            .filter(|(_, until)| **until <= now)
+            .map(|(u, _)| u.clone())
+            .collect();
+        for uid in &stale {
+            self.invites.request_until.remove(uid);
+            self.invites.requests.remove(uid);
+        }
+        if self.invites.chat_asked.len() != before || !stale.is_empty() {
             self.hub.publish(EngineEvent::InviteChanged);
         }
+        self.send_owed_accepts();
         self.send_hellos();
         let now = self.now();
         let _ = self.restore_active_invite(now);

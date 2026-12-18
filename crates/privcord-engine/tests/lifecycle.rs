@@ -2755,3 +2755,35 @@ fn an_acceptance_nobody_asked_for_is_ignored() {
         ContactTrust::Introduced
     );
 }
+
+#[test]
+fn a_request_left_unanswered_for_a_week_goes_away() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = group_pair(&clock);
+    a.core.request_chat(&b.uid).unwrap();
+    deliver(&mut a, &mut b);
+    assert_eq!(b.core.snapshot().requests.len(), 1);
+    clock.advance(8 * 24 * 3600 * 1000);
+    b.core.tick();
+    assert!(b.core.snapshot().requests.is_empty());
+}
+
+#[test]
+fn an_acceptance_that_could_not_be_sent_is_retried() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = group_pair(&clock);
+    a.core.request_chat(&b.uid).unwrap();
+    deliver(&mut a, &mut b);
+    b.transport.set_signal_fails(true);
+    b.core.accept_request(&a.uid).unwrap();
+    deliver(&mut b, &mut a);
+    assert_eq!(
+        a.core.snapshot().contacts[0].trust,
+        ContactTrust::Introduced
+    );
+    b.transport.set_signal_fails(false);
+    clock.advance(1_000);
+    b.core.tick();
+    deliver(&mut b, &mut a);
+    assert_eq!(a.core.snapshot().contacts[0].trust, ContactTrust::Verified);
+}
