@@ -2647,3 +2647,111 @@ fn reactions_and_delete_for_everyone_reach_a_friend_only_through_the_relay() {
         "Bob's copy is deleted"
     );
 }
+
+/// Hand every sealed message `from` posted to `to` (a relay that delivers all of it).
+fn deliver(from: &mut Node, to: &mut Node) {
+    for op in from.transport.drain_signals() {
+        if let SignalOp::Put { mailbox, blob, .. } = op {
+            to.core.signal_blob(&mailbox, &blob);
+        }
+    }
+}
+
+fn group_pair(clock: &Arc<FakeClock>) -> (Node, Node) {
+    let (mut a, mut b) = (node("req-a", clock), node("req-b", clock));
+    let (ac, bc) = (
+        a.core.own_card(Some("A")).unwrap(),
+        b.core.own_card(Some("B")).unwrap(),
+    );
+    a.core.add_contact(&bc, ContactTrust::Introduced).unwrap();
+    b.core.add_contact(&ac, ContactTrust::Introduced).unwrap();
+    a.transport.set_signaling(true);
+    b.transport.set_signaling(true);
+    (a, b)
+}
+
+#[test]
+fn a_request_to_chat_from_a_group_member_becomes_a_friend_when_accepted() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, b) = group_pair(&clock);
+    a.core.request_chat(&b.uid).unwrap();
+    assert!(a.core.snapshot().contacts[0].chat_requested);
+    // Posted live and as a copy the relay keeps for a week.
+    let ttls: Vec<u32> = a
+        .transport
+        .drain_signals()
+        .into_iter()
+        .filter_map(|o| match o {
+            SignalOp::Put { ttl_sec, .. } => Some(ttl_sec),
+            _ => None,
+        })
+        .collect();
+    assert!(ttls.contains(&(7 * 24 * 3600)), "{ttls:?}");
+    // Asking again does not post again.
+    a.core.request_chat(&b.uid).unwrap();
+    assert!(a.transport.drain_signals().is_empty());
+}
+
+#[test]
+fn a_chat_request_waits_for_the_receiver_and_acceptance_befriends_both() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = group_pair(&clock);
+    a.core.request_chat(&b.uid).unwrap();
+    deliver(&mut a, &mut b);
+    let reqs = b.core.snapshot().requests;
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].uid, a.uid);
+    assert!(reqs[0].in_group);
+    b.core.accept_request(&a.uid).unwrap();
+    assert_eq!(b.core.snapshot().contacts[0].trust, ContactTrust::Verified);
+    deliver(&mut b, &mut a);
+    let c = &a.core.snapshot().contacts[0];
+    assert_eq!(c.trust, ContactTrust::Verified);
+    assert!(!c.chat_requested);
+}
+
+#[test]
+fn a_chat_request_is_dropped_silently_when_requests_are_off_or_after_not_them() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = group_pair(&clock);
+    b.core.set_accept_requests(false).unwrap();
+    a.core.request_chat(&b.uid).unwrap();
+    deliver(&mut a, &mut b);
+    assert!(b.core.snapshot().requests.is_empty());
+    assert!(
+        b.transport.drain_signals().is_empty(),
+        "no answer, no receipt"
+    );
+    // Back on: a later request shows; "Not them" silences the sender for a day.
+    b.core.set_accept_requests(true).unwrap();
+    let (mut a, mut b2) = (a, b);
+    a.clock.advance(1);
+    a.core.tick();
+    // A new ask is possible once the old one is forgotten (here: it expires).
+    a.clock.advance(8 * 24 * 3600 * 1000);
+    a.core.tick();
+    assert!(!a.core.snapshot().contacts[0].chat_requested);
+    a.core.request_chat(&b2.uid).unwrap();
+    deliver(&mut a, &mut b2);
+    assert_eq!(b2.core.snapshot().requests.len(), 1);
+    b2.core.dismiss_request(&a.uid);
+    assert!(b2.core.snapshot().requests.is_empty());
+}
+
+#[test]
+fn an_acceptance_nobody_asked_for_is_ignored() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = group_pair(&clock);
+    // Bob accepts a request Alice never made (he has no request to accept, so build one by hand through a real ask).
+    a.core.request_chat(&b.uid).unwrap();
+    deliver(&mut a, &mut b);
+    b.core.accept_request(&a.uid).unwrap();
+    // Alice's ask expires before the answer arrives.
+    a.clock.advance(8 * 24 * 3600 * 1000);
+    a.core.tick();
+    deliver(&mut b, &mut a);
+    assert_eq!(
+        a.core.snapshot().contacts[0].trust,
+        ContactTrust::Introduced
+    );
+}

@@ -56,6 +56,9 @@ interface ChatEngineApi {
     /** Start the connection with a friend over (forget the keys exchanged, drop the link, ask again, dial at once). */
     suspend fun repairFriend(uid: String): Result<Unit> = Result.failure(IllegalStateException("Not available."))
     fun setGroupOnly(value: Boolean)
+    /** Ask a person from a group to become a friend; they decide, and the request waits a week. */
+    suspend fun requestChat(uid: String): Result<Unit>
+    fun setAcceptRequests(value: Boolean)
     suspend fun createGroup(name: String, memberUids: List<String>): Result<String>
     suspend fun addToGroup(groupId: String, uids: List<String>): Result<Unit>
     suspend fun removeFromGroup(groupId: String, uid: String): Result<Unit>

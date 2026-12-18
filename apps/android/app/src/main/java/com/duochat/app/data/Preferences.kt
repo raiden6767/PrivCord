@@ -26,6 +26,8 @@ data class AppSettings(
      * and they get yours, but neither of you can start a direct chat unless you swap invites yourselves.
      */
     val groupOnly: Boolean = false,
+    /** People you only know from a group may send you a "request to chat" (you decide). On unless turned off. */
+    val acceptRequests: Boolean = true,
     /** Relay messages for nearby phones over Bluetooth (multi-hop mesh). Off by default: it keeps Bluetooth busy. */
     val mesh: Boolean = false,
     /** Keep PrivCord running in the background (shows a small permanent notification) so messages arrive with the app closed. */
@@ -115,7 +117,7 @@ class SettingsRepository(context: Context) {
         .put("theme", s.theme).put("accent", s.accent).put("palette", s.palette)
         .put("notificationsEnabled", s.notificationsEnabled).put("notificationPreviews", s.notificationPreviews)
         .put("peerNickname", s.peerNickname).put("displayName", s.displayName)
-        .put("groupOnly", s.groupOnly).put("mesh", s.mesh).put("keepRunning", s.keepRunning).put("bgDefaultOn", true)
+        .put("groupOnly", s.groupOnly).put("acceptRequests", s.acceptRequests).put("mesh", s.mesh).put("keepRunning", s.keepRunning).put("bgDefaultOn", true)
         .put("periodicDelivery", s.periodicDelivery).put("pushDelivery", s.pushDelivery)
         .put("pushEndpoint", s.pushEndpoint).put("pushSecret", s.pushSecret)
         .put("panicWipe", s.panicWipe).put("appLock", s.appLock)
@@ -165,6 +167,7 @@ class SettingsRepository(context: Context) {
             peerNickname = o.optString("peerNickname", "").trim().take(40),
             displayName = o.optString("displayName", "").trim().take(40),
             groupOnly = o.optBoolean("groupOnly", false),
+            acceptRequests = o.optBoolean("acceptRequests", true),
             mesh = o.optBoolean("mesh", false),
             keepRunning = keepRunningFrom(o),
             periodicDelivery = o.optBoolean("periodicDelivery", false),

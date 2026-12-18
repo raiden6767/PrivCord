@@ -497,6 +497,13 @@ fun SettingsDialog(
                         )
                         Spacer(Modifier.height(10.dp))
                         ToggleRow(
+                            title = "Let people from my groups ask to chat",
+                            description = "They see a Request to chat button next to your name. You get the request in the app (it waits a week) and decide. Off: nobody can ask, and they are not told. Swapping invites still works.",
+                            checked = settings.acceptRequests,
+                            onChange = { value -> onUpdateSettings { copy(acceptRequests = value) } },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        ToggleRow(
                             "Panic wipe",
                             "Tap the \"Chats\" title on the home screen three times quickly and everything on this phone is erased at once, with no confirmation. Your 12 recovery words are the only way back, so keep them somewhere safe first.",
                             settings.panicWipe,

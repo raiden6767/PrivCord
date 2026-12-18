@@ -159,6 +159,8 @@ data class ContactView(
     val diagnosis: Diagnosis? = null,
     /** How far the connection has got (shown on the friend's details). */
     val stage: ConnectionStage? = null,
+    /** We asked this group member to chat and wait for their answer (up to a week). */
+    val chatRequested: Boolean = false,
 )
 
 data class MemberView(
@@ -307,7 +309,7 @@ enum class AnswerState { SENDING, SENT, FAILED }
 
 data class InviteAnswer(val uid: String, val name: String, val state: AnswerState, val error: String? = null)
 
-data class InviteRequest(val uid: String, val name: String, val safetyNumber: String)
+data class InviteRequest(val uid: String, val name: String, val safetyNumber: String, val inGroup: Boolean = false)
 
 data class PendingContact(val uid: String, val safetyNumber: String, val name: String?)
 

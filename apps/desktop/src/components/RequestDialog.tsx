@@ -21,11 +21,12 @@ export function RequestDialog({
   const error = failed?.uid === request.uid ? failed.message : null;
 
   return (
-    <Modal open onClose={() => engine.dismissRequest(request.uid)} title={`${request.name} used your invite`}>
+    <Modal open onClose={() => engine.dismissRequest(request.uid)} title={request.inGroup ? `${request.name} asked to chat` : `${request.name} used your invite`}>
       <div className="verify-panel">
         <ShieldIcon size={22} />
         <h3>Add {request.name}?</h3>
         <p className="muted">
+          {request.inGroup ? `You know ${request.name} from a group. Accepting makes you friends, so you can message each other directly. ` : ''}
           Only add them if you expected this. To be sure it is really them, read these numbers to {request.name} on a
           call or in person; they should see the same ones.
         </p>

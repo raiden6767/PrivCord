@@ -292,10 +292,11 @@ private fun RootScreen(viewModel: AppViewModel) {
     if (!locked) state?.requests?.firstOrNull()?.let { request ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { viewModel.dismissRequest(request.uid) },
-            title = { androidx.compose.material3.Text("${request.name} used your invite") },
+            title = { androidx.compose.material3.Text(if (request.inGroup) "${request.name} asked to chat" else "${request.name} used your invite") },
             text = {
                 androidx.compose.material3.Text(
-                    "Only add them if you expected this. To be sure it is really them, read these numbers to ${request.name} on a call or in person; they should see the same ones.\n\n${request.safetyNumber}",
+                    (if (request.inGroup) "You know ${request.name} from a group. Accepting makes you friends, so you can message each other directly. " else "") +
+                        "Only add them if you expected this. To be sure it is really them, read these numbers to ${request.name} on a call or in person; they should see the same ones.\n\n${request.safetyNumber}",
                 )
             },
             confirmButton = {
@@ -466,6 +467,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                         onLeave = { done -> viewModel.leaveGroup(id, done) },
                         onVerify = { friendDialog = it },
                         onMessage = { route = "chat:$it" },
+                        onRequestChat = { viewModel.requestChat(it) },
                         onLeft = { route = "chat:$id" },
                     )
                 }

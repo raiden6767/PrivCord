@@ -40,6 +40,8 @@ pub struct ContactView {
     pub can_message: bool,
     /// We added them from their card and they have not added us back yet: nothing can connect until they accept.
     pub awaiting_acceptance: bool,
+    /// We asked this group member to chat and wait for their answer (up to a week).
+    pub chat_requested: bool,
 }
 
 /// A group you are in.
@@ -163,6 +165,8 @@ pub struct RequestView {
     pub uid: UserId,
     pub name: String,
     pub safety_number: String,
+    /// They are in a group with us (we already hold them as "group only").
+    pub in_group: bool,
 }
 
 /// Did our own card reach the friend whose words we typed?

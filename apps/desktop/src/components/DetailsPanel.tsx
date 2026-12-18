@@ -10,6 +10,7 @@ export function DetailsPanel({
   engine,
   person,
   group,
+  contacts = [],
   onClose,
   onManual,
   onRemoved,
@@ -18,6 +19,8 @@ export function DetailsPanel({
   engine: ChatEngineApi | null;
   person: ContactView | null;
   group: GroupView | null;
+  /** To tell who can be asked to chat. */
+  contacts?: ContactView[];
   onClose: () => void;
   onManual: (uid: string) => void;
   onRemoved: () => void;
@@ -58,13 +61,19 @@ export function DetailsPanel({
                   m.addedByName ? `Added by ${m.addedByName}` : null,
                   m.isMe ? null : m.conn === 'connected' ? 'Connected' : m.conn === 'connecting' ? 'Connecting…' : 'Not connected',
                 ].filter(Boolean).join(' · ');
+                const asked = contacts.find((c) => c.uid === m.uid);
                 return (
                   <li key={m.uid}>
                     <Avatar name={m.name} size={42} online={m.conn === 'connected'} />
                     <div className="details-member">
                       <strong>{m.isMe ? 'You' : m.name}</strong>
                       {sub ? <span className="muted small">{sub}</span> : null}
-                      {!m.isMe && !m.canMessage ? <span className="muted small">Group only: no direct chat unless you swap invites</span> : null}
+                      {!m.isMe && !m.canMessage ? <span className="muted small">{asked?.chatRequested ? 'Request sent. They have a week to answer.' : 'Group only: no direct chat unless they accept a request or you swap invites'}</span> : null}
+                      {!m.isMe && !m.canMessage && asked && asked.trust === 'introduced' && !asked.chatRequested && engine ? (
+                        <button type="button" className="button secondary small" onClick={() => void engine.requestChat(m.uid).catch(() => undefined)}>
+                          Request to chat
+                        </button>
+                      ) : null}
                     </div>
                   </li>
                 );

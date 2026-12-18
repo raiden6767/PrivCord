@@ -53,6 +53,8 @@ const HELLO_FOR_MS: i64 = 30 * 24 * 3600 * 1000;
 const MAX_REQUESTS: usize = 20;
 /// People turned down with "Not them", remembered so their app's repeated requests (it asks for a month) stay away.
 const MAX_DECLINED: usize = 200;
+/// How long a "request to chat" waits for an answer (the relay keeps it this long).
+const CHAT_ASK_FOR_MS: i64 = HELLO_KEPT_TTL_SEC as i64 * 1000;
 /// How long a "Not them" holds. Closing the dialog by accident also turns a request down, so it comes back the next day
 /// instead of every minute, rather than never.
 const DECLINED_FOR_MS: i64 = 24 * 3600 * 1000;
@@ -123,6 +125,8 @@ pub(super) struct InviteState {
     hellos: BTreeMap<UserId, Hello>,
     /// Turned down (oldest first): their requests are dropped instead of asking again every few minutes.
     declined: VecDeque<(UserId, i64)>,
+    /// People from a group we asked to chat, and when each ask runs out (a week: how long the relay keeps it).
+    chat_asked: BTreeMap<UserId, i64>,
     /// When each friend's connection was last reset by hand: tapping again within a few seconds does nothing (each reset
     /// tears down the try the last one started).
     repaired_at: BTreeMap<UserId, i64>,
@@ -150,6 +154,100 @@ impl Core {
     /// We added this person from their card and they have not added us back yet (the request is still being sent).
     pub(super) fn awaiting_acceptance(&self, person: &UserId) -> bool {
         self.invites.hellos.contains_key(person)
+    }
+
+    /// We asked this group member to chat and they have not answered yet.
+    pub(super) fn chat_requested(&self, person: &UserId) -> bool {
+        self.invites.chat_asked.contains_key(person)
+    }
+
+    /// "Request to chat": ask a person we only know from a group to become a friend. The request is a sealed message
+    /// like any other (the relay sees who and when, not what) and waits for them a week. They decide; a refusal looks
+    /// the same as silence.
+    pub fn request_chat(&mut self, uid: &UserId) -> Result<(), ErrorCode> {
+        self.require_live()?;
+        let trust = self
+            .contacts
+            .get(uid)
+            .ok_or(ErrorCode::UnknownContact)?
+            .stored
+            .trust;
+        if trust != ContactTrust::Introduced || self.invites.chat_asked.contains_key(uid) {
+            return Ok(());
+        }
+        let card = self.own_card(self.display_name.clone().as_deref())?;
+        let payload = serde_json::json!({ "t": "chat_request", "card": card });
+        self.put_chat_message(uid, &payload)?;
+        let until = self.now() + CHAT_ASK_FOR_MS;
+        self.invites.chat_asked.insert(uid.clone(), until);
+        self.persist_pending();
+        self.hub.publish(EngineEvent::InviteChanged);
+        Ok(())
+    }
+
+    /// Live to whoever listens, and a copy the relay keeps for a week.
+    fn put_chat_message(
+        &mut self,
+        uid: &UserId,
+        payload: &serde_json::Value,
+    ) -> Result<(), ErrorCode> {
+        let live = self.put_sealed(uid, payload, PutKind::Sig, LIVE_TTL_SEC);
+        let kept = self.put_sealed(uid, payload, PutKind::Msg, HELLO_KEPT_TTL_SEC);
+        live.or(kept)
+    }
+
+    /// A group member asks to chat (opened and checked as coming from them). Refusals are silent: nothing is sent back.
+    pub(super) fn on_chat_request(&mut self, from: &UserId, card_text: &str) {
+        let Some(identity) = self.identity.as_ref() else {
+            return;
+        };
+        let known = self
+            .contacts
+            .get(from)
+            .map(|c| (c.stored.trust, c.contact.card.sign.clone()));
+        let Some((ContactTrust::Introduced, sign)) = known else {
+            return; // a friend already, or nobody we know
+        };
+        let Some(card) = ContactCard::decode(card_text) else {
+            return;
+        };
+        if !self.accept_requests
+            || &card.uid != from
+            || card.card.sign != sign
+            || self.is_declined(from)
+            || (self.invites.requests.len() >= MAX_REQUESTS
+                && !self.invites.requests.contains_key(from))
+        {
+            return;
+        }
+        let Ok(safety_number) = derive_safety_number(&identity.sign_public(), &card.card.sign)
+        else {
+            return;
+        };
+        self.invites.requests.insert(
+            from.clone(),
+            Request {
+                contact: card,
+                safety_number,
+            },
+        );
+        self.persist_pending();
+        self.hub
+            .publish(EngineEvent::InviteRequest { uid: from.clone() });
+    }
+
+    /// They said yes to our request to chat: they are a friend now.
+    pub(super) fn on_chat_accept(&mut self, from: &UserId, card_text: &str) {
+        if self.invites.chat_asked.remove(from).is_none() {
+            return;
+        }
+        if self
+            .add_contact_from(card_text, ContactTrust::Verified, None)
+            .is_ok()
+        {
+            self.persist_pending();
+            self.hub.publish(EngineEvent::InviteChanged);
+        }
     }
 
     /// A blob that could not be handled yet counts as new again when it is replayed (see `handle_own_blob`).
@@ -550,7 +648,11 @@ impl Core {
                 else {
                     continue;
                 };
-                if contact.uid == uid && !self.contacts.contains_key(&uid) {
+                let open = self
+                    .contacts
+                    .get(&uid)
+                    .is_none_or(|c| c.stored.trust == ContactTrust::Introduced);
+                if contact.uid == uid && open {
                     self.invites.requests.insert(
                         uid.clone(),
                         Request {
@@ -587,6 +689,18 @@ impl Core {
                             stored_at,
                         },
                     );
+                }
+            }
+            for (uid, until) in saved
+                .get("asked")
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(until), Ok(uid)) = (until.as_i64(), UserId::new(uid)) {
+                    if until > now {
+                        self.invites.chat_asked.entry(uid).or_insert(until);
+                    }
                 }
             }
             // Added to what was turned down before this first load (a request can arrive before the first tick).
@@ -636,6 +750,12 @@ impl Core {
             .map(|(u, h)| (u.to_string(), serde_json::json!(h.stored_at)))
             .collect();
         let now = self.now();
+        let asked: serde_json::Map<String, serde_json::Value> = self
+            .invites
+            .chat_asked
+            .iter()
+            .map(|(u, until)| (u.to_string(), serde_json::json!(until)))
+            .collect();
         let declined: Vec<serde_json::Value> = self
             .invites
             .declined
@@ -646,6 +766,7 @@ impl Core {
         let bytes = serde_json::to_vec(
             &serde_json::json!({
                 "requests": requests, "hellos": hellos, "hellosStored": hellos_stored, "declined": declined,
+                "asked": asked,
             }),
         )
         .unwrap_or_default();
@@ -912,7 +1033,19 @@ impl Core {
             .remove(uid)
             .ok_or(ErrorCode::InviteNotFound)?;
         let text = r.contact.card.encode()?;
+        let was_group = self
+            .contacts
+            .get(uid)
+            .is_some_and(|c| c.stored.trust == ContactTrust::Introduced);
         let added = self.add_contact_from(&text, ContactTrust::Verified, None);
+        if was_group && added.is_ok() {
+            if let Ok(card) = self.own_card(self.display_name.clone().as_deref()) {
+                let _ = self.put_chat_message(
+                    uid,
+                    &serde_json::json!({ "t": "chat_accept", "card": card }),
+                );
+            }
+        }
         // A failed save (storage busy or full) must not lose the request: it stays to be accepted again. A forged card
         // (another signing key for a friend we hold) is not worth keeping.
         if matches!(&added, Err(e) if !matches!(e, ErrorCode::InvalidCard | ErrorCode::OwnCard)) {
@@ -1099,6 +1232,12 @@ impl Core {
     /// Time passes: republish the open invite, expire it, give up on a search, stop listening after an answer.
     pub(super) fn tick_invites(&mut self) {
         self.persist_pending();
+        let now = self.now();
+        let before = self.invites.chat_asked.len();
+        self.invites.chat_asked.retain(|_, until| *until > now);
+        if self.invites.chat_asked.len() != before {
+            self.hub.publish(EngineEvent::InviteChanged);
+        }
         self.send_hellos();
         let now = self.now();
         let _ = self.restore_active_invite(now);
@@ -1166,6 +1305,7 @@ impl Core {
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| format!("Friend {}", short(uid))),
                 safety_number: r.safety_number.clone(),
+                in_group: self.contacts.contains_key(uid),
             })
             .collect();
         let answer = self

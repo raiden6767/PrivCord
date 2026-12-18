@@ -590,6 +590,16 @@ impl Core {
         let kind = text("t").unwrap_or("?").to_owned();
         self.diag("relay", "received", &format!("t={kind} from={from}"));
         match text("t") {
+            Some("chat_request") => {
+                if let Some(card) = text("card") {
+                    self.on_chat_request(&Self::person_of(&from), card);
+                }
+            }
+            Some("chat_accept") => {
+                if let Some(card) = text("card") {
+                    self.on_chat_accept(&Self::person_of(&from), card);
+                }
+            }
             Some("ready") => {
                 // They are online and waiting: if we dial, do it now.
                 self.reset_dial_backoff(Some(&from));

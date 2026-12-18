@@ -182,6 +182,7 @@ fun GroupDetailsScreen(
     onLeave: ((Result<Unit>) -> Unit) -> Unit,
     onVerify: (String) -> Unit,
     onMessage: (String) -> Unit,
+    onRequestChat: (String) -> Unit,
     onLeft: () -> Unit,
 ) {
     val group = state.groups.firstOrNull { it.groupId == groupId }
@@ -263,9 +264,15 @@ fun GroupDetailsScreen(
                                 modifier = Modifier.clickable { onVerify(member.uid) },
                             )
                         }
-                        if (!member.isMe && !member.canMessage) {
+                        if (!member.isMe && !member.canMessage && contact?.chatRequested == true) {
                             Text(
-                                "Group only: no direct chat unless you swap invites",
+                                "Request sent. They have a week to answer.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (!member.isMe && !member.canMessage) {
+                            Text(
+                                "Group only: no direct chat unless they accept a request or you swap invites",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -273,7 +280,9 @@ fun GroupDetailsScreen(
                         // Actions under the name, so the name keeps the full width on narrow phones and with large text.
                         val canMessage = !member.isMe && member.canMessage
                         val canRemove = group.iAmAdmin && group.iAmMember && !member.isMe
-                        if (canMessage || canRemove) Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val canAsk = !member.isMe && !member.canMessage && contact != null &&
+                            contact.trust == ContactTrust.INTRODUCED && !contact.chatRequested
+                        if (canMessage || canRemove || canAsk) Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (canMessage) androidx.compose.material3.FilledTonalButton(
                                 onClick = { onMessage(member.uid) },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
@@ -282,6 +291,10 @@ fun GroupDetailsScreen(
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                 ),
                             ) { Text("Message") }
+                            if (canAsk) androidx.compose.material3.FilledTonalButton(
+                                onClick = { onRequestChat(member.uid) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                            ) { Text("Request to chat") }
                             if (canRemove) TextButton(onClick = { removing = member }) {
                                 Text("Remove", color = MaterialTheme.colorScheme.error)
                             }

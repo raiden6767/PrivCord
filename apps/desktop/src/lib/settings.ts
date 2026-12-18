@@ -19,6 +19,8 @@ export interface AppSettings {
    * and they get yours, but neither of you can start a direct chat unless you swap invites yourselves.
    */
   groupOnly: boolean;
+  /** People you only know from a group may send you a "request to chat" (you decide). */
+  acceptRequests: boolean;
   /** Panic wipe: pressing Ctrl+Shift+Backspace three times quickly erases everything on this device, with no questions. */
   panicWipe: boolean;
   /** Look for a new version when the app starts (contacts GitHub; never while Hide my IP or Tor mode is on). */
@@ -47,6 +49,7 @@ const DEFAULTS: AppSettings = {
   palette: DEFAULT_PALETTE,
   displayName: '',
   groupOnly: false,
+  acceptRequests: true,
   panicWipe: false,
   updateChecks: true,
   updateSnoozedUntil: 0,
@@ -77,6 +80,7 @@ export function parseSettings(raw: string | null): AppSettings {
       showUnreadCount:
         typeof parsed.showUnreadCount === 'boolean' ? parsed.showUnreadCount : DEFAULTS.showUnreadCount,
       palette: typeof parsed.palette === 'string' && (parsed.palette === DEFAULT_PALETTE || themeById(parsed.palette)) ? parsed.palette : DEFAULT_PALETTE,
+      acceptRequests: typeof parsed.acceptRequests === 'boolean' ? parsed.acceptRequests : DEFAULTS.acceptRequests,
       groupOnly: typeof parsed.groupOnly === 'boolean' ? parsed.groupOnly : DEFAULTS.groupOnly,
       panicWipe: typeof parsed.panicWipe === 'boolean' ? parsed.panicWipe : DEFAULTS.panicWipe,
       updateChecks: typeof parsed.updateChecks === 'boolean' ? parsed.updateChecks : DEFAULTS.updateChecks,

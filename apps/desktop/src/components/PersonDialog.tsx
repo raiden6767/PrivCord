@@ -75,8 +75,21 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
           {!person.direct ? (
             <p className="muted small">
               You can talk in your shared groups, but not directly: one of you stays group-only. To message each
-              other directly, both add each other with an invite (Add a friend).
+              other directly, ask to chat or add each other with an invite (Add a friend).
             </p>
+          ) : null}
+          {!person.direct && person.trust === 'introduced' ? (
+            person.chatRequested ? (
+              <p className="muted small">Request sent. {person.name} has a week to answer.</p>
+            ) : (
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => void engine.requestChat(person.uid).catch((e) => setError(e instanceof Error ? e.message : 'Could not send the request.'))}
+              >
+                Request to chat
+              </button>
+            )
           ) : null}
         </div>
       </div>

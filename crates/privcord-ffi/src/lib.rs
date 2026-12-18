@@ -575,6 +575,8 @@ pub struct ContactDto {
     pub can_message: bool,
     /// We added them from their card and they have not added us back yet.
     pub awaiting_acceptance: bool,
+    /// We asked this group member to chat and wait for their answer (up to a week).
+    pub chat_requested: bool,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -802,6 +804,8 @@ pub struct RequestDto {
     pub uid: String,
     pub name: String,
     pub safety_number: String,
+    /// They are in a group with us.
+    pub in_group: bool,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -1247,6 +1251,16 @@ impl PrivcordEngine {
         Ok(pollster::block_on(
             self.handle.set_checked(&user(&uid)?, checked),
         )?)
+    }
+
+    /// Ask a person from a group to become a friend (they decide; the request waits a week).
+    pub fn request_chat(&self, uid: String) -> Result<(), FfiError> {
+        Ok(pollster::block_on(self.handle.request_chat(user(&uid)?))?)
+    }
+
+    /// Whether people from groups may ask to chat.
+    pub fn set_accept_requests(&self, value: bool) -> Result<(), FfiError> {
+        Ok(pollster::block_on(self.handle.set_accept_requests(value))?)
     }
 
     pub fn set_group_only(&self, value: bool) -> Result<(), FfiError> {
@@ -2593,6 +2607,7 @@ fn snapshot_dto(s: privcord_engine::Snapshot) -> SnapshotDto {
                 link: c.connection.into(),
                 can_message: c.can_message,
                 awaiting_acceptance: c.awaiting_acceptance,
+                chat_requested: c.chat_requested,
             })
             .collect(),
         channels: s.channels,
@@ -2608,6 +2623,7 @@ fn snapshot_dto(s: privcord_engine::Snapshot) -> SnapshotDto {
                 uid: r.uid.to_string(),
                 name: r.name,
                 safety_number: r.safety_number,
+                in_group: r.in_group,
             })
             .collect(),
         answer: s.answer.map(|a| AnswerDto {
