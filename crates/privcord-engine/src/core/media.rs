@@ -67,6 +67,10 @@ pub(super) struct MediaState {
     pub(super) bulk: bool,
     /// When (ms) the stored messages were last looked through for files this device lacks.
     history_checked: i64,
+    /// Files asked for by message id, and when: each is asked for again only after `ASK_AGAIN_MS`, so a look-through
+    /// that goes 50 at a time carries on after them instead of asking the same 50 again every minute when no device
+    /// holds them.
+    history_asked: HashMap<String, i64>,
     /// When (ms) each wanted file was last asked for from the other devices through the relay, and how many times.
     asked_relay: HashMap<String, (i64, u32)>,
     /// Messages whose upload trouble was already written to the log (once each, so a relay that keeps refusing does not flood it).
@@ -86,6 +90,7 @@ impl Default for MediaState {
             upload_trouble: std::collections::HashSet::new(),
             asked_relay: HashMap::new(),
             history_checked: 0,
+            history_asked: HashMap::new(),
             big: super::bigmedia::BigState::default(),
         }
     }
@@ -582,10 +587,17 @@ impl Core {
             return;
         };
         self.media.history_checked = now;
+        self.media
+            .history_asked
+            .retain(|_, at| now.saturating_sub(*at) < ASK_AGAIN_MS);
         let mut asked = 0usize;
         for row in rows {
             if row.message.kind != privcord_domain::message::MessageKind::File
                 || wanted.contains_key(row.message.message_id.as_str())
+                || self
+                    .media
+                    .history_asked
+                    .contains_key(row.message.message_id.as_str())
                 || self
                     .ports
                     .storage
@@ -602,6 +614,9 @@ impl Core {
                 break;
             }
             asked += 1;
+            self.media
+                .history_asked
+                .insert(row.message.message_id.as_str().to_owned(), now);
             let payload = serde_json::json!({ "t": "media-want", "id": row.message.message_id });
             for d in &others {
                 self.send_to_device(d, &payload);

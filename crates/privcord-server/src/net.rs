@@ -249,8 +249,10 @@ fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
 /// The address limits are counted against. An IPv6 visitor controls a whole /64, so that is what counts as one visitor
 /// (otherwise one machine could present billions of "different" addresses).
 pub fn ip_group(ip: std::net::IpAddr) -> std::net::IpAddr {
-    match ip {
-        std::net::IpAddr::V4(_) => ip,
+    // On a listener bound to `[::]` an IPv4 visitor arrives as `::ffff:a.b.c.d`: cutting that to its /64 made every IPv4
+    // visitor one and the same address (one block or one full quota shut all of them out).
+    match ip.to_canonical() {
+        v4 @ std::net::IpAddr::V4(_) => v4,
         std::net::IpAddr::V6(v6) => {
             let mut o = v6.octets();
             for b in o.iter_mut().skip(8) {
@@ -297,11 +299,12 @@ pub fn client_ip(
     // With a list, only those proxies are believed. With none, only a proxy on this machine or its own network is: a header
     // from an address on the internet could be anything the visitor wrote, and would let them pick the address that limits
     // and blocks are counted against.
+    let peer = addr.ip().to_canonical();
     let believe = trust_proxy
         && if trusted_proxies.is_empty() {
-            is_local(addr.ip())
+            is_local(peer)
         } else {
-            trusted_proxies.contains(&addr.ip())
+            trusted_proxies.contains(&peer) || trusted_proxies.contains(&addr.ip())
         };
     if believe {
         // A proxy may add a header line of its own instead of extending the visitor's: the LAST value is the one our
@@ -516,7 +519,9 @@ async fn join_challenge(
     if app.ip_blocked(ip) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let c = crate::abuse::make_challenge(&app.pow_secret, now_ms() / 1000, app.cfg.abuse.pow_bits);
+    let now = now_ms() / 1000;
+    let bits = app.guard.pow_bits(app.cfg.abuse.pow_bits, now);
+    let c = crate::abuse::make_challenge(&app.pow_secret, now, bits);
     Json(json!({ "nonce": c.nonce, "expires": c.expires, "bits": c.bits, "mac": c.mac }))
         .into_response()
 }
@@ -580,6 +585,9 @@ async fn join_post(
             app.cfg.abuse.pow_bits,
             now / 1000,
         ) {
+            if e == crate::abuse::BUSY {
+                return reply(StatusCode::SERVICE_UNAVAILABLE, e);
+            }
             app.strike(ip, "wrong sign-up proofs");
             return reply(StatusCode::BAD_REQUEST, e);
         }
@@ -1215,5 +1223,30 @@ mod outbox_tests {
         conn.send("late");
         assert_eq!(pending.load(Ordering::Acquire), 0);
         assert_eq!(total.load(Ordering::Acquire), 1000);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn ipv4_visitors_on_a_dual_stack_listener_stay_apart() {
+        let a: std::net::IpAddr = "::ffff:203.0.113.5".parse().unwrap();
+        let b: std::net::IpAddr = "::ffff:198.51.100.7".parse().unwrap();
+        assert_ne!(ip_group(a), ip_group(b));
+        assert_eq!(
+            ip_group(a),
+            "203.0.113.5".parse::<std::net::IpAddr>().unwrap()
+        );
+        // A proxy on this machine, seen through a dual-stack listener, is still this machine.
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let proxy: SocketAddr = "[::ffff:127.0.0.1]:5000".parse().unwrap();
+        assert_eq!(
+            client_ip(proxy, &h, true, "x-forwarded-for", &[]),
+            "198.51.100.7"
+        );
     }
 }

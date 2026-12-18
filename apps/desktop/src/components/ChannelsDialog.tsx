@@ -59,7 +59,7 @@ export function ChannelsDialog({
           aria-label="Channel name"
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && name.trim() && !busy) void join(name);
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && name.trim() && !busy) void join(name);
           }}
         />
       </label>

@@ -46,7 +46,17 @@ impl Core {
 
     /// Remember that `peer` (an address: `uid` or `uid.<device>`) answered `state` for our message `id`.
     pub(super) fn record_receipt(&mut self, id: &MessageId, peer: &UserId, read: bool) {
-        let device = Self::device_of(peer).unwrap_or(ACCOUNT_DEVICE).to_owned();
+        // In a group every member answers: members answering from their bare account address are told apart by who they
+        // are (all of them as "account" kept one row, and one member's "read" hid the others' answers).
+        let in_group = matches!(
+            self.messages.meta(id).map(|m| &m.conversation),
+            Some(ConversationId::Group(_))
+        );
+        let device = match Self::device_of(peer) {
+            Some(d) => d.to_owned(),
+            None if in_group => peer.to_string(),
+            None => ACCOUNT_DEVICE.to_owned(),
+        };
         let state = if read { "read" } else { "delivered" };
         let at = self.now();
         let mut all = self.load_receipts();
@@ -77,6 +87,21 @@ impl Core {
                 key: KV_RECEIPTS.into(),
                 value,
             }]);
+        }
+    }
+
+    /// Forgets the receipts of messages that are gone (a chat erased here): who got them and when is part of the chat.
+    pub(super) fn forget_receipts(&mut self, ids: &[MessageId]) {
+        let mut all = self.load_receipts();
+        let before = all.len();
+        all.retain(|(m, _)| !ids.iter().any(|id| id.as_str() == m));
+        if all.len() != before {
+            if let Ok(value) = serde_json::to_vec(&all) {
+                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                    key: KV_RECEIPTS.into(),
+                    value,
+                }]);
+            }
         }
     }
 

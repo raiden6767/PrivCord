@@ -435,6 +435,10 @@ impl SignalingMux {
         if l.state == State::Down {
             return out;
         }
+        // A link that stayed up earned a fresh start even if nothing ticked meanwhile (transport liveness asks for no tick).
+        if l.state == State::Open && now_ms.saturating_sub(l.opened_at) >= STABLE_AFTER_MS {
+            l.attempt = 0;
+        }
         l.state = State::Down;
         l.sub_retry.clear();
         if !stopped {

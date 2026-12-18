@@ -1010,6 +1010,10 @@ pub enum EventDto {
         reliable: bool,
         bytes: Vec<u8>,
     },
+    /// A scheduled message could not be sent for good (the friend or group is gone) and was taken off the list.
+    ScheduledDropped {
+        preview: String,
+    },
 }
 
 fn event_dto(e: EngineEvent) -> EventDto {
@@ -1155,6 +1159,7 @@ fn event_dto(e: EngineEvent) -> EventDto {
             reliable,
             bytes,
         },
+        EngineEvent::ScheduledDropped { preview } => EventDto::ScheduledDropped { preview },
     }
 }
 

@@ -673,6 +673,32 @@ fn a_link_that_stayed_up_starts_over_with_a_short_wait() {
     assert!(retried_after.unwrap() <= 1_200, "{retried_after:?}");
 }
 
+/// Android leaves liveness to OkHttp, so nothing asks for a tick while a link is up: a link that stayed up for an hour
+/// still earns a fresh start when it drops, instead of waiting out the backoff of failures from long before.
+#[test]
+fn a_link_that_stayed_up_starts_over_even_when_nothing_ticked_meanwhile() {
+    let mut m = SignalingMux::new(&MuxConfig {
+        relays: vec![RELAY.into()],
+        ..Default::default()
+    })
+    .with_transport_liveness();
+    m.subscribe(&mailbox_for("quiet"), 0);
+    let mut now = 0;
+    for _ in 0..5 {
+        m.socket_opened(RELAY, now);
+        now += 10;
+        m.socket_closed(RELAY, now);
+        now += 40_000;
+        m.tick(now);
+    }
+    m.socket_opened(RELAY, now);
+    assert_eq!(m.next_tick_at(), None, "an open link asks for no tick here");
+    now += 3_600_000;
+    m.socket_closed(RELAY, now);
+    let retry = m.next_tick_at().unwrap();
+    assert!(retry - now <= 1_250, "waited {} ms", retry - now);
+}
+
 #[test]
 fn a_subscription_the_relay_refuses_is_asked_again_later() {
     let mut m = SignalingMux::new(&MuxConfig {

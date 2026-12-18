@@ -86,7 +86,11 @@ class UpdateService : Service() {
                     UpdateSignal.download.value = UpdateDownload(message = "Downloaded. Confirm the install when Android asks.")
                 }
                 .onFailure {
-                    UpdateSignal.download.value = UpdateDownload(message = "The download was interrupted. Check your connection and tap Install again.")
+                    // A file that does not match its checksum is not a connection problem: say what really happened.
+                    val wrongFile = it is IllegalStateException && it.message?.contains("checksum") == true
+                    UpdateSignal.download.value = UpdateDownload(
+                        message = it.message?.takeIf { wrongFile } ?: "The download was interrupted. Check your connection and tap Install again.",
+                    )
                 }
             running = false
             stopForeground(STOP_FOREGROUND_REMOVE)

@@ -23,6 +23,8 @@ const DELETION_SNAPSHOT_MS: i64 = 6 * 3_600_000;
 /// After a snapshot could not be made (the state is too big to seal as one file), the next try waits this long, so the
 /// tick does not clone, hash and serialize the whole state every second.
 const SNAPSHOT_RETRY_MS: i64 = 3_600_000;
+/// When this device last made a snapshot (milliseconds).
+const KV_SNAPSHOT_AT: &str = "sync.snapshot_at";
 /// Gaps entries wait on, and since when: `{ "device/series/from-to": first seen }`.
 const KV_GAPS: &str = "sync.gaps";
 /// A gap still open after this long is given up (a relay keeps a post for 7 days; after that it cannot come).
@@ -140,6 +142,17 @@ impl Core {
             }
         }
         // The first device on the list makes the next one, when the log has grown and the last one has been taken up.
+        // When the last one was made survives a restart: otherwise every start (often, on a phone) let the next deletion
+        // ask for a whole new snapshot at once instead of at most every six hours.
+        if self.sync.as_ref().is_some_and(|s| s.last_snapshot == 0) {
+            let at = self
+                .kv_json::<i64>(KV_SNAPSHOT_AT)
+                .unwrap_or(0)
+                .clamp(1, self.now().max(1));
+            if let Some(s) = self.sync.as_mut() {
+                s.last_snapshot = at;
+            }
+        }
         let Some(s) = self.sync.as_ref() else { return };
         let replica = s.replica();
         let maker = self
@@ -262,6 +275,10 @@ impl Core {
             StorageOp::SetKv {
                 key: ref_key(&sh),
                 value: serde_json::to_vec(&r).unwrap_or_default(),
+            },
+            StorageOp::SetKv {
+                key: KV_SNAPSHOT_AT.into(),
+                value: self.now().to_string().into_bytes(),
             },
         ];
         if self.ports.storage.apply(&ops).is_err() {

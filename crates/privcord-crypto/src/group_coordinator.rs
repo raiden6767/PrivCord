@@ -301,6 +301,8 @@ impl GroupCoordinator {
     pub fn export(&self) -> BTreeMap<String, Vec<Value>> {
         self.logs
             .iter()
+            // A group we hold only early events of (waiting for the rest) is not saved: nothing of it would load.
+            .filter(|(_, l)| !l.is_empty())
             .map(|(id, l)| {
                 (
                     id.clone(),
@@ -436,6 +438,29 @@ impl GroupCoordinator {
             EventType::Add,
             Some(uid),
             Some(card.clone()),
+            None,
+            now_ms,
+        )
+    }
+
+    /// Tells every member of `group_id` which devices of ours still count, by an event that changes nothing else: we
+    /// "add" ourselves (already a member, so the roster stays as it is; members on older apps take it the same way).
+    /// The event carries the account's newest list, so a device we removed stops counting in this group at once
+    /// instead of only at our next real change there.
+    pub fn announce_devices(
+        &mut self,
+        author: &Author<'_>,
+        group_id: &str,
+        now_ms: i64,
+    ) -> Result<GroupResult, GroupError> {
+        let own = self.own_uid.clone();
+        let card = self.own_card.clone();
+        self.author(
+            author,
+            group_id,
+            EventType::Add,
+            Some(own),
+            Some(card),
             None,
             now_ms,
         )
@@ -668,6 +693,14 @@ impl GroupCoordinator {
                             }
                         }
                     }
+                }
+                AddStatus::Buffered
+                    if is_new
+                        && self.logs.values().filter(|l| l.is_empty()).count()
+                            > MAX_HAVE_GROUPS =>
+                {
+                    // Too many groups we hold nothing of but early events: a contact could fill memory with them.
+                    self.logs.remove(&event.group_id);
                 }
                 AddStatus::Buffered => {
                     // We are missing earlier events: ask this peer for the whole group.

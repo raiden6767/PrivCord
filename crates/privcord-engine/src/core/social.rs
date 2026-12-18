@@ -7,13 +7,14 @@ use crate::{
     api::{ConversationSummary, DeliveryDetail, EngineEvent, LastMessage},
     error::ErrorCode,
 };
+use privcord_domain::signaling::PutKind;
 use privcord_domain::{
     message::{DeliveryState, MessageKind},
     social::{delete_frame, parse_delete_frame, parse_react_frame, react_frame, REACTION_EMOJI},
     ConversationId, MessageId, UserId,
 };
 use privcord_ports::StoredMessage;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 pub(super) const KV_MUTED: &str = "muted.v1";
@@ -21,6 +22,8 @@ pub(super) const KV_MUTED: &str = "muted.v1";
 /// made, so a friend who was away when we took one back does not keep showing it.
 const KV_WITHDRAWN: &str = "reactions.withdrawn.v1";
 const MAX_WITHDRAWN: usize = 500;
+/// How long a delete or a reaction for a friend we have no link to waits on the relays (as long as a message does).
+const SOCIAL_RELAY_TTL_SEC: u32 = 7 * 24 * 3600;
 
 /// One search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,9 +87,7 @@ impl Core {
         }
         self.apply_tombstone(id)?;
         for peer in self.conversation_others(&conversation) {
-            for addr in self.ready_addresses(&peer) {
-                self.send_secure(&addr, &delete_frame(id));
-            }
+            self.send_social(&peer, &delete_frame(id));
         }
         Ok(())
     }
@@ -199,11 +200,39 @@ impl Core {
             }
         }
         for peer in self.conversation_others(&conversation) {
-            for addr in self.ready_addresses(&peer) {
-                self.send_secure(&addr, &react_frame(id, emoji, on));
-            }
+            self.send_social(&peer, &react_frame(id, emoji, on));
         }
         Ok(())
+    }
+
+    /// A delete or a reaction for one person: over the link to each of their devices that is up, and through the relays
+    /// to the others. Friends who only ever reach each other through the relays never link, so waiting for a link
+    /// (`sync_social`) would never deliver it.
+    fn send_social(&mut self, peer: &UserId, frame: &Value) {
+        let ready = self.ready_addresses(peer);
+        let all = self.addresses_of(peer);
+        for addr in &all {
+            if ready.contains(addr) {
+                self.send_secure(addr, frame);
+            } else {
+                let payload = json!({ "t": "social", "f": frame });
+                let _ = self.put_sealed(addr, &payload, PutKind::Msg, SOCIAL_RELAY_TTL_SEC);
+            }
+        }
+        // A linked device not on the list we know of yet still hears it over its link, as before.
+        for addr in ready.iter().filter(|a| !all.contains(a)) {
+            self.send_secure(addr, frame);
+        }
+    }
+
+    /// A delete or a reaction that came through the relays (`send_social`), from `from`'s device.
+    pub(super) fn on_relayed_social(&mut self, from: &UserId, frame: &Value) {
+        let person = Self::person_of(from);
+        match frame.get("kind").and_then(Value::as_str) {
+            Some("delete") => self.on_delete_frame(&person, frame),
+            Some("react") => self.on_react_frame(&person, frame),
+            _ => {}
+        }
     }
 
     fn withdrawn_reactions(&self) -> Vec<(String, String)> {

@@ -423,4 +423,9 @@ pub enum EngineEvent {
         reliable: bool,
         bytes: Vec<u8>,
     },
+    /// A scheduled message came due but could not be sent for good (the friend or the group is gone, or the text is
+    /// no longer allowed), so it was taken off the list: the person should be told. `preview` is the start of its text.
+    ScheduledDropped {
+        preview: String,
+    },
 }

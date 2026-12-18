@@ -17,7 +17,11 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// A challenge works for this long.
 pub const CHALLENGE_SECS: i64 = 300;
-const MAX_USED: usize = 20_000;
+/// How many used challenges are remembered (about 80 bytes each). A flood that fills this is refused with [`BUSY`], so it
+/// is large, and new challenges get harder as it fills ([`Guard::pow_bits`]), which makes filling it far costlier.
+const MAX_USED: usize = 200_000;
+/// Said when the record of used challenges is full: not the visitor's fault, so not a strike against them.
+pub const BUSY: &str = "too many sign-ups right now: try again in a few minutes";
 const MAX_TRACKED: usize = 50_000;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -108,11 +112,28 @@ impl Guard {
         }
         let mut used = lock(&self.used);
         used.retain(|_, exp| *exp >= now);
-        if used.len() >= MAX_USED || used.contains_key(&c.nonce) {
+        if used.contains_key(&c.nonce) {
             return Err("that challenge was already used");
+        }
+        if used.len() >= MAX_USED {
+            return Err(BUSY);
         }
         used.insert(c.nonce.clone(), c.expires);
         Ok(())
+    }
+
+    /// How much work a new challenge asks for: `base`, plus a bit each time the record of used challenges doubles past a
+    /// sixteenth of its room (up to five more bits, 32 times the work, when it is full). A flood of solved challenges is
+    /// what fills it; real sign-ups barely notice.
+    pub fn pow_bits(&self, base: u8, now: i64) -> u8 {
+        let mut used = lock(&self.used);
+        used.retain(|_, exp| *exp >= now);
+        let step = MAX_USED / 16;
+        let extra = match used.len() / step {
+            0 => 0,
+            n => n.ilog2() + 1,
+        };
+        base.saturating_add(u8::try_from(extra.min(5)).unwrap_or(5))
     }
 
     /// Notes that an address failed at something. True if that earned it a block (and says why to the caller via `blocks`).
@@ -192,6 +213,33 @@ impl Guard {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flood_of_proofs_makes_challenges_harder_and_full_is_busy_not_used() {
+        let g = Guard::default();
+        assert_eq!(g.pow_bits(10, 0), 10);
+        {
+            let mut used = lock(&g.used);
+            for i in 0..MAX_USED / 16 {
+                used.insert(format!("n{i}"), 100);
+            }
+        }
+        assert_eq!(g.pow_bits(10, 0), 11);
+        {
+            let mut used = lock(&g.used);
+            for i in 0..MAX_USED {
+                used.insert(format!("n{i}"), 100);
+            }
+        }
+        assert_eq!(g.pow_bits(10, 0), 15);
+        let secret = &fresh_secret()[..];
+        let c = make_challenge(secret, 0, 1);
+        let n = solve(&c);
+        assert_eq!(g.check_proof(secret, &c, n, 1, 0), Err(BUSY));
+        // Once those run out, room comes back and the work drops again.
+        assert_eq!(g.pow_bits(10, 200), 10);
+        assert_eq!(g.check_proof(secret, &c, n, 1, 200), Ok(()));
+    }
 
     /// A secret as the server makes at start-up: random, never written down.
     fn fresh_secret() -> [u8; 32] {

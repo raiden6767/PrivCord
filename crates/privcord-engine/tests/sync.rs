@@ -3700,7 +3700,7 @@ impl Household {
 }
 
 #[test]
-fn a_removal_that_falls_due_while_the_key_holder_is_away_happens_when_it_returns() {
+fn a_removal_that_falls_due_while_the_key_holder_is_away_happens_a_day_after_it_returns() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let mut h = household();
     h.laptop.core.request_device_removal(&h.tablet_id).unwrap();
@@ -3724,7 +3724,13 @@ fn a_removal_that_falls_due_while_the_key_holder_is_away_happens_when_it_returns
         .find(|v| v.id == h.tablet_id)
         .and_then(|v| v.removal_at);
     assert!(shown.is_some(), "the screens still show it as pending");
-    // The phone comes back: the overdue removal is carried out at once, and the others follow.
+    // The phone comes back. It cannot tell an overdue request from one written by a device whose clock runs behind, so
+    // the day counts from when it first sees the request: nothing at once, the removal a day later.
+    for _ in 0..3 {
+        h.phone.online(&mut h.relay);
+    }
+    assert!(h.is_active(&h.phone, &h.tablet_id), "not forced early");
+    h.clock.advance(DAY);
     for _ in 0..3 {
         h.phone.online(&mut h.relay);
     }
@@ -5810,4 +5816,223 @@ fn removing_a_friend_also_removes_the_chat_on_linked_devices() {
     );
     let left = laptop.storage.messages().unwrap();
     assert!(left.iter().all(|m| m.message.text != text));
+}
+
+#[test]
+fn a_restart_does_not_let_the_next_deletion_make_a_snapshot_at_once() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let (card, fran) = friend(&clock);
+    phone
+        .core
+        .add_contact(&card, ContactTrust::Verified)
+        .unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    laptop.core.set_sync_media(false).unwrap();
+    for i in 0..4 {
+        phone
+            .core
+            .send_message(&fran, &format!("old {i}"), None)
+            .unwrap();
+    }
+    phone
+        .core
+        .delete_message(&phone.message_id("old 3"), false)
+        .unwrap();
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    let pruned = phone.core.sync_log_len();
+
+    // Both apps are closed and opened again; another message is deleted an hour later.
+    let restart = |d: Device, seed: &str| Device::on(seed, &clock, d.storage, d.secure);
+    let (mut phone, mut laptop) = (restart(phone, "phone2"), restart(laptop, "laptop2"));
+    clock.advance(3_600_000);
+    phone
+        .core
+        .delete_message(&phone.message_id("old 2"), false)
+        .unwrap();
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    // At most one snapshot every six hours for deletions: the new one waits (the log is not pruned again).
+    let grown = phone.core.sync_log_len();
+    assert!(grown > pruned, "{grown} after {pruned}");
+    clock.advance(6 * 3_600_000);
+    for _ in 0..8 {
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(phone.core.sync_log_len() < grown);
+}
+
+#[test]
+fn old_files_no_device_holds_are_asked_for_in_steps_and_not_again_every_minute() {
+    use privcord_domain::message::{ChatMessage, DeliveryState, MessageKind, TransportKind};
+    use privcord_domain::ConversationId;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    // Sixty file messages whose bytes no device of the account holds.
+    let me = laptop.core.own_uid().unwrap().clone();
+    let rows: Vec<StorageOp> = (0..60)
+        .map(|i| {
+            let id = MessageId::new(format!("lost-file-{i:03}")).unwrap();
+            StorageOp::InsertMessage(privcord_ports::StoredMessage {
+                conversation: ConversationId::Direct(me.clone()),
+                message: ChatMessage {
+                    message_id: id.clone(),
+                    client_message_id: id,
+                    sender_id: me.clone(),
+                    text: format!("f{i}.jpg"),
+                    client_created_at: 1_600_000_000_000 + i,
+                    kind: MessageKind::File,
+                    transport: TransportKind::P2p,
+                    delivery_state: DeliveryState::Sent,
+                    reply_to: None,
+                    read_at: None,
+                },
+            })
+        })
+        .collect();
+    laptop.storage.apply(&rows).unwrap();
+    // The next look through the history is due.
+    clock.advance(7 * 3600 * 1000);
+    let mut puts = Vec::new();
+    for _ in 0..6 {
+        laptop.core.tick();
+        let n = laptop
+            .transport
+            .drain_signals()
+            .into_iter()
+            .filter(|op| matches!(op, SignalOp::Put { .. }))
+            .count();
+        puts.push(n);
+        clock.advance(61_000);
+    }
+    let total: usize = puts.iter().sum();
+    assert!(
+        total < 80,
+        "the sixty files are asked for once each, not fifty every minute: {puts:?}"
+    );
+}
+
+#[test]
+fn a_forked_list_is_kept_once_however_many_posts_carry_it() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    let phrase = phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    // A tablet restored from the phrase starts a list of its own and says hello many times, on a relay where it never
+    // sees the others' posts (so it does not merge the two lists yet).
+    let mut other_relay = Relay::default();
+    let mut tablet = Device::new("tablet", &clock);
+    tablet.core.recover_identity(&phrase, "").unwrap();
+    for _ in 0..8 {
+        tablet.online(&mut other_relay);
+        clock.advance(11 * 60 * 1000);
+    }
+    // The laptop (no account key: it cannot merge the two lists) reads every one of those hellos at once.
+    laptop.read.clear();
+    laptop.online(&mut other_relay);
+    let lists: Vec<String> = laptop
+        .storage
+        .kv("sync.lists")
+        .unwrap()
+        .map(|b| serde_json::from_slice(&b).unwrap())
+        .unwrap_or_default();
+    assert!(!lists.is_empty(), "the tablet's list was vouched for");
+    let unique: BTreeSet<&String> = lists.iter().collect();
+    assert_eq!(unique.len(), lists.len(), "each list is kept once");
+}
+
+#[test]
+fn a_removal_asked_for_while_a_disk_write_failed_is_written_on_the_next_tick() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    let laptop_id = laptop.core.this_device_id().unwrap().to_owned();
+    // The write of the request fails once; nothing else is written afterwards.
+    phone.storage.fail_next_applies(1);
+    phone.core.request_device_removal(&laptop_id).unwrap();
+    assert!(phone.core.pending_removals().is_empty());
+    for _ in 0..2 {
+        clock.advance(2_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert_eq!(
+        phone
+            .core
+            .pending_removals()
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect::<Vec<_>>(),
+        vec![laptop_id.clone()],
+        "the request is written once the disk works again"
+    );
+    assert!(
+        laptop
+            .core
+            .pending_removals()
+            .iter()
+            .any(|(d, _)| d == &laptop_id),
+        "and every device shows it"
+    );
+}
+
+#[test]
+fn a_group_made_just_before_the_app_was_closed_still_reaches_the_linked_device() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    let gid = phone.core.create_group("Trip", &[]).unwrap();
+    // Closed before its next tick put the change in the sync log; started again.
+    let mut phone = Device::on(
+        "phone-2",
+        &clock,
+        phone.storage.clone(),
+        phone.secure.clone(),
+    );
+    for _ in 0..3 {
+        clock.advance(2_000);
+        phone.online(&mut relay);
+        laptop.online(&mut relay);
+    }
+    assert!(
+        laptop
+            .core
+            .snapshot()
+            .groups
+            .iter()
+            .any(|g| g.group_id == gid),
+        "the group reaches the laptop"
+    );
 }

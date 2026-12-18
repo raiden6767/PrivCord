@@ -493,3 +493,32 @@ fn a_member_removed_while_away_learns_of_it_when_they_come_back() {
     );
     assert!(r.outgoing.is_empty());
 }
+
+#[test]
+fn lone_events_of_unknown_groups_are_neither_saved_nor_kept_without_limit() {
+    let (mut bob, mut eve) = (person(2), person(5));
+    bob.known = BTreeSet::from([eve.uid.clone()]);
+    let eve_uid = eve.uid.clone();
+    // Eve (a contact) sends Bob only a later event of many groups he is not in.
+    for n in 0..260 {
+        let (gid, _) = eve
+            .coord
+            .create_group(&Author::account(&eve.user, &eve.id), "Spam", &[], 1000 + n)
+            .unwrap();
+        eve.coord
+            .rename(&Author::account(&eve.user, &eve.id), &gid, "Spam 2", 2000)
+            .unwrap();
+        let rename = eve.coord.export()[&gid]
+            .iter()
+            .filter_map(privcord_crypto::group::GroupEvent::from_value)
+            .find(|e| e.name.as_deref() == Some("Spam 2"))
+            .unwrap();
+        bob.handle(&eve_uid, &GroupFrame::Push(Box::new(rename)));
+    }
+    assert!(bob.coord.export().is_empty(), "nothing of them is saved");
+    assert!(
+        bob.coord.group_ids().len() <= 201,
+        "kept without limit: {}",
+        bob.coord.group_ids().len()
+    );
+}

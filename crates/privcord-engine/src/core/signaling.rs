@@ -783,6 +783,11 @@ impl Core {
                     _ => {}
                 }
             }
+            Some("social") => {
+                if let Some(f) = payload.get("f") {
+                    self.on_relayed_social(&from, f);
+                }
+            }
             Some("devices") => self.on_device_notice(&from, &Value::Object(payload.clone())),
             Some("profile") => self.on_profile_notice(&from, &Value::Object(payload.clone())),
             Some("keys") => self.take_keys(&from, &Value::Object(payload.clone())),

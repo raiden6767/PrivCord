@@ -451,6 +451,34 @@ impl MemStore {
                             }
                         }
                         n += 1;
+                    } else if let Some(t) = v.get("pending").and_then(serde_json::Value::as_array) {
+                        // Deletions and requests to vanish whose target was not here (see `compact`).
+                        let text = |i: usize| t.get(i).and_then(serde_json::Value::as_str);
+                        let key = |i: usize| text(i).and_then(super::event::unhex::<32>);
+                        let int = |i: usize| t.get(i).and_then(serde_json::Value::as_i64);
+                        let mut w = store.inner.write().unwrap_or_else(PoisonError::into_inner);
+                        match (text(0), key(1)) {
+                            (Some("e"), Some(id)) => {
+                                if let Some(by) = key(2) {
+                                    w.pending_deleted.put((id, by), ());
+                                }
+                            }
+                            (Some("a"), Some(pk)) => {
+                                let kind = t.get(2).and_then(serde_json::Value::as_u64);
+                                if let (Some(kind), Some(dtag), Some(until)) =
+                                    (kind, text(3), int(4))
+                                {
+                                    w.pending_addrs.put((pk, kind, dtag.to_owned()), until);
+                                }
+                            }
+                            (Some("v"), Some(pk)) => {
+                                if let Some(until) = int(2) {
+                                    w.pending_vanished.put(pk, until);
+                                }
+                            }
+                            _ => {}
+                        }
+                        n += 1;
                     } else if let Some(e) = Event::parse_trusted(&v) {
                         store.insert_inner(Arc::new(e), false);
                         n += 1;
@@ -872,6 +900,37 @@ impl MemStore {
             text.push_str(&self.codec.encode(LABEL, &rec.to_string()));
             text.push('\n');
         }
+        // The same for targets that were not here, oldest first (so the oldest are still the first forgotten): the deleting
+        // event may be gone by the next start, and the disk store keeps these too.
+        let mut pending: Vec<serde_json::Value> = Vec::new();
+        for (id, by) in &r.pending_deleted.order {
+            pending.push(serde_json::json!([
+                "e",
+                super::event::hex(id),
+                super::event::hex(by)
+            ]));
+        }
+        for slot in &r.pending_addrs.order {
+            if let Some(until) = r.pending_addrs.get(slot) {
+                pending.push(serde_json::json!([
+                    "a",
+                    super::event::hex(&slot.0),
+                    slot.1,
+                    slot.2,
+                    until
+                ]));
+            }
+        }
+        for pk in &r.pending_vanished.order {
+            if let Some(until) = r.pending_vanished.get(pk) {
+                pending.push(serde_json::json!(["v", super::event::hex(pk), until]));
+            }
+        }
+        for p in pending {
+            let rec = serde_json::json!({ "pending": p });
+            text.push_str(&self.codec.encode(LABEL, &rec.to_string()));
+            text.push('\n');
+        }
         for key in &r.by_time {
             if let Some(e) = r.by_id.get(&key.1) {
                 text.push_str(&self.codec.encode(LABEL, &e.json));
@@ -1036,6 +1095,25 @@ mod tests {
             sig: [0; 64],
             json: "{}".into(),
         })
+    }
+
+    #[test]
+    fn deletions_of_events_never_seen_survive_clearing_and_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = ev(7, 9, 1, 100);
+        let mut del = (*ev(7, 2, 5, 200)).clone();
+        del.tags = vec![vec!["e".into(), super::super::event::hex(&target.id)]];
+        let mut vanish = (*ev(8, 3, 62, 200)).clone();
+        vanish.tags = vec![vec!["relay".into(), "ALL_RELAYS".into()]];
+        {
+            let store = MemStore::open(Some(dir.path()), 0).unwrap();
+            assert_eq!(store.insert(Arc::new(del)), Put::Stored);
+            assert_eq!(store.insert(Arc::new(vanish)), Put::Stored);
+            store.clear();
+        }
+        let store = MemStore::open(Some(dir.path()), 0).unwrap();
+        assert_eq!(store.insert(target), Put::Deleted);
+        assert_eq!(store.insert(ev(8, 4, 1, 150)), Put::Deleted);
     }
 
     #[test]

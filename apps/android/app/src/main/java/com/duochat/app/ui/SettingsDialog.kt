@@ -417,21 +417,25 @@ fun SettingsDialog(
                     }
                     SettingsPage.Privacy -> {
                         val staleCount = state.devices.count { it.stale }
+                        // Read before the checkup: with no screen lock on the phone the app lock cannot work, so the
+                        // checkup must neither count it as on nor offer to turn it on.
+                        val appContext = LocalContext.current
+                        val lockAvailable = remember { com.duochat.app.security.AppLock.available(appContext) }
                         val checkupJson by androidx.compose.runtime.produceState(
-                            "[]", settings.appLock, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), settings.notificationPreviews,
+                            "[]", settings.appLock && lockAvailable, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), settings.notificationPreviews,
                             settings.groupOnly, settings.panicWipe, staleCount,
                         ) {
                             value = insight(
                                 "checkup",
                                 com.duochat.app.data.checkupInput(
-                                    settings.appLock, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), !settings.notificationPreviews,
+                                    settings.appLock && lockAvailable, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), !settings.notificationPreviews,
                                     settings.groupOnly, settings.panicWipe, staleCount,
                                 ),
                             )
                         }
                         PrivacyCheckupCard(
                             items = com.duochat.app.data.parseCheckup(checkupJson),
-                            canTurnOn = setOf("lock", "previews", "grouponly", "panic"),
+                            canTurnOn = if (lockAvailable) setOf("lock", "previews", "grouponly", "panic") else setOf("previews", "grouponly", "panic"),
                             onTurnOn = { id ->
                                 onUpdateSettings {
                                     when (id) {
@@ -445,8 +449,6 @@ fun SettingsDialog(
                             },
                         )
                         Spacer(Modifier.height(12.dp))
-                        val appContext = LocalContext.current
-                        val lockAvailable = remember { com.duochat.app.security.AppLock.available(appContext) }
                         ToggleRow(
                             title = "Lock with fingerprint, face or screen lock",
                             description = if (lockAvailable) {

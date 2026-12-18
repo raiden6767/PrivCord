@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { disableLock, enableLock, isLockEnabled, lockSupported, unlock } from '../lib/appLock';
 import type { ChatState, DeviceInfo } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
@@ -66,7 +66,11 @@ function BackgroundToggles() {
     setError(null);
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => invoke(command, { on }))
-      .then(() => setValue({ ...value, [key]: on }))
+      .then(() => {
+        setValue({ ...value, [key]: on });
+        // Delivery health (below) reads the same setting: let it look again.
+        window.dispatchEvent(new Event('privcord:background-settings'));
+      })
       .catch((e: unknown) => setError(String((e as Error)?.message ?? e)));
   };
   return (
@@ -215,7 +219,7 @@ function BackupControl({ engine }: { engine: ChatEngineApi | null }) {
   );
 }
 
-function AppLockControl() {
+function AppLockControl({ onChange }: { onChange: () => void }) {
   const [on, setOn] = useState(isLockEnabled());
   const [supported, setSupported] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -229,11 +233,13 @@ function AppLockControl() {
       if (next) {
         await enableLock();
         setOn(true);
+        onChange();
       } else {
         // Turning it off needs the same proof as opening the app.
         if (!(await unlock())) throw new Error('That did not work.');
         disableLock();
         setOn(false);
+        onChange();
       }
     } catch (caught) {
       setError(caught instanceof Error && caught.message ? caught.message : 'Cancelled.');
@@ -302,6 +308,7 @@ export function SettingsDialog({
   const [displayName, setDisplayName] = useState(settings.displayName);
   const [saved, setSaved] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [, lockChanged] = useReducer((n: number) => n + 1, 0);
   const quiet = (state.prefs ?? NO_PREFS).quiet;
 
   useEffect(() => {
@@ -583,7 +590,8 @@ export function SettingsDialog({
               </div>
             </div>
             <PrivacyCheckup engine={engine} settings={settings} state={state} go={goTo} />
-            <AppLockControl />
+            {/* The privacy checkup above reads the lock too: draw it again when the lock changes. */}
+            <AppLockControl onChange={lockChanged} />
             {engine?.setSecureScreen ? (
               <Toggle
                 label="Hide this app from screenshots and screen recording"

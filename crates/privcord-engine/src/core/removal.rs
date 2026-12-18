@@ -23,6 +23,8 @@ use serde_json::json;
 
 /// When each of our other devices last got in touch (`{ device: ms }`).
 const KV_DEVICE_SEEN: &str = "devices.seen";
+/// When this install first saw each removal request (`{ "device|at": ms }`), by its own clock.
+const KV_REMOVAL_SEEN: &str = "devices.removal_seen";
 
 /// How long a removal asked for from a device waits, so it can be seen and taken back (risks 45, 104).
 pub const REMOVE_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
@@ -171,12 +173,35 @@ impl Core {
         }
         let now = self.now();
         let own = self.device_id.clone();
-        let due: Vec<String> = self
-            .pending_removals()
+        // The day counts from the later of the time the asking device wrote and the time this install first saw the
+        // request: a device whose clock runs behind (or that lies about the time) cannot shorten the wait.
+        let pending = self.pending_removals();
+        let mut seen: std::collections::BTreeMap<String, i64> = self
+            .ports
+            .storage
+            .kv(KV_REMOVAL_SEEN)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let before = seen.clone();
+        seen.retain(|k, _| pending.iter().any(|(d, at)| *k == format!("{d}|{at}")));
+        let due: Vec<String> = pending
             .into_iter()
-            .filter(|(d, at)| now - at >= REMOVE_AFTER_MS && Some(d) != own.as_ref())
+            .filter(|(d, at)| {
+                let first = *seen.entry(format!("{d}|{at}")).or_insert(now);
+                now - (*at).max(first) >= REMOVE_AFTER_MS && Some(d) != own.as_ref()
+            })
             .map(|(d, _)| d)
             .collect();
+        if seen != before {
+            if let Ok(value) = serde_json::to_vec(&seen) {
+                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                    key: KV_REMOVAL_SEEN.into(),
+                    value,
+                }]);
+            }
+        }
         if due.is_empty() {
             return;
         }
@@ -227,7 +252,36 @@ impl Core {
         // The removed device erases itself when this reaches it (if it ever does: that cannot be guaranteed).
         self.send_to_device(&removed, &json!({ "t": "wipe", "list": next.to_json() }));
         self.drop_device_keys(&self.uid.clone().ok_or(ErrorCode::NoIdentity)?, &next);
+        self.announce_devices_to_groups(account, &next);
         Ok(())
+    }
+
+    /// Every group we are in learns the new list now, signed with the account key: until a change of ours there carried
+    /// it, members still took group changes signed by the removed device (it keeps its key and the old list).
+    fn announce_devices_to_groups(&mut self, account: &Identity, list: &DeviceList) {
+        let Some(uid) = self.uid.clone() else { return };
+        let now = self.now();
+        let author = privcord_crypto::devices::Author {
+            list: Some(list),
+            ..privcord_crypto::devices::Author::account(&uid, account)
+        };
+        let Some(groups) = self.groups.as_mut() else {
+            return;
+        };
+        let ids: Vec<String> = groups
+            .my_groups()
+            .iter()
+            .map(|g| g.group_id.clone())
+            .collect();
+        let mut results = Vec::new();
+        for gid in ids {
+            if let Ok(r) = groups.announce_devices(&author, &gid, now) {
+                results.push(r);
+            }
+        }
+        for r in results {
+            let _ = self.finish_group_result(r);
+        }
     }
 
     /// Stores a new list of our own (already checked) and tells the sync log which devices write to it now.

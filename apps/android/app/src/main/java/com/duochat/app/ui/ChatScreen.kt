@@ -1131,12 +1131,7 @@ private fun FileContent(
         imageFailed = false
         // The message can show up a moment before its bytes are saved, so a missing file is asked for again a few times
         // before the bubble gives up (it used to stay an empty frame with a spinner for good).
-        var bytes: ByteArray? = null
-        for (attempt in 0 until 6) {
-            bytes = withContext(Dispatchers.IO) { runCatching { loadFile(message.messageId)?.second }.getOrNull() }
-            if (bytes != null) break
-            kotlinx.coroutines.delay(600L * (attempt + 1))
-        }
+        val bytes = loadArrivedBytes(loadFile, message.messageId)
         value = bytes?.let { b -> withContext(Dispatchers.IO) { runCatching { decodeUpright(b, 1200) }.getOrNull() } }
         if (value == null) imageFailed = true
     }
@@ -1144,7 +1139,7 @@ private fun FileContent(
     // tapped. Nothing decrypted is written to the phone's storage; the bytes go when the bubble leaves the screen.
     val videoBytes by produceState<ByteArray?>(null, message.messageId, arrived, wanted) {
         if (!isVideo || !arrived || !wanted) return@produceState
-        value = withContext(Dispatchers.IO) { loadFile(message.messageId)?.second }
+        value = loadArrivedBytes(loadFile, message.messageId)
     }
     val poster by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, videoBytes) {
         val f = videoBytes ?: return@produceState
@@ -1973,8 +1968,10 @@ fun formatDay(timestamp: Long): String {
 fun initials(name: String): String {
     val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (parts.isEmpty()) return "?"
-    if (parts.size == 1) return parts[0].take(2).uppercase(Locale.getDefault())
-    return (parts.first().take(1) + parts.last().take(1)).uppercase(Locale.getDefault())
+    // By code point, not char: a name starting with an emoji would otherwise show half of it (a broken glyph).
+    fun String.lead(n: Int) = substring(0, offsetByCodePoints(0, minOf(n, codePointCount(0, length))))
+    if (parts.size == 1) return parts[0].lead(2).uppercase(Locale.getDefault())
+    return (parts.first().lead(1) + parts.last().lead(1)).uppercase(Locale.getDefault())
 }
 
 fun avatarHue(seed: String): Int {
@@ -2008,7 +2005,8 @@ internal fun readPicked(
     // Photos are shrunk before sending, so a big original may be read; anything else must fit as it is.
     if (!isShrinkable(type) && size > MAX_FILE_BYTES) return copyToCache(context, uri, name, type, size, onProgress, cancelled)
     val limit = if (isShrinkable(type)) PHOTO_READ_LIMIT else MAX_FILE_BYTES.toLong()
-    if (size > limit) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
+    // A photo too big to shrink in memory goes as it is, like any big file (it was refused with "at most 50 MB").
+    if (size > limit) return copyToCache(context, uri, name, type, size, onProgress, cancelled)
     val bytes = try {
         context.contentResolver.openInputStream(uri)?.use { input -> readCapped(input, size, limit) }
             ?: throw IllegalStateException("Could not open that file.")
@@ -2016,10 +2014,7 @@ internal fun readPicked(
         throw IllegalStateException("This phone does not have enough free memory to send a file this big. Try a smaller one.")
     }
     // The provider gave no size, or a size that was too small, and the file turned out bigger: send it as a big file.
-    if (bytes == null) {
-        if (isShrinkable(type)) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
-        return copyToCache(context, uri, name, type, size, onProgress, cancelled)
-    }
+    if (bytes == null) return copyToCache(context, uri, name, type, size, onProgress, cancelled)
     val shrunk = if (isShrinkable(type) && bytes.size > SHRINK_ABOVE) shrinkPhoto(bytes, name) else null
     val picked = shrunk ?: PickedFile(name, type, bytes)
     if (picked.bytes.size > MAX_FILE_BYTES) throw IllegalArgumentException("Files can be at most ${formatBytes(MAX_FILE_BYTES)}.")
@@ -2066,6 +2061,18 @@ private fun copyToCache(
         throw e
     }
     return PickedFile(name, type, ByteArray(0), copy)
+}
+
+/**
+ * A file message's bytes. The message can show up a moment before its bytes are saved, so a missing file is asked for
+ * again a few times (photos, videos and voice notes used to keep a spinner for good).
+ */
+private suspend fun loadArrivedBytes(loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?, messageId: String): ByteArray? {
+    for (attempt in 0 until 6) {
+        withContext(Dispatchers.IO) { runCatching { loadFile(messageId)?.second }.getOrNull() }?.let { return it }
+        kotlinx.coroutines.delay(600L * (attempt + 1))
+    }
+    return null
 }
 
 private const val PHOTO_READ_LIMIT = 48L * 1024 * 1024
@@ -2136,7 +2143,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
     val context = LocalContext.current
     // Read from the encrypted database into memory and played from there: nothing decrypted is written to storage.
     val file by produceState<ByteArray?>(null, messageId, arrived) {
-        value = withContext(Dispatchers.IO) { loadFile(messageId)?.second }
+        value = loadArrivedBytes(loadFile, messageId)
     }
     var player by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }

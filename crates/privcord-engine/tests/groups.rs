@@ -191,6 +191,8 @@ fn group_messages_fan_out_are_stored_once_and_acknowledged() {
         .unwrap();
     assert_eq!(sent.delivery_state, DeliveryState::Delivered);
     assert_eq!(a.core.snapshot().queued, 0, "every member acknowledged");
+    // Each member's answer is listed on its own, not folded into one "account" row.
+    assert_eq!(a.core.message_receipts(&id).len(), 2);
 
     // A reply from Bob, relayed to Carol only through the group's own links? Bob has no link to Carol: it waits.
     clock.advance(1000);
@@ -604,4 +606,76 @@ fn a_group_file_one_member_has_no_room_for_is_not_a_failure_for_those_who_got_it
         .unwrap()
         .delivery_state;
     assert_eq!(state, DeliveryState::Delivered);
+}
+
+#[test]
+fn a_scheduled_message_for_a_group_we_were_removed_from_is_announced_when_dropped() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let gid = a.core.create_group("Trip", &[b.uid.clone()]).unwrap();
+    let mut all = [&mut a, &mut b];
+    link(&mut all, 0, 1);
+    let [a, b] = all;
+    let at = 1_700_000_000_000 + 3_600_000;
+    b.core
+        .schedule_message(&gid, true, "see you at eight", at)
+        .unwrap();
+    a.core.remove_group_member(&gid, &b.uid).unwrap();
+    let mut all = [&mut *a, &mut *b];
+    pump(&mut all);
+    let mut events = b.core.subscribe();
+    clock.advance(3_600_000);
+    b.core.tick();
+    assert!(b.core.scheduled().is_empty(), "taken off the list");
+    let mut dropped = Vec::new();
+    while let Ok((_, e)) = events.try_recv() {
+        if let privcord_engine::EngineEvent::ScheduledDropped { preview } = e {
+            dropped.push(preview);
+        }
+    }
+    assert_eq!(dropped, ["see you at eight"]);
+}
+
+#[test]
+fn a_dismissed_group_from_before_v2_is_not_offered_again_after_a_restart() {
+    use privcord_ports::Storage;
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let live = a.core.create_group("Trip", &[]).unwrap();
+    // A group from before v2: its creator is named by the old (v1) id of the card's key.
+    let mut groups: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+        serde_json::from_slice(&a.storage.kv("groups.v1").unwrap().unwrap()).unwrap();
+    let mut old = groups[&live][0].clone();
+    let dh = privcord_domain::blob::PublicJwk::from_value(&old["card"]["dh"]).unwrap();
+    let v1 = privcord_crypto::identity::legacy_uid(&dh).unwrap();
+    let old_id = "ab".repeat(16);
+    old["groupId"] = serde_json::json!(old_id);
+    old["actor"] = serde_json::json!(v1.as_str());
+    old["name"] = serde_json::json!("Old trip");
+    groups.insert(old_id.clone(), vec![old]);
+    a.storage
+        .apply(&[privcord_ports::StorageOp::SetKv {
+            key: "groups.v1".into(),
+            value: serde_json::to_vec(&groups).unwrap(),
+        }])
+        .unwrap();
+    let restart = |n: &Node, seed: &str| {
+        start(
+            seed,
+            n.storage.clone(),
+            n.secure.clone(),
+            n.clock.clone(),
+            false,
+        )
+    };
+    let mut again = restart(&a, "alice-2");
+    assert_eq!(again.core.snapshot().legacy_groups.len(), 1);
+    again.core.dismiss_legacy_group(&old_id).unwrap();
+    assert!(again.core.snapshot().legacy_groups.is_empty());
+    let third = restart(&again, "alice-3");
+    assert!(
+        third.core.snapshot().legacy_groups.is_empty(),
+        "a dismissed old group stays dismissed"
+    );
 }

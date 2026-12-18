@@ -17,7 +17,7 @@ use hyper_util::{
 use std::{
     collections::HashMap,
     future::Future,
-    net::{IpAddr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -53,15 +53,9 @@ impl HttpLimits {
 type Counts = Arc<Mutex<HashMap<IpAddr, usize>>>;
 
 fn group(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => {
-            let o = v6.octets();
-            let mut g = [0u8; 16];
-            g[..8].copy_from_slice(&o[..8]);
-            IpAddr::V6(Ipv6Addr::from(g))
-        }
-        v4 => v4,
-    }
+    // The relay's own grouping: an IPv4 visitor on a `[::]` listener (`::ffff:a.b.c.d`) stays itself, instead of every
+    // IPv4 visitor sharing one count.
+    crate::net::ip_group(ip)
 }
 
 /// Holds one connection's place in the per-address count until it is dropped.
@@ -178,6 +172,9 @@ mod tests {
         assert_ne!(group(a), group(c));
         let v4: IpAddr = "192.0.2.7".parse().unwrap();
         assert_eq!(group(v4), v4);
+        let mapped: IpAddr = "::ffff:192.0.2.7".parse().unwrap();
+        let other: IpAddr = "::ffff:198.51.100.1".parse().unwrap();
+        assert_ne!(group(mapped), group(other));
     }
 
     #[test]

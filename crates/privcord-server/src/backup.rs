@@ -497,6 +497,11 @@ pub(crate) fn restore_snapshot(
             if let Some(p) = dest.parent() {
                 crate::fsutil::create_private_dir(p)?;
             }
+            if name == CONFIG_NAME {
+                // A data folder restored once before holds the settings of then under this name, and a backup of it holds
+                // that copy too: the settings this backup was made with take its place (else the restore failed here).
+                let _ = std::fs::remove_file(&dest);
+            }
             let mut o = std::fs::OpenOptions::new();
             o.write(true).create_new(true);
             #[cfg(unix)]
@@ -668,6 +673,23 @@ mod tests {
             assert!(!dst.join(MARKER).exists());
             assert_eq!(std::fs::read(conf.unwrap()).unwrap(), b"x=1");
         }
+    }
+
+    #[test]
+    fn a_folder_restored_with_its_settings_before_can_be_backed_up_with_them_again() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, out, dst) = (
+            t.path().join("a"),
+            t.path().join("b.pcbk"),
+            t.path().join("c"),
+        );
+        fill(&src);
+        std::fs::write(src.join("restored-config.toml"), "old=1").unwrap();
+        let cfg = t.path().join("c.toml");
+        std::fs::write(&cfg, "new=1").unwrap();
+        create(&src, Some(&cfg), &out, None).unwrap();
+        let (_, conf) = restore(&out, &dst, None, false).unwrap();
+        assert_eq!(std::fs::read(conf.unwrap()).unwrap(), b"new=1");
     }
 
     #[test]
