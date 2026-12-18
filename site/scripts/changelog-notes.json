@@ -2236,7 +2236,7 @@
       "why": "One visitor could lock out others, and some server owners could lose deletions or access."
     }
   ],
-  "request-to-chat": [
+  "f15af3a": [
     {
       "title": "Ask people from your groups to chat",
       "areas": ["android", "windows", "linux"],
