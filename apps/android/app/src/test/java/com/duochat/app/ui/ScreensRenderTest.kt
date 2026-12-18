@@ -283,7 +283,7 @@ open class ScreensRenderTest {
         DuoChatTheme(AppSettings(theme = "dark")) {
             GroupDetailsScreen(
                 state = groupState, groupId = "g1", onBack = {}, onAddMembers = { _, _ -> }, onRemove = { _, _ -> },
-                onRename = { _, _ -> }, onLeave = {}, onVerify = {}, onMessage = {}, onLeft = {},
+                onRename = { _, _ -> }, onLeave = {}, onVerify = {}, onMessage = {}, onRequestChat = {}, onLeft = {},
             )
         }
     }
