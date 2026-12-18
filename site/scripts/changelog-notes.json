@@ -2204,7 +2204,7 @@
       "why": "A server could fill its disk, report false failures or stay unreachable."
     }
   ],
-  "daily-bug-hunt-2026-12-18": [
+  "491041c": [
     {
       "title": "Deletes and reactions reach friends through the relay",
       "areas": ["android", "windows", "linux", "fix"],
