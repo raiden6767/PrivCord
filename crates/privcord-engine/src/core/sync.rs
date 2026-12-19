@@ -16,9 +16,9 @@
 //! verify against the account's keys (an install restored from the recovery phrase). Linking a device by QR code adds
 //! to the same list once its screens are in.
 //!
-//! "Sent means synced": entries are posted on the first tick after they are written, before the store-and-forward
-//! pass of the same tick. ponytail: a message delivered over a direct link in the second before that tick is ahead of
-//! its sync copy; holding delivery for the copy comes with the delivery rework (step 5).
+//! Before an outbox message or file offer leaves over a live link, its pending changes are committed to the local sync
+//! log. The next sync tick publishes those entries to the self-mailbox before the relay store-and-forward pass. Relay
+//! acceptance is asynchronous and is not a prerequisite for direct delivery.
 
 use super::{Core, StorageOp, StoredContactState};
 use crate::{api::EngineEvent, error::ErrorCode};
@@ -1205,6 +1205,20 @@ impl Core {
                         .extend(event_ids(&events));
                 }
             }
+        }
+    }
+
+    /// Commit pending durable changes to the local sync log before an outbox entry can leave this device.
+    /// A send must remain queued if recording fails: otherwise a peer could acknowledge a message that this
+    /// account's other devices cannot recover after the sending app closes.
+    pub(super) fn record_before_delivery(&mut self) -> bool {
+        if self.sync.is_none() {
+            return true;
+        }
+        self.record();
+        match self.recorder.pending() {
+            Ok(pending) => pending.is_empty(),
+            Err(_) => false,
         }
     }
 

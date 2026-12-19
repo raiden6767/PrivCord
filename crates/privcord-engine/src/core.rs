@@ -1982,6 +1982,14 @@ impl Core {
             .filter(|o| o.recipient == who && o.next_try_ms <= now)
             .cloned()
             .collect();
+        if !due.is_empty() && !self.record_before_delivery() {
+            self.diag(
+                "sync",
+                "message held until its sync record is saved",
+                "storage is unavailable; the queued message will retry",
+            );
+            return;
+        }
         for entry in due {
             let Some(row) = self.messages.meta(&entry.message_id) else {
                 continue;
