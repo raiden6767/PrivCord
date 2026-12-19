@@ -10,8 +10,9 @@ evidence is named. Everything else says who has to do it.
 - [x] Server identity pinning on "Use my server" (verified / new / unverified / changed states, Android and desktop).
 - [x] Files up to 2 GB in a direct chat (stages 3 and #237); resumable transfers.
 - [x] Windows updater refuses a mismatched or older signed update (unit tested).
-- [x] In-house security review fixed what it found (`docs/SECURITY_REVIEW.md`); CI runs formatting, types, unit tests,
-  clippy, fuzzing and an emulator boot on every pull request.
+- [ ] An independent security audit has not been done; the internal review is not a substitute (`AUDIT.md`).
+- [ ] CI results apply to the commit that ran them. The current workflow runs a lighter set on pull requests and heavy
+  jobs on pushes to `main` or explicit request; a green earlier run does not verify later code.
 
 ## Needs the owner
 - [ ] **Second phone from another maker** (Samsung / Xiaomi / Oppo kill background apps differently): run the background

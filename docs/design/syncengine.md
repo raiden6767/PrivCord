@@ -1,6 +1,6 @@
 # Sync engine: one account on several devices, with no server
 
-Status: **steps 1–4 built; steps 5–10 to come.** See [§16](#16-what-is-built) for exactly what runs today.
+Status: implementation status is recorded in [§16](#16-what-is-built). This document describes code and automated-test coverage, not a guarantee across every real device and network.
 Scope: the Rust engine (`crates/privcord-*`). Android, Windows, macOS and Linux get it through thin platform adapters, as
 they get the rest of the engine. The TypeScript engine (browser preview) that did not sync (risk 128) has been removed.
 
@@ -26,15 +26,21 @@ internet (Bluetooth, local Wi-Fi), and there is no company that can switch it of
 If a device has no network at all, nothing leaves it, and another device cannot learn about it until the two meet. What
 this design guarantees is narrower and achievable:
 
-> **Invariant 1 (sent means synced).** A message counts as sent only when it has been delivered to the recipient
-> **and** a copy for the sender's other devices has been durably stored (in the self-mailbox on at least 2 relays, or
-> confirmed by another of the sender's devices).
+> **Invariant 1 (local recovery before handoff).** Before a queued message or file offer leaves over a live link, its
+> sync entry is committed to this device's durable log. Relay publication and catch-up on the sender's other devices are
+> asynchronous; a successful send or delivery indication does not mean every account device already has the item.
 
-> **Invariant 2 (catch up before showing).** When the app opens, it fetches the self-mailbox first and merges it, then
-> shows the chats. Missing items slot in as they arrive; the app never blocks on them.
+> **Delivery meaning.** `Sent` means the message left this device through a live link or an accepted store-and-forward
+> submission. In a direct chat, `Delivered` and `Read` mean at least one device of the recipient acknowledged it. Group
+> progress is tracked per recipient. Neither status proves that the recipient's currently used device has the message.
+> Per-device receipt details remain local to the sending device.
 
-Together these make the "phone, then laptop, then phone, with no background sync" case lossless: whatever the phone sent
-was online at that moment, so its sync copy went up with it, and the laptop collects it on open.
+> **Invariant 2 (catch-up on open).** When the app opens, it starts mailbox and peer catch-up. Locally saved chats can be
+> shown before catch-up finishes; missing items merge as they arrive. Catch-up still requires a usable relay or peer path.
+
+Together these reduce the chance of losing a send when the sending app closes and make later catch-up repeatable. They do
+not guarantee immediate availability on every device: relay retention, network access, and another surviving device can
+still matter when a log gap needs repair.
 
 ## 2. Identity: account and devices
 
@@ -636,12 +642,12 @@ What step 4 does today:
 - **History from before sync.** When an install first meets another device of the account, it puts everything it already had (contacts, groups, messages newest first, reactions, deletions, read marks, mutes) into its log once.
 - **Posting.** Entries go to the self-mailbox on the relays the person has configured, before the store-and-forward pass of the same tick.
 - **Catching up.** Hellos and answers carry exactly the missing entries; entries are applied the way a restored backup is, and nothing is sent to friends twice.
-- **Who syncs.** Today that is installs of one account restored from the recovery phrase: their device lists vouch for each other. A lone install posts nothing.
+- **Who syncs.** Installs authorized by one account's signed device list sync with each other. This includes devices linked by QR/manual code and installs restored from the recovery phrase. A lone install has no other device to sync with.
 - **Tested:** phone and laptop never online together, a restart, a stranger on the relay, and a laptop restored a day later getting the phone's earlier history (a friend's message, a reply, a reaction, a group), with a read mark going back to the phone.
 
-Not yet:
+Remaining limits:
 
-- **Delivery ticks.** The delivery ticks of your own messages are not synced.
-- **File bytes.** Only file metadata is synced; the bytes come with step 6.
-- **Delivery waiting for its sync copy.** A message delivered over a direct link in the second before the tick is ahead of its sync copy (step 5).
-- **Relays only, between devices.** Devices exchange entries only through the relays; direct local Wi-Fi and Bluetooth sync is step 7.
+- **Per-device receipts.** The aggregate message state is synced as a `tick`; the per-device receipt list is retained only on the device that sent the message.
+- **Media bytes.** File references and metadata travel in the sync log; encrypted file chunks use the separate media transfer path in step 6. A history entry can arrive before its bytes.
+- **Mailbox durability.** The sender commits its sync entry locally before live-link delivery, but relay publication is asynchronous and a relay accepting a post does not mean every other device fetched it.
+- **Connectivity and wakeups.** Direct LAN/Bluetooth sync needs the devices to meet on a usable path. No push service can wake a stopped or OS-suspended phone; it catches up when the OS runs the app or the user opens it.

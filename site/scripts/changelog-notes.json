@@ -2243,5 +2243,13 @@
       "changed": "People you only know from a group now have a Request to chat button. The request waits up to a week; they accept or say Not them. A new setting turns requests off, and then senders are not told.",
       "why": "Group-only contacts could not become friends unless you met in person to swap invites."
     }
+  ],
+  "a17cc39": [
+    {
+      "title": "Messages are recorded for device sync before sending",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A message or file offer stays queued if the device cannot save its sync record. It is sent after that record is safely stored; other devices can catch it up when a relay or peer path is available.",
+      "why": "A fast live connection could deliver a message before the sender's device had committed its sync history."
+    }
   ]
 }
