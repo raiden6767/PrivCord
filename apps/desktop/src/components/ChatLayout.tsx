@@ -1,3 +1,4 @@
+import { pollWhileVisible } from '../lib/visiblePolling';
 import { TransfersInbox } from './TransfersInbox';
 import { mentionChoices } from '../lib/mentions';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -166,16 +167,9 @@ export function ChatLayout({
   const [hops, setHops] = useState<Record<string, number>>({});
   const nearbyNow = !!selected && !!state?.contacts.some((c) => c.uid === selected && c.conn === 'connected' && (c.path?.kind === 'bluetooth' || c.via === 'ble'));
   useEffect(() => {
-    if (!nearbyNow || !engine?.meshHops) return;
-    let live = true;
-    const ask = () => void engine.meshHops!().then((h) => live && setHops(h), () => undefined);
-    ask();
-    const t = window.setInterval(ask, 5000);
-    return () => {
-      live = false;
-      window.clearInterval(t);
-    };
-  }, [engine, nearbyNow]);
+    if (!nearbyNow || locked || !engine?.meshHops) return;
+    return pollWhileVisible(document, () => engine.meshHops!(), setHops, 5000);
+  }, [engine, locked, nearbyNow]);
   /** Files dropped on the window while no chat is open: who should get them. */
   const [dropped, setDropped] = useState<File[]>([]);
   useEffect(() => {

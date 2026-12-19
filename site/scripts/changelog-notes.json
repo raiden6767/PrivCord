@@ -1,4 +1,18 @@
 {
+  "nearby-poll-and-phone-timeouts": [
+    {
+      "title": "Less idle work in nearby chats",
+      "areas": ["windows", "linux", "macos"],
+      "changed": "Desktop pauses nearby status checks while the window is hidden or locked. It waits for one check to finish before starting another.",
+      "why": "A slow desktop connection could leave multiple checks waiting at once."
+    },
+    {
+      "title": "Phone diagnostics show when a send timed out",
+      "areas": ["android"],
+      "changed": "Paired tests distinguish messages and files that took too long to queue from sends that were rejected.",
+      "why": "The exported ZIP makes it easier to tell a slow test from a rejected send."
+    }
+  ],
   "manual-code-retries": [
     {
       "title": "More reliable connections with manual codes",
