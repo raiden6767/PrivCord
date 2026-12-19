@@ -10,7 +10,7 @@
 ![End-to-end encrypted](https://img.shields.io/badge/chats-end--to--end%20encrypted-brightgreen)
 ![License: PC-NC](https://img.shields.io/badge/license-PC--NC%20(source--available)-lightgrey)
 
-**PrivCord lets you chat without a phone number or email address.** Scan a QR code or exchange six words to start an end-to-end encrypted conversation. Send voice notes, share files up to 2 GB in direct chats, and sync messages between your phone and computer.
+**PrivCord is an independent, end-to-end encrypted messenger for Android, Windows, and Linux.** You can chat without a phone number or email address. Scan a QR code or exchange six words to start an end-to-end encrypted conversation. Send voice notes, share files up to 2 GB in direct chats, and sync messages between your phone and computer.
 
 The Android app uses Kotlin and Jetpack Compose. The Windows and Linux apps use Tauri and React. All three share a [Rust messaging engine](crates/privcord-engine).
 
@@ -358,6 +358,6 @@ educational and research use is permitted; commercial use needs written permissi
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 
-**Created by [raiden6767](https://github.com/raiden6767)**
+**Created and maintained by [raiden6767](https://github.com/raiden6767)**
 ([X / Twitter](https://x.com/AnandKrishnaK1)). If you use, modify or redistribute this code, keep the
 attribution notices and credit "PrivCord by raiden6767".

@@ -1,6 +1,6 @@
 # PrivCord Commercial Licensing
 
-PrivCord is developed and maintained by **anandkrishna1900**.
+PrivCord is developed and maintained by **raiden6767**.
 The project is made available under the **PrivCord Community & Non-Commercial License (PC-NC)**.
 
 Commercial use is not automatically permitted under the community license. Individuals and organisations interested in using PrivCord commercially must obtain prior written permission from the original copyright holder.
@@ -42,8 +42,8 @@ Please include:
 Commercial permission does not automatically remove the requirement to credit the original creator.
 Unless otherwise agreed in writing, approved commercial projects must provide appropriate attribution:
 - **Original Project**: PrivCord
-- **Original Creator**: anandkrishna1900
-- **Original Repository**: https://github.com/anandkrishna1900/PrivCord
+- **Original Creator**: raiden6767
+- **Original Repository**: https://github.com/raiden6767/PrivCord
 
 ---
 
@@ -69,8 +69,8 @@ All commercial use must comply with the PrivCord Community & Non-Commercial Lice
 ---
 
 ## Contact
-- **Licensing Contact**: anandkrishna1900
+- **Licensing Contact**: raiden6767
 - **X (Twitter)**: https://x.com/AnandKrishnaK1
-- **GitHub**: https://github.com/anandkrishna1900
-- **Official Repository**: https://github.com/anandkrishna1900/PrivCord
+- **GitHub**: https://github.com/raiden6767
+- **Official Repository**: https://github.com/raiden6767/PrivCord
 
