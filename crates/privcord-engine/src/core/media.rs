@@ -881,7 +881,22 @@ impl Core {
         };
         // Gone since (deleted): nothing to send.
         let Some(sealed) = self.sealed_media(&mid) else {
-            done(self, &mut out);
+            // A deleted file can leave a stale queue item, but a read/key/crypto failure must
+            // not silently discard a still-present attachment. Keep uncertain sources queued.
+            let confirmed_missing = !id.starts_with(super::snapshots::SNAP_PREFIX)
+                && matches!(self.ports.storage.file_info(&mid), Ok(None));
+            if confirmed_missing {
+                done(self, &mut out);
+            } else {
+                if self.media.upload_trouble.insert(id.clone()) {
+                    self.diag(
+                        "file",
+                        "a queued file could not be read; will try again",
+                        "local file or encryption state is temporarily unavailable",
+                    );
+                }
+                self.requeue_last(&mut out, &id);
+            }
             return;
         };
         let Ok(mbox) = MediaBox::of(&sealed.reference) else {

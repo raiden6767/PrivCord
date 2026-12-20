@@ -1,4 +1,12 @@
 {
+  "media-upload-read-retry": [
+    {
+      "title": "Media uploads retry when local reads fail",
+      "areas": ["android", "windows", "linux"],
+      "changed": "A queued attachment stays queued when its local bytes or encryption state cannot be read; only files storage confirms are gone are removed.",
+      "why": "A temporary storage error could previously clear the only record of a pending media upload."
+    }
+  ],
   "android-peer-queue-limit": [
     {
       "title": "Android keeps stalled link queues bounded",
