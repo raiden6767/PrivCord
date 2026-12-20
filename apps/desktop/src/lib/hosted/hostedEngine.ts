@@ -85,6 +85,7 @@ export function friendly(error: unknown): string {
     ['WeakPassphrase', 'Use a longer passphrase (at least 12 characters).'],
     ['BackupUnreadable', 'That backup could not be opened. Check the passphrase and the file.'],
     ['BackupNotYours', 'That backup belongs to a different identity.'],
+    ['BackupIncomplete', 'Some attachments are not on this device yet. Let file and voice message sync finish, then try the backup again.'],
     ['Busy', 'The engine is busy. Try again in a moment.'],
     ['NoSignaling', 'Could not reach a connection service. Check that you are online and try again in a moment. If none is turned on, turn one on in Settings > Connection.'],
   ];

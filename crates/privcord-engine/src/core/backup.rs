@@ -96,8 +96,10 @@ impl Core {
                 .storage
                 .file_info(id)
                 .map_err(|_| ErrorCode::Storage)?
-                .ok_or(ErrorCode::Storage)?;
-            let hash = self.stored_hash(id, info.size).ok_or(ErrorCode::Storage)?;
+                .ok_or(ErrorCode::BackupIncomplete)?;
+            let hash = self
+                .stored_hash(id, info.size)
+                .ok_or(ErrorCode::BackupIncomplete)?;
             Some((hash, info))
         } else {
             None
@@ -184,7 +186,7 @@ impl Core {
                 .storage
                 .file_info(id)
                 .map_err(|_| ErrorCode::Storage)?
-                .ok_or(ErrorCode::Storage)?;
+                .ok_or(ErrorCode::BackupIncomplete)?;
             let size = usize::try_from(info.size).unwrap_or(usize::MAX);
             if used.saturating_add(size) > BACKUP_FILE_BUDGET {
                 left_out += 1;
@@ -195,7 +197,7 @@ impl Core {
                 .storage
                 .file(id)
                 .map_err(|_| ErrorCode::Storage)?
-                .ok_or(ErrorCode::Storage)?;
+                .ok_or(ErrorCode::BackupIncomplete)?;
             used += f.bytes.len();
             files.insert(
                 id.to_string(),

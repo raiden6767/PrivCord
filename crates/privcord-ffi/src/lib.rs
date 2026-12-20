@@ -107,6 +107,8 @@ pub enum FfiError {
     BackupUnreadable,
     #[error("backup belongs to someone else")]
     BackupNotYours,
+    #[error("backup incomplete")]
+    BackupIncomplete,
 }
 
 impl From<ErrorCode> for FfiError {
@@ -146,6 +148,7 @@ impl From<ErrorCode> for FfiError {
             ErrorCode::WeakPassphrase => Self::WeakPassphrase,
             ErrorCode::BackupUnreadable => Self::BackupUnreadable,
             ErrorCode::BackupNotYours => Self::BackupNotYours,
+            ErrorCode::BackupIncomplete => Self::BackupIncomplete,
         }
     }
 }

@@ -61,6 +61,8 @@ pub enum ErrorCode {
     BackupUnreadable,
     #[error("That backup belongs to a different identity.")]
     BackupNotYours,
+    #[error("Some attachments are not stored on this device. Let media sync finish, then retry the backup.")]
+    BackupIncomplete,
     #[error("That device is not on your account's list.")]
     UnknownDevice,
     #[error("Storage failed; nothing was changed.")]

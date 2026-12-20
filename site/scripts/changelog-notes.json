@@ -2276,6 +2276,14 @@
       "why": "A device could lose the pieces it needed to resume if the final file write failed."
     }
   ],
+  "backup-missing-media": [
+    {
+      "title": "Know when a backup is missing attachments",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Backup export now tells you when this device has not downloaded an attachment, so you can let media sync finish and retry instead of saving an incomplete backup.",
+      "why": "A backup that looked successful could leave out files that were still waiting on another device."
+    }
+  ],
   "delivery-state-meaning": [
     {
       "title": "Clarify what sent means",

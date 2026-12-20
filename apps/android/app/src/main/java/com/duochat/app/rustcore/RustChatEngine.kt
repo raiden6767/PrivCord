@@ -1551,6 +1551,7 @@ class RustChatEngine(
         is uniffi.privcord_ffi.FfiException.WeakPassphrase -> "Use a longer backup passphrase: at least 12 characters."
         is uniffi.privcord_ffi.FfiException.BackupUnreadable -> "That backup could not be opened. Check the passphrase, or that it is a PrivCord backup."
         is uniffi.privcord_ffi.FfiException.BackupNotYours -> "That backup belongs to a different account (another recovery phrase)."
+        is uniffi.privcord_ffi.FfiException.BackupIncomplete -> "Some attachments are not on this phone yet. Let file and voice message sync finish, then try the backup again."
         is uniffi.privcord_ffi.FfiException.InvalidPhrase -> "That is not your account's recovery phrase."
         is uniffi.privcord_ffi.FfiException.UnknownDevice -> "That device is not on your account's list any more."
         else -> t.message ?: "That did not work."
