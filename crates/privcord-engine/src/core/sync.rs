@@ -726,12 +726,15 @@ impl Core {
             replica.set_account(sign.clone());
         }
         // Where the log starts, once older entries were pruned: the snapshot kept then.
-        let base = self.stored_base();
+        let base = self.stored_base()?;
         if let Some(b) = &base {
             replica.restore(b.clone(), now);
         }
         let mut others = BTreeSet::new();
-        let lists: Vec<String> = self.kv_json(KV_LISTS).unwrap_or_default();
+        let lists: Vec<String> = match self.ports.storage.kv(KV_LISTS)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => Vec::new(),
+        };
         if let Some(account) = &self.identity {
             let (sign, dh) = (account.sign_public(), account.dh_public());
             for text in &lists {
@@ -744,7 +747,10 @@ impl Core {
             }
         }
         // Every entry after the base is read and checked again at start (the pruned ones are in the base).
-        let mut index: Summary = self.kv_json(KV_INDEX).unwrap_or_default();
+        let mut index: Summary = match self.ports.storage.kv(KV_INDEX)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => Summary::default(),
+        };
         // The writer and its entries are saved atomically. A crash before saving the
         // replica index can leave the durable writer ahead of that index.
         let own_stream = format!("{}/{}", writer.device, writer.series);
@@ -772,7 +778,10 @@ impl Core {
                 }
             }
         }
-        let pushed = self.kv_json(KV_PUSHED).unwrap_or(0);
+        let pushed: u64 = match self.ports.storage.kv(KV_PUSHED)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => 0,
+        };
         // The sync key: stored, or (a holder of the account key) derived; a linked device waits to be given it.
         let stored = self.kv_json::<Value>(KV_SYNC_KEY);
         let key_sig = stored

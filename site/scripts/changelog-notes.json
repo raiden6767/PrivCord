@@ -1,4 +1,12 @@
 {
+  "sync-startup-storage-state": [
+    {
+      "title": "Sync waits for its saved recovery state",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync startup now reports a storage error when its saved device list, log index, snapshot base, or delivery cursor cannot be read.",
+      "why": "Treating unavailable recovery state as empty could make a device appear to have less history than it really has."
+    }
+  ],
   "sync-writer-cursor-recovery": [
     {
       "title": "Account sync protects its saved log cursor",

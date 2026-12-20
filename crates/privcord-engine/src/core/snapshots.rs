@@ -8,6 +8,7 @@
 //! starts from the snapshot, then takes the entries after it.
 
 use super::{sync::entry_key, Core, StorageOp};
+use crate::error::ErrorCode;
 use privcord_crypto::{
     media::{file_key, seal_media_with, MediaRef},
     synclog::{kind, Entry, Snapshot},
@@ -60,9 +61,14 @@ fn superseded(note: &Value, base_id: &str, upto: &privcord_crypto::synclog::Summ
 }
 
 impl Core {
-    pub(super) fn stored_base(&self) -> Option<Snapshot> {
-        let b = self.ports.storage.kv(KV_BASE).ok()??;
-        Snapshot::from_json(std::str::from_utf8(&b).ok()?)
+    pub(super) fn stored_base(&self) -> Result<Option<Snapshot>, ErrorCode> {
+        let Some(bytes) = self.ports.storage.kv(KV_BASE)? else {
+            return Ok(None);
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|_| ErrorCode::Storage)?;
+        Snapshot::from_json(text)
+            .map(Some)
+            .ok_or(ErrorCode::Storage)
     }
 
     /// The bytes of a snapshot this install holds, and the key its pieces are cut with (the one its announcement names).
