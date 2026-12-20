@@ -2251,5 +2251,13 @@
       "changed": "A message or file offer stays queued if the device cannot save its sync record. It is sent after that record is safely stored; other devices can catch it up when a relay or peer path is available.",
       "why": "A fast live connection could deliver a message before the sender's device had committed its sync history."
     }
+  ],
+  "sync-media-status": [
+    {
+      "title": "Show when media is still syncing",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "The linked-device history check now says plainly that it does not confirm file or voice-message downloads. Media transfer progress appears in the chat and can be paused in Privacy and data.",
+      "why": "Matching chat history can finish before large attachments arrive on every device."
+    }
   ]
 }

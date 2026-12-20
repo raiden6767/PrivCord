@@ -113,6 +113,11 @@ fun DevicesSection(
             }
         }) { Text("Sync now") }
         syncStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Text(
+            "This check confirms chat history only. Files and voice messages can still be downloading; their progress appears in the chat. Media sync can be paused in Privacy and data.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }

@@ -412,7 +412,14 @@ export function SettingsDialog({
         {section === 'devices' ? (
           <section className="settings-section">
             <DevicesStrip engine={engine} state={state} />
-            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.confirmedChecks} /> : null}
+            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? (
+              <>
+                <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.confirmedChecks} />
+                <p className="muted small">
+                  This check confirms chat history only. Files and voice messages can still be downloading; their progress appears in the chat. Media sync can be paused in Privacy and data.
+                </p>
+              </>
+            ) : null}
             {state.devices && state.devices.length > 0 ? (
               <ul className="device-list" aria-label="Your devices">
                 {state.devices.map((d) => (
