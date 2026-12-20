@@ -259,7 +259,9 @@ class RustChatEngine(
      * (a photo is hundreds of chunks; pushing them all at once would overflow it and end the link).
      */
     private inner class Outbound(val peer: String) {
-        private val queue = Channel<String>(Channel.UNLIMITED)
+        // File sends are windowed in the engine, so this comfortably holds normal bursts while keeping a stalled
+        // radio from retaining an unbounded number of frames. A full queue rejects the callback and lets the engine retry.
+        private val queue = Channel<String>(capacity = 128)
         private val enqueued = java.util.concurrent.atomic.AtomicLong()
         private val written = java.util.concurrent.atomic.AtomicLong()
         /** The file being written out: its id, the count at which it is complete, and how many frames it is. */

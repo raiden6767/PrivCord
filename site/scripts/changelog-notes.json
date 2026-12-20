@@ -1,4 +1,12 @@
 {
+  "android-peer-queue-limit": [
+    {
+      "title": "Android keeps stalled link queues bounded",
+      "areas": ["android"],
+      "changed": "Android limits pending frames for each peer and reports a full queue to the engine so sends can retry.",
+      "why": "A slow radio could otherwise make the background runner retain an unlimited number of outgoing frames."
+    }
+  ],
   "desktop-peer-queue-limit": [
     {
       "title": "A stalled peer cannot grow the desktop send queue forever",
