@@ -383,7 +383,11 @@ export class HostedRuntime {
         if (!this.stopped && link?.isOpen && this.ble.get(peer) === link) {
           inbound = inbound.then(async () => {
             if (!this.stopped && this.ble.get(peer) === link) await this.o.engine.frameReceived(peer, data);
-          }).catch(() => undefined);
+          }).catch(() => {
+            if (this.stopped || this.ble.get(peer) !== link) return;
+            diag('ble', 'incoming frame could not be processed; reconnecting');
+            link?.close();
+          });
         }
       },
       onError: () => diag('ble', 'Bluetooth transport error'),
@@ -691,7 +695,11 @@ export class HostedRuntime {
       onOpen: () => { if (current()) void this.opened(peer); },
       onClose: () => { if (current()) this.closeLink(peer, true); },
       onFrame: (data) => {
-        if (current()) void this.o.engine.frameReceived(peer, data).catch(() => undefined);
+        if (current()) void this.o.engine.frameReceived(peer, data).catch(() => {
+          if (!current()) return;
+          diag('link', 'incoming frame could not be processed; reconnecting');
+          this.closeLink(peer, true);
+        });
       },
       onGameFrame: (reliable, data) => {
         if (current()) void this.deliverGameFrame(peer, reliable, new Uint8Array(data));

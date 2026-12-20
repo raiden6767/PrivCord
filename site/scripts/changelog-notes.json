@@ -1,4 +1,12 @@
 {
+  "desktop-inbound-frame-recovery": [
+    {
+      "title": "Desktop reconnects after an inbound frame failure",
+      "areas": ["windows", "linux"],
+      "changed": "If the engine cannot process an incoming Bluetooth or WebRTC frame after its busy retries, desktop closes the stale link and records a diagnostic event.",
+      "why": "Previously a terminal frame failure was swallowed while the UI continued to show the connection as live."
+    }
+  ],
   "media-upload-read-retry": [
     {
       "title": "Media uploads retry when local reads fail",
