@@ -1,4 +1,12 @@
 {
+  "desktop-peer-queue-limit": [
+    {
+      "title": "A stalled peer cannot grow the desktop send queue forever",
+      "areas": ["windows", "linux"],
+      "changed": "Desktop caps pending frames for each peer and reconnects if its data channel remains too backed up.",
+      "why": "A peer that stopped reading could make the app retain an unbounded amount of queued data and exhaust memory."
+    }
+  ],
   "sync-startup-storage-state": [
     {
       "title": "Sync waits for its saved recovery state",

@@ -109,6 +109,8 @@ interface Link {
   up?: boolean;
   /** Frames the engine wants sent, in order. */
   outbound: string[];
+  /** Approximate queued UTF-16 code units; protects the webview from an unresponsive data channel. */
+  outboundChars: number;
   writing: boolean;
   closing: boolean;
   /** Made by hand (manual connection codes): automatic dialing leaves it alone while it waits for the other side. */
@@ -117,6 +119,8 @@ interface Link {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const STALLED_INCOMING_MS = 90_000;
+/** Bound queued frame memory while a peer's data channel is stalled (about 8 MiB of JS string storage). */
+const OUTBOUND_QUEUE_MAX_CHARS = 4 * 1024 * 1024;
 /** Most arrived reliable game frames from one peer waiting for the engine. A friend can push frames faster than
  * the engine takes them (a data channel has no back-pressure on the receiving side); past this the game ends instead of
  * the queue growing without bound. */
@@ -253,6 +257,7 @@ export class HostedRuntime {
     for (const link of this.links.values()) {
       link.closing = true;
       link.outbound.length = 0;
+      link.outboundChars = 0;
       link.transport.close();
     }
     this.progress.clear();
@@ -703,7 +708,7 @@ export class HostedRuntime {
     const rtc = this.o.rtcConfig();
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
     mine = transport;
-    const link: Link = { transport, relayOnly: rtc.iceTransportPolicy === 'relay', startedAt: this.dialClock(), outbound: [], writing: false, closing: false, manual: false };
+    const link: Link = { transport, relayOnly: rtc.iceTransportPolicy === 'relay', startedAt: this.dialClock(), outbound: [], outboundChars: 0, writing: false, closing: false, manual: false };
     this.links.set(peer, link);
     return link;
   }
@@ -838,6 +843,7 @@ export class HostedRuntime {
     if (!link || link.closing) return;
     link.closing = true;
     link.outbound.length = 0;
+    link.outboundChars = 0;
     this.links.delete(peer);
     link.transport.close();
     // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
@@ -879,7 +885,13 @@ export class HostedRuntime {
       }
       return;
     }
+    if (link.outboundChars + frame.length > OUTBOUND_QUEUE_MAX_CHARS) {
+      diag('link', 'outbound queue reached its memory limit; reconnecting');
+      this.closeLink(peer, true);
+      return;
+    }
     link.outbound.push(frame);
+    link.outboundChars += frame.length;
     this.queuedTotal.set(peer, (this.queuedTotal.get(peer) ?? 0) + 1);
     void this.writeOut(peer, link);
   }
@@ -897,6 +909,7 @@ export class HostedRuntime {
           return;
         }
         const frame = link.outbound.shift() as string;
+        link.outboundChars = Math.max(0, link.outboundChars - frame.length);
         if (!link.transport.sendText(frame)) {
           diag('link', 'data channel rejected a frame');
           this.closeLink(peer, true);
