@@ -1,4 +1,12 @@
 {
+  "device-identity-storage-guard": [
+    {
+      "title": "Linked devices keep their identity when stored keys are damaged",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The engine now reports damaged device keys or device-list data instead of generating replacement keys or overwriting the list.",
+      "why": "A corrupt key read could silently create a new device identity, while a damaged device list could erase the account's linked-device record."
+    }
+  ],
   "sync-group-projection-integrity": [
     {
       "title": "Sync preserves local group history when storage data is damaged",
