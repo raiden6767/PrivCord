@@ -2443,5 +2443,245 @@
       "changed": "Connection settings explain that an online signaling service helps devices find one another but does not prove a live data route is available. The chat's delivery details show the actual route when connected.",
       "why": "A working signaling service can coexist with a blocked direct connection or unavailable TURN relay."
     }
+  ],
+  "3a78b0a": [
+    {
+      "title": "Desktop About credits both maintainers",
+      "areas": ["windows", "linux"],
+      "changed": "The desktop About section now uses the same Created by label as Android and names raiden6767 and Anand K S.",
+      "why": "People see consistent project credit across desktop and Android."
+    }
+  ],
+  "24c3144": [
+    {
+      "title": "Android About credits both maintainers",
+      "areas": ["android"],
+      "changed": "The Android About section now says Created by raiden6767 and Anand K S.",
+      "why": "The app release gives both project maintainers visible credit."
+    }
+  ],
+  "12aea52": [
+    {
+      "title": "Project metadata lists both maintainers",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Citation and package metadata now list Anand K S and raiden6767 as project collaborators.",
+      "why": "Release and package metadata should reflect the people who co-developed and maintain PrivCord."
+    }
+  ],
+  "99cb358": [
+    {
+      "title": "Document PrivCord as a collaborative project",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The README, credits file, and website now describe PrivCord as conceived, developed, and maintained by Anand K S and raiden6767; the repository host is identified separately.",
+      "why": "Project history and public contributor credit should not imply that repository hosting represents sole authorship."
+    }
+  ],
+  "13a0a67": [
+    {
+      "title": "Media downloads pause if their saved queue cannot be read",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Media transfer now leaves the download queue untouched and pauses when its saved queue is unreadable or invalid.",
+      "why": "A storage error could otherwise look like an empty queue and strand pending attachments."
+    }
+  ],
+  "d0444dc": [
+    {
+      "title": "Linked-device keys survive storage read failures",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Startup now reports an unreadable or invalid saved prekey state instead of loading an empty key set.",
+      "why": "Silently dropping prekeys can prevent peers from delivering messages to this device."
+    }
+  ],
+  "4e6e62b": [
+    {
+      "title": "Reaction removals reach devices that were offline",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Reaction changes now read and persist the offline replay ledger before changing the local reaction; link recovery pauses if the ledger is unreadable.",
+      "why": "A failed storage read or write could leave an offline device showing a reaction that was removed."
+    }
+  ],
+  "132ee3f": [
+    {
+      "title": "Sync keeps saved gap recovery timers through read errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Gap recovery now leaves its timer state unchanged if the saved timer list cannot be read.",
+      "why": "A transient read error could reset an almost-expired recovery timer and delay healing a missing sync entry."
+    }
+  ],
+  "c739cce": [
+    {
+      "title": "Sync preserves its deferred message index",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Sync pauses projection if its saved list of messages waiting for group membership cannot be read.",
+      "why": "Treating the list as empty could strand an earlier message after the matching group arrives."
+    }
+  ],
+  "301a192": [
+    {
+      "title": "File transfer limits survive storage read errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "The engine no longer defaults to allowing transfers when saved pause or Wi-Fi-only settings cannot be read.",
+      "why": "A temporary storage error could ignore the person's transfer limits and resume queued files unexpectedly."
+    }
+  ],
+  "9423f7d": [
+    {
+      "title": "Saved preferences are preserved on read errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Startup and sync now report unreadable or invalid preferences instead of replacing them with defaults.",
+      "why": "A temporary failure could silently reset pins, mutes, quiet hours, and media sync choices."
+    }
+  ],
+  "eca3eb4": [
+    {
+      "title": "Resumable file checkpoints survive index errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Checkpoint updates and staged-file cleanup now pause when the saved resume index cannot be read.",
+      "why": "A temporary read failure could replace the index with an empty list and delete resumable file pieces."
+    }
+  ],
+  "00c1497": [
+    {
+      "title": "Media sync keeps its encryption key on storage errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "The engine creates a media key only when storage confirms there is no saved key; read errors and invalid values no longer replace it.",
+      "why": "Replacing a key could make existing media unreadable or encrypt new pieces with a different key."
+    }
+  ],
+  "ec64a51": [
+    {
+      "title": "Linked-device identity data is protected from corruption",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Damaged device keys or device-list data now produce a storage error instead of regenerating keys or replacing the list.",
+      "why": "A read error could silently create a new device identity or erase linked-device records."
+    }
+  ],
+  "8c6637d": [
+    {
+      "title": "Sync preserves group history when stored data is damaged",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Applying remote group events now aborts if saved local group history cannot be decoded.",
+      "why": "An unreadable group log could otherwise be treated as empty and replaced by only incoming events."
+    }
+  ],
+  "d51a9a2": [
+    {
+      "title": "Sync validates account state before recording it",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Malformed group, preference, and mute state is left unconsumed instead of being recorded as empty or null updates.",
+      "why": "Invalid local state could otherwise be marked as synced after its data was lost in serialization."
+    }
+  ],
+  "8a34444": [
+    {
+      "title": "Android reconnects after terminal inbound frame errors",
+      "areas": ["android", "fix"],
+      "changed": "After retries are exhausted for an incoming chat frame, Android closes the stale peer link and tells the engine it is down.",
+      "why": "The old path could drop a frame while continuing to report the peer as connected."
+    }
+  ],
+  "de28603": [
+    {
+      "title": "Desktop reconnects after inbound frame errors",
+      "areas": ["windows", "linux", "fix"],
+      "changed": "When the engine cannot process an incoming Bluetooth or WebRTC frame after retries, desktop closes the stale link and records a diagnostic event.",
+      "why": "A terminal frame failure could be swallowed while the UI continued to show a live connection."
+    }
+  ],
+  "05fc806": [
+    {
+      "title": "Queued media uploads retry after storage read failures",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A queued attachment stays queued when its bytes or encryption state cannot be read; it is removed only when storage confirms the file is gone.",
+      "why": "A temporary storage failure could clear the only record of a pending media upload."
+    }
+  ],
+  "d757bb0": [
+    {
+      "title": "Android bounds queues for stalled peer links",
+      "areas": ["android", "fix"],
+      "changed": "Android limits pending frames per peer and reports a full queue so the engine can retry sends.",
+      "why": "A slow radio could otherwise make the background runner retain an unlimited number of outgoing frames."
+    }
+  ],
+  "c5d3188": [
+    {
+      "title": "A stalled peer cannot grow the desktop send queue indefinitely",
+      "areas": ["windows", "linux", "fix"],
+      "changed": "Desktop caps pending frames per peer and reconnects when the data channel remains backed up.",
+      "why": "A peer that stopped reading could make the app retain unbounded data and exhaust memory."
+    }
+  ],
+  "e7d58b2": [
+    {
+      "title": "Sync waits for saved device recovery state at startup",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Sync startup reports storage errors when its saved device list, log index, snapshot base, or delivery cursor cannot be read.",
+      "why": "Treating unavailable recovery state as empty could make a device appear to have less history than it does."
+    }
+  ],
+  "fdfa9f7": [
+    {
+      "title": "Account sync protects its saved writer cursor",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Sync startup waits when the saved writer cursor cannot be read or decoded.",
+      "why": "Restarting from a guessed sequence could overwrite existing account sync entries."
+    }
+  ],
+  "0861245": [
+    {
+      "title": "Large file transfers keep recovery state through read errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Large file sync pauses when its saved transfer index cannot be read and keeps staged pieces until the index is available.",
+      "why": "A temporary storage error could make a resumable transfer look finished and cause partial data to be deleted."
+    }
+  ],
+  "be3ca6e": [
+    {
+      "title": "Media transfer queues survive storage read errors",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Media sync leaves saved upload and download queues untouched when local state cannot be read.",
+      "why": "A temporary storage error or damaged queue could make pending files look like they were never queued."
+    }
+  ],
+  "4a24b2a": [
+    {
+      "title": "Backups explain when attachment data is unavailable",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Backup export now reports when this device has not downloaded an attachment, allowing you to wait for media sync and retry.",
+      "why": "A backup could otherwise look successful while omitting files still waiting on another device."
+    }
+  ],
+  "518c004": [
+    {
+      "title": "Resumable media state stays until a file is stored",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A completed attachment and its pending-download marker now commit together; interrupted storage writes preserve staged pieces for retry.",
+      "why": "A device could lose the pieces needed to resume if its final file write failed."
+    }
+  ],
+  "21f02c8": [
+    {
+      "title": "Backups accept deleted attachment tombstones",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Backup restore now accepts attachment references whose file data was intentionally deleted with the chat.",
+      "why": "A valid backup could otherwise fail because an already-deleted attachment no longer had local bytes."
+    }
+  ],
+  "605fa00": [
+    {
+      "title": "Linked devices report their media sync readiness",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Each linked device reports whether media sync is enabled and how many attachment downloads remain, separately from chat-history progress.",
+      "why": "Matching chat history does not mean every device has finished receiving files and voice messages."
+    }
+  ],
+  "6434818": [
+    {
+      "title": "Backups fail clearly when attachment bytes are missing",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Backup export now fails with a clear explanation when required attachment bytes are unavailable on this device.",
+      "why": "A backup should not silently omit an attachment and appear complete."
+    }
   ]
 }
