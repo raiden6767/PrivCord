@@ -16,9 +16,18 @@ impl Core {
         self.battery_idle && self.outbox.is_empty() && self.file_streams.is_empty()
     }
 
-    pub(super) fn load_transfer_preferences(&mut self) {
-        self.paused_files = self.kv_json(PAUSED_KEY).unwrap_or_default();
-        self.transfer_wifi_only = self.kv_json(WIFI_KEY).unwrap_or(false);
+    pub(super) fn load_transfer_preferences(&mut self) -> Result<(), ErrorCode> {
+        let paused = match self.ports.storage.kv(PAUSED_KEY)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => Default::default(),
+        };
+        let wifi_only = match self.ports.storage.kv(WIFI_KEY)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => false,
+        };
+        self.paused_files = paused;
+        self.transfer_wifi_only = wifi_only;
+        Ok(())
     }
 
     pub(super) fn file_blocked(&self, id: &MessageId) -> bool {

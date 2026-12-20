@@ -1,4 +1,12 @@
 {
+  "transfer-policy-storage-guard": [
+    {
+      "title": "File transfer controls survive storage read errors",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The engine no longer assumes files may resume or use metered data when saved pause and Wi-Fi-only settings cannot be read.",
+      "why": "A temporary storage error could ignore the person's transfer limits and resume queued files unexpectedly."
+    }
+  ],
   "preference-storage-guard": [
     {
       "title": "Preferences stay intact when their saved values cannot be read",
