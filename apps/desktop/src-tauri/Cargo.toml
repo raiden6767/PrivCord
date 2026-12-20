@@ -2,7 +2,7 @@
 name = "duochat"
 version = "0.1.0"
 description = "PrivCord private messenger"
-authors = ["anandkrishna1900"]
+authors = ["Anand K S (anandks2006)", "raiden6767"]
 license-file = "../../../LICENSE"
 edition = "2021"
 rust-version = "1.77.2"
