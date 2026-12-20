@@ -215,7 +215,8 @@ impl Core {
         let saved = self.ports.storage.kv(KV_KEYS)?;
         self.keys = match saved {
             Some(bytes) => {
-                let value: Value = serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
+                let value: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
                 KeyState::from_value(&value)
             }
             None => KeyState::default(),

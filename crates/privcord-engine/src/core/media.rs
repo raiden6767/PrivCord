@@ -523,7 +523,11 @@ impl Core {
             },
             Ok(None) => BTreeMap::new(),
             Err(_) => {
-                self.diag("error", "media download queue unavailable", "storage read failed");
+                self.diag(
+                    "error",
+                    "media download queue unavailable",
+                    "storage read failed",
+                );
                 return;
             }
         };
