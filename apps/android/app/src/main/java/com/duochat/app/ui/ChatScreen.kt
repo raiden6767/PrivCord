@@ -422,6 +422,13 @@ fun ChatScreen(
                             Text("Created " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(m.clientCreatedAt)), style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(8.dp))
                             Text(com.duochat.app.data.deliveryWords(m.deliveryState), style = MaterialTheme.typography.titleMedium)
+                            if (m.deliveryState == DeliveryState.SENT) {
+                                Text(
+                                    "Sent means this device handed the message to a link or relay. Delivery confirmation is separate and may still be waiting.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (m.deliveryState == DeliveryState.QUEUED && friend != null &&
                                 friend.link != LinkStatus.CONNECTED &&
                                 state.signaling != com.duochat.app.signaling.SignalingStatus.ONLINE

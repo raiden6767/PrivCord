@@ -810,6 +810,9 @@ export function ChatLayout({
                   {detailsStatus === 'QUEUED' && person && person.conn !== 'connected' && state.signaling !== 'online' ? (
                     <p className="muted small">This chat has no direct connection and the connection service isn’t ready. PrivCord will retry.</p>
                   ) : null}
+                  {detailsStatus === 'SENT' ? (
+                    <p className="muted small">Sent means this device handed the message to a link or relay. Delivery confirmation is separate and may still be waiting.</p>
+                  ) : null}
                   <ul className="host-list">
                     {deliveryRows(
                       detailsFor.recipients,

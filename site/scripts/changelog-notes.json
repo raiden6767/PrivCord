@@ -2259,5 +2259,13 @@
       "changed": "The linked-device history check now says plainly that it does not confirm file or voice-message downloads. Media transfer progress appears in the chat and can be paused in Privacy and data.",
       "why": "Matching chat history can finish before large attachments arrive on every device."
     }
+  ],
+  "delivery-state-meaning": [
+    {
+      "title": "Clarify what sent means",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Delivery details now explain that Sent means the message was handed to a link or relay. It is not the recipient's delivery confirmation.",
+      "why": "A successful handoff can happen before any recipient device acknowledges the message."
+    }
   ]
 }
