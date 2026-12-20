@@ -707,10 +707,20 @@ impl Core {
             return Ok(());
         };
         let now = self.now();
-        let writer = self
-            .kv_json::<Writer>(KV_WRITER)
-            .filter(|w| w.device == id)
-            .unwrap_or_else(|| Writer::new(&id, 1));
+        // Do not restart the cursor on a transient read error or damaged value: the writer
+        // sequence is part of each durable entry key, so guessing 1 can overwrite the log.
+        let writer = match self.ports.storage.kv(KV_WRITER)? {
+            Some(bytes) => {
+                let stored: Writer =
+                    serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
+                if stored.device == id {
+                    stored
+                } else {
+                    Writer::new(&id, 1)
+                }
+            }
+            None => Writer::new(&id, 1),
+        };
         let mut replica = Replica::new(list);
         if let Some((sign, _)) = &self.account {
             replica.set_account(sign.clone());

@@ -1,4 +1,12 @@
 {
+  "sync-writer-cursor-recovery": [
+    {
+      "title": "Account sync protects its saved log cursor",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync startup now waits when the saved writer cursor cannot be read or decoded.",
+      "why": "Restarting from a guessed sequence could overwrite existing account sync entries after a storage interruption."
+    }
+  ],
   "large-media-state-recovery": [
     {
       "title": "Large file transfers survive storage interruptions",
