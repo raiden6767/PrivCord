@@ -357,9 +357,7 @@ impl Core {
             return None;
         }
         let r = self.sealed_media(id)?.reference;
-        let Some(mut out): Option<Vec<String>> = self.media_json(KV_OUT) else {
-            return None;
-        };
+        let mut out: Vec<String> = self.media_json(KV_OUT)?;
         if !out.iter().any(|o| o == id.as_str()) {
             out.push(id.to_string());
             if !self.save_json(KV_OUT, &out) {

@@ -281,7 +281,10 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
         }
     }
     // TURN over TCP and over TLS each have their own port: both are forwarded (only the first one was).
-    let (turn_tcp, turn_tls) = turn_ports.unwrap_or((None, None));
+    let (turn_tcp, turn_tls) = match turn_ports {
+        Some((tcp, tls)) => (tcp, tls),
+        None => (None, None),
+    };
     mapped_ports.extend(
         [turn_tcp, turn_tls]
             .into_iter()
