@@ -1,4 +1,12 @@
 {
+  "media-queue-storage-recovery": [
+    {
+      "title": "Media sync keeps its queue through storage errors",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Media sync now leaves its saved upload and download queues untouched when local state cannot be read.",
+      "why": "A temporary storage error or damaged queue could previously look like an empty queue and cause pending files to be skipped."
+    }
+  ],
   "manual-code-retries": [
     {
       "title": "More reliable connections with manual codes",

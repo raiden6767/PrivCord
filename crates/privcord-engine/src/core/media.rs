@@ -37,6 +37,34 @@ const ASK_LINK_AGAIN_MS: i64 = 30 * 60 * 1000;
 /// A file that is wanted is first given this long to arrive by itself (its pieces are usually already on their way): asking
 /// at once would make the other device put them up a second time.
 const FIRST_ASK_AFTER_MS: i64 = 5 * 60 * 1000;
+
+impl Core {
+    /// Do not turn a failed or corrupt state read into an empty queue that a later update overwrites.
+    fn media_json<T: serde::de::DeserializeOwned + Default>(&mut self, key: &str) -> Option<T> {
+        match self.ports.storage.kv(key) {
+            Ok(None) => Some(T::default()),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(value) => Some(value),
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "media state could not be read",
+                        "stored media state is invalid",
+                    );
+                    None
+                }
+            },
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media state could not be read",
+                    "storage read failed",
+                );
+                None
+            }
+        }
+    }
+}
 /// How long the pieces wait on the relay (its longest).
 const MEDIA_TTL_SEC: u32 = 7 * 24 * 3600;
 /// The largest piece sent over Bluetooth: after both encryption layers it stays well under the 64 KiB BLE message
@@ -174,7 +202,9 @@ impl Core {
             return;
         }
         let gone: std::collections::HashSet<&str> = ids.iter().map(MessageId::as_str).collect();
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         let before = wanted.len();
         let dropped: Vec<(String, Wanted)> = {
             let keys: Vec<String> = wanted
@@ -260,10 +290,12 @@ impl Core {
 
     /// Puts something on the list of what goes up to the relay (pieces are cut when it is its turn).
     pub(super) fn queue_upload(&mut self, id: &str) {
-        let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
+        let Some(mut out): Option<Vec<String>> = self.media_json(KV_OUT) else {
+            return;
+        };
         if !out.iter().any(|o| o == id) {
             out.push(id.to_owned());
-            self.save_json(KV_OUT, &out);
+            let _ = self.save_json(KV_OUT, &out);
         }
     }
 
@@ -272,7 +304,9 @@ impl Core {
         if !reference.plausible() {
             return;
         }
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         let id = format!("{}{short}", super::snapshots::SNAP_PREFIX);
         if wanted.contains_key(&id) {
             return;
@@ -285,7 +319,7 @@ impl Core {
                 mime: String::new(),
             },
         );
-        self.save_json(KV_IN, &wanted);
+        let _ = self.save_json(KV_IN, &wanted);
     }
 
     /// The reference for a file message this install holds the bytes of, when other devices of the account need it;
@@ -302,10 +336,14 @@ impl Core {
             return None;
         }
         let r = self.sealed_media(id)?.reference;
-        let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
+        let Some(mut out): Option<Vec<String>> = self.media_json(KV_OUT) else {
+            return None;
+        };
         if !out.iter().any(|o| o == id.as_str()) {
             out.push(id.to_string());
-            self.save_json(KV_OUT, &out);
+            if !self.save_json(KV_OUT, &out) {
+                return None;
+            }
         }
         Some(r)
     }
@@ -335,7 +373,9 @@ impl Core {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         wanted.insert(
             id.to_string(),
             Wanted {
@@ -344,11 +384,11 @@ impl Core {
                 mime: privcord_domain::files::sanitize_mime(&text("mime")),
             },
         );
-        self.save_json(KV_IN, &wanted);
+        let _ = self.save_json(KV_IN, &wanted);
         self.diag("file", "a file from another device is wanted", "");
     }
 
-    pub(super) fn save_json<T: Serialize>(&mut self, key: &str, value: &T) {
+    pub(super) fn save_json<T: Serialize>(&mut self, key: &str, value: &T) -> bool {
         match serde_json::to_vec(value) {
             Ok(bytes) => {
                 if self
@@ -365,13 +405,18 @@ impl Core {
                         "media state could not be saved",
                         "storage write failed",
                     );
+                    return false;
                 }
+                true
             }
-            Err(_) => self.diag(
-                "error",
-                "media state could not be saved",
-                "state encoding failed",
-            ),
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media state could not be saved",
+                    "state encoding failed",
+                );
+                false
+            }
         }
     }
 
@@ -801,7 +846,9 @@ impl Core {
     }
 
     fn upload_one(&mut self, sync_media: bool) {
-        let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
+        let Some(mut out): Option<Vec<String>> = self.media_json(KV_OUT) else {
+            return;
+        };
         let index = if sync_media {
             (!out.is_empty()).then_some(0)
         } else {
@@ -816,7 +863,7 @@ impl Core {
         };
         let done = |core: &mut Self, out: &mut Vec<String>| {
             out.remove(index);
-            core.save_json(KV_OUT, out);
+            let _ = core.save_json(KV_OUT, out);
         };
         let (Ok(mid), Some(device)) = (
             MessageId::new(id.as_str()),
@@ -881,7 +928,7 @@ impl Core {
         if out.len() > 1 && out.first().is_some_and(|f| f == id) {
             let first = out.remove(0);
             out.push(first);
-            self.save_json(KV_OUT, out);
+            let _ = self.save_json(KV_OUT, out);
         }
     }
 
