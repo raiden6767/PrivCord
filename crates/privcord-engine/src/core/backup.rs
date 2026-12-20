@@ -90,7 +90,7 @@ impl Core {
         o.insert("clientCreatedAt".into(), json!(msg.client_created_at));
         // The file's details, its hash read a piece at a time: loading it whole gave nothing for a file over the
         // whole-read limit (256 MiB), which then went into sync and backups as a text message and was lost there.
-        let file = if msg.kind == MessageKind::File {
+        let file = if msg.kind == MessageKind::File && !self.deleted.contains(id) {
             let info = self
                 .ports
                 .storage
