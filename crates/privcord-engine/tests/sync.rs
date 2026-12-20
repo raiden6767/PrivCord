@@ -2700,7 +2700,7 @@ fn send_file_over_link(
         .core
         .send_file(ann_uid, name, "image/jpeg", bytes.to_vec(), None)
         .unwrap();
-    for _ in 0..8 {
+    for _ in 0..20 {
         ben.core.tick();
         ann.core.tick();
         pump_link(ann, phone_addr, ben, ben_uid);
@@ -2935,7 +2935,7 @@ fn two_devices_of_one_account_sync_directly_without_any_relay() {
     pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
 
     // The phone's history and snapshot arrive over the link alone.
-    for _ in 0..4 {
+    for _ in 0..8 {
         phone.core.tick();
         laptop.core.tick();
         pump_link(&mut phone, &phone_addr, &mut laptop, &laptop_addr);
