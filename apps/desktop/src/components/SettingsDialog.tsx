@@ -697,7 +697,7 @@ export function SettingsDialog({
               straight between devices.
             </p>
             <p className="muted small">
-              Made by {config.about.author} · {config.about.licenseName} ·{' '}
+              Created by {config.about.author} · {config.about.licenseName} ·{' '}
               <a href={config.about.authorLink} target="_blank" rel="noreferrer">
                 {config.about.authorLinkLabel}
               </a>
