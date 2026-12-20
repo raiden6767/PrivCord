@@ -8227,6 +8227,10 @@ data class DeviceDto (
      * Whether both devices reported the same durably applied chat history, if checked.
      */
     var `syncConfirmed`: kotlin.Boolean?, 
+    var `mediaSyncEnabled`: kotlin.Boolean?,
+    var `mediaPendingFiles`: kotlin.Long?,
+    var `mediaPendingBytes`: kotlin.Long?,
+    var `mediaReportedAt`: kotlin.Long?,
     /**
      * Not heard from for 90 days: offer "Remove or reconnect".
      */
@@ -8252,6 +8256,10 @@ public object FfiConverterTypeDeviceDto: FfiConverterRustBuffer<DeviceDto> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
         )
@@ -8264,6 +8272,10 @@ public object FfiConverterTypeDeviceDto: FfiConverterRustBuffer<DeviceDto> {
             FfiConverterBoolean.allocationSize(value.`thisDevice`) +
             FfiConverterOptionalLong.allocationSize(value.`lastSeen`) +
             FfiConverterOptionalBoolean.allocationSize(value.`syncConfirmed`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`mediaSyncEnabled`) +
+            FfiConverterOptionalLong.allocationSize(value.`mediaPendingFiles`) +
+            FfiConverterOptionalLong.allocationSize(value.`mediaPendingBytes`) +
+            FfiConverterOptionalLong.allocationSize(value.`mediaReportedAt`) +
             FfiConverterBoolean.allocationSize(value.`stale`) +
             FfiConverterOptionalLong.allocationSize(value.`removalAt`)
     )
@@ -8275,6 +8287,10 @@ public object FfiConverterTypeDeviceDto: FfiConverterRustBuffer<DeviceDto> {
             FfiConverterBoolean.write(value.`thisDevice`, buf)
             FfiConverterOptionalLong.write(value.`lastSeen`, buf)
             FfiConverterOptionalBoolean.write(value.`syncConfirmed`, buf)
+            FfiConverterOptionalBoolean.write(value.`mediaSyncEnabled`, buf)
+            FfiConverterOptionalLong.write(value.`mediaPendingFiles`, buf)
+            FfiConverterOptionalLong.write(value.`mediaPendingBytes`, buf)
+            FfiConverterOptionalLong.write(value.`mediaReportedAt`, buf)
             FfiConverterBoolean.write(value.`stale`, buf)
             FfiConverterOptionalLong.write(value.`removalAt`, buf)
     }
@@ -11734,8 +11750,6 @@ public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
         }
     }
 }
-
-
 
 
 /**

@@ -54,6 +54,15 @@ pub(super) struct Wanted {
     mime: String,
 }
 
+/// A device's media backlog, reported to other devices with sync hellos. This is distinct from the history cursor:
+/// matching history says nothing about whether attachments have finished arriving on this install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct MediaSyncReport {
+    pub(super) enabled: bool,
+    pub(super) pending_files: u32,
+    pub(super) pending_bytes: u64,
+}
+
 pub(super) struct MediaState {
     /// Files coming down, by mailbox label.
     fetching: HashMap<String, (MessageId, MediaAssembler)>,
@@ -97,6 +106,38 @@ impl Default for MediaState {
 }
 
 impl Core {
+    pub(super) fn local_media_sync_report(&self) -> Option<MediaSyncReport> {
+        let wanted: BTreeMap<String, Wanted> = match self.ports.storage.kv(KV_IN) {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).ok()?,
+            Ok(None) => BTreeMap::new(),
+            Err(_) => return None,
+        };
+        let pending: Vec<&Wanted> = wanted
+            .iter()
+            .filter(|(id, _)| {
+                !id.starts_with(super::snapshots::SNAP_PREFIX) && self.prefs.sync_media
+            })
+            .map(|(_, item)| item)
+            .collect();
+        let (big_files, big_bytes) = if self.prefs.sync_media {
+            self.big_media_pending_report()?
+        } else {
+            (0, 0)
+        };
+        Some(MediaSyncReport {
+            enabled: self.prefs.sync_media,
+            pending_files: u32::try_from(pending.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(big_files),
+            pending_bytes: pending
+                .iter()
+                .fold(0u64, |total, item| {
+                    total.saturating_add(item.reference.size)
+                })
+                .saturating_add(big_bytes),
+        })
+    }
+
     pub(super) fn set_media_sync_allowed(&mut self, allowed: bool) {
         if !allowed {
             for label in std::mem::take(&mut self.media.subscribed).into_keys() {

@@ -2260,6 +2260,14 @@
       "why": "Matching chat history can finish before large attachments arrive on every device."
     }
   ],
+  "device-media-readiness": [
+    {
+      "title": "See which linked devices are still waiting for media",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Each linked device reports whether file sync is enabled and how many attachment downloads remain on that device. The report time is shown separately from the chat-history check.",
+      "why": "A matching chat history does not mean every device has finished downloading its files and voice messages."
+    }
+  ],
   "delivery-state-meaning": [
     {
       "title": "Clarify what sent means",

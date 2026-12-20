@@ -118,6 +118,20 @@ impl BigState {
 }
 
 impl Core {
+    pub(super) fn big_media_pending_report(&self) -> Option<(u32, u64)> {
+        let files: BTreeMap<String, BigIn> = match self.ports.storage.kv(KV_BIG) {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).ok()?,
+            Ok(None) => BTreeMap::new(),
+            Err(_) => return None,
+        };
+        Some((
+            u32::try_from(files.len()).unwrap_or(u32::MAX),
+            files.values().fold(0u64, |total, file| {
+                total.saturating_add(file.size.saturating_sub(file.next))
+            }),
+        ))
+    }
+
     /// The `mediabig` entry of a file message this install holds, when the file is too big for the relay and other
     /// devices exist. `None` otherwise (the relay path, or nothing to do).
     pub(super) fn big_for_sync(&mut self, id: &MessageId) -> Option<Value> {

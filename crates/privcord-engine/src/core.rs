@@ -4010,6 +4010,8 @@ impl Core {
     ) -> (Snapshot, Vec<(String, u64)>) {
         let removals = self.pending_removals();
         let sync_confirmations = self.device_sync_confirmations();
+        let media_report_times = self.sync_report_times();
+        let local_media_report = self.local_media_sync_report();
         // Safety numbers cover the account key, which every device of the account knows.
         let own = self.account.as_ref().map(|(sign, _)| sign);
         let contacts = self
@@ -4158,6 +4160,40 @@ impl Core {
                                 this_device: self.device_id.as_deref() == Some(d.id.as_str()),
                                 last_seen,
                                 sync_confirmed: sync_confirmations.get(d.id.as_str()).copied(),
+                                media_sync_enabled: if self.device_id.as_deref()
+                                    == Some(d.id.as_str())
+                                {
+                                    local_media_report.as_ref().map(|r| r.enabled)
+                                } else {
+                                    self.remote_media_sync_report(&d.id).map(|r| r.enabled)
+                                },
+                                media_pending_files: if self.device_id.as_deref()
+                                    == Some(d.id.as_str())
+                                {
+                                    local_media_report
+                                        .as_ref()
+                                        .map(|r| i64::from(r.pending_files))
+                                } else {
+                                    self.remote_media_sync_report(&d.id)
+                                        .map(|r| i64::from(r.pending_files))
+                                },
+                                media_pending_bytes: if self.device_id.as_deref()
+                                    == Some(d.id.as_str())
+                                {
+                                    local_media_report
+                                        .as_ref()
+                                        .and_then(|r| i64::try_from(r.pending_bytes).ok())
+                                } else {
+                                    self.remote_media_sync_report(&d.id)
+                                        .and_then(|r| i64::try_from(r.pending_bytes).ok())
+                                },
+                                media_reported_at: if self.device_id.as_deref()
+                                    == Some(d.id.as_str())
+                                {
+                                    Some(now)
+                                } else {
+                                    media_report_times.get(&d.id).copied()
+                                },
                                 stale: now - last_seen.unwrap_or(d.added_at)
                                     >= removal::STALE_AFTER_MS,
                                 removal_at: removals

@@ -749,6 +749,10 @@ pub struct DeviceDto {
     pub last_seen: Option<i64>,
     /// Whether both devices reported the same durably applied chat history, if checked.
     pub sync_confirmed: Option<bool>,
+    pub media_sync_enabled: Option<bool>,
+    pub media_pending_files: Option<i64>,
+    pub media_pending_bytes: Option<i64>,
+    pub media_reported_at: Option<i64>,
     /// Not heard from for 90 days: offer "Remove or reconnect".
     pub stale: bool,
     /// A removal was asked for: when it takes effect (milliseconds), unless taken back.
@@ -2705,6 +2709,10 @@ fn snapshot_dto(s: privcord_engine::Snapshot) -> SnapshotDto {
                 this_device: d.this_device,
                 last_seen: d.last_seen,
                 sync_confirmed: d.sync_confirmed,
+                media_sync_enabled: d.media_sync_enabled,
+                media_pending_files: d.media_pending_files,
+                media_pending_bytes: d.media_pending_bytes,
+                media_reported_at: d.media_reported_at,
                 stale: d.stale,
                 removal_at: d.removal_at,
             })

@@ -1484,6 +1484,7 @@ class RustChatEngine(
                 devices = s.devices.map { d ->
                     com.duochat.app.data.DeviceInfo(
                         d.id, d.name, d.addedAt, d.thisDevice, d.lastSeen, d.stale, d.removalAt, d.syncConfirmed,
+                        d.mediaSyncEnabled, d.mediaPendingFiles, d.mediaPendingBytes, d.mediaReportedAt,
                     )
                 },
                 holdsAccountKey = s.holdsAccountKey,

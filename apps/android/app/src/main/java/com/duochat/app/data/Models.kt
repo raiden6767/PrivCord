@@ -426,6 +426,10 @@ data class DeviceInfo(
     /** A removal was asked for: when it takes effect, unless taken back. */
     val removalAt: Long? = null,
     val syncConfirmed: Boolean? = null,
+    val mediaSyncEnabled: Boolean? = null,
+    val mediaPendingFiles: Long? = null,
+    val mediaPendingBytes: Long? = null,
+    val mediaReportedAt: Long? = null,
 )
 
 /** A message waiting for its time (kept on this phone, sent by it). [target] is a friend's uid or a group's id. */

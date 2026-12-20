@@ -557,6 +557,9 @@ pub(super) struct SyncState {
     pending_answers: BTreeMap<String, Summary>,
     /// Authenticated cursors that the other devices have actually reported applying.
     remote_summaries: BTreeMap<String, Summary>,
+    /// Last media backlog reported by each authenticated account device.
+    remote_media: BTreeMap<String, super::media::MediaSyncReport>,
+    media_report_order: BTreeMap<String, i64>,
     report_times: BTreeMap<String, i64>,
     /// The newest `sent_at` seen per device (that device's clock), to drop a replayed older hello.
     report_order: BTreeMap<String, i64>,
@@ -840,6 +843,8 @@ impl Core {
             last_answer: BTreeMap::new(),
             pending_answers: BTreeMap::new(),
             remote_summaries: BTreeMap::new(),
+            remote_media: BTreeMap::new(),
+            media_report_order: BTreeMap::new(),
             report_times: BTreeMap::new(),
             report_order: BTreeMap::new(),
             manual_check_at: None,
@@ -1419,6 +1424,49 @@ impl Core {
             .map_or_else(BTreeMap::new, |sync| sync.report_times.clone())
     }
 
+    pub(super) fn remote_media_sync_report(
+        &self,
+        device: &str,
+    ) -> Option<super::media::MediaSyncReport> {
+        self.sync
+            .as_ref()
+            .and_then(|sync| sync.remote_media.get(device).cloned())
+    }
+
+    fn remember_media_report(
+        &mut self,
+        device: &str,
+        report: Option<super::media::MediaSyncReport>,
+        sent_at: Option<i64>,
+    ) {
+        let Some(report) = report else { return };
+        if !self
+            .device_list
+            .as_ref()
+            .and_then(|list| list.get(device))
+            .is_some_and(privcord_crypto::devices::DeviceEntry::active)
+        {
+            return;
+        }
+        let Some(sync) = self.sync.as_mut() else {
+            return;
+        };
+        if let Some(at) = sent_at {
+            if sync
+                .media_report_order
+                .get(device)
+                .is_some_and(|last| at <= *last)
+            {
+                return;
+            }
+            sync.media_report_order.insert(device.to_owned(), at);
+        }
+        if sync.remote_media.get(device) != Some(&report) {
+            sync.remote_media.insert(device.to_owned(), report);
+            self.hub.publish(EngineEvent::SettingsChanged);
+        }
+    }
+
     fn remember_sync_summary(
         &mut self,
         device: &str,
@@ -1494,12 +1542,13 @@ impl Core {
             return;
         };
         let now = self.now();
+        let media = self.local_media_sync_report();
         let check = sync
             .manual_check_at
             .is_some_and(|at| now.saturating_sub(at) <= MANUAL_CHECK_MS);
         let payload = json!({
             "t": "hello", "list": list.to_json(), "summary": sync.replica.summary(),
-            "sent_at": now, "check": check,
+            "sent_at": now, "check": check, "media": media,
             "request_id": check.then_some(&sync.check_id), "replies": sync.replies,
         });
         let posted = self.post_self(&payload);
@@ -1807,10 +1856,12 @@ impl Core {
         if !self.direct_sync_allowed(peer) || self.sync_projection_pending() {
             return;
         }
+        let media = self.local_media_sync_report();
+        let sent_at = self.now();
         let Some(s) = self.sync.as_mut() else { return };
         let summary = s.replica.summary();
-        let text = serde_json::to_string(&summary).unwrap_or_default();
-        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "check": check, "request_id": check.then_some(&s.check_id), "reply": reply });
+        let text = serde_json::json!({"summary": summary, "media": media}).to_string();
+        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "media": media, "sent_at": sent_at, "check": check, "request_id": check.then_some(&s.check_id), "reply": reply });
         if self.send_secure(peer, &frame) {
             if let Some(s) = self.sync.as_mut() {
                 s.link_told.insert(peer.to_string(), text);
@@ -1820,15 +1871,26 @@ impl Core {
 
     /// Our log changed: tell the devices we are linked to directly.
     fn tick_link_sync(&mut self) {
-        let Some(s) = self.sync.as_ref() else { return };
-        let now_text = serde_json::to_string(&s.replica.summary()).unwrap_or_default();
-        let due: Vec<UserId> = self
+        let peers: Vec<UserId> = self
             .own_other_devices()
             .into_iter()
-            .filter(|a| {
-                self.direct_sync_allowed(a) && self.peers.get(a).is_some_and(super::Peer::ready)
+            .filter(|peer| {
+                self.direct_sync_allowed(peer)
+                    && self.peers.get(peer).is_some_and(super::Peer::ready)
             })
-            .filter(|a| s.link_told.get(a.as_str()) != Some(&now_text))
+            .collect();
+        if peers.is_empty() {
+            return;
+        }
+        let Some(s) = self.sync.as_ref() else { return };
+        let now_text = serde_json::json!({
+            "summary": s.replica.summary(),
+            "media": self.local_media_sync_report(),
+        })
+        .to_string();
+        let due: Vec<UserId> = peers
+            .into_iter()
+            .filter(|peer| s.link_told.get(peer.as_str()) != Some(&now_text))
             .collect();
         for peer in due {
             self.link_sync_hello(&peer);
@@ -1850,13 +1912,21 @@ impl Core {
                 else {
                     return;
                 };
+                let sent_at = frame.get("sent_at").and_then(Value::as_i64).unwrap_or(now);
                 if let Some(device) = Self::device_of(peer) {
                     self.remember_sync_summary(
                         device,
                         &theirs,
-                        Some(now),
+                        Some(sent_at),
                         frame.get("reply").and_then(Value::as_str),
                         frame.get("reply").is_some(),
+                    );
+                    self.remember_media_report(
+                        device,
+                        frame
+                            .get("media")
+                            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                        Some(sent_at),
                     );
                 }
                 let Some(s) = self.sync.as_ref() else { return };
@@ -2134,6 +2204,13 @@ impl Core {
                     sent_at,
                     reply,
                     payload.get("replies").is_some(),
+                );
+                self.remember_media_report(
+                    device,
+                    payload
+                        .get("media")
+                        .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                    sent_at,
                 );
                 if payload.get("check").and_then(Value::as_bool) == Some(true)
                     && issued

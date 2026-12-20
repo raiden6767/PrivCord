@@ -111,6 +111,10 @@ export interface SnapshotJson {
     this_device: boolean;
     last_seen?: number | null;
     sync_confirmed?: boolean | null;
+    media_sync_enabled?: boolean | null;
+    media_pending_files?: number | null;
+    media_pending_bytes?: number | null;
+    media_reported_at?: number | null;
     stale?: boolean;
     removal_at?: number | null;
   }[];
@@ -484,6 +488,10 @@ export function shapeState(s: SnapshotJson, ctx: ShapeContext): ChatState {
       thisDevice: d.this_device,
       lastSeen: d.last_seen ?? undefined,
       syncConfirmed: d.sync_confirmed ?? undefined,
+      mediaSyncEnabled: d.media_sync_enabled ?? undefined,
+      mediaPendingFiles: d.media_pending_files ?? undefined,
+      mediaPendingBytes: d.media_pending_bytes ?? undefined,
+      mediaReportedAt: d.media_reported_at ?? undefined,
       stale: d.stale === true,
       removalAt: d.removal_at ?? undefined,
     })),
