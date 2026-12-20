@@ -1,4 +1,12 @@
 {
+  "sync-group-projection-integrity": [
+    {
+      "title": "Sync preserves local group history when storage data is damaged",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Applying remote group events now aborts if the saved local group history cannot be decoded.",
+      "why": "An unreadable group log could otherwise be treated as empty and replaced by only the incoming events."
+    }
+  ],
   "sync-state-serialization-guards": [
     {
       "title": "Sync keeps malformed account state from becoming empty updates",

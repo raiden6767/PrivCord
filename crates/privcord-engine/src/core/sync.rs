@@ -3027,13 +3027,13 @@ impl Core {
             // Groups: each event is checked again and added to what this install has (never replacing it). Before the
             // messages, or a message to a group that came in the same batch was dropped as being to nobody we know.
             if !groups.is_empty() {
-                let mut saved: BTreeMap<String, Vec<Value>> = self
-                    .ports
-                    .storage
-                    .kv(super::KV_GROUPS)?
-                    .as_deref()
-                    .and_then(|b| serde_json::from_slice(b).ok())
-                    .unwrap_or_default();
+                let mut saved: BTreeMap<String, Vec<Value>> =
+                    match self.ports.storage.kv(super::KV_GROUPS)? {
+                        Some(bytes) => {
+                            serde_json::from_slice(&bytes).map_err(|_| StorageError::Corrupt)?
+                        }
+                        None => BTreeMap::new(),
+                    };
                 synced_groups.extend(groups.keys().cloned());
                 for (id, events) in groups {
                     let mut log = privcord_crypto::group::GroupLog::new(&id);
