@@ -603,7 +603,7 @@ impl Core {
         self.channel_subscribed.clear();
         self.channel_people.clear();
         self.groups = None;
-        self.load_keys();
+        self.load_keys()?;
         self.move_legacy_ids()?;
         for stored in self.ports.storage.contacts()? {
             if let Some(contact) = ContactCard::decode(&stored.card).filter(|c| c.uid == stored.uid)

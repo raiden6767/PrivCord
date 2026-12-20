@@ -211,16 +211,16 @@ impl KeyState {
 }
 
 impl Core {
-    pub(super) fn load_keys(&mut self) {
-        self.keys = self
-            .ports
-            .storage
-            .kv(KV_KEYS)
-            .ok()
-            .flatten()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .map(|v| KeyState::from_value(&v))
-            .unwrap_or_default();
+    pub(super) fn load_keys(&mut self) -> Result<(), ErrorCode> {
+        let saved = self.ports.storage.kv(KV_KEYS)?;
+        self.keys = match saved {
+            Some(bytes) => {
+                let value: Value = serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
+                KeyState::from_value(&value)
+            }
+            None => KeyState::default(),
+        };
+        Ok(())
     }
 
     fn save_keys(&mut self) {
