@@ -1,4 +1,12 @@
 {
+  "file-resume-index-guard": [
+    {
+      "title": "Interrupted file transfers keep their checkpoints through index errors",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Checkpoint updates, cleanup, and staged-file sweeps now pause when the saved resume index cannot be read.",
+      "why": "A temporary read failure could otherwise replace the index with an empty list and delete resumable file pieces."
+    }
+  ],
   "media-key-storage-guard": [
     {
       "title": "Media sync preserves its encryption key on storage errors",

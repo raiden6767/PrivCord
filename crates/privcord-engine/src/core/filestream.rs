@@ -421,20 +421,24 @@ impl Core {
             // If the durable big-transfer index is unreadable, its staged pieces are still live.
             // Skip sweeping until that index can be loaded; otherwise a temporary read error deletes resumable data.
             if self.load_big() {
-                // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
-                let live: Vec<MessageId> = self
-                    .peers
-                    .values()
-                    .flat_map(|p| p.files.active_ids())
-                    .chain(self.staging.keys().cloned())
-                    .chain(self.media.big.ids())
-                    .chain(
-                        self.part_ids()
-                            .into_iter()
-                            .filter_map(|i| MessageId::new(i).ok()),
-                    )
-                    .collect();
-                let _ = self.ports.storage.part_sweep(&live);
+                if let Some(parts) = self.part_ids() {
+                    // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
+                    let live: Vec<MessageId> = self
+                        .peers
+                        .values()
+                        .flat_map(|p| p.files.active_ids())
+                        .chain(self.staging.keys().cloned())
+                        .chain(self.media.big.ids())
+                        .chain(parts.into_iter().filter_map(|i| MessageId::new(i).ok()))
+                        .collect();
+                    let _ = self.ports.storage.part_sweep(&live);
+                } else {
+                    self.diag(
+                        "error",
+                        "file resume index could not be read",
+                        "staged pieces were not swept",
+                    );
+                }
             }
         }
         let mut stalled = std::collections::HashSet::new();
