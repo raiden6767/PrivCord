@@ -398,12 +398,46 @@ impl Core {
         wanted.insert(
             id.to_string(),
             Wanted {
-                reference,
+                reference: reference.clone(),
                 name: privcord_domain::files::sanitize_file_name(&text("name")),
                 mime: privcord_domain::files::sanitize_mime(&text("mime")),
             },
         );
         let _ = self.save_json(KV_IN, &wanted);
+        if let Ok(mbox) = MediaBox::of(&reference) {
+            if !self.media.fetching.contains_key(&mbox.label) {
+                if let Some(mut asm) = MediaAssembler::new(reference.clone()) {
+                    if let Ok(Some(leaves)) = self
+                        .ports
+                        .storage
+                        .kv(&format!("{KV_PARTS}{}.leaves", mbox.label))
+                    {
+                        asm.on_leaves(&leaves);
+                    }
+                    for i in 0..reference.chunks {
+                        if let Ok(Some(chunk)) = self
+                            .ports
+                            .storage
+                            .kv(&format!("{KV_PARTS}{}.chunk.{i}", mbox.label))
+                        {
+                            asm.on_chunk(i, &chunk);
+                        }
+                    }
+                    self.media.fetching.insert(mbox.label, (id.clone(), asm));
+                }
+            }
+        }
+        for peer in self.own_other_devices() {
+            if self.peers.get(&peer).is_some_and(super::Peer::ready) {
+                let frame = serde_json::json!({
+                    "v": 1,
+                    "kind": "media_want",
+                    "id": id,
+                    "ref": reference,
+                });
+                let _ = self.send_secure(&peer, &frame);
+            }
+        }
         self.diag("file", "a file from another device is wanted", "");
     }
 
@@ -1159,9 +1193,11 @@ impl Core {
         let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
             return;
         };
-        let Some(w) = wanted.remove(id.as_str()) else {
-            return;
-        };
+        let w = wanted.remove(id.as_str()).unwrap_or_else(|| Wanted {
+            reference: asm.reference().clone(),
+            name: String::new(),
+            mime: String::new(),
+        });
         let Some(bytes) = asm.finish() else {
             return;
         };
