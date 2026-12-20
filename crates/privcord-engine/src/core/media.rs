@@ -509,7 +509,24 @@ impl Core {
         }
         self.tick_big();
         let relay = self.ports.transport.signal_available();
-        let wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let wanted: BTreeMap<String, Wanted> = match self.ports.storage.kv(KV_IN) {
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(wanted) => wanted,
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "media download queue unreadable",
+                        "storage value is invalid",
+                    );
+                    return;
+                }
+            },
+            Ok(None) => BTreeMap::new(),
+            Err(_) => {
+                self.diag("error", "media download queue unavailable", "storage read failed");
+                return;
+            }
+        };
         let mut waiting: Vec<(i64, String)> = Vec::new();
         for (id, w) in &wanted {
             let snapshot = id.starts_with(super::snapshots::SNAP_PREFIX);
