@@ -1138,8 +1138,14 @@ impl Core {
                     if Some(index) != latest_groups {
                         continue;
                     }
-                    let groups: BTreeMap<String, Vec<Value>> =
-                        serde_json::from_slice(&value).unwrap_or_default();
+                    let groups: BTreeMap<String, Vec<Value>> = match serde_json::from_slice(&value)
+                    {
+                        Ok(groups) => groups,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     for (id, events) in groups {
                         let sent = self.sync.as_ref().and_then(|s| s.group_sent.get(&id));
                         let new: Vec<Value> = events
@@ -1177,16 +1183,29 @@ impl Core {
                 StorageOp::SetKv { key, value } if key.starts_with(super::prefs::PREFIX) => {
                     // "pref.pins.v1" travels as the setting "pref.pins".
                     let name = key.strip_suffix(".v1").unwrap_or(&key).to_owned();
-                    let v: Value = serde_json::from_slice(&value).unwrap_or(Value::Null);
+                    let v: Value = match serde_json::from_slice(&value) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     items.push((kind::SETTING, json!({ "key": name, "value": v })));
                 }
-                StorageOp::SetKv { value, .. } => {
-                    let list: Value = serde_json::from_slice(&value).unwrap_or(json!([]));
+                StorageOp::SetKv { key, value } if key == super::social::KV_MUTED => {
+                    let list: Value = match serde_json::from_slice(&value) {
+                        Ok(list) => list,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     items.push((
                         kind::SETTING,
                         json!({ "key": SETTING_MUTED, "value": list }),
                     ));
                 }
+                StorageOp::SetKv { .. } => {}
                 StorageOp::SetDelivery { id, state, read_at } => {
                     // A message from someone else: read here, read everywhere. One of ours: how far it got with them
                     // (the receipt came to the device that sent it; the others learn it here).

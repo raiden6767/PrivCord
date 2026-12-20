@@ -1,4 +1,12 @@
 {
+  "sync-state-serialization-guards": [
+    {
+      "title": "Sync keeps malformed account state from becoming empty updates",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Group, preference, and mute state is validated before it enters the account sync log. Unexpected key value writes are ignored instead of being treated as mute settings.",
+      "why": "Invalid saved state could previously be serialized as an empty group list, null preference, or empty mute list and then marked as consumed."
+    }
+  ],
   "android-inbound-frame-recovery": [
     {
       "title": "Android resets links after terminal frame failures",
