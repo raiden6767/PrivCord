@@ -1,4 +1,12 @@
 {
+  "android-inbound-frame-recovery": [
+    {
+      "title": "Android resets links after terminal frame failures",
+      "areas": ["android"],
+      "changed": "After busy retries and transient retries are exhausted for an incoming chat frame, Android closes the stale peer link and tells the engine it is down.",
+      "why": "The old path could drop a frame while leaving the peer marked connected, preventing a clean reconnect."
+    }
+  ],
   "desktop-inbound-frame-recovery": [
     {
       "title": "Desktop reconnects after an inbound frame failure",

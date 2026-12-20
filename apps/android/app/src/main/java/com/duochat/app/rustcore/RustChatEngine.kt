@@ -184,16 +184,16 @@ class RustChatEngine(
     private val inbound = Channel<Inbound>(Channel.UNLIMITED)
     private var inboundJob: Job? = null
 
-    private suspend fun deliver(block: () -> Unit) {
+    private suspend fun deliver(block: () -> Unit): Boolean {
         var busyDelay = 5L
         var remaining = 20_000L
         var failures = 0
         while (true) {
             try {
                 block()
-                return
+                return true
             } catch (busy: uniffi.privcord_ffi.FfiException.Busy) {
-                if (remaining <= 0) return
+                if (remaining <= 0) return false
                 val wait = minOf(busyDelay, remaining)
                 delay(wait)
                 remaining -= wait
@@ -203,7 +203,7 @@ class RustChatEngine(
             } catch (t: Throwable) {
                 // An unexpected native error: try again a few times (the engine may have been mid-restart) before this one
                 // item is dropped, so one hiccup does not lose a frame or a relay blob.
-                if (++failures > 3) return
+                if (++failures > 3) return false
                 delay(50L * failures)
             }
         }
@@ -221,7 +221,11 @@ class RustChatEngine(
                 for ((id, f) in incoming.entries.toList()) if (f.sender == op.peer) { incoming.remove(id); progress.remove(id) }
                 deliver { e.linkDown(op.peer) }
             }
-            is Inbound.Frame -> deliver { e.frameReceived(op.peer, op.text) }
+            is Inbound.Frame -> if (!deliver { e.frameReceived(op.peer, op.text) }) {
+                com.duochat.app.engine.Diag.log("link", "incoming frame could not be processed; reconnecting")
+                transport.close(op.peer)
+                deliver { e.linkDown(op.peer) }
+            }
             is Inbound.GameFrame -> {
                 // One attempt only, by contract: Busy means NOT delivered. A
                 // reliable frame then takes the channels down (they reopen
