@@ -1,4 +1,12 @@
 {
+  "media-key-storage-guard": [
+    {
+      "title": "Media sync preserves its encryption key on storage errors",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The engine creates a media key only when storage confirms that no key exists; read errors and invalid values no longer replace it.",
+      "why": "Replacing a key after a transient read failure could make existing media unreadable or cause new chunks to use a different key."
+    }
+  ],
   "device-identity-storage-guard": [
     {
       "title": "Linked devices keep their identity when stored keys are damaged",

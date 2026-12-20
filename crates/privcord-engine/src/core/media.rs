@@ -178,10 +178,30 @@ impl Core {
     }
 
     fn media_secret(&mut self) -> Option<Zeroizing<[u8; 32]>> {
-        if let Some(b) = self.ports.storage.kv(KV_SECRET).ok().flatten() {
-            if let Ok(a) = <[u8; 32]>::try_from(b.as_slice()) {
-                return Some(Zeroizing::new(a));
+        match self.ports.storage.kv(KV_SECRET) {
+            Ok(Some(bytes)) => {
+                let bytes = Zeroizing::new(bytes);
+                match <[u8; 32]>::try_from(bytes.as_slice()) {
+                    Ok(secret) => return Some(Zeroizing::new(secret)),
+                    Err(_) => {
+                        self.diag(
+                            "error",
+                            "media encryption key could not be read",
+                            "stored key is invalid; keeping it unchanged",
+                        );
+                        return None;
+                    }
+                }
             }
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media encryption key could not be read",
+                    "storage read failed; keeping the stored key unchanged",
+                );
+                return None;
+            }
+            Ok(None) => {}
         }
         let fresh: [u8; 32] = privcord_crypto::rng::random_array(&mut *self.ports.entropy).ok()?;
         self.ports
