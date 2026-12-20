@@ -1,4 +1,12 @@
 {
+  "sync-gap-timer-guard": [
+    {
+      "title": "Sync gap recovery keeps its saved timers",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Gap recovery now leaves its timer state unchanged if the saved timer list cannot be read.",
+      "why": "A transient read error could reset an almost-expired recovery timer and delay healing a missing sync entry."
+    }
+  ],
   "deferred-sync-message-index": [
     {
       "title": "Sync preserves messages waiting for their group history",

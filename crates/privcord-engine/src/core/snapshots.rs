@@ -203,8 +203,29 @@ impl Core {
         let Some(s) = self.sync.as_ref() else { return };
         let gaps = s.replica().gaps();
         let now = self.now();
-        let mut seen: std::collections::BTreeMap<String, i64> =
-            self.kv_json(KV_GAPS).unwrap_or_default();
+        let mut seen: std::collections::BTreeMap<String, i64> = match self.ports.storage.kv(KV_GAPS)
+        {
+            Ok(None) => std::collections::BTreeMap::new(),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(seen) => seen,
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "sync gap timer could not be read",
+                        "saved timers were left unchanged",
+                    );
+                    return;
+                }
+            },
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "sync gap timer could not be read",
+                    "storage read failed; saved timers were left unchanged",
+                );
+                return;
+            }
+        };
         let before = seen.clone();
         let key = |g: &(String, u32, u64, u64)| format!("{}/{}/{}-{}", g.0, g.1, g.2, g.3);
         seen.retain(|k, _| gaps.iter().any(|g| &key(g) == k));
