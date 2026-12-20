@@ -1,4 +1,12 @@
 {
+  "deferred-sync-message-index": [
+    {
+      "title": "Sync preserves messages waiting for their group history",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync now pauses applying account updates if its saved list of messages waiting for group membership cannot be read.",
+      "why": "Treating that list as empty could leave an earlier message unplaced even after the matching group arrives."
+    }
+  ],
   "transfer-policy-storage-guard": [
     {
       "title": "File transfer controls survive storage read errors",

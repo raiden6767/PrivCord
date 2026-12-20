@@ -2928,7 +2928,20 @@ impl Core {
         let mut pref_settings: BTreeSet<String> = BTreeSet::new();
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut synced_groups: Vec<String> = Vec::new();
-        let mut unplaced: BTreeSet<String> = self.kv_json(KV_UNPLACED).unwrap_or_default();
+        let mut unplaced: BTreeSet<String> = match self.ports.storage.kv(KV_UNPLACED) {
+            Ok(None) => BTreeSet::new(),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(ids) => ids,
+                Err(_) => {
+                    self.sync_storage_status(false);
+                    return false;
+                }
+            },
+            Err(_) => {
+                self.sync_storage_status(false);
+                return false;
+            }
+        };
         let late = self.late_messages(entries, &unplaced);
         for (kind, body) in entries
             .iter()
