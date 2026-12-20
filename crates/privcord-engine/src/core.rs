@@ -632,7 +632,7 @@ impl Core {
         }
         self.deleted = self.ports.storage.deleted()?.into_iter().collect();
         self.load_muted()?;
-        self.load_prefs();
+        self.load_prefs()?;
         self.load_transfer_preferences();
         self.group_only = self
             .ports

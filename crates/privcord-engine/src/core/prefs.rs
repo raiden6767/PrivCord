@@ -148,43 +148,44 @@ impl Core {
         p
     }
 
-    pub(super) fn load_prefs(&mut self) {
-        let get = |this: &Self, key: &str| -> Option<Value> {
-            this.ports
-                .storage
-                .kv(&kv_for(key))
-                .ok()
-                .flatten()
-                .and_then(|b| serde_json::from_slice(&b).ok())
+    pub(super) fn load_prefs(&mut self) -> Result<(), ErrorCode> {
+        let get = |this: &Self, key: &str| -> Result<Option<Value>, ErrorCode> {
+            match this.ports.storage.kv(&kv_for(key))? {
+                Some(bytes) => serde_json::from_slice(&bytes)
+                    .map(Some)
+                    .map_err(|_| ErrorCode::Storage),
+                None => Ok(None),
+            }
         };
         let mut next = Prefs::default();
-        if let Some(v) = get(self, KV_PINS) {
-            next.pins = serde_json::from_value(v).unwrap_or_default();
+        if let Some(v) = get(self, KV_PINS)? {
+            next.pins = serde_json::from_value(v).map_err(|_| ErrorCode::Storage)?;
             next.pins.truncate(MAX_PINS);
         }
-        if let Some(v) = get(self, KV_ARCHIVED) {
-            next.archived = serde_json::from_value(v).unwrap_or_default();
+        if let Some(v) = get(self, KV_ARCHIVED)? {
+            next.archived = serde_json::from_value(v).map_err(|_| ErrorCode::Storage)?;
             next.archived.truncate(MAX_LISTED);
         }
-        if let Some(v) = get(self, KV_MUTE_UNTIL) {
-            next.mute_until = serde_json::from_value(v).unwrap_or_default();
+        if let Some(v) = get(self, KV_MUTE_UNTIL)? {
+            next.mute_until = serde_json::from_value(v).map_err(|_| ErrorCode::Storage)?;
         }
-        if let Some(v) = get(self, KV_QUIET) {
-            next.quiet = serde_json::from_value(v).unwrap_or_default();
+        if let Some(v) = get(self, KV_QUIET)? {
+            next.quiet = serde_json::from_value(v).map_err(|_| ErrorCode::Storage)?;
             next.quiet.from %= 1440;
             next.quiet.to %= 1440;
         }
-        if let Some(v) = get(self, KV_SECURE) {
-            next.secure_screen = v.as_bool().unwrap_or(false);
+        if let Some(v) = get(self, KV_SECURE)? {
+            next.secure_screen = v.as_bool().ok_or(ErrorCode::Storage)?;
         }
-        if let Some(v) = get(self, KV_SILENT) {
-            next.silent_chats = serde_json::from_value(v).unwrap_or_default();
+        if let Some(v) = get(self, KV_SILENT)? {
+            next.silent_chats = serde_json::from_value(v).map_err(|_| ErrorCode::Storage)?;
             next.silent_chats.truncate(MAX_LISTED);
         }
-        if let Some(v) = get(self, KV_SYNC_MEDIA) {
-            next.sync_media = v.as_bool().unwrap_or(true);
+        if let Some(v) = get(self, KV_SYNC_MEDIA)? {
+            next.sync_media = v.as_bool().ok_or(ErrorCode::Storage)?;
         }
         self.prefs = next;
+        Ok(())
     }
 
     pub(super) fn save_pref(&mut self, key: &str, value: Value) -> Result<(), ErrorCode> {

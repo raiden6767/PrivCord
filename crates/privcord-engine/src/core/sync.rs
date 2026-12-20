@@ -3255,7 +3255,7 @@ impl Core {
                     self.load_muted()?;
                 }
                 if !pref_settings.is_empty() {
-                    self.load_prefs();
+                    self.load_prefs()?;
                 }
                 Ok(())
             })

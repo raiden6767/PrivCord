@@ -1,4 +1,12 @@
 {
+  "preference-storage-guard": [
+    {
+      "title": "Preferences stay intact when their saved values cannot be read",
+      "areas": ["android", "windows", "linux"],
+      "changed": "The engine now reports unreadable or invalid preference data instead of loading defaults over it during startup or account sync.",
+      "why": "A temporary storage failure or damaged setting could silently reset pins, mutes, quiet hours, and media sync choices."
+    }
+  ],
   "file-resume-index-guard": [
     {
       "title": "Interrupted file transfers keep their checkpoints through index errors",
