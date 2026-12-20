@@ -639,6 +639,11 @@ fun SettingsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Text(
+                            "Signaling online means devices can find each other; it does not prove a live data path is working. Open a chat's delivery details to see its actual route. A reachable TURN server may be needed on restrictive networks; store-and-forward can queue messages but does not carry live files.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(8.dp))
                         val hostsJson by androidx.compose.runtime.produceState("[]", settings.network, settings.updateChecks) {
                             value = insight("hosts", com.duochat.app.data.hostsInput(settings.network, settings.updateChecks))

@@ -2267,5 +2267,13 @@
       "changed": "Delivery details now explain that Sent means the message was handed to a link or relay. It is not the recipient's delivery confirmation.",
       "why": "A successful handoff can happen before any recipient device acknowledges the message."
     }
+  ],
+  "connection-state-meaning": [
+    {
+      "title": "Explain what online connection status means",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "Connection settings explain that an online signaling service helps devices find one another but does not prove a live data route is available. The chat's delivery details show the actual route when connected.",
+      "why": "A working signaling service can coexist with a blocked direct connection or unavailable TURN relay."
+    }
   ]
 }

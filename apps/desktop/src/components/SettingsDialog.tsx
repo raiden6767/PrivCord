@@ -562,6 +562,9 @@ export function SettingsDialog({
             <p className="muted small">
               Friends reconnect by themselves whenever you are both online. Nothing here needs changing for that to work.
             </p>
+            <p className="muted small">
+              Signaling online means devices can find each other; it does not prove a live data path is working. Open a chat's delivery details to see its actual route. A reachable TURN server may be needed on restrictive networks; store-and-forward can queue messages but does not carry live files.
+            </p>
             <details className="advanced">
               <summary>Connection details and options (for people who want control)</summary>
               <p className="muted small">
