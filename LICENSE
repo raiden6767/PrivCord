@@ -1,18 +1,18 @@
 PrivCord Community & Non-Commercial License (PC-NC)
-Copyright © 2026 anandkrishna1900. All rights reserved.
+Copyright © 2026 Anand K S (anandks2006) and raiden6767. All rights reserved.
 Original Project: PrivCord
-Original Creator: anandkrishna1900
-Official Repository: https://github.com/anandkrishna1900/PrivCord
-Licensing Contact: https://x.com/AnandKrishnaK1 (X / Twitter)
+Co-Originators, Co-Developers, and Co-Maintainers: Anand K S (anandks2006) and raiden6767
+Official Repository (hosted by raiden6767): https://github.com/raiden6767/PrivCord
+Licensing Contact: both co-maintainers, through the official repository
 
 1. Definitions
 For the purposes of this license:
-"Software" means the original PrivCord source code, application, documentation, and other materials owned by the original copyright holder and distributed under this license.
-"Original Creator" means anandkrishna1900, the original creator and copyright holder of the Software.
+"Software" means the PrivCord source code, application, documentation, and other materials owned by either or both Co-Maintainers and distributed under this license.
+"Co-Maintainers" means Anand K S (GitHub: anandks2006) and raiden6767, the co-originators, co-developers, and co-maintainers of PrivCord and the copyright holders of the Software they jointly own.
 "Derivative Work" means a modified version, adaptation, extension, or other work based on or incorporating substantial portions of the Software.
 "Commercial Use" means using the Software or a Derivative Work primarily for commercial advantage, monetary compensation, or the operation of a commercial product or service. This includes selling the Software, offering paid access, charging subscription fees, monetizing its functionality, or incorporating it into a commercial product or service.
 "Network Service" means a version of the Software or a Derivative Work operated on a server or otherwise made available to users over a network.
-"Corresponding Source Code" means the complete source code, including modifications and additional code necessary to build, install, run, and modify the relevant version, excluding separately licensed third-party components that are not owned by the Original Creator.
+"Corresponding Source Code" means the complete source code, including modifications and additional code necessary to build, install, run, and modify the relevant version, excluding separately licensed third-party components that are not owned by the Co-Maintainers.
 
 2. Grant of Permission
 Subject to the conditions of this license, permission is granted to individuals and organisations to:
@@ -27,25 +27,25 @@ Make modified versions available as non-commercial Network Services.
 All permissions granted under this license are conditional upon compliance with its terms.
 
 3. Attribution Requirements
-The Original Creator must receive clear and appropriate credit whenever the Software or a Derivative Work is used, modified, built, published, or redistributed.
+Both Co-Maintainers must receive clear and appropriate credit whenever the Software or a Derivative Work is used, modified, built, published, or redistributed.
 Attribution must include:
 Original Project: PrivCord
-Original Creator: anandkrishna1900
-Original Repository: https://github.com/anandkrishna1900/PrivCord
+Co-Originators, Co-Developers, and Co-Maintainers: Anand K S (https://github.com/anandks2006) and raiden6767 (https://github.com/raiden6767)
+Official Repository (hosted by raiden6767): https://github.com/raiden6767/PrivCord
 The attribution must be reasonably visible and accessible.
 For distributed applications, attribution must appear in at least one appropriate location, such as:
 An About or Credits section within the application.
 A credits page or documentation accompanying the application.
 A clearly visible acknowledgement in the project's repository or distribution page.
-Original copyright notices and this license must be retained in redistributed copies.
-You may not claim to be the original creator of PrivCord or misrepresent the origin of the original Software.
+Copyright notices and this license must be retained in redistributed copies.
+You may not claim sole authorship of PrivCord or misrepresent its collaborative origin.
 
 4. Source Code Disclosure for Distributed Versions
 If you distribute, publish, share, or otherwise make a modified version or Derivative Work available to other people, you must:
 Make the complete Corresponding Source Code of that version publicly available.
 Include all modifications and additions made to the original Software.
 Make the source code available under this same license.
-Include the original copyright and attribution notices.
+Include the copyright and attribution notices.
 Include a copy of this license.
 Provide a convenient link to the source code wherever the modified application or build is distributed.
 This requirement applies to, but is not limited to:
@@ -62,7 +62,7 @@ If you modify the Software or create a Derivative Work and make that modified ve
 Publish the complete Corresponding Source Code of the version being operated.
 Include all modifications and additions made to the original Software.
 Make the source code available under this same license.
-Preserve the original copyright and attribution notices.
+Preserve the copyright and attribution notices.
 Provide users of the Network Service with a clearly visible and accessible link to the Corresponding Source Code.
 Ensure that users can obtain the source code without unreasonable restrictions or additional payment.
 This requirement applies even if the modified Software is never distributed as an installable application.
@@ -76,7 +76,7 @@ Merely operating an unmodified version of the original Software does not, by its
 This section does not grant permission for Commercial Use. All commercial use remains subject to Section 6.
 
 6. Commercial Use and Licensing Permission
-Commercial use of PrivCord is not permitted without prior written permission from the Original Creator.
+Commercial use of PrivCord is not permitted without prior written permission from both Co-Maintainers.
 You must obtain explicit written authorisation before using the Software or any Derivative Work for commercial purposes.
 Commercial activities include, but are not limited to:
 Selling PrivCord or a modified version.
@@ -86,59 +86,57 @@ Monetising PrivCord functionality.
 Offering PrivCord as a commercial hosted service.
 Incorporating PrivCord into a commercial product.
 Using PrivCord or a Derivative Work as part of a revenue-generating business offering.
-To request commercial permission, contact:
-X (Twitter): https://x.com/AnandKrishnaK1
-Commercial permission may be granted or refused at the sole discretion of the Original Creator.
+To request commercial permission, contact both Co-Maintainers through the official repository.
+Commercial permission may be granted or refused jointly by the Co-Maintainers.
 Any approved commercial use must:
-Retain appropriate attribution to the Original Creator.
+  Retain appropriate attribution to both Co-Maintainers.
 Follow the conditions specified in the written commercial agreement.
 Respect any additional licensing, payment, or distribution conditions agreed upon.
 A commercial licence may establish terms that differ from this community license.
 No commercial permission is granted merely because someone has access to the public source code.
 
 7. Restrictions
-Without prior written permission from the Original Creator, you may not:
+Without prior written permission from both Co-Maintainers, you may not:
 Use the Software or a Derivative Work for Commercial Use.
-Remove or deliberately conceal the original copyright notices.
-Remove or misrepresent the Original Creator's attribution.
+Remove or deliberately conceal the copyright notices.
+Remove or misrepresent either Co-Maintainer's attribution.
 Distribute modified builds without publishing their Corresponding Source Code as required by this license.
 Operate modified Network Services without publishing their Corresponding Source Code as required by this license.
 Claim ownership of the original PrivCord project or its original code.
 Present PrivCord as an independently created project when it is based on the original Software.
 
 8. Third-Party Components
-This license applies only to the original code and materials owned by the Original Creator.
+This license applies only to code and materials owned by one or both Co-Maintainers.
 Third-party libraries, frameworks, dependencies, fonts, icons, images, and other externally licensed materials remain subject to their respective licences.
 Nothing in this license overrides the rights or obligations established by third-party licences.
 Users are responsible for complying with the applicable licences of third-party components.
 
 9. Intellectual Property and Trademarks
-The Original Creator retains ownership of the original PrivCord code and associated intellectual property.
+Each Co-Maintainer retains their rights in the PrivCord code and associated intellectual property that they own. Nothing in this license transfers ownership between the Co-Maintainers.
 This license does not grant permission to use any trademarks, logos, branding, or names associated with PrivCord in a way that implies official endorsement, affiliation, or ownership.
 You may identify PrivCord as the original project from which your Derivative Work originates, provided that the attribution is accurate and does not imply endorsement.
 
 10. Termination
 The permissions granted under this license automatically terminate if you fail to comply with its terms.
-Upon termination, you must stop exercising the permissions granted under this license unless your rights are reinstated under applicable law or through written permission from the Original Creator.
+Upon termination, you must stop exercising the permissions granted under this license unless your rights are reinstated under applicable law or through written permission from both Co-Maintainers.
 Termination does not eliminate obligations or liabilities arising from violations that occurred before termination.
 
 11. No Warranty
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 THIS INCLUDES, WITHOUT LIMITATION, WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT.
-THE ORIGINAL CREATOR SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF, DISTRIBUTION OF, OR INABILITY TO USE THE SOFTWARE, TO THE EXTENT PERMITTED BY APPLICABLE LAW.
+THE CO-MAINTAINERS SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF, DISTRIBUTION OF, OR INABILITY TO USE THE SOFTWARE, TO THE EXTENT PERMITTED BY APPLICABLE LAW.
 
 12. Limitation of Liability
-To the maximum extent permitted by applicable law, the Original Creator shall not be responsible for indirect, incidental, special, exemplary, or consequential damages, including loss of data, profits, business opportunities, or service availability arising from the use of the Software.
+To the maximum extent permitted by applicable law, neither Co-Maintainer shall be responsible for indirect, incidental, special, exemplary, or consequential damages, including loss of data, profits, business opportunities, or service availability arising from the use of the Software.
 
 13. Changes to This License
-The Original Creator may publish updated versions of this license.
+The Co-Maintainers may publish updated versions of this license jointly.
 Unless expressly stated otherwise, a new version does not automatically change the terms applicable to copies already received under an earlier version.
 
 14. Contact and Permissions
-For questions, permissions, commercial licensing, or other licensing enquiries, contact:
-anandkrishna1900
-X (Twitter): https://x.com/AnandKrishnaK1
-Official Repository:
-https://github.com/anandkrishna1900/PrivCord
+For questions, permissions, commercial licensing, or other licensing enquiries, contact both Co-Maintainers through:
+Official Repository: https://github.com/raiden6767/PrivCord
+Anand K S: https://github.com/anandks2006
+raiden6767: https://github.com/raiden6767
 
 END OF PRIVCORD COMMUNITY & NON-COMMERCIAL LICENSE
