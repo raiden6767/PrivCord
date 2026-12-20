@@ -408,7 +408,7 @@ const ABOUT = {
 export function AboutPage({ Go, repo }) {
   return (
     <>
-      <Head eyebrow="About" title="The people behind PrivCord" lead="PrivCord is maintained by two people, in the open. There is no company behind it, no investors, and no data collected about you." />
+      <Head eyebrow="About" title="The people behind PrivCord" lead="PrivCord is a collaborative project conceived, developed, and maintained by Anand K S and raiden6767. The source repository is hosted by raiden6767." />
       <section className="page-sec">
         <div className="wrap">
           <div className="fgrid">

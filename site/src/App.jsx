@@ -259,7 +259,7 @@ export default function App() {
                   </table>
                 </div>
               </Fade>
-              <p className="fine">PrivCord is a young project by one maintainer. If you need a battle-tested, audited messenger today, use one of the audited ones.</p>
+              <p className="fine">PrivCord is a young project co-developed and co-maintained by two people. If you need a battle-tested, audited messenger today, use one of the audited ones.</p>
               <p className="more-row"><Go className="more" to="compare">The full comparison →</Go></p>
             </div>
           </section>

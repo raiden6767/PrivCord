@@ -103,7 +103,8 @@ The full design is in [docs/design/syncengine.md](docs/design/syncengine.md).
 | Independently audited | **No, not yet** | Yes | Yes | Yes |
 
 This is a short, good-faith summary that can go out of date; check each project for its current state. PrivCord is a
-young project by one maintainer: if you need a battle-tested, audited messenger today, use one of the audited ones,
+young project co-developed and co-maintained by two people: if you need a battle-tested, audited messenger today,
+use one of the audited ones,
 and read [Known limitations](docs/KNOWN_LIMITATIONS.md) and the [status table](#status-what-is-tested-and-what-is-not).
 
 ## How it connects (and what it needs)
@@ -358,6 +359,7 @@ educational and research use is permitted; commercial use needs written permissi
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 
-**Created and maintained by [raiden6767](https://github.com/raiden6767)**
-([X / Twitter](https://x.com/AnandKrishnaK1)). If you use, modify or redistribute this code, keep the
-attribution notices and credit "PrivCord by raiden6767".
+**PrivCord is a collaborative project conceived, developed, and maintained by [Anand K S](https://github.com/anandks2006)
+and [raiden6767](https://github.com/raiden6767).** The repository is hosted by raiden6767.
+If you use, modify or redistribute this code, keep the attribution notices and follow the credit terms in
+[LICENSE](LICENSE) and [NOTICE](NOTICE).
