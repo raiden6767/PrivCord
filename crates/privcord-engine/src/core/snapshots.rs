@@ -378,15 +378,15 @@ impl Core {
     }
 
     /// A snapshot arrived whole (checked against its root): a device behind it starts from it; any other keeps it.
-    pub(super) fn snapshot_arrived(&mut self, sh: &str, bytes: Vec<u8>) {
+    pub(super) fn snapshot_arrived(&mut self, sh: &str, bytes: Vec<u8>) -> bool {
         let Some(snap) = std::str::from_utf8(&bytes)
             .ok()
             .and_then(Snapshot::from_json)
         else {
-            return;
+            return false;
         };
         if short(&snap.id()) != sh {
-            return;
+            return false;
         }
         if self
             .ports
@@ -397,10 +397,12 @@ impl Core {
             }])
             .is_err()
         {
-            return;
+            return false;
         }
         let now = self.now();
-        let Some(s) = self.sync.as_mut() else { return };
+        let Some(s) = self.sync.as_mut() else {
+            return true;
+        };
         if s.replica_mut().install(snap.clone(), now) {
             s.snapshot_pending = true;
             self.finish_pending_snapshot();
@@ -408,6 +410,7 @@ impl Core {
         } else {
             s.replica_mut().hold(snap);
         }
+        true
     }
 
     pub(super) fn finish_pending_snapshot(&mut self) {

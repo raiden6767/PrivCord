@@ -2268,6 +2268,14 @@
       "why": "A matching chat history does not mean every device has finished downloading its files and voice messages."
     }
   ],
+  "media-completion-atomicity": [
+    {
+      "title": "Keep resumable media state until a file is safely stored",
+      "areas": ["android", "windows", "linux", "fix"],
+      "changed": "A completed attachment and its pending-download marker now commit together. Interrupted storage writes leave the staged pieces available for another attempt.",
+      "why": "A device could lose the pieces it needed to resume if the final file write failed."
+    }
+  ],
   "delivery-state-meaning": [
     {
       "title": "Clarify what sent means",

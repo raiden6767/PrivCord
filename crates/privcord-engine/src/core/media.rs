@@ -1054,24 +1054,53 @@ impl Core {
         let Some(w) = wanted.remove(id.as_str()) else {
             return;
         };
-        self.clear_partial_media(mailbox, w.reference.chunks);
         let Some(bytes) = asm.finish() else {
             return;
         };
         if let Some(sh) = id.as_str().strip_prefix(super::snapshots::SNAP_PREFIX) {
-            self.save_json(KV_IN, &wanted);
             let sh = sh.to_owned();
-            self.snapshot_arrived(&sh, bytes);
+            if !self.snapshot_arrived(&sh, bytes) {
+                return;
+            }
+            let Ok(value) = serde_json::to_vec(&wanted) else {
+                return;
+            };
+            if self
+                .ports
+                .storage
+                .apply(&[StorageOp::SetKv {
+                    key: KV_IN.into(),
+                    value,
+                }])
+                .is_err()
+            {
+                self.diag(
+                    "error",
+                    "media state could not be saved",
+                    "storage write failed",
+                );
+                return;
+            }
+            self.clear_partial_media(mailbox, w.reference.chunks);
             return;
         }
-        let stored = self.ports.storage.apply(&[StorageOp::PutFile(StoredFile {
-            message_id: id.clone(),
-            name: w.name,
-            mime: w.mime,
-            bytes,
-        })]);
+        let Ok(wanted_value) = serde_json::to_vec(&wanted) else {
+            return;
+        };
+        let stored = self.ports.storage.apply(&[
+            StorageOp::PutFile(StoredFile {
+                message_id: id.clone(),
+                name: w.name,
+                mime: w.mime,
+                bytes,
+            }),
+            StorageOp::SetKv {
+                key: KV_IN.into(),
+                value: wanted_value,
+            },
+        ]);
         if stored.is_ok() {
-            self.save_json(KV_IN, &wanted);
+            self.clear_partial_media(mailbox, w.reference.chunks);
             self.diag("file", "a file arrived from another device", "");
             self.hub.publish(EngineEvent::FileProgress {
                 message_id: id.clone(),
