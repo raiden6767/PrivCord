@@ -9,9 +9,10 @@ and its fixes are in the git history; that is not independent.
 
 ## 1. What PrivCord is
 
-A private messenger for friends and small groups. There are no accounts and no server that reads messages. Devices
-link to each other directly (WebRTC, Bluetooth) and use signaling relays only to find each other. One Rust engine runs
-on both apps (Android through uniffi, Windows through Tauri).
+A private messenger for friends and small groups. There is no central account service and no server that reads messages.
+Devices link to each other directly (WebRTC, Bluetooth, or local Wi-Fi); signaling and optional store-and-forward relays
+help devices find each other and deliver sealed messages. An optional self-hosted Rust server also provides relay and
+TURN functions. One Rust engine runs in Android (through UniFFI) and desktop apps (Tauri on Windows and Linux).
 
 ## 2. What to audit (priority order)
 
@@ -21,11 +22,11 @@ on both apps (Android through uniffi, Windows through Tauri).
 | 2 | Engine: handshake, pairing, groups, sync log, files, deletion | `crates/privcord-engine`, `crates/privcord-domain` | 19,000 |
 | 3 | Storage and key handling | `crates/privcord-storage`, `apps/android` (Keystore), `apps/desktop/src-tauri` (Credential Manager) | 1,000 + platform code |
 | 4 | Untrusted input parsing (frames, cards, files, sync log, Bluetooth reassembly) | `fuzz/fuzz_targets`, the parsers they call | |
-| 5 | Platform boundary: uniffi (Android) and Tauri commands (Windows) | `crates/privcord-ffi`, `crates/privcord-desktop-host`, `apps/desktop/src-tauri` | 4,200 |
-| 6 | Relay (optional, self-hosted) | `relay/` | about 330 JS |
-| 7 | Update mechanism: Windows signed `latest.json` (`apps/desktop/src-tauri/src/updater.rs`, `tauri.conf.json`) and Android in-app installer (`AppUpdater.kt`, `AppUpdate.kt`), plus the publishing job `.github/workflows/test-builds.yml` | | |
+| 5 | Platform boundary: UniFFI (Android) and Tauri commands (Windows/Linux) | `crates/privcord-ffi`, `crates/privcord-desktop-host`, `apps/desktop/src-tauri`, `apps/android` | |
+| 6 | Optional self-hosted relay and TURN service | `crates/privcord-server` | |
+| 7 | Update and package publishing: signed Windows `latest.json`, Android in-app installer, Linux packages, and `.github/workflows/test-builds.yml` | `apps/desktop/src-tauri/src/updater.rs`, `apps/android`, `.github/workflows` | |
 
-Out of scope unless you want them: the landing page (`site/`), the legacy Kotlin "classic" flavour, the third-party libraries themselves (WebRTC, SQLCipher,
+Out of scope unless you want them: the landing page (`site/`), third-party libraries themselves (WebRTC, SQLCipher,
 RustCrypto crates), and the operating system.
 
 ## 3. What we promise (the claims to test)
@@ -34,8 +35,9 @@ From `SECURITY.md`; each is a claim an attacker should fail to break:
 
 1. **Hybrid key agreement.** P-256 ECDH plus ML-KEM-768 on every key agreement, so both must be broken.
 2. **Per-link channel with forward secrecy.** A new key per frame; old keys erased; frames padded.
-3. **Offline messages** are sealed to one-time hybrid keys erased after use. Classic sealing is refused once two people
-   have linked (no downgrade).
+3. **Offline messages** are sealed to one-time hybrid keys that are erased after use. If a device runs out of one-time
+   keys, a standing key that is rotated weekly is used. The older sealing protocol is refused after v2 keys are proven
+   (no downgrade).
 4. **Relays, STUN and TURN never see plaintext.**
 5. **Identity.** 12-word phrase; keys in the OS key store; a paired contact's key is pinned and a different key for the
    same contact is refused.
