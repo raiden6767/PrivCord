@@ -1086,7 +1086,13 @@ impl Core {
         for (index, op) in ops.iter().cloned().enumerate() {
             match op {
                 StorageOp::InsertMessage(row) => {
-                    let mut v = self.row_json(&row);
+                    let mut v = match self.row_json(&row) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     if let Some(o) = v.as_object_mut() {
                         // Who it still has to reach, its reactions and deletion travel separately.
                         for k in ["recipients", "reactions", "deleted"] {
