@@ -210,7 +210,9 @@ impl Core {
         {
             return;
         }
-        self.load_big();
+        if !self.load_big() {
+            return;
+        }
         if self.media.big.files.contains_key(id.as_str()) {
             return;
         }
@@ -246,11 +248,34 @@ impl Core {
         self.diag("file", "a big file from another device is wanted", "");
     }
 
-    pub(super) fn load_big(&mut self) {
-        if !self.media.big.loaded {
-            self.media.big.files = self.kv_json(KV_BIG).unwrap_or_default();
-            self.media.big.loaded = true;
+    pub(super) fn load_big(&mut self) -> bool {
+        if self.media.big.loaded {
+            return true;
         }
+        match self.ports.storage.kv(KV_BIG) {
+            Ok(None) => self.media.big.files.clear(),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(files) => self.media.big.files = files,
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "large file transfer state could not be read",
+                        "stored transfer state is invalid",
+                    );
+                    return false;
+                }
+            },
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "large file transfer state could not be read",
+                    "storage read failed",
+                );
+                return false;
+            }
+        }
+        self.media.big.loaded = true;
+        true
     }
 
     pub(super) fn save_big_pub(&mut self) {
@@ -265,7 +290,9 @@ impl Core {
     /// Bulk work: asks a linked device of ours for the next window of every big file still to come, and again for one
     /// that went quiet.
     pub(super) fn tick_big(&mut self) {
-        self.load_big();
+        if !self.load_big() {
+            return;
+        }
         if self.media.big.files.is_empty() || !self.prefs.sync_media {
             return;
         }
@@ -464,7 +491,9 @@ impl Core {
         ) else {
             return;
         };
-        self.load_big();
+        if !self.load_big() {
+            return;
+        }
         let Some(file) = self.media.big.files.get(id) else {
             return;
         };

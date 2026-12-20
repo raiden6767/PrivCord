@@ -1,4 +1,12 @@
 {
+  "large-media-state-recovery": [
+    {
+      "title": "Large file transfers survive storage interruptions",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Large file sync now pauses when its saved transfer index cannot be read and keeps staged pieces until the index is available again.",
+      "why": "A transient local storage error could make a resumable transfer look finished and cause its partial data to be deleted."
+    }
+  ],
   "media-queue-storage-recovery": [
     {
       "title": "Media sync keeps its queue through storage errors",

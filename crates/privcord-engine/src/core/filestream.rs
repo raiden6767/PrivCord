@@ -418,21 +418,24 @@ impl Core {
             // The big files being fetched are read from storage first: they are loaded lazily by the transfer tick,
             // which does not run while bulk transfers wait (mobile data, low battery), and a sweep before it deleted
             // a half-finished download.
-            self.load_big();
-            // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
-            let live: Vec<MessageId> = self
-                .peers
-                .values()
-                .flat_map(|p| p.files.active_ids())
-                .chain(self.staging.keys().cloned())
-                .chain(self.media.big.ids())
-                .chain(
-                    self.part_ids()
-                        .into_iter()
-                        .filter_map(|i| MessageId::new(i).ok()),
-                )
-                .collect();
-            let _ = self.ports.storage.part_sweep(&live);
+            // If the durable big-transfer index is unreadable, its staged pieces are still live.
+            // Skip sweeping until that index can be loaded; otherwise a temporary read error deletes resumable data.
+            if self.load_big() {
+                // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
+                let live: Vec<MessageId> = self
+                    .peers
+                    .values()
+                    .flat_map(|p| p.files.active_ids())
+                    .chain(self.staging.keys().cloned())
+                    .chain(self.media.big.ids())
+                    .chain(
+                        self.part_ids()
+                            .into_iter()
+                            .filter_map(|i| MessageId::new(i).ok()),
+                    )
+                    .collect();
+                let _ = self.ports.storage.part_sweep(&live);
+            }
         }
         let mut stalled = std::collections::HashSet::new();
         let mut ended = Vec::new();

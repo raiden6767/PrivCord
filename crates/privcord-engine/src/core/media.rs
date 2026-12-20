@@ -252,16 +252,17 @@ impl Core {
         if wanted.len() != before {
             self.save_json(KV_IN, &wanted);
         }
-        self.load_big();
-        let mut big_changed = false;
-        for id in ids {
-            if self.media.big.forget(id.as_str()) {
-                big_changed = true;
-                let _ = self.ports.storage.part_drop(id);
+        if self.load_big() {
+            let mut big_changed = false;
+            for id in ids {
+                if self.media.big.forget(id.as_str()) {
+                    big_changed = true;
+                    let _ = self.ports.storage.part_drop(id);
+                }
             }
-        }
-        if big_changed {
-            self.save_big_pub();
+            if big_changed {
+                self.save_big_pub();
+            }
         }
     }
 
@@ -828,7 +829,9 @@ impl Core {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         wanted.insert(
             id.to_string(),
             Wanted {
@@ -837,7 +840,9 @@ impl Core {
                 mime: privcord_domain::files::sanitize_mime(&text("mime")),
             },
         );
-        self.save_json(KV_IN, &wanted);
+        if !self.save_json(KV_IN, &wanted) {
+            return;
+        }
         self.diag(
             "file",
             "a file from before this device was linked is on its way",
@@ -1097,7 +1102,9 @@ impl Core {
             self.ports.transport.signal_unsubscribe(mailbox);
         }
         self.media.asked.retain(|(l, _), _| l != mailbox);
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         let Some(w) = wanted.remove(id.as_str()) else {
             return;
         };
