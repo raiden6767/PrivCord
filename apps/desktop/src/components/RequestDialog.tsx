@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { InviteRequest } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { Modal } from './Modal';
@@ -16,12 +16,34 @@ export function RequestDialog({
 }) {
   // Kept with the request it is about, so a failed add never shows on the next person's request.
   const [failed, setFailed] = useState<{ uid: string; message: string } | null>(null);
+  const inFlight = useRef(new Set<string>());
+  const [, renderPending] = useState(0);
   const request = requests[0];
   if (!request || !engine) return null;
   const error = failed?.uid === request.uid ? failed.message : null;
+  const pending = inFlight.current.has(request.uid);
+  const dismiss = () => {
+    if (!inFlight.current.has(request.uid)) engine.dismissRequest(request.uid);
+  };
+  const accept = async () => {
+    const { uid } = request;
+    if (inFlight.current.has(uid)) return;
+    inFlight.current.add(uid);
+    renderPending((n) => n + 1);
+    setFailed(null);
+    try {
+      const added = await engine.acceptRequest(uid);
+      onAdded(added);
+    } catch (caught) {
+      setFailed({ uid, message: caught instanceof Error ? caught.message : 'Could not add them.' });
+    } finally {
+      inFlight.current.delete(uid);
+      renderPending((n) => n + 1);
+    }
+  };
 
   return (
-    <Modal open onClose={() => engine.dismissRequest(request.uid)} title={request.inGroup ? `${request.name} asked to chat` : `${request.name} used your invite`}>
+    <Modal open dismissible={!pending} onClose={dismiss} title={request.inGroup ? `${request.name} asked to chat` : `${request.name} used your invite`}>
       <div className="verify-panel">
         <ShieldIcon size={22} />
         <h3>Add {request.name}?</h3>
@@ -40,20 +62,13 @@ export function RequestDialog({
           <button
             type="button"
             className="button primary"
-            onClick={() => {
-              const { uid } = request;
-              void engine
-                .acceptRequest(uid)
-                .then((added) => onAdded(added))
-                .catch((caught) =>
-                  setFailed({ uid, message: caught instanceof Error ? caught.message : 'Could not add them.' }),
-                );
-            }}
+            disabled={pending}
+            onClick={() => void accept()}
           >
             <CheckIcon size={16} />
-            Add {request.name}
+            {pending ? 'Adding…' : `Add ${request.name}`}
           </button>
-          <button type="button" className="button ghost" onClick={() => engine.dismissRequest(request.uid)}>
+          <button type="button" className="button ghost" disabled={pending} onClick={dismiss}>
             Not them
           </button>
         </div>

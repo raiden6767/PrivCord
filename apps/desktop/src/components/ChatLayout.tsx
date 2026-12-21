@@ -1,3 +1,4 @@
+import { pollWhileVisible } from '../lib/visiblePolling';
 import { TransfersInbox } from './TransfersInbox';
 import { mentionChoices } from '../lib/mentions';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -166,16 +167,9 @@ export function ChatLayout({
   const [hops, setHops] = useState<Record<string, number>>({});
   const nearbyNow = !!selected && !!state?.contacts.some((c) => c.uid === selected && c.conn === 'connected' && (c.path?.kind === 'bluetooth' || c.via === 'ble'));
   useEffect(() => {
-    if (!nearbyNow || !engine?.meshHops) return;
-    let live = true;
-    const ask = () => void engine.meshHops!().then((h) => live && setHops(h), () => undefined);
-    ask();
-    const t = window.setInterval(ask, 5000);
-    return () => {
-      live = false;
-      window.clearInterval(t);
-    };
-  }, [engine, nearbyNow]);
+    if (!nearbyNow || locked || !engine?.meshHops) return;
+    return pollWhileVisible(document, () => engine.meshHops!(), setHops, 5000);
+  }, [engine, locked, nearbyNow]);
   /** Files dropped on the window while no chat is open: who should get them. */
   const [dropped, setDropped] = useState<File[]>([]);
   useEffect(() => {
@@ -191,7 +185,7 @@ export function ChatLayout({
       // Locked: the "send to…" dialog would open unseen under the lock screen and still take keys.
       if (selected || locked) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length > 0) setDropped(files);
+      if (files.length > 0) setDropped((previous) => previous.length > 0 ? previous : files);
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
@@ -382,6 +376,9 @@ export function ChatLayout({
   const verifyPerson = state.contacts.find((c) => c.uid === verifyUid) ?? null;
   const messages = (selected && state.messages[selected]) || [];
   const hasChats = rows.length > 0;
+  const archiveRows = rows.filter((row) => prefs.archived.includes(row.id) === showArchived);
+  const filteredRows = archiveRows.filter((row) =>
+    filter === 'unread' ? row.unread > 0 : filter === 'groups' ? row.isGroup : filter === 'people' ? !row.isGroup : true);
   const readOnly = group !== null && group.status !== 'member';
 
   const headerStatus = isSelf ? 'Only you · available on your linked devices' : channel
@@ -519,7 +516,7 @@ export function ChatLayout({
           {updated ? <WhatsNewBanner engine={engine} /> : null}
           <FilterPills value={filter} onChange={setFilter} unread={rows.reduce((n, r) => n + (r.unread > 0 ? 1 : 0), 0)} />
           <nav className="chat-list" aria-label="Chats">
-            {rows.filter((r) => prefs.archived.includes(r.id) === showArchived).filter((r) => (filter === 'unread' ? r.unread > 0 : filter === 'groups' ? r.isGroup : filter === 'people' ? !r.isGroup : true)).map((row) => (
+            {filteredRows.map((row) => (
               <button
                 key={row.id}
                 type="button"
@@ -553,7 +550,7 @@ export function ChatLayout({
                 {showArchived ? 'Back to chats' : `Archived (${prefs.archived.length})`}
               </button>
             ) : null}
-            {rows.length > 0 && !rows.some((r) => (filter === 'unread' ? r.unread > 0 : filter === 'groups' ? r.isGroup : filter === 'people' ? !r.isGroup : true)) ? (
+            {filter !== 'all' && filteredRows.length === 0 ? (
               <p className="muted small chat-list-none">{filter === 'unread' ? 'You are all caught up.' : filter === 'people' ? 'No people yet.' : 'No groups yet.'}</p>
             ) : null}
           </nav>
@@ -746,6 +743,7 @@ export function ChatLayout({
             ) : null}
 
             <MessageList
+              key={selected}
               scrollPositions={scrollPositions.current}
               convId={selected ?? ''}
               messages={messages}
