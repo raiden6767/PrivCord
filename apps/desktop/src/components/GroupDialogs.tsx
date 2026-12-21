@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatState, ContactView, GroupView } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { Modal } from './Modal';
@@ -15,12 +15,14 @@ function FriendPicker({
   picked,
   onToggle,
   max,
+  busy = false,
 }: {
   friends: ContactView[];
   picked: Set<string>;
   onToggle: (uid: string) => void;
   /** How many more can be picked. */
   max: number;
+  busy?: boolean;
 }) {
   if (friends.length === 0) return <p className="muted small">No friends to choose from yet.</p>;
   return (
@@ -31,7 +33,7 @@ function FriendPicker({
             <input
               type="checkbox"
               checked={picked.has(friend.uid)}
-              disabled={!picked.has(friend.uid) && picked.size >= max}
+              disabled={busy || (!picked.has(friend.uid) && picked.size >= max)}
               onChange={() => onToggle(friend.uid)}
             />
             <Avatar name={friend.name} size={32} />
@@ -51,7 +53,13 @@ function useToggleSet() {
       if (!next.delete(uid)) next.add(uid);
       return next;
     });
-  return { picked, toggle, reset: () => setPicked(new Set()) };
+  const discard = (uid: string) => setPicked((current) => {
+    if (!current.has(uid)) return current;
+    const next = new Set(current);
+    next.delete(uid);
+    return next;
+  });
+  return { picked, toggle, discard, reset: () => setPicked(new Set()) };
 }
 
 export function NewGroupDialog({
@@ -154,9 +162,13 @@ export function GroupDetailsDialog({
   const [name, setName] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-  const { picked, toggle, reset } = useToggleSet();
+  const { picked, toggle, discard, reset } = useToggleSet();
+  const [addingBusy, setAddingBusy] = useState(false);
+  const batch = useRef({ pending: false, accepted: new Set<string>() });
 
   useEffect(() => {
+    batch.current = { pending: false, accepted: new Set() };
+    setAddingBusy(false);
     if (!open) return;
     setAdding(false);
     setError(null);
@@ -168,11 +180,15 @@ export function GroupDetailsDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, group?.groupId]);
 
+  useEffect(() => {
+    for (const member of group?.members ?? []) batch.current.accepted.delete(member.uid);
+  }, [group?.members]);
+
   if (!group) return null;
   const active = group.status === 'member';
-  const memberIds = new Set(group.members.map((m) => m.uid));
+  const memberIds = new Set([...group.members.map((m) => m.uid), ...batch.current.accepted]);
   const addable = state.contacts.filter((c) => c.direct && !memberIds.has(c.uid));
-  const room = Math.max(0, group.maxMembers - group.members.length);
+  const room = Math.max(0, group.maxMembers - memberIds.size);
 
   async function run(task: () => Promise<void>) {
     setError(null);
@@ -180,6 +196,33 @@ export function GroupDetailsDialog({
       await task();
     } catch (caught) {
       setError(errorText(caught));
+    }
+  }
+
+  async function addPicked() {
+    if (!group || !engine || batch.current.pending) return;
+    const scope = batch.current;
+    scope.pending = true;
+    setAddingBusy(true);
+    setError(null);
+    try {
+      for (const uid of picked) {
+        if (batch.current !== scope) return;
+        if (!memberIds.has(uid) && !scope.accepted.has(uid)) {
+          await engine.addGroupMember(group.groupId, uid);
+          if (batch.current !== scope) return;
+          scope.accepted.add(uid);
+        }
+        discard(uid);
+      }
+      setAdding(false);
+    } catch (caught) {
+      if (batch.current === scope) setError(errorText(caught));
+    } finally {
+      if (batch.current === scope) {
+        scope.pending = false;
+        setAddingBusy(false);
+      }
     }
   }
 
@@ -259,25 +302,18 @@ export function GroupDetailsDialog({
         adding ? (
           <div className="field">
             <span>Add from your friends</span>
-            <FriendPicker friends={addable} picked={picked} onToggle={toggle} max={room} />
+            <FriendPicker friends={addable} picked={picked} onToggle={toggle} max={room} busy={addingBusy} />
             <div className="button-row">
               <button
                 type="button"
                 className="button primary small"
-                disabled={picked.size === 0}
-                onClick={() =>
-                  void run(async () => {
-                    // After a partial failure the ones already added are members now: a retry must skip them.
-                    for (const uid of picked) if (!memberIds.has(uid)) await engine!.addGroupMember(group.groupId, uid);
-                    reset();
-                    setAdding(false);
-                  })
-                }
+                disabled={picked.size === 0 || addingBusy || room === 0}
+                onClick={() => void addPicked()}
               >
                 <CheckIcon size={15} />
                 Add {picked.size || ''}
               </button>
-              <button type="button" className="button ghost small" onClick={() => setAdding(false)}>
+              <button type="button" className="button ghost small" disabled={addingBusy} onClick={() => setAdding(false)}>
                 Cancel
               </button>
             </div>

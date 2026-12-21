@@ -8227,10 +8227,10 @@ data class DeviceDto (
      * Whether both devices reported the same durably applied chat history, if checked.
      */
     var `syncConfirmed`: kotlin.Boolean?, 
-    var `mediaSyncEnabled`: kotlin.Boolean?,
-    var `mediaPendingFiles`: kotlin.Long?,
-    var `mediaPendingBytes`: kotlin.Long?,
-    var `mediaReportedAt`: kotlin.Long?,
+    var `mediaSyncEnabled`: kotlin.Boolean?, 
+    var `mediaPendingFiles`: kotlin.Long?, 
+    var `mediaPendingBytes`: kotlin.Long?, 
+    var `mediaReportedAt`: kotlin.Long?, 
     /**
      * Not heard from for 90 days: offer "Remove or reconnect".
      */
@@ -10734,7 +10734,7 @@ sealed class FfiException: kotlin.Exception() {
         override val message
             get() = ""
     }
-
+    
     class BackupIncomplete(
         ) : FfiException() {
         override val message
@@ -11765,6 +11765,8 @@ public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
         }
     }
 }
+
+
 
 
 /**

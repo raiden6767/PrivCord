@@ -34,3 +34,17 @@ it('Ctrl+K offers only chats the list has, and opens empty each time', async () 
   act(() => root.unmount());
   document.body.replaceChildren();
 });
+
+it('does not count archived-only unread chats in the main unread filter', async () => {
+  const {NO_PREFS} = await import('../lib/chatTypes');
+  const e = fakeEngine(baseState({contacts:[contact('ann','Ann',{unread:1}),contact('ben','Ben')], prefs:{...NO_PREFS,archived:['ann']}}));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async() => root.render(<ChatLayout state={e.getState()} engine={e} settings={parseSettings(null)} updateSettings={()=>undefined} fatal={null} />));
+    const unread = Array.from(host.querySelectorAll('button')).find(b=>/^Unread/.test(b.textContent??''))!;
+    await act(async() => unread.click());
+    expect(host.querySelector('.chat-list-none')?.textContent).toContain('caught up');
+  } finally { act(()=>root.unmount()); host.remove(); }
+});

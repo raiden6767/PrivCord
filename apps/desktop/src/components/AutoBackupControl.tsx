@@ -18,12 +18,20 @@ export function AutoBackupControl({ pass }: { pass: string }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
+    let live = true;
+    setLoadError(false);
     void invoke<AutoBackupStatus>('auto_backup_status').then((s) => {
+      if (!live) return;
       setStatus(s);
       setFolder(s.folder ?? s.defaultFolder ?? '');
+    }, () => {
+      if (live) setLoadError(true);
     });
-  }, []);
+    return () => { live = false; };
+  }, [loadAttempt]);
 
   async function act(command: string, args: Record<string, unknown>, done: string) {
     setBusy(true);
@@ -38,7 +46,17 @@ export function AutoBackupControl({ pass }: { pass: string }) {
     }
   }
 
-  if (!status) return null;
+  if (!status) return (
+    <div className="auto-backup">
+      <strong className="small">Automatic backups</strong>
+      {loadError ? (
+        <>
+          <p className="status-text error" role="alert">Could not load automatic backups.</p>
+          <button type="button" className="button secondary small" onClick={() => setLoadAttempt((n) => n + 1)}>Retry</button>
+        </>
+      ) : <p className="muted small" role="status">Loading…</p>}
+    </div>
+  );
   const on = !!status.folder;
   return (
     <div className="auto-backup">
