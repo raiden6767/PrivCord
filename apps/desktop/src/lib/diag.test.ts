@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatEngineApi } from './engineApi';
-import { attachDiag, plainTitle, withDiag } from './diag';
+import { attachDiag, detachDiag, diag, plainTitle, setDiagOn, withDiag } from './diag';
 
 describe('the diagnostic log from the page', () => {
   const entries: Array<[string, string, string]> = [];
@@ -43,4 +43,26 @@ describe('the diagnostic log from the page', () => {
     expect(plainTitle('Alice Wonderland')).toBe('a dialog');
     expect(plainTitle('Alice used your invite')).toBe('a dialog');
   });
+});
+
+it('uses the newly attached engine’s enabled setting, not a late result from the previous session', async () => {
+  let resolveOld!: (status: {enabled: boolean; entries: number}) => void;
+  const delayed = new Promise<{enabled: boolean; entries: number}>((resolve) => { resolveOld = resolve; });
+  const old = {diagStatus: () => delayed, diagLog: vi.fn()} as unknown as ChatEngineApi;
+  const log = vi.fn();
+  const current = {diagStatus: async () => ({enabled:true,entries:0}), diagLog:log} as unknown as ChatEngineApi;
+  try {
+    setDiagOn(true);
+    attachDiag(old);
+    detachDiag();
+    attachDiag(current);
+    await Promise.resolve();
+    resolveOld({enabled:false,entries:0});
+    await Promise.resolve();
+    diag('test', 'new session enabled the log');
+    expect(log).toHaveBeenCalledWith('test','new session enabled the log','');
+  } finally {
+    detachDiag();
+    setDiagOn(true);
+  }
 });

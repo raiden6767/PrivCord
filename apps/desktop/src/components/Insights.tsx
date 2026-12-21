@@ -85,14 +85,21 @@ export function DeliveryHealth({
   const [why, setWhy] = useState(false);
   useEffect(() => {
     if (!isTauri()) return;
-    const read = () => void import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke<{ closeToTray: boolean }>('background_settings'))
-      .then((v) => setBackground(v.closeToTray))
-      .catch(() => undefined);
+    let latest = 0;
+    const read = () => {
+      const request = ++latest;
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<{ closeToTray: boolean }>('background_settings'))
+        .then((v) => { if (request === latest) setBackground(v.closeToTray); })
+        .catch(() => { if (request === latest) setBackground(null); });
+    };
     read();
-    // Turned on or off with the switch above this card: the check must not keep the old answer.
+    // Turned on or off with the switch above this card: a slow older answer must not replace a newer answer.
     window.addEventListener('privcord:background-settings', read);
-    return () => window.removeEventListener('privcord:background-settings', read);
+    return () => {
+      ++latest;
+      window.removeEventListener('privcord:background-settings', read);
+    };
   }, []);
   const prefs = state.prefs ?? NO_PREFS;
   const input = {
@@ -213,11 +220,46 @@ function saveFile(name: string, data: BlobPart, type: string): void {
 export function DiagLogCard({ engine }: { engine: ChatEngineApi | null }) {
   const [status, setStatus] = useState<{ enabled: boolean; entries: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const refresh = () => void engine?.diagStatus?.().then(setStatus, () => undefined);
   useEffect(refresh, [engine]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!engine?.diagExport) return null;
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
   const canGzip = typeof CompressionStream !== 'undefined';
+
+  async function changeEnabled(value: boolean) {
+    if (!engine?.setDiagEnabled || busy) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await engine.setDiagEnabled(value);
+      setDiagOn(value);
+      setStatus((old) => ({ enabled: value, entries: value ? (old?.entries ?? 0) : 0 }));
+      refresh();
+    } catch {
+      setError('Could not change diagnostic logging. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clear() {
+    if (!engine?.diagClear || busy) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await engine.diagClear();
+      setNote('Log emptied.');
+      refresh();
+    } catch {
+      setError('Could not empty the log. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function save(compressed: boolean) {
     setNote(null);
@@ -251,11 +293,8 @@ export function DiagLogCard({ engine }: { engine: ChatEngineApi | null }) {
           type="checkbox"
           role="switch"
           checked={status?.enabled ?? true}
-          onChange={(e) => {
-            const value = e.target.checked;
-            setDiagOn(value);
-            void engine.setDiagEnabled?.(value).then(refresh, () => undefined);
-          }}
+          disabled={busy || !engine.setDiagEnabled}
+          onChange={(e) => void changeEnabled(e.target.checked)}
         />
       </label>
       <p className="muted small">{status ? (status.enabled ? `${status.entries} entries kept.` : 'Off. Turning it off emptied it.') : ''}</p>
@@ -272,12 +311,14 @@ export function DiagLogCard({ engine }: { engine: ChatEngineApi | null }) {
           <button
             type="button"
             className="button secondary small"
-            onClick={() => void engine.diagClear?.().then(() => { refresh(); setNote('Log emptied.'); }, () => undefined)}
+            disabled={busy || !engine.diagClear}
+            onClick={() => void clear()}
           >
             Empty the log
           </button>
         </div>
       )}
+      {error ? <p className="status-text error" role="alert">{error}</p> : null}
       {note ? <p className="small" role="status">{note}</p> : null}
       <p className="muted small">To report a problem, save the log and send the file along with what went wrong and roughly when.</p>
     </div>

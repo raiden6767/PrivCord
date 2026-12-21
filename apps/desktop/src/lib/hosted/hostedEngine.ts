@@ -1,3 +1,4 @@
+import { localScheduleTimes } from '../localScheduleTimes';
 /**
  * The desktop's chat engine, run by the Rust engine hosted in the Tauri shell (milestone M7). It gives the screens exactly the
  * `ChatEngineApi` the TypeScript `ChatEngine` gives them: commands go to the Rust engine, and the engine's snapshot is shaped
@@ -586,8 +587,8 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   async storageByChat(): Promise<Array<{ id: string; messages: number; files: number; bytes: number; fileBytes: number; fileIds: string[] }>> {
-    const raw = await this.engine.call<unknown>('storage_by_chat').catch(() => []);
-    if (!Array.isArray(raw)) return [];
+    const raw = await this.engine.call<unknown>('storage_by_chat');
+    if (!Array.isArray(raw)) throw new Error('Could not load storage by chat.');
     return raw.map((r) => {
       const o = r as Record<string, unknown>;
       return {
@@ -602,10 +603,7 @@ export class HostedChatEngine implements ChatEngineApi {
   }
 
   async quickTimes(): Promise<{ label: string; at: number }[]> {
-    const raw = await this.engine.call<unknown>('quick_times').catch(() => null);
-    return Array.isArray(raw)
-      ? raw.filter((q): q is { label: string; at: number } => typeof q === 'object' && q !== null && typeof (q as { at?: unknown }).at === 'number')
-      : [];
+    return localScheduleTimes();
   }
 
   togglePin(conversation: string): void {

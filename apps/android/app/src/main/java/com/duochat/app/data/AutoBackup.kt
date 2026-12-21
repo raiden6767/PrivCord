@@ -23,8 +23,6 @@ import kotlinx.coroutines.withContext
 object AutoBackup {
     private const val PREFS = "duochat.autobackup"
     private const val ALIAS = "duochat_autobackup"
-    private const val EVERY_MS = 7L * 24 * 3600 * 1000
-    private const val KEEP = 3
     private const val PREFIX = "PrivCord-backup-"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -58,7 +56,7 @@ object AutoBackup {
     private suspend fun runDue(c: Context, export: suspend (String) -> Result<String>, force: Boolean): Boolean? {
         val tree = folder(c) ?: return null
         val now = System.currentTimeMillis()
-        if (!force && now - lastAt(c) < EVERY_MS) return null
+        if (!force && !AutoBackupPolicy.isDue(now, lastAt(c))) return null
         val pass = prefs(c).getString("pass", null)?.let(::open)
         val result = runCatching {
             checkNotNull(pass) { "The saved passphrase could not be read. Turn automatic backups off and on again." }
@@ -75,7 +73,7 @@ object AutoBackup {
                 throw e
             }
             // The backup is saved: failing to tidy old ones must not turn it into a failure that is retried (and duplicated).
-            runCatching { prune(c, tree) }
+            runCatching { prune(c, tree, DocumentsContract.getDocumentId(doc)) }
         }
         prefs(c).edit().apply {
             if (result.isSuccess) putLong("lastAt", now).remove("error") else putString("error", result.exceptionOrNull()?.message ?: "Backup failed.")
@@ -83,21 +81,26 @@ object AutoBackup {
         return result.isSuccess
     }
 
-    /** Keep the newest [KEEP] backups this made; older ones go. */
-    private fun prune(c: Context, tree: Uri) {
+    /** Keep the file that was just written and up to two older automatic backups. */
+    private fun prune(c: Context, tree: Uri, writtenId: String) {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val ours = mutableListOf<Pair<String, String>>()
+        val files = mutableMapOf<String, String>()
         c.contentResolver.query(
             children,
-            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            ),
             null, null, null,
         )?.use { cur ->
             while (cur.moveToNext()) {
+                val id = cur.getString(0) ?: continue
                 val name = cur.getString(1) ?: continue
-                if (name.startsWith(PREFIX)) ours += cur.getString(0) to name
+                if (cur.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR) files[id] = name
             }
         }
-        for ((id, _) in ours.sortedByDescending { it.second }.drop(KEEP)) {
+        for (id in AutoBackupPolicy.toPrune(files, writtenId)) {
             runCatching { DocumentsContract.deleteDocument(c.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, id)) }
         }
     }
