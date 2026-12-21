@@ -67,7 +67,7 @@ function BackgroundToggles() {
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => invoke(command, { on }))
       .then(() => {
-        setValue({ ...value, [key]: on });
+        setValue((previous) => previous ? { ...previous, [key]: on } : previous);
         // Delivery health (below) reads the same setting: let it look again.
         window.dispatchEvent(new Event('privcord:background-settings'));
       })
@@ -180,8 +180,8 @@ function BackupControl({ engine }: { engine: ChatEngineApi | null }) {
         <strong>Back up and restore chats</strong>
       </div>
       <p className="muted small">
-        Saves your friends, groups, channels and messages (not photos or files) in one file, locked with a passphrase you
-        choose. Restoring adds to what is here and needs the same identity (restore the 12-word phrase first on a new device).
+        Saves your friends, groups, channels and messages, plus up to 50 MB of available photos and files, locked with a
+        passphrase you choose. Restoring adds to what is here and needs the same identity (restore the 12-word phrase first on a new device).
       </p>
       <input
         type="password"

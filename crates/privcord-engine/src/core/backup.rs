@@ -10,6 +10,7 @@ use privcord_domain::{
 };
 use privcord_import::{backup::read_bundle, import, FileSource, Source};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 
 /// File bytes a backup carries at most (newest files first): enough for months of photos and voice notes, small
 /// enough for a phone to build and read in memory.
@@ -80,30 +81,46 @@ impl Core {
 
     /// One stored message in the backup format (also what the sync log carries).
     pub(super) fn row_json(&self, m: &privcord_ports::StoredMessage) -> Result<Value, ErrorCode> {
+        self.backup_row_json(m, false)
+    }
+
+    /// A restored or migrated history can refer to files that were never copied.
+    /// Preserve their place in an export without treating them as sendable files.
+    fn backup_row_json(
+        &self,
+        m: &privcord_ports::StoredMessage,
+        file_unavailable: bool,
+    ) -> Result<Value, ErrorCode> {
         let id = &m.message.message_id;
         let msg = &m.message;
         let mut o = Map::new();
         o.insert("messageId".into(), json!(msg.message_id));
         o.insert("clientMessageId".into(), json!(msg.client_message_id));
         o.insert("senderId".into(), json!(msg.sender_id));
-        o.insert("text".into(), json!(msg.text));
+        let text = if file_unavailable {
+            json!(format!("[Attachment unavailable] {}", msg.text))
+        } else {
+            json!(msg.text)
+        };
+        o.insert("text".into(), text);
         o.insert("clientCreatedAt".into(), json!(msg.client_created_at));
         // The file's details, its hash read a piece at a time: loading it whole gave nothing for a file over the
         // whole-read limit (256 MiB), which then went into sync and backups as a text message and was lost there.
-        let file = if msg.kind == MessageKind::File && !self.deleted.contains(id) {
-            let info = self
-                .ports
-                .storage
-                .file_info(id)
-                .map_err(|_| ErrorCode::Storage)?
-                .ok_or(ErrorCode::BackupIncomplete)?;
-            let hash = self
-                .stored_hash(id, info.size)
-                .ok_or(ErrorCode::BackupIncomplete)?;
-            Some((hash, info))
-        } else {
-            None
-        };
+        let file =
+            if msg.kind == MessageKind::File && !self.deleted.contains(id) && !file_unavailable {
+                let info = self
+                    .ports
+                    .storage
+                    .file_info(id)
+                    .map_err(|_| ErrorCode::Storage)?
+                    .ok_or(ErrorCode::BackupIncomplete)?;
+                let hash = self
+                    .stored_hash(id, info.size)
+                    .ok_or(ErrorCode::BackupIncomplete)?;
+                Some((hash, info))
+            } else {
+                None
+            };
         o.insert(
             "type".into(),
             json!(if file.is_some() { "file" } else { "text" }),
@@ -151,7 +168,7 @@ impl Core {
                 )
             })
             .collect();
-        if !pending.is_empty() {
+        if !file_unavailable && !pending.is_empty() {
             o.insert("recipients".into(), Value::Object(pending));
         }
         Ok(Value::Object(o))
@@ -178,15 +195,20 @@ impl Core {
         let mut files = Map::new();
         let mut used = 0usize;
         let mut left_out = 0usize;
+        let mut unavailable = BTreeSet::new();
         for m in newest {
             // Sized first, so a file that will not fit is never read (one can be 2 GB).
+            // A missing row is expected for some migrated attachments, unlike a storage read error.
             let id = &m.message.message_id;
-            let info = self
+            let Some(info) = self
                 .ports
                 .storage
                 .file_info(id)
                 .map_err(|_| ErrorCode::Storage)?
-                .ok_or(ErrorCode::BackupIncomplete)?;
+            else {
+                unavailable.insert(id.clone());
+                continue;
+            };
             let size = usize::try_from(info.size).unwrap_or(usize::MAX);
             if used.saturating_add(size) > BACKUP_FILE_BUDGET {
                 left_out += 1;
@@ -211,9 +233,16 @@ impl Core {
                 &left_out.to_string(),
             );
         }
+        if !unavailable.is_empty() {
+            self.diag(
+                "backup",
+                "unavailable files preserved as attachment notices",
+                &unavailable.len().to_string(),
+            );
+        }
         let messages = rows
             .iter()
-            .map(|row| self.row_json(row))
+            .map(|row| self.backup_row_json(row, unavailable.contains(&row.message.message_id)))
             .collect::<Result<Vec<_>, _>>()?;
         let data = json!({
             "v": 1,

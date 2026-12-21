@@ -24,6 +24,7 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
     const q = query.trim().toLowerCase();
     return (q ? items.filter((i) => i.label.toLowerCase().includes(q) || i.kind.toLowerCase().includes(q)) : items).slice(0, 8);
   }, [items, query]);
+  const activeIndex = Math.min(active, Math.max(0, shown.length - 1));
   const choose = (item: PaletteItem | undefined) => {
     if (!item) return;
     onClose();
@@ -37,16 +38,17 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
         role="combobox"
         aria-expanded="true"
         aria-controls="palette-list"
-        aria-activedescendant={shown[active] ? `pal-${shown[active]!.id}` : undefined}
+        aria-activedescendant={shown[activeIndex] ? `pal-${shown[activeIndex]!.id}` : undefined}
         aria-label="Go to a chat or setting"
         placeholder="Type a name or a setting"
         value={query}
         autoComplete="off"
         onChange={(e) => { setQuery(e.target.value); setActive(0); }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, shown.length - 1)); }
-          else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
-          else if (e.key === 'Enter') { e.preventDefault(); choose(shown[active]); }
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(activeIndex + 1, Math.max(0, shown.length - 1))); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(activeIndex - 1, 0)); }
+          else if (e.key === 'Enter') { e.preventDefault(); choose(shown[activeIndex]); }
         }}
       />
       <ul id="palette-list" role="listbox" className="palette-list" aria-label="Results">
@@ -56,10 +58,11 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
             key={item.id}
             id={`pal-${item.id}`}
             role="option"
-            aria-selected={i === active}
-            className={`palette-item ${i === active ? 'active' : ''}`}
+            aria-selected={i === activeIndex}
+            className={`palette-item ${i === activeIndex ? 'active' : ''}`}
             onMouseMove={() => setActive(i)}
-            onMouseDown={(e) => { e.preventDefault(); choose(item); }}
+            onMouseDown={(e) => { if (e.button === 0) e.preventDefault(); }}
+            onClick={() => choose(item)}
           >
             <span>{item.label}</span>
             <small className="muted">{item.kind}</small>
