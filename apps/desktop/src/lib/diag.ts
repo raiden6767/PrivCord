@@ -9,6 +9,7 @@ import type { ChatEngineApi } from './engineApi';
 type Entry = [string, string, string];
 let sink: ((category: string, event: string, detail: string) => void) | null = null;
 let on = true;
+let attachment = 0;
 const early: Entry[] = [];
 
 export function diag(category: string, event: string, detail = ''): void {
@@ -26,14 +27,16 @@ export function diag(category: string, event: string, detail = ''): void {
 
 /** Starts passing entries to the engine (and passes on those that waited for it). */
 export function attachDiag(engine: ChatEngineApi): void {
+  const current = ++attachment;
   sink = (c, e, d) => engine.diagLog?.(c, e, d);
   for (const [c, e, d] of early.splice(0)) diag(c, e, d);
-  void engine.diagStatus?.().then((s) => {
-    if (s && s.enabled === false) on = false;
-  });
+  void engine.diagStatus?.().then((status) => {
+    if (current === attachment && status) on = status.enabled;
+  }, () => undefined);
 }
 
 export function detachDiag(): void {
+  attachment++;
   sink = null;
 }
 

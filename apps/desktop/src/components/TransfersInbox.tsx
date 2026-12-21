@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import type { ChatEngineApi } from '../lib/engineApi';
 import type { ChatState } from '../lib/chatTypes';
@@ -9,10 +9,9 @@ const labels: Record<string, string> = { sending: 'Sending', receiving: 'Receivi
 export function TransfersInbox({ engine, state, close, openChat }: {
   engine: ChatEngineApi; state: ChatState; close: () => void; openChat: (id: string) => void;
 }) {
-  const [items, setItems] = useState<Transfer[]>([]);
+  const [snapshot, setSnapshot] = useState<{ engine: ChatEngineApi; items: Transfer[] | null; failed: boolean } | null>(null);
+  const current = snapshot?.engine === engine ? snapshot : null;
   const [error, setError] = useState('');
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     if (busy !== null) return;
@@ -21,13 +20,11 @@ export function TransfersInbox({ engine, state, close, openChat }: {
     const tick = async () => {
       try {
         const { items } = await engine.chatTool!<{items: Transfer[]}>('transfers', '');
-        if (active) {
-          setItems(items);
-          setLoaded(true);
-          setLoadFailed(false);
-        }
+        if (active) setSnapshot({ engine, items, failed: false });
       } catch {
-        if (active) setLoadFailed(true);
+        if (active) setSnapshot((previous) => ({
+          engine, items: previous?.engine === engine ? previous.items : null, failed: true,
+        }));
       } finally {
         if (active) timer = window.setTimeout(tick, 2500);
       }
@@ -35,7 +32,7 @@ export function TransfersInbox({ engine, state, close, openChat }: {
     void tick();
     return () => { active = false; window.clearTimeout(timer); };
   }, [engine, busy]);
-  const displayed = new Map(items.map((file) => [file.id, file]));
+  const displayed = new Map(current?.items?.map((file) => [file.id, file]));
   const progress = new Map<string, number>();
   for (const [conversation, messages] of Object.entries(state.messages)) {
     for (const message of messages) {
@@ -55,9 +52,9 @@ export function TransfersInbox({ engine, state, close, openChat }: {
   }
   return (
     <Modal open onClose={close} title="Transfers" className="transfers-modal">
-      {!loaded && !loadFailed && !displayed.size ? <p role="status" className="muted small">Loading transfers…</p> : null}
-      {!displayed.size && loaded ? <p className="muted small">No file transfers yet.</p> : null}
-      {loadFailed ? <p role="alert" className="error-text small">Could not load transfers.</p> : null}
+      {!current && !displayed.size ? <p role="status" className="muted small">Loading transfers…</p> : null}
+      {!displayed.size && current?.items && !current.failed ? <p className="muted small">No file transfers yet.</p> : null}
+      {current?.failed ? <p role="alert" className="error-text small">Could not load transfers.</p> : null}
       {error ? <p role="alert" className="error-text small">{error}</p> : null}
       <ul className="host-list">
         {[...displayed.values()].sort((a, b) => Number(a.state === 'complete') - Number(b.state === 'complete')).map((file) => {

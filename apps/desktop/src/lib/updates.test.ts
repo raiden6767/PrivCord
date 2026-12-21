@@ -58,6 +58,20 @@ describe('updates', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
+  it('starts just one installer across concurrent callers, and allows retry after failure', async () => {
+    let fail!: (reason: Error) => void;
+    invoke.mockReturnValue(new Promise<void>((_resolve, reject) => { fail = reject; }));
+    const finished = Promise.allSettled([installUpdate(), installUpdate()]);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('update_install'));
+    fail(new Error('Download interrupted'));
+    const results = await finished;
+    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    invoke.mockResolvedValue(undefined);
+    await expect(installUpdate()).resolves.toBeUndefined();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps "Later" for three days', () => {
     expect(snoozeActive(1000 + SNOOZE_MS, 1000)).toBe(true);
     expect(snoozeActive(1000, 1000 + 1)).toBe(false);
@@ -67,6 +81,11 @@ describe('updates', () => {
     expect(dueForCheck(0, 5 * RECHECK_MS)).toBe(true);
     expect(dueForCheck(1000, 1000 + RECHECK_MS - 1)).toBe(false);
     expect(dueForCheck(1000, 1000 + RECHECK_MS)).toBe(true);
+  });
+
+  it('recovers automatic checks when the clock is set back', () => {
+    const now = 100 * RECHECK_MS;
+    expect(dueForCheck(now + 24 * RECHECK_MS, now)).toBe(true);
   });
 
   it('checks for updates by default, and keeps the setting', () => {
