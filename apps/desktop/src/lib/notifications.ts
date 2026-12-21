@@ -56,11 +56,12 @@ export async function notifyIncoming(
   title: string,
   silent = false,
 ): Promise<void> {
-  const settings = loadSettings();
-  if (!settings.notificationsEnabled) return;
+  if (!loadSettings().notificationsEnabled) return;
   if (document.visibilityState === 'visible' && document.hasFocus()) return;
   const granted = await ensureNotificationPermission();
   if (!granted) return;
+  const settings = loadSettings();
+  if (!settings.notificationsEnabled || (document.visibilityState === 'visible' && document.hasFocus())) return;
   const action = burstAction();
   if (action === 'skip') return;
   if (action === 'summary') {

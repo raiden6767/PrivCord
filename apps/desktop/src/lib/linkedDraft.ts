@@ -20,7 +20,8 @@ export function useLinkedDraft(
     const text = value.current;
     saving.current = saving.current.then(async () => {
       if (conflicted.current || !dirty.current) return;
-      const expected = known.current ?? await tool<string>('draft', id);
+      // No displayed draft yet: only save over an empty server draft. A non-empty draft needs an explicit follow-up edit.
+      const expected = known.current ?? '';
       const result = await tool<DraftResult>('set_draft', id, JSON.stringify({ expected, text }));
       known.current = result.current;
       if (!result.saved) {

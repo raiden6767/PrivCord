@@ -1,5 +1,47 @@
 {
+  "bd7eb5f": [
+    {
+      "title": "Direct media sync completes more reliably",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Direct device links complete more of the media sync flow without requiring a relay.",
+      "why": "Attachments could stall while linked devices exchanged their history."
+    }
+  ],
+  "30f117e": [
+    {
+      "title": "Rust build maintenance",
+      "areas": ["android", "windows", "linux", "server"],
+      "changed": "Cleaned up internal return handling in the engine and server while keeping behavior unchanged.",
+      "why": "This restores compatibility with the repository’s lint checks."
+    }
+  ],
+  "9126f59": [
+    {
+      "title": "Keep pending device sync work after a storage read fails",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync keeps pending recovery and media work in place when a storage read fails.",
+      "why": "A temporary read error should not reset progress."
+    }
+  ],
   "privcord-functional-fixes-dec21": [
+    {
+      "title": "Desktop file retry, history, and drafts preserve your work",
+      "areas": ["windows", "linux"],
+      "changed": "Missing files can be retried, slow history loads respect a newer scroll, and typing before a linked draft loads no longer overwrites it silently.",
+      "why": "Slow reads could make desktop actions appear to work while losing the previous location or draft."
+    },
+    {
+      "title": "Desktop settings and unread views stay consistent",
+      "areas": ["windows", "linux"],
+      "changed": "Background switches preserve each other, the Unread filter reflects the current archive view, and notifications recheck whether the app is already focused.",
+      "why": "Delayed desktop responses could show misleading settings, counts or alerts."
+    },
+    {
+      "title": "Direct website index links open the right page",
+      "areas": ["site"],
+      "changed": "Links ending in index.html use the same page and asset root as their directory address.",
+      "why": "Opening a generated index file directly could show the home page or break internal links."
+    },
     {
       "title": "Desktop shortcuts no longer activate early",
       "areas": ["windows", "linux"],

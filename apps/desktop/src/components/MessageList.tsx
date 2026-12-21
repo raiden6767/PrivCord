@@ -312,7 +312,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
     if (saveFile && meta && meta.size > DIRECT_SAVE_BYTES) {
       setSaveFailed(false);
       try {
-        await saveFile(message.messageId, meta.name);
+        if (await saveFile(message.messageId, meta.name)) setMissing(false);
       } catch (caught) {
         // Only a file the engine no longer has is "not on this device"; a failed write (a read-only folder, a full disk)
         // is said as such, and the Save button stays so another folder can be picked.
@@ -326,6 +326,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
       setMissing(true);
       return;
     }
+    setMissing(false);
     // Saved as an opaque download: nothing is ever opened or run by the app.
     const href = URL.createObjectURL(new Blob([f.blob], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
@@ -386,9 +387,13 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
           <button type="button" className="icon-button subtle" onClick={() => void save()} aria-label={`Save ${meta.name}`} title="Save">
             <DownloadIcon size={17} />
           </button>
-        ) : (
+        ) : preview && wanted ? (
           <button type="button" className="button secondary small" onClick={() => { setMissing(false); setTries(0); setManualRetry((n) => n + 1); }}>
             Check again
+          </button>
+        ) : (
+          <button type="button" className="button secondary small" onClick={() => void save()}>
+            Try saving again
           </button>
         )}
       </div>
@@ -549,7 +554,8 @@ export function MessageList({
   async function loadEarlier() {
     const element = scrollRef.current;
     if (!onLoadEarlier || !element || loadingEarlier) return;
-    const fromBottom = element.scrollHeight - element.scrollTop;
+    const previousTop = element.scrollTop;
+    const fromBottom = element.scrollHeight - previousTop;
     setLoadingEarlier(true);
     try {
       await onLoadEarlier();
@@ -558,7 +564,10 @@ export function MessageList({
       if (scrollRef.current === element) {
         setLoadingEarlier(false);
         requestAnimationFrame(() => {
-          if (scrollRef.current === element) element.scrollTop = element.scrollHeight - fromBottom;
+          // Leave a newer scroll (or the browser’s own anchoring) alone.
+          if (scrollRef.current === element && element.scrollTop === previousTop) {
+            element.scrollTop = element.scrollHeight - fromBottom;
+          }
         });
       }
     }

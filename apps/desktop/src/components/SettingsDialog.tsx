@@ -67,7 +67,7 @@ function BackgroundToggles() {
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => invoke(command, { on }))
       .then(() => {
-        setValue({ ...value, [key]: on });
+        setValue((previous) => previous ? { ...previous, [key]: on } : previous);
         // Delivery health (below) reads the same setting: let it look again.
         window.dispatchEvent(new Event('privcord:background-settings'));
       })

@@ -1,3 +1,4 @@
+import { locatePath } from './siteLocation.js';
 import Gallery from './Gallery.jsx';
 import StepStack from './StepStack.jsx';
 import { Icon, P, FEATURES, STEPS, FAQ, COMPARE } from './data.jsx';
@@ -48,13 +49,7 @@ const TITLES = { home: 'PrivCord: private encrypted messenger with no phone numb
 // engine lands on the right page; inside the site, clicks switch pages without reloading. ROOT is wherever the site lives
 // (the domain root, or /PrivCord/ on a project page), worked out from the address we were opened at.
 const PAGES = Object.keys(TITLES);
-const locate = () => {
-  const parts = location.pathname.split('/').filter(Boolean);
-  const last = parts[parts.length - 1];
-  const route = PAGES.includes(last) && last !== 'home' ? last : 'home';
-  const rootParts = route === 'home' ? parts : parts.slice(0, -1);
-  return { route, root: `/${rootParts.join('/')}${rootParts.length ? '/' : ''}` };
-};
+const locate = () => locatePath(location.pathname, PAGES);
 const { route: FIRST, root: ROOT } = locate();
 const asset = (n) => `${ROOT}assets/${n}`;
 const hrefOf = (to) => (to === 'home' ? ROOT : `${ROOT}${to}/`);
