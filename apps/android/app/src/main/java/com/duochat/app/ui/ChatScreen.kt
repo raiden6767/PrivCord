@@ -196,6 +196,7 @@ fun ChatScreen(
     insight: suspend (String, String) -> String = { _, _ -> "[]" },
     attaching: AppViewModel.Attaching? = null,
     onSendPicked: (List<Uri>, String?, () -> Unit) -> Unit = { _, _, _ -> },
+    onSendCapturedPhoto: (java.io.File, String?, () -> Unit) -> Unit = { _, _, _ -> },
     onCancelAttach: () -> Unit = {},
     onAttachErrorShown: (AppViewModel.Attaching) -> Unit = {},
 ) {
@@ -354,6 +355,7 @@ fun ChatScreen(
                     onSendBigFile = { name, mime, file, done -> onSendBigFile(name, mime, file, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
                     attaching = attaching?.takeIf { it.chatId == conversationId },
                     onSendPicked = { uris -> onSendPicked(uris, replyingTo?.messageId) { replyingTo = null } },
+                    onSendCapturedPhoto = { file -> onSendCapturedPhoto(file, replyingTo?.messageId) { replyingTo = null } },
                     onCancelAttach = onCancelAttach,
                     onAttachErrorShown = onAttachErrorShown,
                 )
@@ -1418,6 +1420,7 @@ private fun Composer(
     onCancelScheduled: (String) -> Unit = {},
     attaching: AppViewModel.Attaching? = null,
     onSendPicked: (List<Uri>) -> Unit = {},
+    onSendCapturedPhoto: (java.io.File) -> Unit = {},
     onCancelAttach: () -> Unit = {},
     onAttachErrorShown: (AppViewModel.Attaching) -> Unit = {},
 ) {
@@ -1573,22 +1576,28 @@ private fun Composer(
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused) { if (windowFocused) lookAtClipboard() }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved: Boolean ->
-        val file = photoPath?.let { java.io.File(it) }
+        val file = photoPath?.let { checkedCameraCapture(context.cacheDir, java.io.File(it)) }
         photoPath = null
         if (saved && file != null && file.length() > 0) {
-            onSendPicked(listOf(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.camera", file)))
+            onSendCapturedPhoto(file)
         } else file?.delete()
     }
     fun launchCamera() {
         val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
         // Pictures already sent stay in the cache: clear the old ones (not a photo just taken and still being sent).
         dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
-        val file = java.io.File(dir, "photo-${System.currentTimeMillis()}.jpg")
+        val file = try {
+            java.io.File.createTempFile("photo-", ".jpg", dir)
+        } catch (_: java.io.IOException) {
+            error = "Could not prepare a file for the camera."
+            return
+        }
         photoPath = file.path
         try {
             takePicture.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.camera", file))
         } catch (_: android.content.ActivityNotFoundException) {
             photoPath = null
+            checkedCameraCapture(context.cacheDir, file)?.delete()
             error = "No camera app found on this phone."
         }
     }
