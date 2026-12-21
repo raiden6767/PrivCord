@@ -55,7 +55,7 @@ version = "2"
 
 # Bluetooth LE central (desktop only). UNTESTED on hardware; see docs/BLE_TRANSPORT.md.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-btleplug = "=0.13.5"
+btleplug = "=0.13.6"
 futures = "0.3"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 uuid = "1"
