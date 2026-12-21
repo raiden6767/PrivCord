@@ -25,6 +25,30 @@
   ],
   "privcord-functional-fixes-dec21": [
     {
+      "title": "Attachment saving reports failures accurately",
+      "areas": ["android"],
+      "changed": "Gallery and Downloads saves now verify the file was published. The app tries to clean up incomplete output if a save fails.",
+      "why": "A failed save should not look successful or leave a half-written attachment."
+    },
+    {
+      "title": "Automatic backups behave more predictably",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Backup cleanup keeps manually renamed files, and Android automatic backups recover after the device clock moves backward. Desktop shows when backup settings fail to load.",
+      "why": "Clock changes and slow storage should not disable backups or remove a file you chose to keep."
+    },
+    {
+      "title": "Scheduling, transfers, and group actions recover more clearly",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Morning scheduling follows the local clock across daylight saving changes. Desktop keeps quoted replies out of unsupported scheduling, preserves successful group additions on retry, and no longer shows stale transfers from a previous engine.",
+      "why": "Slow actions and refresh failures should not silently repeat work or lose context."
+    },
+    {
+      "title": "Desktop settings and keyboard controls stay consistent",
+      "areas": ["windows", "linux"],
+      "changed": "Diagnostics show save and clear errors, past responses cannot override current delivery health, theme paging keeps keyboard focus, and concurrent Windows update requests share one installation.",
+      "why": "The app should show the latest setting and keep controls usable while requests are in flight."
+    },
+    {
       "title": "Desktop file retry, history, and drafts preserve your work",
       "areas": ["windows", "linux"],
       "changed": "Missing files can be retried, slow history loads respect a newer scroll, and typing before a linked draft loads no longer overwrites it silently.",
