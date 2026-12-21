@@ -23,6 +23,104 @@
       "why": "A temporary read error should not reset progress."
     }
   ],
+  "privcord-functional-fixes-dec21": [
+    {
+      "title": "Attachment saving reports failures accurately",
+      "areas": ["android"],
+      "changed": "Gallery and Downloads saves now verify the file was published. The app tries to clean up incomplete output if a save fails.",
+      "why": "A failed save should not look successful or leave a half-written attachment."
+    },
+    {
+      "title": "Automatic backups behave more predictably",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Backup cleanup keeps manually renamed files, and Android automatic backups recover after the device clock moves backward. Desktop shows when backup settings fail to load.",
+      "why": "Clock changes and slow storage should not disable backups or remove a file you chose to keep."
+    },
+    {
+      "title": "Scheduling, transfers, and group actions recover more clearly",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Morning scheduling follows the local clock across daylight saving changes. Desktop keeps quoted replies out of unsupported scheduling, preserves successful group additions on retry, and no longer shows stale transfers from a previous engine.",
+      "why": "Slow actions and refresh failures should not silently repeat work or lose context."
+    },
+    {
+      "title": "Desktop settings and keyboard controls stay consistent",
+      "areas": ["windows", "linux"],
+      "changed": "Diagnostics show save and clear errors, past responses cannot override current delivery health, theme paging keeps keyboard focus, and concurrent Windows update requests share one installation.",
+      "why": "The app should show the latest setting and keep controls usable while requests are in flight."
+    },
+    {
+      "title": "Desktop file retry, history, and drafts preserve your work",
+      "areas": ["windows", "linux"],
+      "changed": "Missing files can be retried, slow history loads respect a newer scroll, and typing before a linked draft loads no longer overwrites it silently.",
+      "why": "Slow reads could make desktop actions appear to work while losing the previous location or draft."
+    },
+    {
+      "title": "Desktop settings and unread views stay consistent",
+      "areas": ["windows", "linux"],
+      "changed": "Background switches preserve each other, the Unread filter reflects the current archive view, and notifications recheck whether the app is already focused.",
+      "why": "Delayed desktop responses could show misleading settings, counts or alerts."
+    },
+    {
+      "title": "Direct website index links open the right page",
+      "areas": ["site"],
+      "changed": "Links ending in index.html use the same page and asset root as their directory address.",
+      "why": "Opening a generated index file directly could show the home page or break internal links."
+    },
+    {
+      "title": "Desktop shortcuts no longer activate early",
+      "areas": ["windows", "linux"],
+      "changed": "The command palette waits for a completed click or Enter outside text composition, and keeps keyboard selection valid when results change.",
+      "why": "Right-clicks or confirming a composed word could open the wrong screen."
+    },
+    {
+      "title": "Quick Send waits for the current message",
+      "areas": ["windows", "linux"],
+      "changed": "Quick Send prevents duplicate submissions and holds the recipient steady until the send resolves.",
+      "why": "Two rapid keys could queue the same message or let an in-flight send appear to belong to another chat."
+    },
+    {
+      "title": "Retrying a desktop file batch does not duplicate queued files",
+      "areas": ["windows", "linux"],
+      "changed": "After a dropped batch partly succeeds, retry queues only the files still pending.",
+      "why": "Retrying after a later file failed could send an earlier file twice."
+    },
+    {
+      "title": "Less idle work in nearby chats",
+      "areas": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "changed": "Desktop pauses nearby status checks while the window is hidden or locked. It waits for one check to finish before starting another.",
+      "why": "A slow desktop connection could leave multiple checks waiting at once."
+    },
+    {
+      "title": "Phone diagnostics show when a send timed out",
+      "areas": [
+        "android"
+      ],
+      "changed": "Paired tests distinguish messages and files that took too long to queue from sends that were rejected.",
+      "why": "The exported ZIP makes it easier to tell a slow test from a rejected send."
+    },
+    {
+      "title": "Switching desktop chats keeps the new chat’s scroll position",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "Loading older messages no longer affects a different chat; deleting the latest message no longer shows a false new-message badge.",
+      "why": "A slow history request could leave the next chat showing Loading or jump the reader to a different message."
+    },
+    {
+      "title": "Voice notes can recover from a microphone startup failure",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "PrivCord releases the microphone when the desktop recorder cannot start, and lets you retry.",
+      "why": "A failed recorder could hold the microphone open or leave the voice-note button stuck."
+    }
+  ],
   "sync-gap-timer-guard": [
     {
       "title": "Sync gap recovery keeps its saved timers",

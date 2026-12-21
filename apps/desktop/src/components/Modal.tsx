@@ -59,7 +59,7 @@ export function Modal({
         dialog?.querySelectorAll<HTMLElement>(
           'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
         ) ?? [],
-      );
+      ).filter((item) => item.tabIndex >= 0 && !item.closest('[hidden], [inert]') && !item.matches(':disabled, input[type="hidden"]'));
     if (topDialog() === dialog && !dialog?.closest('[inert]')) {
       (dialog?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();
     }

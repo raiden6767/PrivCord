@@ -65,7 +65,9 @@ object PhoneDiagnostics {
         val marker = "[PrivCord test v1 $code] "
         fun incoming(): List<ChatMessage> = engine.state.value.messages[peerId].orEmpty()
             .filter { it.senderId == peerId && it.conversationId == peerId && !it.deleted }
-        suspend fun send(value: String) = withTimeoutOrNull(15_000) { engine.send(peerId, marker + value).isSuccess } == true
+        suspend fun send(value: String) = checkPhoneQueue(15_000) {
+            engine.send(peerId, marker + value).isSuccess
+        }
         suspend fun <T : Any> waitFor(ms: Long, poll: suspend () -> T?): T? = withTimeoutOrNull(ms) {
             var found = poll()
             while (found == null) {
@@ -77,12 +79,14 @@ object PhoneDiagnostics {
         fun seen(tag: String) = incoming().any { it.type == MessageType.TEXT && it.text == marker + tag }
         val handshake = record(Check.PAIR_HANDSHAKE) {
             val host = role == PhoneRole.HOST
-            if (!host && !send("ready")) return@record Outcome.FAILED
+            if (!host) {
+                val queued = send("ready")
+                if (queued != Outcome.PASSED) return@record queued
+            }
             if (waitFor(120_000) { true.takeIf { seen(if (host) "ready" else "start") } } == null) {
                 return@record Outcome.TIMED_OUT
             }
-            if (host && !send("start")) return@record Outcome.FAILED
-            Outcome.PASSED
+            if (host) send("start") else Outcome.PASSED
         }
         if (handshake != Outcome.PASSED) return DiagnosticRun(role, report(), null)
 
@@ -95,13 +99,12 @@ object PhoneDiagnostics {
             )
         }
         // Queue B and A's independent sends before waiting on deliveries. Send acceptance alone is not delivery.
-        record(Check.SEND_TEXT) { result(send("synthetic text sample")) }
+        record(Check.SEND_TEXT) { send("synthetic text sample") }
         fun filename(sample: Sample) = "privcord-test-$code-${sample.name}"
         for (sample in media) record(sample.sent) {
-            val queued = withTimeoutOrNull(15_000) {
+            checkPhoneQueue(15_000) {
                 engine.sendFile(peerId, filename(sample), sample.mime, sample.bytes).isSuccess
             }
-            queued?.let { result(it) } ?: Outcome.TIMED_OUT
         }
         record(Check.RECEIVE_TEXT) {
             if (waitFor(40_000) { true.takeIf { seen("synthetic text sample") } } == null) Outcome.TIMED_OUT else Outcome.PASSED
@@ -129,7 +132,7 @@ object PhoneDiagnostics {
                 }
             }
             when {
-                !sent -> Outcome.FAILED
+                sent != Outcome.PASSED -> sent
                 remote == null -> Outcome.TIMED_OUT
                 else -> Outcome.PASSED
             }

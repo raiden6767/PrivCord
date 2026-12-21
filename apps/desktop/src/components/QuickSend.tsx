@@ -46,6 +46,7 @@ export function QuickSend() {
   const [text, setText] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   const messageRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -91,6 +92,7 @@ export function QuickSend() {
   const active = Math.min(index, Math.max(0, shown.length - 1));
 
   function onPickKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setIndex(moveIndex(active, event.key === 'ArrowDown' ? 1 : -1, shown.length));
@@ -102,7 +104,8 @@ export function QuickSend() {
 
   async function send() {
     const body = text.trim();
-    if (!engine || !chosen || !body || busy) return;
+    if (!engine || !chosen || !body || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setStatus(null);
     try {
@@ -112,6 +115,7 @@ export function QuickSend() {
       window.setTimeout(() => void closeWindow(), 600);
     } catch {
       setStatus('Could not send. Open PrivCord to see why.');
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -152,7 +156,7 @@ export function QuickSend() {
       ) : null}
       {phase === 'ready' && chosen ? (
         <>
-          <button type="button" className="quick-chip" onClick={() => setChosen(null)} aria-label={`Sending to ${chosen.name}, change`}>
+          <button type="button" className="quick-chip" disabled={busy} onClick={() => { if (!sending.current) { setChosen(null); setStatus(null); } }} aria-label={`Sending to ${chosen.name}, change`}>
             To: <strong>{chosen.name}</strong>
           </button>
           <input
