@@ -19,6 +19,19 @@ export function FilterPills({ value, onChange, unread }: { value: ChatFilter; on
           type="button"
           role="tab"
           aria-selected={value === item.id}
+          tabIndex={value === item.id ? 0 : -1}
+          onKeyDown={(event) => {
+            const next = {
+              ArrowRight: (index + 1) % ITEMS.length,
+              ArrowLeft: (index + ITEMS.length - 1) % ITEMS.length,
+              Home: 0,
+              End: ITEMS.length - 1,
+            }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+            onChange(ITEMS[next]!.id);
+          }}
           className={`filter-pill ${value === item.id ? 'active' : ''}`}
           onClick={() => onChange(item.id)}
         >
