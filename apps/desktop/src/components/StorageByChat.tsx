@@ -13,15 +13,36 @@ export function StorageByChat({ state, engine }: { state: ChatState; engine: Cha
   // The packaged app asks the shared engine what each chat holds; the browser-only development engine counts in place.
   const local = useMemo(() => storageByChat(state.messages, nameOf), [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const [counted, setCounted] = useState<ChatStorage[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     if (!engine?.storageByChat) return;
-    void engine.storageByChat().then((r) => live && setCounted(r.map((x) => ({ ...x, name: nameOf(x.id) }))));
+    void engine.storageByChat().then((r) => {
+      if (!live) return;
+      setCounted(r.map((x) => ({ ...x, name: nameOf(x.id) })));
+      setLoadError(false);
+    }, () => {
+      if (!live) return;
+      setConfirm(null);
+      setLoadError(true);
+    });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, state]);
+  }, [engine, state, loadAttempt]);
+  if (engine?.storageByChat && loadError) return (
+    <div className="card-box">
+      <strong>Storage by chat</strong>
+      <p className="status-text error" role="alert">Could not load storage by chat.</p>
+      <button type="button" className="button secondary small" onClick={() => {
+        setCounted(null);
+        setLoadError(false);
+        setLoadAttempt((n) => n + 1);
+      }}>Retry</button>
+    </div>
+  );
   const allRows = engine?.storageByChat ? (counted ?? []) : local;
   const rows = showAll ? allRows : allRows.slice(0, 12);
   if (rows.length === 0) return null;
