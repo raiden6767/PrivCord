@@ -1,4 +1,42 @@
 {
+  "privcord-functional-fixes-dec21": [
+    {
+      "title": "Less idle work in nearby chats",
+      "areas": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "changed": "Desktop pauses nearby status checks while the window is hidden or locked. It waits for one check to finish before starting another.",
+      "why": "A slow desktop connection could leave multiple checks waiting at once."
+    },
+    {
+      "title": "Phone diagnostics show when a send timed out",
+      "areas": [
+        "android"
+      ],
+      "changed": "Paired tests distinguish messages and files that took too long to queue from sends that were rejected.",
+      "why": "The exported ZIP makes it easier to tell a slow test from a rejected send."
+    },
+    {
+      "title": "Switching desktop chats keeps the new chat’s scroll position",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "Loading older messages no longer affects a different chat; deleting the latest message no longer shows a false new-message badge.",
+      "why": "A slow history request could leave the next chat showing Loading or jump the reader to a different message."
+    },
+    {
+      "title": "Voice notes can recover from a microphone startup failure",
+      "areas": [
+        "windows",
+        "linux"
+      ],
+      "changed": "PrivCord releases the microphone when the desktop recorder cannot start, and lets you retry.",
+      "why": "A failed recorder could hold the microphone open or leave the voice-note button stuck."
+    }
+  ],
   "sync-gap-timer-guard": [
     {
       "title": "Sync gap recovery keeps its saved timers",

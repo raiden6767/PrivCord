@@ -534,7 +534,7 @@ export function MessageList({
   const innerRef = useRef<HTMLDivElement>(null);
   /** True while the view follows the newest message. Scrolling up by hand turns it off; reaching the bottom turns it on. */
   const pinnedRef = useRef(true);
-  const lastIdRef = useRef<string | undefined>(undefined);
+  const previousMessagesRef = useRef(messages);
   const [unseen, setUnseen] = useState(0);
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed' | null>(null);
 
@@ -554,10 +554,13 @@ export function MessageList({
     try {
       await onLoadEarlier();
     } finally {
-      setLoadingEarlier(false);
-      requestAnimationFrame(() => {
-        element.scrollTop = element.scrollHeight - fromBottom;
-      });
+      // A switched conversation has its own scroller and loading state.
+      if (scrollRef.current === element) {
+        setLoadingEarlier(false);
+        requestAnimationFrame(() => {
+          if (scrollRef.current === element) element.scrollTop = element.scrollHeight - fromBottom;
+        });
+      }
     }
   }
 
@@ -571,7 +574,7 @@ export function MessageList({
     const element = scrollRef.current;
     const saved = scrollPositions?.get(convId);
     pinnedRef.current = saved === undefined;
-    lastIdRef.current = messages.at(-1)?.messageId;
+    previousMessagesRef.current = messages;
     setUnseen(0);
     if (element && saved !== undefined) element.scrollTop = saved;
     else toBottom();
@@ -579,15 +582,17 @@ export function MessageList({
 
   // New messages: follow them while pinned (or when we sent it); otherwise count them for the jump button.
   useLayoutEffect(() => {
-    const last = messages[messages.length - 1];
-    const isNew = !!last && last.messageId !== lastIdRef.current;
-    const hadAny = lastIdRef.current !== undefined;
+    const previous = previousMessagesRef.current;
+    previousMessagesRef.current = messages;
+    const last = messages.at(-1);
+    const previousLast = previous.at(-1);
+    if (!last || last.messageId === previousLast?.messageId) return;
+    // Deleting the latest message can reveal an older one. That is not a new arrival.
+    const before = previousLast ? messages.findIndex((m) => m.messageId === previousLast.messageId) : -1;
+    if (before < 0 && previous.some((m) => m.messageId === last.messageId)) return;
     // Several messages can arrive in one update (coming back online): count them all, not just the newest.
-    const before = hadAny ? messages.findIndex((m) => m.messageId === lastIdRef.current) : -1;
     const fresh = before >= 0 ? messages.slice(before + 1).filter((m) => !m.own).length : 1;
-    lastIdRef.current = last?.messageId;
-    if (!isNew) return;
-    if (pinnedRef.current || last.own || !hadAny) {
+    if (pinnedRef.current || last.own || !previousLast) {
       pinnedRef.current = true;
       toBottom();
     } else {

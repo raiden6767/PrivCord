@@ -69,3 +69,25 @@ it('says a big file could not be saved, not that it is missing, when the write f
   host.remove();
   vi.unstubAllGlobals();
 });
+
+it('does not announce a new message when deleting the latest reveals an older one', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const positions = new Map([['ann', 10]]);
+  const list = (messages: UiMessage[]) => (
+    <MessageList convId="ann" scrollPositions={positions} messages={messages} isGroup={false} empty="" onRetry={() => undefined}
+      onReply={() => undefined} loadFile={async () => null} />
+  );
+  const history = [message('m1', 'ann', 'reading this', false), message('m2', 'ann', 'deleted now', false)];
+  try {
+    await act(async () => root.render(list(history)));
+    await act(async () => root.render(list(history.slice(0, 1))));
+    expect(host.querySelector('.jump-latest')).toBeNull();
+    await act(async () => root.render(list([history[0]!, message('m3', 'ann', 'actually new', false)])));
+    expect(host.querySelector('.jump-latest')?.textContent).toContain('1 new message');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
