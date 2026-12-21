@@ -19,6 +19,7 @@ import com.duochat.app.notifications.DuoNotifications
 import com.duochat.app.security.AndroidIdentityManager
 import com.duochat.app.security.LOCAL_ID
 import com.duochat.app.security.LocalCrypto
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -442,6 +443,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sends the first five of [uris] to [chatId], one after the other; [onFirstSent] runs once the reply has gone. */
     internal fun sendPicked(chatId: String, uris: List<android.net.Uri>, replyToId: String?, onFirstSent: () -> Unit) {
+        sendAttachments(chatId, uris, replyToId, onFirstSent)
+    }
+
+    internal fun sendCapturedPhoto(chatId: String, capture: File, replyToId: String?, onFirstSent: () -> Unit) {
+        val app = getApplication<Application>()
+        val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.camera", capture)
+        sendAttachments(chatId, listOf(uri), replyToId, onFirstSent, capture)
+    }
+
+    private fun sendAttachments(
+        chatId: String,
+        uris: List<android.net.Uri>,
+        replyToId: String?,
+        onFirstSent: () -> Unit,
+        capture: File? = null,
+    ) {
         val previous = attachJob
         attachJob = viewModelScope.launch {
             previous?.join()
@@ -503,8 +520,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val app = getApplication<Application>()
                 val keep = !allSent && !attachCancelled && isActive
                 var kept = false
-                uris.filter { it.authority == "${app.packageName}.camera" }.forEach { u ->
-                    val file = u.lastPathSegment?.let { java.io.File(java.io.File(app.cacheDir, "camera"), it) } ?: return@forEach
+                capture?.let { checkedCameraCapture(app.cacheDir, it) }?.let { file ->
                     if (keep && file.length() > 0) {
                         kept = runCatching { saveToDevice(app, file.name, "image/jpeg", file)?.isSuccess == true }.getOrDefault(false) || kept
                     }

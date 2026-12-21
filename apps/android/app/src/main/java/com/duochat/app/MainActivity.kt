@@ -520,6 +520,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                                     insight = viewModel::insight,
                                     attaching = attaching,
                                     onSendPicked = { uris, replyToId, onFirstSent -> viewModel.sendPicked(openChatId, uris, replyToId, onFirstSent) },
+                                    onSendCapturedPhoto = { file, replyToId, onFirstSent -> viewModel.sendCapturedPhoto(openChatId, file, replyToId, onFirstSent) },
                                     onCancelAttach = viewModel::cancelAttach,
                                     onAttachErrorShown = viewModel::attachErrorShown,
                                     onConnectBluetooth = {
