@@ -1,6 +1,18 @@
 {
   "privcord-functional-fixes-dec21": [
     {
+      "title": "Desktop shortcuts no longer activate early",
+      "areas": ["windows", "linux"],
+      "changed": "The command palette waits for a completed click or Enter outside text composition, and keeps keyboard selection valid when results change.",
+      "why": "Right-clicks or confirming a composed word could open the wrong screen."
+    },
+    {
+      "title": "Quick Send waits for the current message",
+      "areas": ["windows", "linux"],
+      "changed": "Quick Send prevents duplicate submissions and holds the recipient steady until the send resolves.",
+      "why": "Two rapid keys could queue the same message or let an in-flight send appear to belong to another chat."
+    },
+    {
       "title": "Retrying a desktop file batch does not duplicate queued files",
       "areas": ["windows", "linux"],
       "changed": "After a dropped batch partly succeeds, retry queues only the files still pending.",
