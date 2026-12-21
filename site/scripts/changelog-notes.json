@@ -2683,5 +2683,13 @@
       "changed": "Backup export now fails with a clear explanation when required attachment bytes are unavailable on this device.",
       "why": "A backup should not silently omit an attachment and appear complete."
     }
+  ],
+  "desktop-chat-history-scroll-isolation": [
+    {
+      "title": "Switching desktop chats keeps the new chat’s scroll position",
+      "areas": ["windows", "linux"],
+      "changed": "Loading older messages no longer affects a different chat; deleting the latest message no longer shows a false new-message badge.",
+      "why": "A slow history request could leave the next chat showing Loading or jump the reader to a different message."
+    }
   ]
 }

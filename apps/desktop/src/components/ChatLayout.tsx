@@ -746,6 +746,7 @@ export function ChatLayout({
             ) : null}
 
             <MessageList
+              key={selected}
               scrollPositions={scrollPositions.current}
               convId={selected ?? ''}
               messages={messages}
