@@ -856,7 +856,16 @@ private fun MessageBubble(
         } else if (copy != null) scope.launch {
             val ok = uri != null && withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out -> copy.inputStream().use { it.copyTo(out, 1 shl 20) } } ?: error("no stream")
+                    // CreateDocument gave us a new destination. If copying fails, do not leave a partial document.
+                    AttachmentSave.complete(
+                        {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                copy.inputStream().use { it.copyTo(out, 1 shl 20) }
+                            } ?: error("no stream")
+                        },
+                        { true },
+                        { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                    )
                 }.isSuccess
             }
             withContext(Dispatchers.IO) { copy.delete() }

@@ -47,13 +47,15 @@ suspend fun saveToDevice(context: Context, name: String, mime: String, write: (j
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = resolver.insert(collection, values) ?: error("no media entry")
-            try {
-                resolver.openOutputStream(uri)?.use(write) ?: error("no stream")
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
+            AttachmentSave.complete(
+                { resolver.openOutputStream(uri)?.use(write) ?: error("no stream") },
+                {
+                    resolver.update(
+                        uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null,
+                    ) > 0
+                },
+                { resolver.delete(uri, null, null) },
+            )
             label
         }
     }

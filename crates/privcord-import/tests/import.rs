@@ -705,12 +705,47 @@ fn the_engine_opens_what_was_imported_and_carries_on() {
     elsewhere
         .import_backup(&backup, "correct horse battery")
         .unwrap();
-    let restored = elsewhere.snapshot().legacy_groups;
+    let restored_snapshot = elsewhere.snapshot();
+    let restored = restored_snapshot.legacy_groups;
     assert_eq!(restored.len(), 1);
     assert_eq!(
         (restored[0].name.as_str(), restored[0].members.len()),
         ("Trip", 2)
     );
+    // The valid attachment survives the round trip; the known absent ones
+    // keep their place and filename without becoming sendable attachments.
+    assert_eq!(
+        elsewhere.file(&id).unwrap().unwrap().bytes,
+        core.file(&id).unwrap().unwrap().bytes,
+    );
+    let restored_messages: Vec<_> = restored_snapshot
+        .messages
+        .iter()
+        .flat_map(|(_, messages)| messages)
+        .collect();
+    for n in [5, 6] {
+        let id = MessageId::new(format!("00000000-0000-4000-8000-{n:012}")).unwrap();
+        let original = snap
+            .messages
+            .iter()
+            .flat_map(|(_, messages)| messages)
+            .find(|message| message.message_id == id)
+            .unwrap();
+        let restored = restored_messages
+            .iter()
+            .find(|message| message.message_id == id)
+            .unwrap();
+        assert_eq!(restored.kind, MessageKind::Text);
+        assert_eq!(
+            restored.text,
+            format!("[Attachment unavailable] {}", original.text)
+        );
+        assert!(elsewhere.file(&id).unwrap().is_none());
+        assert!(restored_snapshot
+            .deliveries
+            .iter()
+            .all(|delivery| delivery.message_id != id));
+    }
     // One tap makes it again: same name, the same friends, its messages moved into it, and it is not offered again.
     let new_id = core.recreate_legacy_group(&old.old_id).unwrap();
     let snap = core.snapshot();

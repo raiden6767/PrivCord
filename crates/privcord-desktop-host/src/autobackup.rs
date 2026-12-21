@@ -96,7 +96,7 @@ fn prune(folder: &Path, written: &Path) {
     };
     let mut ours: Vec<String> = entries
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(PREFIX) && n.ends_with(SUFFIX) && Some(n.as_str()) != written)
+        .filter(|n| is_automatic_backup_name(n) && Some(n.as_str()) != written)
         .collect();
     // The names sort by time.
     ours.sort();
@@ -104,6 +104,21 @@ fn prune(folder: &Path, written: &Path) {
     for name in ours.into_iter().take(extra) {
         let _ = std::fs::remove_file(folder.join(name));
     }
+}
+
+// Do not let unrelated or manually renamed backups take up rotation slots.
+fn is_automatic_backup_name(name: &str) -> bool {
+    let Some(stamp) = name
+        .strip_prefix(PREFIX)
+        .and_then(|n| n.strip_suffix(SUFFIX))
+    else {
+        return false;
+    };
+    stamp.len() == 17
+        && stamp.bytes().enumerate().all(|(i, byte)| match i {
+            4 | 7 | 10 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
 }
 
 /// `YYYY-MM-DD-HHMMSS` (UTC) for a time in milliseconds.
@@ -133,6 +148,32 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    #[test]
+    fn preserves_a_manually_renamed_backup_during_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let renamed = dir
+            .path()
+            .join("DuoCord-backup-0-before-migration.privcord");
+        std::fs::write(&renamed, "manual archive").unwrap();
+        let mut state = Status {
+            folder: Some(dir.path().display().to_string()),
+            ..Status::default()
+        };
+        for offset in 0..4 {
+            run_if_due(
+                &mut state,
+                1_700_000_000_000 + offset * EVERY_MS,
+                true,
+                || Ok("new".into()),
+            )
+            .unwrap()
+            .unwrap();
+        }
+        assert!(
+            renamed.exists(),
+            "rotation removed a manually renamed backup"
+        );
+    }
     #[test]
     fn writes_weekly_keeps_three_and_reports_failures() {
         let dir = std::env::temp_dir().join(format!("duocord-autobackup-{}", std::process::id()));
