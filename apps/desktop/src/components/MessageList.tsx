@@ -312,7 +312,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
     if (saveFile && meta && meta.size > DIRECT_SAVE_BYTES) {
       setSaveFailed(false);
       try {
-        await saveFile(message.messageId, meta.name);
+        if (await saveFile(message.messageId, meta.name)) setMissing(false);
       } catch (caught) {
         // Only a file the engine no longer has is "not on this device"; a failed write (a read-only folder, a full disk)
         // is said as such, and the Save button stays so another folder can be picked.
@@ -326,6 +326,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
       setMissing(true);
       return;
     }
+    setMissing(false);
     // Saved as an opaque download: nothing is ever opened or run by the app.
     const href = URL.createObjectURL(new Blob([f.blob], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
@@ -386,9 +387,13 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
           <button type="button" className="icon-button subtle" onClick={() => void save()} aria-label={`Save ${meta.name}`} title="Save">
             <DownloadIcon size={17} />
           </button>
-        ) : (
+        ) : preview && wanted ? (
           <button type="button" className="button secondary small" onClick={() => { setMissing(false); setTries(0); setManualRetry((n) => n + 1); }}>
             Check again
+          </button>
+        ) : (
+          <button type="button" className="button secondary small" onClick={() => void save()}>
+            Try saving again
           </button>
         )}
       </div>
@@ -534,7 +539,7 @@ export function MessageList({
   const innerRef = useRef<HTMLDivElement>(null);
   /** True while the view follows the newest message. Scrolling up by hand turns it off; reaching the bottom turns it on. */
   const pinnedRef = useRef(true);
-  const lastIdRef = useRef<string | undefined>(undefined);
+  const previousMessagesRef = useRef(messages);
   const [unseen, setUnseen] = useState(0);
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed' | null>(null);
 
@@ -549,15 +554,22 @@ export function MessageList({
   async function loadEarlier() {
     const element = scrollRef.current;
     if (!onLoadEarlier || !element || loadingEarlier) return;
-    const fromBottom = element.scrollHeight - element.scrollTop;
+    const previousTop = element.scrollTop;
+    const fromBottom = element.scrollHeight - previousTop;
     setLoadingEarlier(true);
     try {
       await onLoadEarlier();
     } finally {
-      setLoadingEarlier(false);
-      requestAnimationFrame(() => {
-        element.scrollTop = element.scrollHeight - fromBottom;
-      });
+      // A switched conversation has its own scroller and loading state.
+      if (scrollRef.current === element) {
+        setLoadingEarlier(false);
+        requestAnimationFrame(() => {
+          // Leave a newer scroll (or the browser’s own anchoring) alone.
+          if (scrollRef.current === element && element.scrollTop === previousTop) {
+            element.scrollTop = element.scrollHeight - fromBottom;
+          }
+        });
+      }
     }
   }
 
@@ -571,7 +583,7 @@ export function MessageList({
     const element = scrollRef.current;
     const saved = scrollPositions?.get(convId);
     pinnedRef.current = saved === undefined;
-    lastIdRef.current = messages.at(-1)?.messageId;
+    previousMessagesRef.current = messages;
     setUnseen(0);
     if (element && saved !== undefined) element.scrollTop = saved;
     else toBottom();
@@ -579,15 +591,17 @@ export function MessageList({
 
   // New messages: follow them while pinned (or when we sent it); otherwise count them for the jump button.
   useLayoutEffect(() => {
-    const last = messages[messages.length - 1];
-    const isNew = !!last && last.messageId !== lastIdRef.current;
-    const hadAny = lastIdRef.current !== undefined;
+    const previous = previousMessagesRef.current;
+    previousMessagesRef.current = messages;
+    const last = messages.at(-1);
+    const previousLast = previous.at(-1);
+    if (!last || last.messageId === previousLast?.messageId) return;
+    // Deleting the latest message can reveal an older one. That is not a new arrival.
+    const before = previousLast ? messages.findIndex((m) => m.messageId === previousLast.messageId) : -1;
+    if (before < 0 && previous.some((m) => m.messageId === last.messageId)) return;
     // Several messages can arrive in one update (coming back online): count them all, not just the newest.
-    const before = hadAny ? messages.findIndex((m) => m.messageId === lastIdRef.current) : -1;
     const fresh = before >= 0 ? messages.slice(before + 1).filter((m) => !m.own).length : 1;
-    lastIdRef.current = last?.messageId;
-    if (!isNew) return;
-    if (pinnedRef.current || last.own || !hadAny) {
+    if (pinnedRef.current || last.own || !previousLast) {
       pinnedRef.current = true;
       toBottom();
     } else {

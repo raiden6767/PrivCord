@@ -1845,13 +1845,9 @@ class RustChatEngine(
 
     override suspend fun storageByChatJson(): String = call { storageByChatJson() }.getOrDefault("[]")
 
-    override suspend fun quickSendTimes(): List<Pair<String, Long>> = withContext(Dispatchers.IO) {
-        val e = engine ?: return@withContext emptyList()
-        runCatching {
-            val a = org.json.JSONArray(e.quickSendTimesJson())
-            (0 until a.length()).map { a.getJSONObject(it).let { o -> o.getString("label") to o.getLong("at") } }
-        }.getOrDefault(emptyList())
-    }
+    override suspend fun quickSendTimes(): List<Pair<String, Long>> =
+        LocalScheduleTimes.choices(System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+            .map { (label, at) -> label to at }
 
     override suspend fun deviceRemoval(action: com.duochat.app.data.DeviceRemoval): Result<Unit> = call {
         when (action) {
