@@ -1,4 +1,12 @@
 {
+  "desktop-voice-note-start-recovery": [
+    {
+      "title": "Voice notes can recover from a microphone startup failure",
+      "areas": ["windows", "linux"],
+      "changed": "PrivCord releases the microphone when the desktop recorder cannot start, and lets you retry.",
+      "why": "A failed recorder could hold the microphone open or leave the voice-note button stuck."
+    }
+  ],
   "sync-gap-timer-guard": [
     {
       "title": "Sync gap recovery keeps its saved timers",

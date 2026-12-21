@@ -185,7 +185,7 @@ export function Composer({
       mounted.current = false;
       if (recorder.current) {
         cancelled.current = true;
-        recorder.current.stop();
+        if (recorder.current.state !== 'inactive') recorder.current.stop();
       }
     };
   }, []);
@@ -194,12 +194,14 @@ export function Composer({
   async function toggleRecording(cancel = false) {
     if (recorder.current) {
       cancelled.current = cancel;
-      recorder.current.stop();
+      if (recorder.current.state !== 'inactive') recorder.current.stop();
       return;
     }
     if (disabled || uploading) return;
+    let stream: MediaStream | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const captured = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = captured;
       // The microphone took a moment (or a permission prompt) to open: if the chat was left meanwhile, or a second click
       // already started a recording, this one must not run unseen and be sent to that chat five minutes later.
       if (!mounted.current || recorder.current) {
@@ -215,11 +217,11 @@ export function Composer({
         if (event.data.size > 0) recordChunks.current.push(event.data);
       };
       const started = Date.now();
-      const tick = window.setInterval(() => setRecording(Math.floor((Date.now() - started) / 1000)), 500);
+      let tick: number | undefined;
       rec.onstop = () => {
         window.clearInterval(tick);
         window.clearTimeout(recordStop.current);
-        stream.getTracks().forEach((t) => t.stop());
+        captured.getTracks().forEach((t) => t.stop());
         recorder.current = null;
         setRecording(0);
         if (cancelled.current || recordChunks.current.length === 0) return;
@@ -228,13 +230,17 @@ export function Composer({
         const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm';
         void sendFiles([new File(recordChunks.current, `voice-note.${ext}`, { type })]);
       };
-      recorder.current = rec;
+      // Starting may throw even after permission was granted. Do not keep a recorder or timers until it succeeds.
       rec.start();
+      recorder.current = rec;
+      tick = window.setInterval(() => setRecording(Math.floor((Date.now() - started) / 1000)), 500);
+      setError(null);
       setRecording(1);
       // Five minutes is plenty for a voice note and keeps the file well under the size limit.
       recordStop.current = window.setTimeout(() => recorder.current?.stop(), 5 * 60_000);
     } catch {
-      setError('Could not use the microphone. Allow microphone access for PrivCord and try again.');
+      stream?.getTracks().forEach((track) => track.stop());
+      if (mounted.current) setError('Could not use the microphone. Check microphone access and try again.');
     }
   }
 
