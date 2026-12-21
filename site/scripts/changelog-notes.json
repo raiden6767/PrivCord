@@ -1,6 +1,12 @@
 {
   "privcord-functional-fixes-dec21": [
     {
+      "title": "Retrying a desktop file batch does not duplicate queued files",
+      "areas": ["windows", "linux"],
+      "changed": "After a dropped batch partly succeeds, retry queues only the files still pending.",
+      "why": "Retrying after a later file failed could send an earlier file twice."
+    },
+    {
       "title": "Less idle work in nearby chats",
       "areas": [
         "windows",

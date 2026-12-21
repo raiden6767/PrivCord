@@ -185,7 +185,7 @@ export function ChatLayout({
       // Locked: the "send to…" dialog would open unseen under the lock screen and still take keys.
       if (selected || locked) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length > 0) setDropped(files);
+      if (files.length > 0) setDropped((previous) => previous.length > 0 ? previous : files);
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
