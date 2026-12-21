@@ -86,7 +86,7 @@ impl PushWake {
             }
         }
         let connector = HttpsConnectorBuilder::new()
-            .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
+            .with_provider_and_native_roots(crate::tls::ring_provider())
             .ok()?
             .https_only()
             .enable_http1()
