@@ -6,22 +6,45 @@ import { storageByChat, type ChatStorage } from '../lib/storage';
 
 /** What each chat takes on this device, with a way to drop a chat's photos and files to free space. */
 export function StorageByChat({ state, engine }: { state: ChatState; engine: ChatEngineApi | null }) {
+  const [showAll, setShowAll] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const nameOf = (id: string) =>
     state.contacts.find((c) => c.uid === id)?.name ?? state.groups.find((g) => g.groupId === id)?.name ?? (id.startsWith('chan:') ? `# ${id.slice(5)}` : 'Chat');
   // The packaged app asks the shared engine what each chat holds; the browser-only development engine counts in place.
   const local = useMemo(() => storageByChat(state.messages, nameOf), [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const [counted, setCounted] = useState<ChatStorage[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     if (!engine?.storageByChat) return;
-    void engine.storageByChat().then((r) => live && setCounted(r.map((x) => ({ ...x, name: nameOf(x.id) }))));
+    void engine.storageByChat().then((r) => {
+      if (!live) return;
+      setCounted(r.map((x) => ({ ...x, name: nameOf(x.id) })));
+      setLoadError(false);
+    }, () => {
+      if (!live) return;
+      setConfirm(null);
+      setLoadError(true);
+    });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, state]);
-  const rows = (engine?.storageByChat ? (counted ?? []) : local).slice(0, 12);
+  }, [engine, state, loadAttempt]);
+  if (engine?.storageByChat && loadError) return (
+    <div className="card-box">
+      <strong>Storage by chat</strong>
+      <p className="status-text error" role="alert">Could not load storage by chat.</p>
+      <button type="button" className="button secondary small" onClick={() => {
+        setCounted(null);
+        setLoadError(false);
+        setLoadAttempt((n) => n + 1);
+      }}>Retry</button>
+    </div>
+  );
+  const allRows = engine?.storageByChat ? (counted ?? []) : local;
+  const rows = showAll ? allRows : allRows.slice(0, 12);
   if (rows.length === 0) return null;
   const biggest = rows[0]!.bytes || 1;
   return (
@@ -63,6 +86,11 @@ export function StorageByChat({ state, engine }: { state: ChatState; engine: Cha
           </li>
         ))}
       </ul>
+      {allRows.length > 12 ? (
+        <button type="button" className="button ghost small" aria-expanded={showAll} onClick={() => { setConfirm(null); setShowAll(!showAll); }}>
+          {showAll ? 'Show fewer chats' : `Show all ${allRows.length} chats`}
+        </button>
+      ) : null}
       <p className="muted small">Deleting removes those messages from this device only. Your friends keep their copies.</p>
     </div>
   );

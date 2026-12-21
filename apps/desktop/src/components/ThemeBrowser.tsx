@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { AppSettings } from '../lib/settings';
 import { classicTheme, THEMES, type ThemeDef } from '../lib/themes';
 import { CheckIcon, ChevronDownIcon } from './Icons';
@@ -16,6 +16,9 @@ const PAGE_SIZE = 6;
 
 export function ThemeBrowser({ settings, onSelect }: { settings: AppSettings; onSelect: (id: string) => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const focusAfterPaging = useRef<'previous' | 'next' | null>(null);
   const [page, setPage] = useState<number | null>(null);
   const dark = settings.theme === 'dark' || (settings.theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
   const classic = classicTheme(!!dark, settings.accent);
@@ -23,6 +26,11 @@ export function ThemeBrowser({ settings, onSelect }: { settings: AppSettings; on
   const selected = Math.max(0, options.findIndex(theme => theme.id === settings.palette));
   const active = options[selected] ?? classic;
   const total = Math.ceil(options.length / PAGE_SIZE);
+  useLayoutEffect(() => {
+    const target = focusAfterPaging.current;
+    focusAfterPaging.current = null;
+    if (target) (target === 'previous' ? previous : next).current?.focus();
+  }, [page]);
   const close = () => {
     setPage(null);
     trigger.current?.focus();
@@ -45,9 +53,15 @@ export function ThemeBrowser({ settings, onSelect }: { settings: AppSettings; on
       {page !== null && (
         <>
           <div className="palette-pages">
-            <button type="button" disabled={!page} onClick={() => setPage(page - 1)}>Previous</button>
+            <button type="button" ref={previous} disabled={!page} onClick={(event) => {
+              if (page === 1 && document.activeElement === event.currentTarget) focusAfterPaging.current = 'next';
+              setPage(page - 1);
+            }}>Previous</button>
             <span aria-live="polite">Page {page + 1} of {total}</span>
-            <button type="button" disabled={page + 1 === total} onClick={() => setPage(page + 1)}>Next</button>
+            <button type="button" ref={next} disabled={page + 1 === total} onClick={(event) => {
+              if (page + 2 === total && document.activeElement === event.currentTarget) focusAfterPaging.current = 'previous';
+              setPage(page + 1);
+            }}>Next</button>
           </div>
           <div key={page} className="palette-grid" role="group" aria-label="Choose a color theme">
             {options.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(theme => (
