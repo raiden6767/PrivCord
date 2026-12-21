@@ -69,6 +69,11 @@ describe('updates', () => {
     expect(dueForCheck(1000, 1000 + RECHECK_MS)).toBe(true);
   });
 
+  it('recovers automatic checks when the clock is set back', () => {
+    const now = 100 * RECHECK_MS;
+    expect(dueForCheck(now + 24 * RECHECK_MS, now)).toBe(true);
+  });
+
   it('checks for updates by default, and keeps the setting', () => {
     expect(parseSettings(null).updateChecks).toBe(true);
     expect(parseSettings(JSON.stringify({ updateChecks: false })).updateChecks).toBe(false);

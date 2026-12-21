@@ -103,7 +103,11 @@ export function Composer({
 
   async function schedule(chosen?: number) {
     const at = chosen ?? new Date(when).getTime();
-    if (!onSchedule || !text.trim() || overLimit || !Number.isFinite(at) || sendingRef.current) return;
+    if (disabled || !onSchedule || reply || !text.trim() || overLimit || !Number.isFinite(at) || sendingRef.current) return;
+    if (at <= Date.now()) {
+      setError('Choose a time in the future.');
+      return;
+    }
     sendingRef.current = true;
     setSending(true);
     const sent = text;
@@ -312,7 +316,7 @@ export function Composer({
           ))}
         </ul>
       ) : null}
-      {picking ? (
+      {picking && !reply ? (
         <div className="schedule-picker">
           {quick.map((q) => (
             <button key={q.label} type="button" className="button secondary small" disabled={sending || !text.trim() || overLimit} onClick={() => void schedule(q.at)}>
@@ -416,9 +420,9 @@ export function Composer({
               type="button"
               className="icon-button attach-button"
               onClick={() => setPicking((p) => !p)}
-              disabled={disabled}
+              disabled={disabled || reply !== null}
               aria-label="Send later"
-              title="Send later"
+              title={reply ? "Cancel the reply to schedule a standalone message" : "Send later"}
             >
               <ClockIcon size={18} />
             </button>

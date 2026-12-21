@@ -6,6 +6,7 @@ import { storageByChat, type ChatStorage } from '../lib/storage';
 
 /** What each chat takes on this device, with a way to drop a chat's photos and files to free space. */
 export function StorageByChat({ state, engine }: { state: ChatState; engine: ChatEngineApi | null }) {
+  const [showAll, setShowAll] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const nameOf = (id: string) =>
     state.contacts.find((c) => c.uid === id)?.name ?? state.groups.find((g) => g.groupId === id)?.name ?? (id.startsWith('chan:') ? `# ${id.slice(5)}` : 'Chat');
@@ -21,7 +22,8 @@ export function StorageByChat({ state, engine }: { state: ChatState; engine: Cha
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, state]);
-  const rows = (engine?.storageByChat ? (counted ?? []) : local).slice(0, 12);
+  const allRows = engine?.storageByChat ? (counted ?? []) : local;
+  const rows = showAll ? allRows : allRows.slice(0, 12);
   if (rows.length === 0) return null;
   const biggest = rows[0]!.bytes || 1;
   return (
@@ -63,6 +65,11 @@ export function StorageByChat({ state, engine }: { state: ChatState; engine: Cha
           </li>
         ))}
       </ul>
+      {allRows.length > 12 ? (
+        <button type="button" className="button ghost small" aria-expanded={showAll} onClick={() => { setConfirm(null); setShowAll(!showAll); }}>
+          {showAll ? 'Show fewer chats' : `Show all ${allRows.length} chats`}
+        </button>
+      ) : null}
       <p className="muted small">Deleting removes those messages from this device only. Your friends keep their copies.</p>
     </div>
   );

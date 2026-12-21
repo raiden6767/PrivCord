@@ -44,7 +44,7 @@ export async function installUpdate(): Promise<void> {
 export const RECHECK_MS = 6 * 60 * 60 * 1000;
 
 export function dueForCheck(lastDoneAt: number, now: number = Date.now()): boolean {
-  return now - lastDoneAt >= RECHECK_MS;
+  return now < lastDoneAt || now - lastDoneAt >= RECHECK_MS;
 }
 
 export function snoozeActive(snoozedUntil: number, now: number = Date.now()): boolean {
