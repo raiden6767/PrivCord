@@ -79,6 +79,10 @@ rule(r"desktop/src/lib/contracts\.test\.ts", "Fails when the engine and the scre
 rule(r"desktop/src/lib/killSwitch.*\.ts", "Emergency erase steps for the webview (local storage, IndexedDB, files, Tauri commands)", "engine::core::privacy runs the plan and the report; these files only call web and OS APIs", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/lib/signaling/.*", "Page-side relay sockets of the hosted engine: Nostr events (BIP-340), relay client, signaling hub (the state machines live in the engine)", "engine::signaling::{relay,nostr,hub} + crypto::nostr; these files are the socket adapter that feeds them", "Adapter", ADAPTER, "Stays", "relay client against the real relay (tests/real_relay.rs); fake relays for backoff, timeouts, dedupe, Nostr rules")
 rule(r"desktop/src/lib/(notifications(\.test)?|clipboard\.test|clipboard|format|settings|settings\.test|themes|themes\.test|updates|updates\.test)\.ts", "Presentation helpers, UI settings, themes, notifications bridge", "UI / adapter (stays)", "UI", UI, "Stays")
+rule(r"desktop/src/lib/auditLinkedDraft\.test\.tsx", "Linked draft loading and editing regression tests", "Desktop UI tests", "UI", UI, "Stays")
+rule(r"desktop/src/lib/localScheduleTimes(\.test)?\.ts", "Desktop local-time scheduling shortcuts and daylight-saving tests", "Desktop UI", "UI", UI, "Stays")
+rule(r"desktop/src/lib/notificationFocus\.test\.ts", "Desktop notification focus-change regression tests", "Desktop adapter tests", "Adapter", ADAPTER, "Stays")
+rule(r"desktop/src/lib/visiblePolling(\.test)?\.ts", "Coalesces polling while the desktop window is visible; tests its lifecycle", "Desktop adapter", "Adapter", ADAPTER, "Stays")
 rule(r"desktop/src/(components|hooks)/.*", "React components and hooks", "UI", "UI", UI, "Stays; hooks become thin wrappers over Tauri commands in M7")
 rule(r"desktop/src/(App|main|config|vite-env)\.tsx?|desktop/src/vite-env\.d\.ts", "App shell", "UI", "UI", UI, "Stays")
 # ---- tauri
@@ -104,6 +108,7 @@ rule(r"desktop/src/lib/(privacyCheckup|pins|networkHosts|quietHours|deliveryDeta
 rule(r"desktop/src/lib/hosted/linkByScan\.test\.ts", "Linking a new device by scanning: the commands sent and the stages shown", "Desktop adapter + engine host", "Adapter", ADAPTER, "Stays")
 # ---- android
 rule(r"android/.*/diagnostics/PhoneDiagnostics\.kt", "Runs local and paired Android chat diagnostics with generated samples", "Android diagnostic orchestration", "Adapter", ADAPTER, "Stays", "Phone diagnostics smoke checks")
+rule(r"android/.*/diagnostics/PhoneQueueCheck\.kt", "Separates expired and explicitly rejected sends in paired diagnostics", "Android diagnostic orchestration", "Adapter", ADAPTER, "Stays", "PhoneQueueCheckTest")
 rule(r"android/.*/diagnostics/PhoneReport\.kt", "Encodes structured phone check results and exports a ZIP", "Android diagnostic export", "Adapter", ADAPTER, "Stays", "PhoneReportTest")
 rule(r"android/.*/ui/.*", "Compose screens", "UI", "UI", UI, "Stays")
 rule(r"android/.*/rustcore/.*\.kt", "Android adapters for the Rust engine (Keystore secret store, on-device probe)", "Platform adapter for engine ports", "Adapter", ADAPTER, "Stays")

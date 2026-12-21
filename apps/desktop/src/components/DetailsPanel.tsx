@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { ContactView, GroupView } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { Avatar } from './Avatar';
@@ -27,6 +28,26 @@ export function DetailsPanel({
   onGroupDetails: () => void;
 }) {
   const name = person?.name ?? group?.name ?? '';
+  const [requests, setRequests] = useState<Record<string, { pending?: boolean; sent?: boolean; error?: string }>>({});
+  useEffect(() => {
+    setRequests((old) => {
+      const acknowledged = contacts.filter((contact) => contact.chatRequested && old[contact.uid]?.sent);
+      if (acknowledged.length === 0) return old;
+      const next = { ...old };
+      for (const contact of acknowledged) delete next[contact.uid];
+      return next;
+    });
+  }, [contacts, requests]);
+  async function requestChat(uid: string) {
+    if (!engine || requests[uid]?.pending || requests[uid]?.sent) return;
+    setRequests((old) => ({ ...old, [uid]: { pending: true } }));
+    try {
+      await engine.requestChat(uid);
+      setRequests((old) => ({ ...old, [uid]: { sent: true } }));
+    } catch (error) {
+      setRequests((old) => ({ ...old, [uid]: { error: error instanceof Error ? error.message : 'Could not request a chat.' } }));
+    }
+  }
   return (
     <aside className="details-panel" aria-label={`Details of ${name}`}>
       <header className="details-head">
@@ -62,18 +83,21 @@ export function DetailsPanel({
                   m.isMe ? null : m.conn === 'connected' ? 'Connected' : m.conn === 'connecting' ? 'Connecting…' : 'Not connected',
                 ].filter(Boolean).join(' · ');
                 const asked = contacts.find((c) => c.uid === m.uid);
+                const request = requests[m.uid];
+                const sent = asked?.chatRequested || request?.sent;
                 return (
                   <li key={m.uid}>
                     <Avatar name={m.name} size={42} online={m.conn === 'connected'} />
                     <div className="details-member">
                       <strong>{m.isMe ? 'You' : m.name}</strong>
                       {sub ? <span className="muted small">{sub}</span> : null}
-                      {!m.isMe && !m.canMessage ? <span className="muted small">{asked?.chatRequested ? 'Request sent. They have a week to answer.' : 'Group only: no direct chat unless they accept a request or you swap invites'}</span> : null}
-                      {!m.isMe && !m.canMessage && asked && asked.trust === 'introduced' && !asked.chatRequested && engine ? (
-                        <button type="button" className="button secondary small" onClick={() => void engine.requestChat(m.uid).catch(() => undefined)}>
-                          Request to chat
+                      {!m.isMe && !m.canMessage ? <span className="muted small">{sent ? 'Request sent. They have a week to answer.' : 'Group only: no direct chat unless they accept a request or you swap invites'}</span> : null}
+                      {!m.isMe && !m.canMessage && asked && asked.trust === 'introduced' && !sent && engine ? (
+                        <button type="button" className="button secondary small" disabled={request?.pending} onClick={() => void requestChat(m.uid)}>
+                          {request?.pending ? 'Sending request…' : 'Request to chat'}
                         </button>
                       ) : null}
+                      {request?.error && !sent ? <span className="status-text error" role="alert">{request.error}</span> : null}
                     </div>
                   </li>
                 );
