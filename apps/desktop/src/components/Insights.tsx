@@ -85,14 +85,21 @@ export function DeliveryHealth({
   const [why, setWhy] = useState(false);
   useEffect(() => {
     if (!isTauri()) return;
-    const read = () => void import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke<{ closeToTray: boolean }>('background_settings'))
-      .then((v) => setBackground(v.closeToTray))
-      .catch(() => undefined);
+    let latest = 0;
+    const read = () => {
+      const request = ++latest;
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<{ closeToTray: boolean }>('background_settings'))
+        .then((v) => { if (request === latest) setBackground(v.closeToTray); })
+        .catch(() => { if (request === latest) setBackground(null); });
+    };
     read();
-    // Turned on or off with the switch above this card: the check must not keep the old answer.
+    // Turned on or off with the switch above this card: a slow older answer must not replace a newer answer.
     window.addEventListener('privcord:background-settings', read);
-    return () => window.removeEventListener('privcord:background-settings', read);
+    return () => {
+      ++latest;
+      window.removeEventListener('privcord:background-settings', read);
+    };
   }, []);
   const prefs = state.prefs ?? NO_PREFS;
   const input = {
