@@ -1,4 +1,28 @@
 {
+  "bd7eb5f": [
+    {
+      "title": "Direct media sync completes more reliably",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Direct device links complete more of the media sync flow without requiring a relay.",
+      "why": "Attachments could stall while linked devices exchanged their history."
+    }
+  ],
+  "30f117e": [
+    {
+      "title": "Rust build maintenance",
+      "areas": ["android", "windows", "linux", "server"],
+      "changed": "Cleaned up internal return handling in the engine and server while keeping behavior unchanged.",
+      "why": "This restores compatibility with the repository’s lint checks."
+    }
+  ],
+  "9126f59": [
+    {
+      "title": "Keep pending device sync work after a storage read fails",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Sync keeps pending recovery and media work in place when a storage read fails.",
+      "why": "A temporary read error should not reset progress."
+    }
+  ],
   "sync-gap-timer-guard": [
     {
       "title": "Sync gap recovery keeps its saved timers",
