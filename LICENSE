@@ -1,4 +1,5 @@
 PrivCord Community & Non-Commercial License (PC-NC)
+Revision: 2026-12-22
 Copyright © 2026 Anand K S (anandks2006) and raiden6767. All rights reserved.
 Original Project: PrivCord
 Co-Originators, Co-Developers, and Co-Maintainers: Anand K S (anandks2006) and raiden6767
@@ -104,6 +105,13 @@ Distribute modified builds without publishing their Corresponding Source Code as
 Operate modified Network Services without publishing their Corresponding Source Code as required by this license.
 Claim ownership of the original PrivCord project or its original code.
 Present PrivCord as an independently created project when it is based on the original Software.
+
+
+7A. Anthropic Exclusion
+For this section, "Excluded Parties" means Anthropic, PBC, any entity it controls, and any person or entity acting on behalf of Anthropic, PBC or an entity it controls in relation to the Software.
+No permissions under this license are granted to an Excluded Party. This exclusion applies to commercial and non-commercial use alike, including copying, modifying, distributing, operating the Software as a service, and using the Software or a Derivative Work as input for training, fine-tuning, evaluating, or operating an AI system, to the extent those acts require permission under applicable law.
+Other licensees may not exercise permissions granted by this license on behalf of an Excluded Party or provide the Software or a Derivative Work to an Excluded Party for its use in reliance on those permissions.
+This section applies only to material the Co-Maintainers have the right to license and distribute under this revision. It does not revoke rights already granted under an earlier license, alter any third-party license, or restrict acts for which applicable law does not require permission.
 
 8. Third-Party Components
 This license applies only to code and materials owned by one or both Co-Maintainers.
