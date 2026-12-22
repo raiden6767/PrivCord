@@ -30,7 +30,9 @@ import com.duochat.app.data.MessageType
 import com.duochat.app.data.formatBytes
 import com.duochat.app.data.isInlineImage
 import com.duochat.app.data.isInlineVideo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -848,6 +850,7 @@ private fun MessageBubble(
     val saveFile = LocalSaveFile.current
     // The copy's path is kept across a rebuilt screen (turning the phone, or the app restarted while the picker was open).
     var pendingSave by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         val copy = pendingSave?.let { java.io.File(it) }?.takeIf { it.exists() }
         pendingSave = null
@@ -855,51 +858,77 @@ private fun MessageBubble(
             // Nothing to write any more: remove the empty file the picker made.
             runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
             Toast.makeText(context, "Not saved, try again", Toast.LENGTH_SHORT).show()
-        } else if (copy != null) scope.launch {
-            val ok = uri != null && withContext(Dispatchers.IO) {
-                runCatching {
-                    // CreateDocument gave us a new destination. If copying fails, do not leave a partial document.
-                    AttachmentSave.complete(
-                        {
-                            context.contentResolver.openOutputStream(uri)?.use { out ->
-                                copy.inputStream().use { it.copyTo(out, 1 shl 20) }
-                            } ?: error("no stream")
-                        },
-                        { true },
-                        { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
-                    )
-                }.isSuccess
-            }
-            withContext(Dispatchers.IO) { copy.delete() }
-            if (uri != null) Toast.makeText(context, if (ok) "Saved" else "Could not save the file", Toast.LENGTH_SHORT).show()
-        }
-    }
-    val save: () -> Unit = {
-        scope.launch {
-            val dir = java.io.File(context.cacheDir, "saving").apply { mkdirs() }
-            val copy = java.io.File(dir, java.util.UUID.randomUUID().toString())
-            val meta = withContext(Dispatchers.IO) {
-                if (saveFile != null) {
-                    saveFile(message.messageId, copy)
-                } else {
-                    loadFile(message.messageId)?.let { (m, bytes) -> copy.writeBytes(bytes); m }
+        } else if (copy != null) {
+            saving = true
+            scope.launch {
+                try {
+                    val ok = uri != null && withContext(Dispatchers.IO) {
+                        runCatching {
+                            // CreateDocument gave us a new destination. If copying fails, do not leave a partial document.
+                            AttachmentSave.complete(
+                                {
+                                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                                        copy.inputStream().use { it.copyTo(out, 1 shl 20) }
+                                    } ?: error("no stream")
+                                },
+                                { true },
+                                { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                            )
+                        }.isSuccess
+                    }
+                    if (uri != null) Toast.makeText(context, if (ok) "Saved" else "Could not save the file", Toast.LENGTH_SHORT).show()
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { copy.delete() } }
+                    saving = false
                 }
             }
-            if (meta == null || !copy.exists()) {
-                copy.delete()
-                Toast.makeText(context, "No longer stored on this phone", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            when (val result = saveToDevice(context, meta.name, meta.mime, copy)) {
-                null -> { pendingSave = copy.absolutePath; saveAs.launch(meta.name) }
-                else -> {
-                    withContext(Dispatchers.IO) { copy.delete() }
-                    Toast.makeText(
+        }
+    }
+    val save: () -> Unit = saveAction@{
+        // A second tap must not replace the path belonging to an already open Save As picker.
+        if (saving || pendingSave != null) return@saveAction
+        saving = true
+        scope.launch {
+            val dir = java.io.File(context.cacheDir, "saving")
+            val copy = java.io.File(dir, java.util.UUID.randomUUID().toString())
+            var handedToPicker = false
+            try {
+                val meta = withContext(Dispatchers.IO) {
+                    check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "Could not create the save folder" }
+                    if (saveFile != null) {
+                        saveFile(message.messageId, copy)
+                    } else {
+                        loadFile(message.messageId)?.let { (m, bytes) -> copy.writeBytes(bytes); m }
+                    }
+                }
+                if (meta == null || !copy.exists()) {
+                    Toast.makeText(context, "No longer stored on this phone", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                when (val result = saveToDevice(context, meta.name, meta.mime, copy)) {
+                    null -> {
+                        pendingSave = copy.absolutePath
+                        try {
+                            saveAs.launch(meta.name)
+                            handedToPicker = true
+                        } catch (e: Exception) {
+                            pendingSave = null
+                            throw e
+                        }
+                    }
+                    else -> Toast.makeText(
                         context,
                         result.fold({ "Saved to $it" }, { "Could not save the file" }),
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(context, "Could not save the file", Toast.LENGTH_SHORT).show()
+            } finally {
+                if (!handedToPicker) withContext(NonCancellable + Dispatchers.IO) { runCatching { copy.delete() } }
+                saving = false
             }
         }
     }

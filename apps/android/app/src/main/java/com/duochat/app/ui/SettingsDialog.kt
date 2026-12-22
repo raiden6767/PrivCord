@@ -421,14 +421,16 @@ fun SettingsDialog(
                         // checkup must neither count it as on nor offer to turn it on.
                         val appContext = LocalContext.current
                         val lockAvailable = remember { com.duochat.app.security.AppLock.available(appContext) }
+                        // Include a completed automatic backup, even if it ran while nobody was in Settings.
+                        val lastBackup = maxOf(settings.lastBackupAt, com.duochat.app.data.AutoBackup.lastAt(appContext))
                         val checkupJson by androidx.compose.runtime.produceState(
-                            "[]", settings.appLock && lockAvailable, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), settings.notificationPreviews,
+                            "[]", settings.appLock && lockAvailable, lastBackup, com.duochat.app.data.hidesIp(settings.network), settings.notificationPreviews,
                             settings.groupOnly, settings.panicWipe, staleCount,
                         ) {
                             value = insight(
                                 "checkup",
                                 com.duochat.app.data.checkupInput(
-                                    settings.appLock && lockAvailable, settings.lastBackupAt, com.duochat.app.data.hidesIp(settings.network), !settings.notificationPreviews,
+                                    settings.appLock && lockAvailable, lastBackup, com.duochat.app.data.hidesIp(settings.network), !settings.notificationPreviews,
                                     settings.groupOnly, settings.panicWipe, staleCount,
                                 ),
                             )
@@ -586,7 +588,9 @@ fun SettingsDialog(
                         Spacer(Modifier.height(20.dp))
                     }
                     SettingsPage.Backup -> {
-                        BackupSection({ pass, done -> onExportBackup(pass) { r -> if (r.isSuccess) onUpdateSettings { copy(lastBackupAt = System.currentTimeMillis()) }; done(r) } }, onImportBackup)
+                        BackupSection(onExportBackup, onImportBackup) {
+                            onUpdateSettings { copy(lastBackupAt = System.currentTimeMillis()) }
+                        }
                         Spacer(Modifier.height(20.dp))
                     }
                     SettingsPage.About -> {

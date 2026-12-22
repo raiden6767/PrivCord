@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
 interface AutoBackupStatus {
@@ -16,6 +16,7 @@ export function AutoBackupControl({ pass }: { pass: string }) {
   const [status, setStatus] = useState<AutoBackupStatus | null>(null);
   const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
   const [loadError, setLoadError] = useState(false);
@@ -34,6 +35,8 @@ export function AutoBackupControl({ pass }: { pass: string }) {
   }, [loadAttempt]);
 
   async function act(command: string, args: Record<string, unknown>, done: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -42,6 +45,7 @@ export function AutoBackupControl({ pass }: { pass: string }) {
     } catch (caught) {
       setMessage({ text: typeof caught === 'string' ? caught : caught instanceof Error ? caught.message : 'That did not work.', error: true });
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }

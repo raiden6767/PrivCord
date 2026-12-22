@@ -44,6 +44,7 @@ private var pendingFolderPass: String? = null
 fun BackupSection(
     onExport: (String, (Result<String>) -> Unit) -> Unit,
     onImport: (String, String, (Result<String>) -> Unit) -> Unit,
+    onSaved: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -57,8 +58,15 @@ fun BackupSection(
             status = "Backup not saved. Try again."
         } else if (uri != null && text != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") }.isSuccess
+                runCatching {
+                    AttachmentSave.complete(
+                        { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") },
+                        { true },
+                        { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                    )
+                }.isSuccess
             }
+            if (ok) onSaved()
             status = if (ok) "Backup saved." else "Could not save the backup."
         }
     }
@@ -95,13 +103,13 @@ fun BackupSection(
         }
         status?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }
         Spacer(Modifier.height(16.dp))
-        AutomaticBackups(pass, onExport)
+        AutomaticBackups(pass, onExport, onSaved)
     }
 }
 
 /** Weekly backups to a folder, made with nobody there (the passphrase typed above is kept, Keystore-encrypted). */
 @Composable
-private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -> Unit) -> Unit) {
+private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -> Unit) -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var folder by remember { mutableStateOf(com.duochat.app.data.AutoBackup.folder(context)) }
@@ -118,6 +126,7 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
                 folder = uri
                 scope.launch {
                     val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
+                    if (ok == true) onSaved()
                     note = if (ok == true) "Automatic backups are on. The first one is saved." else com.duochat.app.data.AutoBackup.lastError(context)
                 }
             }
@@ -147,6 +156,7 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
             OutlinedButton(onClick = {
                 scope.launch {
                     val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
+                    if (ok == true) onSaved()
                     note = if (ok == true) "Backup saved." else com.duochat.app.data.AutoBackup.lastError(context)
                 }
             }) { Text("Back up now") }
