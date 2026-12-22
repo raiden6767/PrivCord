@@ -51,6 +51,8 @@ class WebRtcTransport(
         private set
     @Volatile var localAnswer: String? = null
         private set
+    // Several relays may deliver the same answer. Only the first successful SDP application owns this attempt.
+    private val answerApplying = java.util.concurrent.atomic.AtomicBoolean(false)
     private val iceChanges = java.util.concurrent.atomic.AtomicLong()
     private val iceGatherLock = Any()
     private var iceGatherContinuation: kotlinx.coroutines.CancellableContinuation<Unit>? = null
@@ -65,6 +67,12 @@ class WebRtcTransport(
     override var isOpen: Boolean = false
         private set
 
+    /** Whether this attempt uses the current ICE settings (do not log or persist these credentials). */
+    internal fun matchesIceServers(servers: List<PeerConnection.IceServer>, relayOnly: Boolean): Boolean =
+        forceRelay == relayOnly && iceServers.size == servers.size && iceServers.zip(servers).all { (old, new) ->
+            old.urls == new.urls && old.username == new.username && old.password == new.password
+        }
+
     suspend fun createOffer(): String {
         close()
         closedByUs = false
@@ -78,8 +86,7 @@ class WebRtcTransport(
         stillOurs(pc)
         val gathered = waitForIceGathering(pc)
         stillOurs(pc)
-        return (pc.localDescription?.description
-            ?: throw IllegalStateException("Failed to create a connection offer.")).also {
+        return localSdp(pc, "Failed to create a connection offer.").also {
             lastCandidates = com.duochat.app.data.countSdpCandidates(it)
             if (!gathered) logIceGatherTimeout(lastCandidates)
         }
@@ -100,8 +107,7 @@ class WebRtcTransport(
         stillOurs(pc)
         val gathered = waitForIceGathering(pc)
         stillOurs(pc)
-        return (pc.localDescription?.description
-            ?: throw IllegalStateException("Failed to create a connection answer.")).also {
+        return localSdp(pc, "Failed to create a connection answer.").also {
             if (!closedByUs && !isOpen) localAnswer = it
             lastCandidates = com.duochat.app.data.countSdpCandidates(it)
             if (!gathered) logIceGatherTimeout(lastCandidates)
@@ -116,11 +122,25 @@ class WebRtcTransport(
         if (closedByUs || peerConnection !== pc) throw kotlinx.coroutines.CancellationException("The connection was closed.")
     }
 
-    suspend fun applyAnswer(answerSdp: String) {
+    private fun localSdp(pc: PeerConnection, error: String): String = synchronized(this) {
+        stillOurs(pc)
+        pc.localDescription?.description ?: throw IllegalStateException(error)
+    }
+
+    suspend fun applyAnswer(answerSdp: String): Boolean {
         val pc = peerConnection ?: throw IllegalStateException("No pending connection offer.")
-        pc.setRemoteDescriptionSuspending(
-            SessionDescription(SessionDescription.Type.ANSWER, answerSdp),
-        )
+        if (!answerApplying.compareAndSet(false, true)) return false
+        try {
+            pc.setRemoteDescriptionSuspending(
+                SessionDescription(SessionDescription.Type.ANSWER, answerSdp),
+            )
+            stillOurs(pc)
+            return true
+        } catch (error: Throwable) {
+            // A failed application may be retried, but not after the transport was replaced.
+            if (peerConnection === pc) answerApplying.set(false)
+            throw error
+        }
     }
 
     /**
@@ -148,8 +168,7 @@ class WebRtcTransport(
         stillOurs(pc)
         waitForIceGathering(pc)
         stillOurs(pc)
-        return pc.localDescription?.description
-            ?: throw IllegalStateException("Failed to create a game renegotiation offer.")
+        return localSdp(pc, "Failed to create a game renegotiation offer.")
     }
 
     /** Linked play, answering side: take the friend's renegotiation offer on the live connection. */
@@ -165,8 +184,7 @@ class WebRtcTransport(
         stillOurs(pc)
         waitForIceGathering(pc)
         stillOurs(pc)
-        return pc.localDescription?.description
-            ?: throw IllegalStateException("Failed to create a game renegotiation answer.")
+        return localSdp(pc, "Failed to create a game renegotiation answer.")
     }
 
     /** Linked play, offering side: apply the renegotiation answer. */
@@ -242,6 +260,7 @@ class WebRtcTransport(
         }
     }
 
+    @Synchronized
     fun isGameOpen(reliable: Boolean): Boolean =
         (if (reliable) gameReliableChannel else gameUnreliableChannel)?.state() == DataChannel.State.OPEN
 
@@ -272,7 +291,10 @@ class WebRtcTransport(
         val pc = peerConnection ?: return null
         val report = withTimeoutOrNull(3_000) {
             suspendCancellableCoroutine<RTCStatsReport?> { continuation ->
-                pc.getStats { result -> if (continuation.isActive) continuation.resume(result) }
+                synchronized(this@WebRtcTransport) {
+                    if (closedByUs || peerConnection !== pc) continuation.resume(null)
+                    else pc.getStats { result -> if (continuation.isActive) continuation.resume(result) }
+                }
             }
         } ?: return null
         val stats = report.statsMap
@@ -297,6 +319,7 @@ class WebRtcTransport(
             closedByUs = true
             incomingOffer = null
             localAnswer = null
+            answerApplying.set(false)
             isOpen = false
             iceChanges.incrementAndGet()
             iceState = null
@@ -390,18 +413,17 @@ class WebRtcTransport(
 
                 override fun onDataChannel(channel: DataChannel?) {
                     val ch = channel ?: return
+                    if (closedByUs) {
+                        disposeChannelLater(ch)
+                        return
+                    }
                     // Demultiplex by label: chat keeps its exact old behaviour,
                     // game channels report separately, anything else is not ours.
                     when (ch.label()) {
                         GAME_CHANNEL_RELIABLE -> bindGameChannel(ch, true)
                         GAME_CHANNEL_UNRELIABLE -> bindGameChannel(ch, false)
                         "duochat" -> bindChannel(ch)
-                        else -> try {
-                            ch.close()
-                            ch.dispose()
-                        } catch (_: Exception) {
-                            // Ignore.
-                        }
+                        else -> disposeChannelLater(ch)
                     }
                 }
 
@@ -415,7 +437,7 @@ class WebRtcTransport(
                             newState == PeerConnection.PeerConnectionState.CLOSED) &&
                         !closedByUs
                     ) {
-                        mainHandler.post { handlers.onClose() }
+                        mainHandler.post { if (!closedByUs) handlers.onClose() }
                     }
                 }
             },
@@ -424,42 +446,72 @@ class WebRtcTransport(
         return pc
     }
 
-    private fun bindChannel(channel: DataChannel) {
-        dataChannel = channel
-        channel.registerObserver(
-            object : DataChannel.Observer {
-                override fun onBufferedAmountChange(previousAmount: Long) = Unit
-
-                override fun onStateChange() {
-                    if (dataChannel !== channel || closedByUs) return
-                    when (channel.state()) {
-                        DataChannel.State.OPEN -> {
-                            isOpen = true
-                            localAnswer = null
-                            mainHandler.post { if (dataChannel === channel && isOpen) handlers.onOpen() }
-                        }
-
-                        DataChannel.State.CLOSED -> {
-                            isOpen = false
-                            if (!closedByUs) mainHandler.post { if (dataChannel === channel) handlers.onClose() }
-                        }
-
-                        else -> Unit
-                    }
-                }
-
-                override fun onMessage(buffer: DataChannel.Buffer) {
-                    val data = buffer.data
-                    val bytes = ByteArray(data.remaining())
-                    data.get(bytes)
-                    val text = String(bytes, Charsets.UTF_8)
-                    mainHandler.post { if (dataChannel === channel) handlers.onFrame(text) }
-                }
-            },
-        )
+    // WebRTC may still be executing its native observer callback. Release obsolete
+    // channels on the main queue, rather than disposing them within that callback.
+    private fun disposeChannelLater(channel: DataChannel, registered: Boolean = false) {
+        mainHandler.post {
+            if (registered) runCatching { channel.unregisterObserver() }
+            runCatching { channel.close() }
+            runCatching { channel.dispose() }
+        }
     }
 
+    @Synchronized
+    private fun bindChannel(channel: DataChannel) {
+        if (closedByUs) {
+            disposeChannelLater(channel)
+            return
+        }
+        if (dataChannel === channel) return
+        dataChannel?.let { disposeChannelLater(it, registered = true) }
+        dataChannel = channel
+        isOpen = false
+        val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+        val observer = object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previousAmount: Long) = Unit
+
+            override fun onStateChange() {
+                if (dataChannel !== channel || closedByUs) return
+                when (channel.state()) {
+                    DataChannel.State.OPEN -> {
+                        if (!opened.compareAndSet(false, true)) return
+                        isOpen = true
+                        localAnswer = null
+                        mainHandler.post { if (dataChannel === channel && isOpen) handlers.onOpen() }
+                    }
+
+                    DataChannel.State.CLOSED -> {
+                        isOpen = false
+                        if (!closedByUs) mainHandler.post { if (dataChannel === channel) handlers.onClose() }
+                    }
+
+                    else -> Unit
+                }
+            }
+
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                val data = buffer.data
+                val bytes = ByteArray(data.remaining())
+                data.get(bytes)
+                val text = String(bytes, Charsets.UTF_8)
+                mainHandler.post { if (dataChannel === channel) handlers.onFrame(text) }
+            }
+        }
+        channel.registerObserver(observer)
+        // A remote channel may already be open by the time the observer is installed.
+        // Do not wait forever for a state transition that has already happened.
+        observer.onStateChange()
+    }
+
+    @Synchronized
     private fun bindGameChannel(channel: DataChannel, reliable: Boolean) {
+        if (closedByUs) {
+            disposeChannelLater(channel)
+            return
+        }
+        val previous = if (reliable) gameReliableChannel else gameUnreliableChannel
+        if (previous === channel) return
+        previous?.let { disposeChannelLater(it, registered = true) }
         if (reliable) gameReliableChannel = channel else gameUnreliableChannel = channel
         fun current() = if (reliable) gameReliableChannel else gameUnreliableChannel
         channel.registerObserver(
@@ -493,7 +545,10 @@ class WebRtcTransport(
     }
 
     private suspend fun waitForIceGathering(pc: PeerConnection): Boolean {
-        if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) return true
+        if (synchronized(this) {
+                stillOurs(pc)
+                pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE
+            }) return true
         return withTimeoutOrNull(ICE_GATHER_TIMEOUT_MS) {
             suspendCancellableCoroutine<Unit> { continuation ->
                 synchronized(iceGatherLock) { iceGatherContinuation = continuation }
@@ -503,7 +558,10 @@ class WebRtcTransport(
                     }
                 }
                 // Gathering may finish between the first state check and installing the continuation.
-                if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) finishIceGathering()
+                synchronized(this@WebRtcTransport) {
+                    if (closedByUs || peerConnection !== pc) continuation.cancel()
+                    else if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) finishIceGathering()
+                }
             }
             true
         } ?: false
@@ -524,8 +582,21 @@ class WebRtcTransport(
         )
     }
 
+    /** SDP callbacks may never arrive when the native connection is closed mid-negotiation.
+     * Keep JNI initiation under the detach lock, but never hold that lock while awaiting a callback. */
+    private suspend fun <T : Any> PeerConnection.sdpCall(
+        start: (kotlinx.coroutines.CancellableContinuation<T>) -> Unit,
+    ): T = withTimeoutOrNull(SDP_CALLBACK_TIMEOUT_MS) {
+        suspendCancellableCoroutine<T> { continuation ->
+            synchronized(this@WebRtcTransport) {
+                stillOurs(this@sdpCall)
+                start(continuation)
+            }
+        }
+    } ?: throw IllegalStateException("Connection negotiation timed out.")
+
     private suspend fun PeerConnection.createOfferSuspending(): SessionDescription =
-        suspendCancellableCoroutine { continuation ->
+        sdpCall { continuation ->
             createOffer(
                 object : SdpObserver {
                     override fun onCreateSuccess(sdp: SessionDescription?) {
@@ -553,7 +624,7 @@ class WebRtcTransport(
         }
 
     private suspend fun PeerConnection.createAnswerSuspending(): SessionDescription =
-        suspendCancellableCoroutine { continuation ->
+        sdpCall { continuation ->
             createAnswer(
                 object : SdpObserver {
                     override fun onCreateSuccess(sdp: SessionDescription?) {
@@ -582,7 +653,7 @@ class WebRtcTransport(
 
     private suspend fun PeerConnection.setLocalDescriptionSuspending(
         description: SessionDescription,
-    ) = suspendCancellableCoroutine<Unit> { continuation ->
+    ) = sdpCall<Unit> { continuation ->
         setLocalDescription(
             object : SdpObserver {
                 override fun onCreateSuccess(sdp: SessionDescription?) = Unit
@@ -605,7 +676,7 @@ class WebRtcTransport(
 
     private suspend fun PeerConnection.setRemoteDescriptionSuspending(
         description: SessionDescription,
-    ) = suspendCancellableCoroutine<Unit> { continuation ->
+    ) = sdpCall<Unit> { continuation ->
         setRemoteDescription(
             object : SdpObserver {
                 override fun onCreateSuccess(sdp: SessionDescription?) = Unit
@@ -657,5 +728,6 @@ private const val GAME_RELIABLE_HIGH_WATER = 1_000_000L
 private const val DISCONNECTED_GRACE_MS = 4_000L
 /** Give STUN and TURN allocations enough time to finish before sending a non-trickle SDP offer or answer. */
 private const val ICE_GATHER_TIMEOUT_MS = 12_000L
+private const val SDP_CALLBACK_TIMEOUT_MS = 15_000L
 private const val HIGH_WATER_BYTES = 1_000_000L
 private const val STALL_LIMIT_MS = 60_000L

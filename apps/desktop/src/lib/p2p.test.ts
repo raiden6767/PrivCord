@@ -195,3 +195,63 @@ it('releases pending sends on local close without a browser close event', async 
   expect(vi.getTimerCount()).toBe(0);
   expect(await ready).toBe(false);
 });
+
+it('resumes a long-range file upload as soon as the channel has the promised amount of room', async () => {
+  const {transport,peer}=await setup();
+  const channel=peer.channel as FakeChannel & {bufferedAmountLowThreshold:number};
+  channel.bufferedAmount=120;
+  let resolved=false;
+  const ready=transport.drain(100,20_000).then(ok=>{resolved=ok;});
+  // Simulate the browser's threshold-crossing event, rather than an arbitrary low-buffer event.
+  const before=channel.bufferedAmount;
+  channel.bufferedAmount=90;
+  if (before>channel.bufferedAmountLowThreshold && channel.bufferedAmount<=channel.bufferedAmountLowThreshold) {
+    channel.dispatchEvent(new Event('bufferedamountlow'));
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(resolved).toBe(true);
+  await ready;
+});
+
+it('rejects a data channel delivered by an obsolete peer connection after reconnecting', async () => {
+  const {transport,peer}=await setup();
+  const oldCallback=peer.ondatachannel!;
+  await transport.createOffer();
+  const stale=new FakeChannel('duochat');
+  oldCallback({channel:stale});
+  expect(stale.close).toHaveBeenCalledOnce();
+  expect(transport.sendText('synthetic frame')).toBe(true);
+  expect(stale.send).not.toHaveBeenCalled();
+});
+
+it('ignores callbacks queued by a channel after another channel takes its place', async () => {
+  const { peer, handlers, transport } = await setup();
+  const old = peer.channel;
+  const late = { open: old.onopen, close: old.onclose, error: old.onerror, message: old.onmessage };
+  const replacement = new FakeChannel('duochat');
+  peer.ondatachannel?.({ channel: replacement });
+  late.open?.(); late.close?.(); late.error?.(); late.message?.({ data: 'obsolete' });
+  expect(handlers.onOpen).not.toHaveBeenCalled();
+  expect(handlers.onClose).not.toHaveBeenCalled();
+  expect(handlers.onError).not.toHaveBeenCalled();
+  expect(handlers.onFrame).not.toHaveBeenCalled();
+  replacement.message('current');
+  expect(handlers.onFrame).toHaveBeenCalledWith('current');
+  expect(transport.isOpen).toBe(true);
+});
+
+it('ignores stale game channel events after renegotiation replaces a channel', async () => {
+  const { peer, handlers, transport } = await setup();
+  await transport.beginGameRenegotiation();
+  const old = peer.channels[1]!;
+  const lateClose = old.onclose;
+  const lateFrame = old.onmessage;
+  const replacement = new FakeChannel('duochat-game');
+  peer.ondatachannel?.({ channel: replacement });
+  lateClose?.(); lateFrame?.({ data: new ArrayBuffer(2) });
+  expect(handlers.onGameChannelClosed).not.toHaveBeenCalled();
+  expect(handlers.onGameFrame).not.toHaveBeenCalled();
+  replacement.message(new ArrayBuffer(5));
+  expect(handlers.onGameFrame).toHaveBeenCalledWith(true, expect.any(ArrayBuffer));
+});

@@ -1005,3 +1005,63 @@ it('rejects cancelled replies and does not recreate a transport after shutdown',
   await expect(t.runtime.manualOffer('bbb')).rejects.toThrow();
   expect(t.transports).toHaveLength(1);
 });
+
+it('publishes through another connected relay hub when its mailbox hub is still reconnecting', async () => {
+  const hubs=new Map<string,FakeHub>();
+  const t=setup({}, {createHub:()=>{
+    const hub=new FakeHub();
+    const start=hub.start.bind(hub);
+    hub.start=(mailbox,onBlob)=>{start(mailbox,onBlob);hubs.set(mailbox,hub);};
+    hub.status=()=>hub.mailbox==='slow'?'connecting':'online';
+    return hub;
+  }});
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe',{mailbox:'slow'});
+    t.emit('signal-subscribe',{mailbox:'healthy'});
+    t.emit('signal-put',{mailbox:'slow',blob:encodeBlob(blob()),kind:'stored',ttlSec:60});
+    await flush();
+    expect([...hubs].filter(([m])=>m!=='slow').flatMap(([,h])=>h.puts)).toContainEqual({mailbox:'slow',kind:'msg'});
+  }finally{t.runtime.stop();}
+});
+
+it('uses another online relay hub immediately if the preferred one refuses a publish', async () => {
+  const hubs=new Map<string,FakeHub>();
+  const t=setup({}, {createHub:()=>{
+    const hub=new FakeHub();
+    const start=hub.start.bind(hub);
+    hub.start=(mailbox,onBlob)=>{start(mailbox,onBlob);hubs.set(mailbox,hub);};
+    hub.status=()=> 'online';
+    const put=hub.put.bind(hub);
+    hub.put=async (mailbox,blob,opts)=>{if(hub.mailbox==='preferred')throw new Error('Temporary publication failure'); await put(mailbox,blob,opts);};
+    return hub;
+  }});
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe',{mailbox:'preferred'});
+    t.emit('signal-subscribe',{mailbox:'healthy'});
+    t.emit('signal-put',{mailbox:'preferred',blob:encodeBlob(blob()),kind:'live',ttlSec:60});
+    await flush();
+    expect([...hubs].filter(([m])=>m!=='preferred').flatMap(([,h])=>h.puts)).toContainEqual({mailbox:'preferred',kind:'sig'});
+  }finally{t.runtime.stop();}
+});
+
+it('abandons a pending connection that used old internet relay settings so it can redial immediately', async () => {
+  const network={forceRelay:true};
+  let turn='turn:old.example.invalid:3478';
+  const t=setup(network,{rtcConfig:()=>({iceTransportPolicy:'relay',iceServers:[{urls:turn}]})});
+  await t.runtime.attach();
+  try {
+    t.emit('signal-subscribe',{mailbox:'mb'});t.hub.state='online';
+    t.emit('event',{DialRequested:{peer:'bbb',initiator:true}});
+    await flush();
+    expect(t.transports).toHaveLength(1);
+    turn='turn:new.example.invalid:3478';
+    t.runtime.reloadNetwork();
+    expect(t.transports[0]!.closed).toBe(true);
+    t.emit('event',{DialRequested:{peer:'bbb',initiator:true}});
+    await flush();
+    expect(t.transports).toHaveLength(2);
+    expect(t.calls.some(c=>c.command==='reset_dial_backoff')).toBe(true);
+  }finally{t.runtime.stop();}
+});

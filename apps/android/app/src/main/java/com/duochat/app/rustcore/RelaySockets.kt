@@ -42,7 +42,7 @@ class RelaySockets(
 ) {
     /** The ping interval each open socket was started with (a socket keeps it for its whole life). */
     private val pingApplied = ConcurrentHashMap<String, Int>()
-    @Volatile private var lastBlobAt = System.currentTimeMillis()
+    @Volatile private var lastBlobAt = android.os.SystemClock.elapsedRealtime()
     @Volatile private var rust: SignalingClient? = null
     @Volatile private var http: OkHttpClient? = null
     private val sockets = ConcurrentHashMap<String, WebSocket>()
@@ -54,11 +54,21 @@ class RelaySockets(
     private val inFlight = ConcurrentHashMap<String, RelayPublication>()
     private var ticker: Job? = null
     private var tickAt: Long? = null
+    private var clockWall = System.currentTimeMillis()
+    private var clockElapsed = android.os.SystemClock.elapsedRealtime()
+    private var clockMovedBack = false
     private var networkUp = true
     @Volatile private var lastStatus = RelayStatus.IDLE
     @Volatile private var stopped = false
 
     private fun now() = System.currentTimeMillis()
+    private fun elapsed() = android.os.SystemClock.elapsedRealtime()
+
+    private fun observeClock(wall: Long, at: Long) {
+        clockMovedBack = clockMovedBack || relayClockMovedBack(clockWall, clockElapsed, wall, at)
+        clockWall = wall
+        clockElapsed = at
+    }
 
     private fun configured(): Boolean =
         network().transportMode != com.duochat.app.data.TransportMode.BLUETOOTH_ONLY && network().signaling.isNotEmpty()
@@ -99,20 +109,36 @@ class RelaySockets(
     private fun scheduleTick(client: SignalingClient) {
         if (rust !== client) return
         val online = client.status() == RelayStatus.ONLINE
-        val next = (sequenceOf(client.nextTickAt()) + waiting.asSequence().map {
-            if (online) minOf(it.retryAt, it.until) else it.until
-        }).filterNotNull().minOrNull()
+        // Rust dates its relay protocol in wall-clock time. Local send/retry expiry is elapsed time:
+        // changing the phone clock must not keep a publication in the bounded queue indefinitely.
+        val wall = now()
+        val elapsedAt = elapsed()
+        observeClock(wall, elapsedAt)
+        val publication = listOfNotNull(
+            waiting.minOfOrNull { if (online) minOf(it.retryAt, it.until) else it.until },
+            inFlight.values.minOfOrNull { it.until },
+        ).minOrNull()
+        val next = if (clockMovedBack) elapsedAt else relayWakeAt(elapsedAt, wall, client.nextTickAt(), publication)
         if (next == tickAt) return
         ticker?.cancel()
         tickAt = next
         ticker = next?.let { deadline ->
             scope.launch(Dispatchers.IO) {
-                delay((deadline - now()).coerceAtLeast(1L))
+                delay((deadline - elapsed()).coerceAtLeast(1L))
                 synchronized(this@RelaySockets) {
                     if (!isActive || rust !== client || tickAt != deadline) return@synchronized
                     ticker = null
                     tickAt = null
-                    apply(client, client.tick(now()))
+                    val currentWall = now()
+                    observeClock(currentWall, elapsed())
+                    if (clockMovedBack) {
+                        clockMovedBack = false
+                        // Existing protocol deadlines use wall time. Reconcile active sockets (without
+                        // clearing explicit relay refusal delays) rather than waiting hours after a rollback.
+                        apply(client, client.suspectAll(currentWall))
+                    } else {
+                        apply(client, client.tick(currentWall))
+                    }
                     flush(client)
                 }
             }
@@ -167,7 +193,7 @@ class RelaySockets(
     fun pingPolicyChanged() {
         val client = rust ?: return
         if (stopped) return
-        val want = pingSeconds(now() - lastBlobAt)
+        val want = pingSeconds(elapsed() - lastBlobAt)
         val stale = sockets.keys.mapNotNull { pingApplied[it] }.any { want > it || (want == FOREGROUND_PING_SECONDS && it > want) }
         if (stale) apply(client, client.suspectAll(now()))
     }
@@ -178,7 +204,7 @@ class RelaySockets(
         val client = rust ?: return false
         if (waiting.size + inFlight.size >= MAX_PENDING) return false
         if (client.status() == RelayStatus.ERROR || client.status() == RelayStatus.IDLE) return false
-        waiting.add(RelayPublication(mailbox, blob, live, ttlSec, now() + PUT_WAIT_MS))
+        waiting.add(RelayPublication(mailbox, blob, live, ttlSec, elapsed() + PUT_WAIT_MS))
         flush(client)
         return true
     }
@@ -215,14 +241,15 @@ class RelaySockets(
 
     /** Sends what is waiting, once a relay is online. */
     private fun flush(client: SignalingClient) {
-        val at = now()
+        val at = elapsed()
         waiting.removeAll { it.until <= at }
+        inFlight.entries.removeAll { it.value.until <= at }
         if (client.status() == RelayStatus.ONLINE) {
             val due = waiting.filter { it.retryAt <= at }
             waiting.removeAll(due.toSet())
             for (p in due) {
                 inFlight[p.id] = p
-                runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, at) }
+                runCatching { client.put(p.mailbox, p.blob, p.live, p.ttlSec.toUInt(), p.id, now()) }
                     .onSuccess { apply(client, it) }
                     .onFailure { retry(p.id) }
             }
@@ -231,7 +258,7 @@ class RelaySockets(
     }
 
     private fun retry(id: String) {
-        inFlight.remove(id)?.scheduleRetry(now())?.let { waiting.add(it) }
+        inFlight.remove(id)?.scheduleRetry(elapsed())?.let { waiting.add(it) }
     }
 
     private fun setStatus(status: RelayStatus) {
@@ -250,7 +277,7 @@ class RelaySockets(
             for (n in step.news) {
                 when (n) {
                     is SignalingNews.Blob -> if (rust === client) {
-                        lastBlobAt = now()
+                        lastBlobAt = elapsed()
                         deliver(n.mailbox, n.blob)
                     }
                     is SignalingNews.PutOk -> inFlight.remove(n.putId)
@@ -293,7 +320,7 @@ class RelaySockets(
         }
         val gen = generation.getOrPut(url) { AtomicInteger() }.incrementAndGet()
         val current = { generation[url]?.get() == gen && rust === client }
-        val seconds = pingSeconds(now() - lastBlobAt)
+        val seconds = pingSeconds(elapsed() - lastBlobAt)
         pingApplied[url] = seconds
         val ws = (http ?: return).newBuilder().pingInterval(seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
             request,

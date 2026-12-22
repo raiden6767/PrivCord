@@ -37,6 +37,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -170,6 +172,7 @@ fun ChatScreen(
     silent: Boolean = false,
     chatTool: (suspend (String, String, String) -> Result<String>)? = null,
     queueChatTool: ((String, String, String, (Result<String>) -> Unit) -> Unit)? = null,
+    pendingDrafts: PendingDrafts? = null,
     onSetSilent: (Boolean) -> Unit = {},
     loadReceipts: suspend (String) -> String = { "[]" },
     onBack: () -> Unit,
@@ -177,7 +180,7 @@ fun ChatScreen(
     onSendFile: (String, String, ByteArray, String?, (Result<Unit>) -> Unit) -> Unit,
     onSendBigFile: (String, String, java.io.File, String?, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     onSchedule: (String, Long, (Result<Unit>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
-    onCancelScheduled: (String) -> Unit = {},
+    onCancelScheduled: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?,
     onRetry: (String) -> Unit,
     onClearNotice: () -> Unit,
@@ -335,6 +338,8 @@ fun ChatScreen(
                     connected = isSelf || friend?.link == LinkStatus.CONNECTED || (group?.connectedCount ?: 0) > 0 || channel?.connected == true,
                     isChannel = channel != null,
                     draftId = conversationId,
+                    draftAccount = state.uid,
+                    pendingDrafts = pendingDrafts,
                     draftRevision = state.draftRevision,
                     draftTool = chatTool,
                     draftSave = queueChatTool,
@@ -348,16 +353,35 @@ fun ChatScreen(
                     quickTimes = quickTimes,
                     onCancelScheduled = onCancelScheduled,
                     onSend = { text, done ->
-                        onSend(text, replyingTo?.messageId) { r ->
-                            if (r.isSuccess) replyingTo = null
+                        val submittedReply = replyingTo?.messageId
+                        onSend(text, submittedReply) { r ->
+                            if (r.isSuccess && replyingTo?.messageId == submittedReply) replyingTo = null
                             done(r)
                         }
                     },
-                    onSendFile = { name, mime, bytes, done -> onSendFile(name, mime, bytes, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
-                    onSendBigFile = { name, mime, file, done -> onSendBigFile(name, mime, file, replyingTo?.messageId) { r -> if (r.isSuccess) replyingTo = null; done(r) } },
+                    onSendFile = { name, mime, bytes, done ->
+                        val submittedReply = replyingTo?.messageId
+                        onSendFile(name, mime, bytes, submittedReply) { r ->
+                            if (r.isSuccess && replyingTo?.messageId == submittedReply) replyingTo = null
+                            done(r)
+                        }
+                    },
+                    onSendBigFile = { name, mime, file, done ->
+                        val submittedReply = replyingTo?.messageId
+                        onSendBigFile(name, mime, file, submittedReply) { r ->
+                            if (r.isSuccess && replyingTo?.messageId == submittedReply) replyingTo = null
+                            done(r)
+                        }
+                    },
                     attaching = attaching?.takeIf { it.chatId == conversationId },
-                    onSendPicked = { uris -> onSendPicked(uris, replyingTo?.messageId) { replyingTo = null } },
-                    onSendCapturedPhoto = { file -> onSendCapturedPhoto(file, replyingTo?.messageId) { replyingTo = null } },
+                    onSendPicked = { uris ->
+                        val submittedReply = replyingTo?.messageId
+                        onSendPicked(uris, submittedReply) { if (replyingTo?.messageId == submittedReply) replyingTo = null }
+                    },
+                    onSendCapturedPhoto = { file ->
+                        val submittedReply = replyingTo?.messageId
+                        onSendCapturedPhoto(file, submittedReply) { if (replyingTo?.messageId == submittedReply) replyingTo = null }
+                    },
                     onCancelAttach = onCancelAttach,
                     onAttachErrorShown = onAttachErrorShown,
                 )
@@ -1475,6 +1499,8 @@ private fun Composer(
     isChannel: Boolean = false,
     mentions: List<MentionChoice> = emptyList(),
     draftId: String = "",
+    draftAccount: String = "",
+    pendingDrafts: PendingDrafts? = null,
     draftRevision: Long = 0L,
     draftTool: ChatTool? = null,
     draftSave: ((String, String, String, (Result<String>) -> Unit) -> Unit)? = null,
@@ -1488,7 +1514,7 @@ private fun Composer(
     scheduled: List<com.duochat.app.data.ScheduledMessage> = emptyList(),
     onSchedule: (String, Long, (Result<Unit>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     quickTimes: ((List<Pair<String, Long>>) -> Unit) -> Unit = { it(emptyList()) },
-    onCancelScheduled: (String) -> Unit = {},
+    onCancelScheduled: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Not available."))) },
     attaching: AppViewModel.Attaching? = null,
     onSendPicked: (List<Uri>) -> Unit = {},
     onSendCapturedPhoto: (java.io.File) -> Unit = {},
@@ -1497,57 +1523,97 @@ private fun Composer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by remember(draftId) { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var draftBase by remember(draftId) { mutableStateOf<String?>(null) }
-    var dirtyDraft by remember(draftId) { mutableStateOf(false) }
-    var savingDraft by remember(draftId) { mutableStateOf(false) }
-    var leavingDraft by remember(draftId) { mutableStateOf(false) }
-    var draftConflict by remember(draftId) { mutableStateOf(false) }
+    var text by remember(draftAccount, draftId) { mutableStateOf(pendingDrafts?.get(draftAccount, draftId)?.text ?: "") }
+    var error by remember(draftAccount, draftId) { mutableStateOf(
+        if (pendingDrafts?.get(draftAccount, draftId)?.conflict == true) "A linked device changed this draft. Keep typing to save this version." else null
+    ) }
+    var editRevision by remember(draftAccount, draftId) { mutableStateOf(pendingDrafts?.revision(draftAccount, draftId) ?: 0L) }
+    var draftBase by remember(draftAccount, draftId) { mutableStateOf(pendingDrafts?.get(draftAccount, draftId)?.base) }
+    var dirtyDraft by remember(draftAccount, draftId) { mutableStateOf(pendingDrafts?.get(draftAccount, draftId) != null && draftSave != null) }
+    var savingDraft by remember(draftAccount, draftId) { mutableStateOf(false) }
+    var leavingDraft by remember(draftAccount, draftId) { mutableStateOf(false) }
+    var draftConflict by remember(draftAccount, draftId) { mutableStateOf(pendingDrafts?.get(draftAccount, draftId)?.conflict == true) }
+    var saveFailures by remember(draftAccount, draftId) { mutableStateOf(0) }
 
     fun editDraft(value: String) {
+        editRevision++
         text = value
         draftConflict = false
+        saveFailures = 0
         dirtyDraft = draftSave != null
+        if (dirtyDraft) {
+            pendingDrafts?.put(draftAccount, draftId, value, draftBase, false)?.let { editRevision = it }
+        }
     }
+    fun ownsDraftRevision(): Boolean = pendingDrafts == null || draftSave == null ||
+        pendingDrafts.revision(draftAccount, draftId) == editRevision
     fun flushDraft() {
         val base = draftBase ?: return
-        if (savingDraft || draftConflict || !dirtyDraft || draftSave == null) return
+        if (savingDraft || draftConflict || !dirtyDraft || draftSave == null || !ownsDraftRevision()) return
         val pending = text
+        val pendingRevision = editRevision
         savingDraft = true
         val payload = org.json.JSONObject().put("expected", base).put("text", pending)
         draftSave("set_draft", draftId, payload.toString()) { result ->
             val saved = result.getOrNull()?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
-            val ok = saved?.optBoolean("saved") == true
-            draftBase = saved?.getString("current") ?: draftBase
-            if (ok && text == pending) dirtyDraft = false
-            if (!ok) draftConflict = true
-            if (!ok) error = if (saved == null) "Could not save the draft."
-                else "A linked device changed this draft. Keep typing to save this version."
+            val accepted = saved?.opt("saved") as? Boolean
+            val current = saved?.opt("current") as? String
+            val valid = accepted != null && current != null
+            val applied = draftWasApplied(accepted, current, pending)
+            if (valid) draftBase = current
+            if (applied) {
+                pendingDrafts?.saved(draftAccount, draftId, pending, pendingRevision)
+                if (editRevision == pendingRevision) dirtyDraft = false
+                else pendingDrafts?.updateBase(draftAccount, draftId, text, current, false, editRevision)
+                saveFailures = 0
+            } else if (valid && accepted == false) {
+                draftConflict = true
+                pendingDrafts?.updateBase(draftAccount, draftId, text, current, true, editRevision)
+                error = "A linked device changed this draft. Keep typing to save this version."
+            } else {
+                // A storage/connection error is not a confirmed conflict. Keep the local edit for retry.
+                saveFailures = (saveFailures + 1).coerceAtMost(Int.MAX_VALUE - 1)
+                error = "Could not save the draft yet. Retrying."
+            }
             savingDraft = false
-            if (leavingDraft && ok && dirtyDraft) flushDraft()
+            if (leavingDraft && applied && dirtyDraft) flushDraft()
         }
     }
-    LaunchedEffect(draftId, draftRevision, savingDraft) {
+    LaunchedEffect(draftAccount, draftId, draftRevision, savingDraft) {
         if (draftTool == null || savingDraft || dirtyDraft && draftBase != null) return@LaunchedEffect
-        val raw = draftTool("draft", draftId, "").getOrNull()
-        val current = raw?.let { runCatching { org.json.JSONArray("[$it]").getString(0) }.getOrNull() }
-        if (current != null && !savingDraft) {
-            draftBase = current
-            if (!dirtyDraft) text = current
+        var failures = 0
+        while (true) {
+            val raw = draftTool("draft", draftId, "").getOrNull()
+            val current = raw?.let { runCatching { org.json.JSONArray("[$it]").opt(0) as? String }.getOrNull() }
+            if (current != null && !savingDraft) {
+                draftBase = current
+                if (!dirtyDraft) text = current
+                else {
+                    // A restored local edit whose prior base was unavailable must not silently replace a remote draft.
+                    val conflict = current.isNotEmpty() && current != text
+                    draftConflict = conflict
+                    pendingDrafts?.updateBase(draftAccount, draftId, text, current, conflict, editRevision)
+                    if (conflict) error = "A linked device changed this draft. Keep typing to save this version."
+                }
+                break
+            }
+            if (savingDraft || dirtyDraft && draftBase != null) break
+            // Initial load failures used to leave draftBase null forever, and then no edit could be saved.
+            kotlinx.coroutines.delay((1_000L shl failures).coerceAtMost(15_000L))
+            failures = (failures + 1).coerceAtMost(4)
         }
     }
-    LaunchedEffect(text, draftBase, savingDraft) {
-        if (dirtyDraft && !savingDraft && !draftConflict) {
-            kotlinx.coroutines.delay(400)
+    LaunchedEffect(text, draftBase, savingDraft, saveFailures) {
+        if (dirtyDraft && !savingDraft && !draftConflict && draftBase != null) {
+            kotlinx.coroutines.delay((400L shl saveFailures.coerceAtMost(5)).coerceAtMost(12_000L))
             flushDraft()
         }
     }
-    androidx.compose.runtime.DisposableEffect(draftId) {
+    androidx.compose.runtime.DisposableEffect(draftAccount, draftId) {
         onDispose { leavingDraft = true; flushDraft() }
     }
 
-    var sending by remember { mutableStateOf(false) }
+    var sending by remember(draftAccount, draftId) { mutableStateOf(false) }
     // Typing "@" at the end of the message offers the members whose name fits what follows it.
     val suggestions = remember(text, mentions) { mentionQuery(text)?.let { mentionSuggestions(it, mentions) }.orEmpty() }
     val outgoing = remember(text, mentions) { encodeMentions(text, mentions) }
@@ -1555,30 +1621,58 @@ private fun Composer(
     val overLimit = length > MAX_TEXT_LENGTH
     val canSend = !sending && text.trim().isNotEmpty() && !overLimit
 
-    fun send() {
-        if (!canSend) return
-        sending = true
-        onSend(outgoing) { result ->
-            sending = false
-            result.onSuccess { editDraft(""); error = null }.onFailure { error = it.message ?: "Message could not be queued." }
+    fun claimSubmission(): Long {
+        if (editRevision == 0L && pendingDrafts != null && draftSave != null) {
+            editRevision = pendingDrafts.claim(draftAccount, draftId)
         }
+        return editRevision
+    }
+    fun finishSubmission(result: Result<Unit>, submittedRevision: Long, failure: String) {
+        sending = false
+        result.onSuccess {
+            // An asynchronous queue/schedule result only owns the text it submitted, not what was typed in the meantime.
+            if (editRevision == submittedRevision && ownsDraftRevision()) {
+                editDraft("")
+                error = null
+                if (leavingDraft) flushDraft()
+            }
+        }.onFailure { error = it.message ?: failure }
+    }
+    fun send() {
+        if (!canSend || sending) return
+        val submitted = claimSubmission()
+        sending = true
+        onSend(outgoing) { result -> finishSubmission(result, submitted, "Message could not be queued.") }
     }
 
-    // The system's own date and time pickers.
+    fun scheduleDraft(body: String, submitted: Long, at: Long) {
+        if (sending || leavingDraft || body.isBlank()) return
+        if (countCodePoints(body) > MAX_TEXT_LENGTH) {
+            error = "Message is too long to schedule."
+            return
+        }
+        if (at <= System.currentTimeMillis()) {
+            error = "Choose a time in the future."
+            return
+        }
+        sending = true
+        onSchedule(body, at) { result -> finishSubmission(result, submitted, "Could not schedule that.") }
+    }
+    // The system's own date and time pickers. Keep the text that opened them, even if the composer changes while open.
     fun pickTimeAndSchedule() {
+        val body = outgoing
+        val submitted = claimSubmission()
         val now = java.util.Calendar.getInstance()
         android.app.DatePickerDialog(context, { _, y, m, d ->
             android.app.TimePickerDialog(context, { _, h, min ->
                 val at = java.util.Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
-                onSchedule(outgoing, at) { result ->
-                    result.onSuccess { editDraft(""); error = null }.onFailure { error = it.message ?: "Could not schedule that." }
-                }
+                scheduleDraft(body, submitted, at)
             }, now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
         }, now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH), now.get(java.util.Calendar.DAY_OF_MONTH)).show()
     }
 
     // Send later: ready-made times from the engine (in an hour, this evening, tomorrow morning), or pick a day and time.
-    var quickChoices by remember { mutableStateOf<List<Pair<String, Long>>?>(null) }
+    var quickChoices by remember(draftId) { mutableStateOf<List<Pair<String, Long>>?>(null) }
     quickChoices?.let { choices ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { quickChoices = null },
@@ -1588,9 +1682,7 @@ private fun Composer(
                     choices.forEach { (label, at) ->
                         TextButton(onClick = {
                             quickChoices = null
-                            onSchedule(outgoing, at) { result ->
-                                result.onSuccess { editDraft(""); error = null }.onFailure { error = it.message ?: "Could not schedule that." }
-                            }
+                            scheduleDraft(outgoing, claimSubmission(), at)
                         }) { Text(label + " · " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(at))) }
                     }
                     TextButton(onClick = { quickChoices = null; pickTimeAndSchedule() }) { Text("Pick a date and time…") }
@@ -1792,6 +1884,7 @@ private fun Composer(
             // Messages waiting for their time in this chat.
             if (scheduled.isNotEmpty()) {
                 val fmt = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
+                Column(Modifier.heightIn(max = 128.dp).verticalScroll(rememberScrollState())) {
                 scheduled.forEach { m ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         Text(
@@ -1802,8 +1895,13 @@ private fun Composer(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { onCancelScheduled(m.id) }) { Text("Cancel") }
+                        TextButton(onClick = {
+                            onCancelScheduled(m.id) { result ->
+                                result.onFailure { error = it.message ?: "Could not cancel the scheduled message." }
+                            }
+                        }) { Text("Cancel") }
                     }
+                }
                 }
             }
             if (!isChannel && clipImage != null && clipImage != clipUsed && recorder == null) androidx.compose.material3.AssistChip(
@@ -1954,8 +2052,14 @@ private fun Composer(
                         )
                     },
                 )
-                if (!isChannel && text.isNotBlank()) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { quickTimes { list -> if (list.isEmpty()) pickTimeAndSchedule() else quickChoices = list } }, enabled = canSend, modifier = Modifier.size(48.dp)) {
+                if (!isChannel && replyingTo == null && text.isNotBlank()) Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = {
+                        quickTimes { list ->
+                            if (!leavingDraft) {
+                                if (list.isEmpty()) pickTimeAndSchedule() else quickChoices = list
+                            }
+                        }
+                    }, enabled = canSend, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Schedule, contentDescription = "Send later", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

@@ -100,6 +100,8 @@ const PUT_RETRY_MS = 100;
 interface Link {
   transport: LinkTransport;
   relayOnly: boolean;
+  /** Configuration used for this attempt; kept only in memory, never logged. */
+  rtcKey: string;
   startedAt: number;
   incomingOffer?: string;
   localAnswer?: string;
@@ -297,10 +299,15 @@ export class HostedRuntime {
   /** The network settings changed: reopen the relay sockets of every mailbox with the new settings. */
   reloadNetwork(): void {
     const network = this.o.network();
+    const rtcKey = JSON.stringify(this.o.rtcConfig());
     for (const [peer, link] of this.links) {
       if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode ||
           (network.forceRelay && !link.relayOnly)) {
         this.closeLink(peer, true);
+      } else if (!link.transport.isOpen && !link.manual && link.rtcKey !== rtcKey) {
+        // A pending connection using the previous TURN/STUN settings will not pick up corrected settings.
+        this.closeLink(peer, false);
+        void this.o.engine.call('reset_dial_backoff', { peer }).catch(() => undefined);
       }
     }
     if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
@@ -716,7 +723,7 @@ export class HostedRuntime {
     const rtc = this.o.rtcConfig();
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
     mine = transport;
-    const link: Link = { transport, relayOnly: rtc.iceTransportPolicy === 'relay', startedAt: this.dialClock(), outbound: [], outboundChars: 0, writing: false, closing: false, manual: false };
+    const link: Link = { transport, relayOnly: rtc.iceTransportPolicy === 'relay', rtcKey: JSON.stringify(rtc), startedAt: this.dialClock(), outbound: [], outboundChars: 0, writing: false, closing: false, manual: false };
     this.links.set(peer, link);
     return link;
   }
@@ -976,13 +983,17 @@ export class HostedRuntime {
     const deadline = this.now() + PUT_WAIT_MS;
     const opts = { kind: p.kind === 'stored' ? ('msg' as const) : ('sig' as const), ttlSec: p.ttlSec };
     while (!this.stopped && this.now() < deadline) {
-      const hub = this.hubs.get(p.mailbox) ?? [...this.hubs.values()].find((h) => h.status() === 'online');
-      if (hub && hub.status() === 'online') {
+      const preferred = this.hubs.get(p.mailbox);
+      // A publish is addressed to the requested mailbox regardless of which configured relay hub carries it.
+      const hubs = [...new Set([preferred, ...this.hubs.values()])];
+      for (const hub of hubs) {
+        if (this.stopped || this.now() >= deadline) return;
+        if (!hub || hub.status() !== 'online') continue;
         try {
           await hub.put(p.mailbox, blob as never, opts);
           return;
         } catch {
-          // Try again until the deadline.
+          // Try another connected hub before sleeping; the preferred hub may be reconnecting or refusing sends.
         }
       }
       await sleep(PUT_RETRY_MS);
