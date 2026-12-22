@@ -318,13 +318,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ): com.duochat.app.diagnostics.DiagnosticRun =
         com.duochat.app.diagnostics.PhoneDiagnostics.run(getApplication(), engine, role, peer, code, progress)
 
-    suspend fun diagStatusJson(): String = engine?.diagStatusJson() ?: "{}"
+    suspend fun diagStatusJson(): String = checkNotNull(engine) { "Chat is not ready." }.diagStatusJson()
 
-    suspend fun diagExport(about: String): String = engine?.diagExport(about).orEmpty()
+    suspend fun diagExport(about: String): String = checkNotNull(engine) { "Chat is not ready." }.diagExport(about)
 
-    suspend fun diagClear() { engine?.diagClear() }
+    suspend fun diagClear() { checkNotNull(engine) { "Chat is not ready." }.diagClear() }
 
-    suspend fun setDiagEnabled(on: Boolean) { engine?.setDiagEnabled(on) }
+    suspend fun setDiagEnabled(on: Boolean) { checkNotNull(engine) { "Chat is not ready." }.setDiagEnabled(on) }
 
     fun setSecureScreen(on: Boolean) {
         viewModelScope.launch { engine?.setSecureScreen(on) }

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.duochat.app.engine.Diag
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,22 +47,53 @@ fun DiagLogSection(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var enabled by remember { mutableStateOf(true) }
+    var enabled by remember { mutableStateOf(false) }
     var entries by remember { mutableStateOf(0) }
+    var loaded by remember { mutableStateOf(false) }
+    var statusFailed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var compressed by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(pendingLog != null) }
 
     suspend fun refresh() {
-        runCatching { JSONObject(status()) }.getOrNull()?.let {
-            enabled = it.optBoolean("enabled", true)
-            entries = it.optInt("entries", 0)
+        try {
+            val data = JSONObject(status())
+            val nextEnabled = data.getBoolean("enabled")
+            val nextEntries = data.getInt("entries")
+            check(nextEntries >= 0)
+            enabled = nextEnabled
+            entries = nextEntries
+            loaded = true
+            statusFailed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loaded = false
+            statusFailed = true
         }
     }
     LaunchedEffect(Unit) { refresh() }
 
+    fun perform(error: String, action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        message = null
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = error
+            } finally {
+                busy = pendingLog != null
+            }
+        }
+    }
+
     fun write(uri: Uri?, gzip: Boolean) {
         val text = pendingLog
         pendingLog = null
+        busy = false
         if (uri != null && text == null) {
             // The screen was rebuilt (the phone turned) while the picker was open: remove the empty file it made.
             runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
@@ -69,12 +101,19 @@ fun DiagLogSection(
             return
         }
         if (uri == null || text == null) return
-        scope.launch {
+        perform("Could not save the log.") {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        if (gzip) GZIPOutputStream(out).use { it.write(text.toByteArray(Charsets.UTF_8)) } else out.write(text.toByteArray(Charsets.UTF_8))
-                    } ?: error("no stream")
+                    AttachmentSave.complete(
+                        {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                if (gzip) GZIPOutputStream(out).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                                else out.write(text.toByteArray(Charsets.UTF_8))
+                            } ?: error("no stream")
+                        },
+                        { true },
+                        { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                    )
                 }.isSuccess
             }
             message = if (ok) "Log saved." else "Could not save the log."
@@ -92,42 +131,50 @@ fun DiagLogSection(
             "Writes down what the app and its screens did (connections, messages going out, buttons pressed, errors) so a problem can be found. " +
                 "No message text, names, keys or addresses go in it, and nothing is uploaded: it stays here until you save it. Turning this off empties it.",
             enabled,
+            enabled = loaded && !busy,
         ) { on ->
-            enabled = on
-            scope.launch {
+            perform("Could not change diagnostic logging.") {
                 setEnabled(on)
                 refresh()
             }
         }
-        Text(
-            if (enabled) "$entries entries kept." else "Off.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (enabled) {
-            OutlinedButton(onClick = {
-                scope.launch {
+        if (statusFailed) {
+            Text("Could not load diagnostic log status.", color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { perform("Could not load diagnostic log status.") { refresh() } }, enabled = !busy) {
+                Text("Retry diagnostic status")
+            }
+        } else if (loaded) {
+            Text(
+                if (enabled) "$entries entries kept." else "Off.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (loaded && enabled) {
+            fun prepareLog(gzip: Boolean) {
+                perform("Could not prepare the diagnostic log.") {
                     Diag.log("ui", "tapped Save diagnostic log", "")
-                    pendingLog = export(Diag.about(context.applicationContext as android.app.Application))
-                    compressed = false
-                    saveMd.launch("privcord-log-${stamp()}.md")
+                    val text = export(Diag.about(context.applicationContext as android.app.Application))
+                    check(text.isNotBlank()) { "No diagnostic log was returned" }
+                    pendingLog = text
+                    try {
+                        if (gzip) saveGz.launch("privcord-log-${stamp()}.md.gz")
+                        else saveMd.launch("privcord-log-${stamp()}.md")
+                    } catch (e: Exception) {
+                        pendingLog = null
+                        throw e
+                    }
                 }
-            }) { Text("Save the log (.md)") }
+            }
+            OutlinedButton(onClick = { prepareLog(false) }, enabled = !busy) { Text("Save the log (.md)") }
+            OutlinedButton(onClick = { prepareLog(true) }, enabled = !busy) { Text("Save it compressed (.md.gz)") }
             OutlinedButton(onClick = {
-                scope.launch {
-                    Diag.log("ui", "tapped Save compressed diagnostic log", "")
-                    pendingLog = export(Diag.about(context.applicationContext as android.app.Application))
-                    compressed = true
-                    saveGz.launch("privcord-log-${stamp()}.md.gz")
-                }
-            }) { Text("Save it compressed (.md.gz)") }
-            OutlinedButton(onClick = {
-                scope.launch {
+                perform("Could not empty the log.") {
                     clear()
                     refresh()
                     message = "Log emptied."
                 }
-            }) { Text("Empty the log") }
+            }, enabled = !busy) { Text("Empty the log") }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Text(

@@ -1829,16 +1829,16 @@ class RustChatEngine(
         runCatching { engine?.diagLog(category, event, detail) }
     }
 
-    override suspend fun diagExport(about: String): String = call { diagExport(about) }.getOrDefault("")
+    override suspend fun diagExport(about: String): String = call { diagExport(about) }.getOrThrow()
 
-    override suspend fun diagClear() { call { diagClear() } }
+    override suspend fun diagClear() { call { diagClear() }.getOrThrow() }
 
     override suspend fun setDiagEnabled(on: Boolean) {
+        call { setDiagEnabled(on) }.getOrThrow()
         com.duochat.app.engine.Diag.on = on
-        call { setDiagEnabled(on) }
     }
 
-    override suspend fun diagStatusJson(): String = call { diagStatusJson() }.getOrDefault("{}")
+    override suspend fun diagStatusJson(): String = call { diagStatusJson() }.getOrThrow()
 
     override suspend fun setSecureScreen(on: Boolean) { call { setSecureScreen(on) }.also { requestRefresh() } }
     override suspend fun setSyncMedia(on: Boolean) { call { setSyncMedia(on) }.also { requestRefresh() } }
