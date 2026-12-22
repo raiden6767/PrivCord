@@ -1,15 +1,15 @@
 PrivCord Community & Non-Commercial License (PC-NC)
 Revision: 2026-12-22
-Copyright © 2026 Anand K S (anandks2006) and raiden6767. All rights reserved.
+Copyright © 2026 Anand Krishna K (raiden6767) and Anand K S (anandks2006). All rights reserved.
 Original Project: PrivCord
-Co-Originators, Co-Developers, and Co-Maintainers: Anand K S (anandks2006) and raiden6767
+Co-Originators, Co-Developers, and Co-Maintainers: Anand Krishna K (raiden6767) and Anand K S (anandks2006)
 Official Repository (hosted by raiden6767): https://github.com/raiden6767/PrivCord
 Licensing Contact: both co-maintainers, through the official repository
 
 1. Definitions
 For the purposes of this license:
 "Software" means the PrivCord source code, application, documentation, and other materials owned by either or both Co-Maintainers and distributed under this license.
-"Co-Maintainers" means Anand K S (GitHub: anandks2006) and raiden6767, the co-originators, co-developers, and co-maintainers of PrivCord and the copyright holders of the Software they jointly own.
+"Co-Maintainers" means Anand Krishna K (GitHub: raiden6767) and Anand K S (GitHub: anandks2006), the co-originators, co-developers, and co-maintainers of PrivCord and the copyright holders of the Software they jointly own.
 "Derivative Work" means a modified version, adaptation, extension, or other work based on or incorporating substantial portions of the Software.
 "Commercial Use" means using the Software or a Derivative Work primarily for commercial advantage, monetary compensation, or the operation of a commercial product or service. This includes selling the Software, offering paid access, charging subscription fees, monetizing its functionality, or incorporating it into a commercial product or service.
 "Network Service" means a version of the Software or a Derivative Work operated on a server or otherwise made available to users over a network.
@@ -31,7 +31,7 @@ All permissions granted under this license are conditional upon compliance with 
 Both Co-Maintainers must receive clear and appropriate credit whenever the Software or a Derivative Work is used, modified, built, published, or redistributed.
 Attribution must include:
 Original Project: PrivCord
-Co-Originators, Co-Developers, and Co-Maintainers: Anand K S (https://github.com/anandks2006) and raiden6767 (https://github.com/raiden6767)
+Co-Originators, Co-Developers, and Co-Maintainers: Anand Krishna K (https://github.com/raiden6767) and Anand K S (https://github.com/anandks2006)
 Official Repository (hosted by raiden6767): https://github.com/raiden6767/PrivCord
 The attribution must be reasonably visible and accessible.
 For distributed applications, attribution must appear in at least one appropriate location, such as:
@@ -154,7 +154,7 @@ Unless expressly stated otherwise, a new version does not automatically change t
 14. Contact and Permissions
 For questions, permissions, commercial licensing, or other licensing enquiries, contact both Co-Maintainers through:
 Official Repository: https://github.com/raiden6767/PrivCord
-Anand K S: https://github.com/anandks2006
-raiden6767: https://github.com/raiden6767
+Anand Krishna K (raiden6767): https://github.com/raiden6767
+Anand K S (anandks2006): https://github.com/anandks2006
 
 END OF PRIVCORD COMMUNITY & NON-COMMERCIAL LICENSE

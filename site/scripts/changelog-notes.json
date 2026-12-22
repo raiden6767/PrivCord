@@ -35,6 +35,12 @@
       "areas": ["android"],
       "changed": "Draft retries retain unsaved edits across navigation, late sends preserve newer text, the scheduled queue remains reachable, overlapping shares wait their turn, and interrupted attachment batches report how many files were accepted.",
       "why": "Temporary failures, navigation, and delayed callbacks should not discard new text or silently repeat already accepted attachments."
+    },
+    {
+      "title": "Polish project and website wording",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Project descriptions, contributor credits, citation information and About pages use consistent, clearer wording.",
+      "why": "Documentation and app metadata should present the project consistently."
     }
   ],
   "bd7eb5f": [
@@ -2608,7 +2614,7 @@
     {
       "title": "Desktop About credits both maintainers",
       "areas": ["windows", "linux"],
-      "changed": "The desktop About section now uses the same Created by label as Android and names raiden6767 and Anand K S.",
+      "changed": "The desktop About section now uses the same Created by label as Android and credits both maintainers.",
       "why": "People see consistent project credit across desktop and Android."
     }
   ],
@@ -2616,7 +2622,7 @@
     {
       "title": "Android About credits both maintainers",
       "areas": ["android"],
-      "changed": "The Android About section now says Created by raiden6767 and Anand K S.",
+      "changed": "The Android About section now credits both maintainers under Created by.",
       "why": "The app release gives both project maintainers visible credit."
     }
   ],
@@ -2624,7 +2630,7 @@
     {
       "title": "Project metadata lists both maintainers",
       "areas": ["android", "windows", "linux"],
-      "changed": "Citation and package metadata now list Anand K S and raiden6767 as project collaborators.",
+      "changed": "Citation and package metadata now acknowledge both project collaborators.",
       "why": "Release and package metadata should reflect the people who co-developed and maintain PrivCord."
     }
   ],
@@ -2632,7 +2638,7 @@
     {
       "title": "Document PrivCord as a collaborative project",
       "areas": ["android", "windows", "linux"],
-      "changed": "The README, credits file, and website now describe PrivCord as conceived, developed, and maintained by Anand K S and raiden6767; the repository host is identified separately.",
+      "changed": "The README, credits file, and website now describe PrivCord as a collaboratively conceived, developed, and maintained project; the repository host is identified separately.",
       "why": "Project history and public contributor credit should not imply that repository hosting represents sole authorship."
     }
   ],

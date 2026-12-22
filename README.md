@@ -359,7 +359,7 @@ educational and research use is permitted; commercial use needs written permissi
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 
-**PrivCord is a collaborative project conceived, developed, and maintained by [Anand K S](https://github.com/anandks2006)
-and [raiden6767](https://github.com/raiden6767).** The repository is hosted by raiden6767.
+**PrivCord was conceived and developed collaboratively by [Anand Krishna K (raiden6767)](https://github.com/raiden6767)
+and [Anand K S (anandks2006)](https://github.com/anandks2006), who continue to maintain it.** Anand Krishna K hosts the official repository.
 If you use, modify or redistribute this code, keep the attribution notices and follow the credit terms in
 [LICENSE](LICENSE) and [NOTICE](NOTICE).

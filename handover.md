@@ -11,7 +11,7 @@ A private peer-to-peer messenger (formerly DuoChat / DuoCord).
 - Pages: Features, How it works, Architecture, Screens, Compare, FAQ, About, Donate. Each has a real URL and prerendered HTML (`site/scripts/pages.mjs`).
 
 ## Repo and tooling facts
-- The GitHub MCP tools only accept `anandkrishna1900/privcord`. Git remotes show `raiden6767/PrivCord`.
+- Use the canonical GitHub repository, `raiden6767/PrivCord`, and verify the target branch before pushing.
 - Work on a branch from `origin/main`, push once, open a draft PR, then merge.
 - The permission classifier has sometimes refused `merge_pull_request`. Do not work around it; ask the user to say "merge N".
 - Android Kotlin only compiles in CI (not locally). Disk is tight (about 3 GB), so use `CARGO_INCREMENTAL=0`.

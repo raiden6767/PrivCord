@@ -86,4 +86,4 @@ more than once. A change that only touches `site/` or root-level `.md` files doe
 
 PrivCord is source-available under the PC-NC license (see [LICENSE](LICENSE), [NOTICE](NOTICE) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md)). By contributing you agree your contribution may be distributed under
-it, and that attribution to both project co-maintainers, Anand K S (anandks2006) and raiden6767, is kept as described in [NOTICE](NOTICE).
+it, and that attribution to both project co-maintainers, Anand Krishna K (raiden6767) and Anand K S (anandks2006), is kept as described in [NOTICE](NOTICE).
