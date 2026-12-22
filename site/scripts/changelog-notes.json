@@ -1,4 +1,30 @@
 {
+  "privcord-functional-fixes-dec22": [
+    {
+      "title": "Android media previews recover from missing files and playback failures",
+      "areas": ["android"],
+      "changed": "Video and voice-note previews offer a retry when a file cannot be loaded; media playback and full-size photo errors recover instead of leaving an endless spinner or broken player.",
+      "why": "A temporary storage or playback error should not leave the chat stuck."
+    },
+    {
+      "title": "Backups and diagnostics report actual results",
+      "areas": ["android", "windows", "linux"],
+      "changed": "Android waits for a successful backup write, cleans incomplete new files, and guards overlapping picker operations. Desktop avoids using a previous engine's backup or diagnostic result, and both platforms report read or operation failures with retry options.",
+      "why": "A cancelled or failed save should not look like a completed backup or diagnostic operation."
+    },
+    {
+      "title": "Desktop connection and contact actions keep the right context",
+      "areas": ["windows", "linux"],
+      "changed": "Server edits, manual connections, chat requests, contact drafts, and delivery or storage panels keep the current device and conversation state instead of showing stale results or repeating pending operations.",
+      "why": "An older asynchronous result should never replace a newer choice."
+    },
+    {
+      "title": "Attachment saves and update prompts remain usable",
+      "areas": ["windows", "linux"],
+      "changed": "Attachment previews discard revoked image URLs, distinguish read errors from missing files, and prevent overlapping save dialogs. Windows update prompts keep keyboard focus and stay visible while the installer is being prepared.",
+      "why": "Saving, retrying, or installing should have clear feedback and not start duplicate requests."
+    }
+  ],
   "bd7eb5f": [
     {
       "title": "Direct media sync completes more reliably",

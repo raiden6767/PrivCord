@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ContactView, GroupView } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { Avatar } from './Avatar';
@@ -29,6 +29,12 @@ export function DetailsPanel({
 }) {
   const name = person?.name ?? group?.name ?? '';
   const [requests, setRequests] = useState<Record<string, { pending?: boolean; sent?: boolean; error?: string }>>({});
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current += 1;
+    setRequests({});
+    return () => { generation.current += 1; };
+  }, [engine]);
   useEffect(() => {
     setRequests((old) => {
       const acknowledged = contacts.filter((contact) => contact.chatRequested && old[contact.uid]?.sent);
@@ -40,12 +46,13 @@ export function DetailsPanel({
   }, [contacts, requests]);
   async function requestChat(uid: string) {
     if (!engine || requests[uid]?.pending || requests[uid]?.sent) return;
+    const started = generation.current;
     setRequests((old) => ({ ...old, [uid]: { pending: true } }));
     try {
       await engine.requestChat(uid);
-      setRequests((old) => ({ ...old, [uid]: { sent: true } }));
+      if (started === generation.current) setRequests((old) => ({ ...old, [uid]: { sent: true } }));
     } catch (error) {
-      setRequests((old) => ({ ...old, [uid]: { error: error instanceof Error ? error.message : 'Could not request a chat.' } }));
+      if (started === generation.current) setRequests((old) => ({ ...old, [uid]: { error: error instanceof Error ? error.message : 'Could not request a chat.' } }));
     }
   }
   return (

@@ -1184,11 +1184,17 @@ private fun FileContent(
     }
     // Video: read from the encrypted database into memory and played from there, with a poster frame, in place when
     // tapped. Nothing decrypted is written to the phone's storage; the bytes go when the bubble leaves the screen.
-    val videoBytes by produceState<ByteArray?>(null, message.messageId, arrived, wanted) {
+    var videoFailed by remember(message.messageId) { mutableStateOf(false) }
+    var videoReload by remember(message.messageId) { mutableStateOf(0) }
+    val videoBytes by produceState<ByteArray?>(null, message.messageId, arrived, wanted, videoReload) {
+        value = null
+        videoFailed = false
         if (!isVideo || !arrived || !wanted) return@produceState
         value = loadArrivedBytes(loadFile, message.messageId)
+        videoFailed = value == null
     }
     val poster by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, videoBytes) {
+        value = null
         val f = videoBytes ?: return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -1214,7 +1220,8 @@ private fun FileContent(
             }.getOrNull()
         }
     }
-    var playing by remember { mutableStateOf(false) }
+    var playing by remember(message.messageId) { mutableStateOf(false) }
+    var videoPlaybackFailed by remember(message.messageId) { mutableStateOf(false) }
     val mediaShape = RoundedCornerShape(12.dp)
     Column {
         when {
@@ -1243,7 +1250,12 @@ private fun FileContent(
             }
             isVideo && wanted -> Box(
                 Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 280.dp).clip(mediaShape).background(Color.Black)
-                    .combinedClickable(onClick = { if (videoBytes != null) playing = true }, onLongClick = onLongPress),
+                    .combinedClickable(onClick = {
+                        if (videoBytes != null) {
+                            videoPlaybackFailed = false
+                            playing = true
+                        }
+                    }, onLongClick = onLongPress),
                 contentAlignment = Alignment.Center,
             ) {
                 val file = videoBytes
@@ -1252,18 +1264,39 @@ private fun FileContent(
                         factory = { c ->
                             androidx.media3.ui.PlayerView(c).apply {
                                 player = androidx.media3.exoplayer.ExoPlayer.Builder(c).build().also { p ->
+                                    p.addListener(object : androidx.media3.common.Player.Listener {
+                                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                            videoPlaybackFailed = true
+                                            playing = false
+                                        }
+                                    })
                                     p.setMediaSource(memoryMediaSource(file))
                                     p.prepare()
                                     p.playWhenReady = true
                                 }
                             }
                         },
-                        onRelease = { it.player?.release() },
+                        onRelease = { view ->
+                            val player = view.player
+                            view.player = null
+                            player?.release()
+                        },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 280.dp),
                     )
                 } else {
                     poster?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
-                    if (file == null) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = Color.White)
+                    if (file == null) {
+                        if (videoFailed) {
+                            androidx.compose.material3.TextButton(onClick = { videoReload++ }) {
+                                Text("Video could not be loaded. Try again", color = Color.White)
+                            }
+                        } else CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = Color.White)
+                    }
+                    else if (videoPlaybackFailed) {
+                        Surface(color = Color.Black.copy(alpha = 0.65f), contentColor = Color.White, shape = mediaShape) {
+                            Text("Video could not be played. Tap to retry", modifier = Modifier.padding(8.dp))
+                        }
+                    }
                     else Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.45f), contentColor = Color.White) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", modifier = Modifier.padding(10.dp).size(36.dp))
                     }
@@ -1341,7 +1374,16 @@ private fun PhotoViewer(
     onClose: () -> Unit,
 ) {
     // Full-size copy, decoded only while the viewer is open.
-    val full by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { load() } }
+    val full by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null) {
+        value = try {
+            withContext(Dispatchers.IO) { load() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The existing thumbnail remains usable if the full-size decode fails.
+            null
+        }
+    }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -2196,8 +2238,14 @@ private var nowPlaying: java.lang.ref.WeakReference<androidx.media3.exoplayer.Ex
 private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Color, loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?) {
     val context = LocalContext.current
     // Read from the encrypted database into memory and played from there: nothing decrypted is written to storage.
-    val file by produceState<ByteArray?>(null, messageId, arrived) {
+    var loadFailed by remember(messageId) { mutableStateOf(false) }
+    var reload by remember(messageId) { mutableStateOf(0) }
+    val file by produceState<ByteArray?>(null, messageId, arrived, reload) {
+        value = null
+        loadFailed = false
+        if (!arrived) return@produceState
         value = loadArrivedBytes(loadFile, messageId)
+        loadFailed = value == null
     }
     var player by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -2212,11 +2260,19 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
         val f = file ?: return@produceState
         if (value == null) value = WaveformDecoder.peaks(f, WAVE_BARS)?.also { waveformCache[messageId] = it }
     }
+    fun clearPlayer() {
+        val previous = player
+        player = null
+        if (nowPlaying?.get() === previous) nowPlaying = null
+        previous?.release()
+        isPlaying = false
+        seekable = false
+        pendingSeek = null
+        duration = 0
+        position = 0
+    }
     androidx.compose.runtime.DisposableEffect(file) {
-        onDispose {
-            player?.release(); player = null; isPlaying = false
-            seekable = false; pendingSeek = null; duration = 0; position = 0
-        }
+        onDispose { clearPlayer() }
     }
     // Follows the playhead every frame while playing, so the bar glides instead of stepping.
     LaunchedEffect(isPlaying) {
@@ -2259,6 +2315,8 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     isPlaying = false
                     Toast.makeText(context, "This voice note can't be played", Toast.LENGTH_SHORT).show()
+                    // Retrying must prepare a fresh player, not toggle a failed one.
+                    scope.launch { if (player === p) clearPlayer() }
                 }
             })
             p.setMediaSource(memoryMediaSource(f))
@@ -2291,7 +2349,10 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                 color = color.copy(alpha = 0.16f), contentColor = color, modifier = Modifier.size(playSize),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (file == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = color)
+                    if (file == null) {
+                        if (!loadFailed) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = color)
+                        else Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    }
                     else androidx.compose.animation.AnimatedContent(targetState = isPlaying, transitionSpec = { Motion.swap() }, label = "play") { playingNow ->
                         Icon(
                             if (playingNow) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -2352,6 +2413,11 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
                     (if (speed == 1.5f) "1.5" else speed.toInt().toString()) + "x",
                     style = MaterialTheme.typography.labelMedium, color = color.copy(alpha = 0.85f),
                 )
+            }
+        }
+        if (loadFailed) {
+            androidx.compose.material3.TextButton(onClick = { reload++ }) {
+                Text("Voice note could not be loaded. Try again", color = color)
             }
         }
     }

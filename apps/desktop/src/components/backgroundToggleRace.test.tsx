@@ -7,9 +7,10 @@ import { baseState, fakeEngine } from '../test/fakeEngine';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const pending = vi.hoisted(() => new Map<string, (r: unknown)=>void>());
+const failRead = vi.hoisted(() => ({ on: false }));
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (cmd: string) => cmd === 'background_settings'
-    ? {closeToTray:false, startAtLogin:false}
+    ? failRead.on ? Promise.reject(new Error('Could not read settings')) : {closeToTray:false, startAtLogin:false}
     : cmd.startsWith('set_') ? new Promise(r=>pending.set(cmd,r)) : null,
 }));
 vi.mock('../config', async (original) => ({ ...(await original<typeof import('../config')>()), isTauri: () => true }));
@@ -33,4 +34,21 @@ it('preserves both background switch values when native saves finish later', asy
     expect(login.getAttribute('aria-checked')).toBe('true');
     expect(tray.getAttribute('aria-checked')).toBe('true');
   } finally {act(()=>root.unmount());host.remove();}
+});
+
+it('shows a retry if the desktop background settings cannot be loaded', async () => {
+  const { SettingsDialog } = await import('./SettingsDialog');
+  const host=document.createElement('div'); document.body.appendChild(host);
+  const root=createRoot(host); const state=baseState();const noop=()=>undefined;
+  const settle=()=>act(async()=>{for(let i=0;i<4;i++) await new Promise(r=>setTimeout(r,0));});
+  try {
+    failRead.on = true;
+    await act(async()=>root.render(<SettingsDialog open initialSection="notifications" onClose={noop} settings={parseSettings(null)} state={state} engine={fakeEngine(state, {insight: async()=>({items:[], verdict:{ok:true,text:""}})})} updateSettings={noop} onOpenNuke={noop} onOpenClearChats={noop} onOpenRecovery={noop} />));
+    await settle();
+    expect(document.querySelector('#keep-running')?.textContent).toContain('Could not load background settings');
+    failRead.on = false;
+    await act(async()=>Array.from(document.querySelectorAll<HTMLButtonElement>('#keep-running button')).find(b=>b.textContent==='Retry')!.click());
+    await settle();
+    expect(document.querySelector('[aria-label="Keep running in the tray"]')).not.toBeNull();
+  } finally {failRead.on=false;act(()=>root.unmount());host.remove();}
 });
