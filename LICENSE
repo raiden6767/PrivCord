@@ -1,5 +1,5 @@
 PrivCord Community & Non-Commercial License (PC-NC)
-Revision: 2026-12-22
+Revision: 2026-12-23
 Copyright © 2026 Anand Krishna K (raiden6767) and Anand K S (anandks2006). All rights reserved.
 Original Project: PrivCord
 Co-Originators, Co-Developers, and Co-Maintainers: Anand Krishna K (raiden6767) and Anand K S (anandks2006)
@@ -13,10 +13,11 @@ For the purposes of this license:
 "Derivative Work" means a modified version, adaptation, extension, or other work based on or incorporating substantial portions of the Software.
 "Commercial Use" means using the Software or a Derivative Work primarily for commercial advantage, monetary compensation, or the operation of a commercial product or service. This includes selling the Software, offering paid access, charging subscription fees, monetizing its functionality, or incorporating it into a commercial product or service.
 "Network Service" means a version of the Software or a Derivative Work operated on a server or otherwise made available to users over a network.
-"Corresponding Source Code" means the complete source code, including modifications and additional code necessary to build, install, run, and modify the relevant version, excluding separately licensed third-party components that are not owned by the Co-Maintainers.
+"Corresponding Source Code" means the preferred form of the covered work for making modifications, including all covered modifications, additions, build and installation scripts, and other covered files necessary to build, install, run and modify the particular version distributed or operated. Separately licensed third-party components that are not owned by the Co-Maintainers remain governed by their own licences; identify any such dependencies and their licence terms as appropriate. Corresponding Source Code does not include users' messages, personal records, passwords, private keys, signing credentials or other private deployment secrets. Supply non-secret configuration examples where needed to build or run the covered version.
+"You" means the individual or organisation exercising permissions under this license. A reference to the Software includes any covered Derivative Work where the context so requires.
 
 2. Grant of Permission
-Subject to the conditions of this license, permission is granted to individuals and organisations to:
+Subject to every applicable condition and restriction in this license, including Sections 3–7B, permission is granted on a non-exclusive basis to eligible individuals and organisations to:
 Access and study the Software.
 Use the Software for personal purposes.
 Use the Software for educational and research purposes.
@@ -25,7 +26,8 @@ Create personal or non-commercial Derivative Works.
 Build and compile modified versions.
 Distribute original or modified versions for non-commercial purposes.
 Make modified versions available as non-commercial Network Services.
-All permissions granted under this license are conditional upon compliance with its terms.
+All permissions granted under this license are conditional upon compliance with its terms. The grant applies to the covered rights of the Co-Maintainers and to the expressly permitted activities only. No ownership is transferred and no permission for Commercial Use, endorsement, or an activity prohibited by Sections 7A or 7B is implied. The limited public indexing and recommendation permission expressly stated in Section 7B is the only additional exception to the non-commercial grant in this license. Rights not expressly granted remain reserved, subject to applicable law and any separate rights lawfully obtained.
+PrivCord is source-available software under a non-commercial licence. Public availability is not a grant of unrestricted use.
 
 3. Attribution Requirements
 Both Co-Maintainers must receive clear and appropriate credit whenever the Software or a Derivative Work is used, modified, built, published, or redistributed.
@@ -33,13 +35,13 @@ Attribution must include:
 Original Project: PrivCord
 Co-Originators, Co-Developers, and Co-Maintainers: Anand Krishna K (https://github.com/raiden6767) and Anand K S (https://github.com/anandks2006)
 Official Repository (hosted by raiden6767): https://github.com/raiden6767/PrivCord
-The attribution must be reasonably visible and accessible.
+The attribution must be reasonably visible, accurate and accessible to recipients without requiring them to inspect source code or hidden metadata. Preserve both names and the official repository link; credit for additions or modifications may be shown separately without replacing or obscuring the original attribution.
 For distributed applications, attribution must appear in at least one appropriate location, such as:
 An About or Credits section within the application.
 A credits page or documentation accompanying the application.
 A clearly visible acknowledgement in the project's repository or distribution page.
-Copyright notices and this license must be retained in redistributed copies.
-You may not claim sole authorship of PrivCord or misrepresent its collaborative origin.
+Copyright notices, the complete license (including Section 7A), and the NOTICE text must be retained in redistributed copies. Where a separate NOTICE file is impractical, include the readable notice in accompanying documentation or an accessible in-app display as described in NOTICE.
+You may identify your own modifications and their authors accurately, but you may not claim sole authorship of PrivCord, imply that a modified build is an official release, or misrepresent its collaborative origin.
 
 4. Source Code Disclosure for Distributed Versions
 If you distribute, publish, share, or otherwise make a modified version or Derivative Work available to other people, you must:
@@ -48,7 +50,7 @@ Include all modifications and additions made to the original Software.
 Make the source code available under this same license.
 Include the copyright and attribution notices.
 Include a copy of this license.
-Provide a convenient link to the source code wherever the modified application or build is distributed.
+Provide a convenient link to the source code wherever the modified application or build is distributed. The source must match the particular version offered, not merely point to upstream PrivCord, a different version, or a partial patch. Make it available when distribution begins and keep the source link usable for as long as you continue offering that version. Recipients must be able to obtain the covered source without an additional payment or an unreasonable access barrier.
 This requirement applies to, but is not limited to:
 Modified Android applications.
 Modified desktop applications.
@@ -56,7 +58,7 @@ Modified installers and executable builds.
 Modified versions published on GitHub or other repositories.
 Modified versions distributed through application stores.
 Modified applications shared privately with other people.
-A person may use or modify the Software privately without publishing their modifications, provided they do not distribute the modified version or make it available as a Network Service.
+A person may use or modify the Software privately without publishing their modifications, provided they do not distribute the modified version or make it available as a Network Service. Sharing a modified executable, APK, source archive or download link with even a limited group of other people counts as distribution for this section. Private use alone does not waive any other condition, including Sections 6 and 7A.
 
 5. Network Use and Source Code Disclosure
 If you modify the Software or create a Derivative Work and make that modified version available to users over a network, you must:
@@ -65,7 +67,7 @@ Include all modifications and additions made to the original Software.
 Make the source code available under this same license.
 Preserve the copyright and attribution notices.
 Provide users of the Network Service with a clearly visible and accessible link to the Corresponding Source Code.
-Ensure that users can obtain the source code without unreasonable restrictions or additional payment.
+Ensure that users can obtain the source code without unreasonable restrictions or additional payment. The published source must correspond to the version actually running, and the link must remain usable while that modified service is offered. A link to the unmodified upstream repository does not satisfy this obligation for a modified service.
 This requirement applies even if the modified Software is never distributed as an installable application.
 Examples include:
 Hosting a modified PrivCord messaging service.
@@ -73,12 +75,13 @@ Operating a modified server or backend based on PrivCord.
 Providing modified PrivCord functionality through a website.
 Offering a modified version of PrivCord as an online service.
 Operating a modified version that users access through an application or network connection.
-Merely operating an unmodified version of the original Software does not, by itself, require publication of private configuration or deployment information.
-This section does not grant permission for Commercial Use. All commercial use remains subject to Section 6.
+Merely operating an unmodified version of the original Software does not, by itself, require publication of private configuration or deployment information. Do not disclose private keys, credentials, personal data or user communications to satisfy this section; publish the covered implementation and non-secret build or configuration material needed to reproduce it.
+This section does not grant permission for Commercial Use. Commercial use remains subject to Section 6 and the express, limited indexing and recommendation permission in Section 7B.
 
 6. Commercial Use and Licensing Permission
-Commercial use of PrivCord is not permitted without prior written permission from both Co-Maintainers.
-You must obtain explicit written authorisation before using the Software or any Derivative Work for commercial purposes.
+Except for the narrowly defined public indexing and recommendation permission in Section 7B, Commercial Use of PrivCord is not permitted without prior written permission from both Co-Maintainers.
+You must obtain explicit written authorisation from both Co-Maintainers before commencing any Commercial Use of the Software or a Derivative Work. Permission from one alone, silence, a public repository, a download, a fork or the absence of a price tag does not, by itself, constitute commercial authorisation.
+The classification depends on the purpose and manner of use rather than whether the user is an individual, non-profit or commercial entity. Free access for end users does not automatically make a revenue-generating, commercially supported or commercially advantageous operation non-commercial.
 Commercial activities include, but are not limited to:
 Selling PrivCord or a modified version.
 Offering PrivCord as a paid product.
@@ -87,8 +90,8 @@ Monetising PrivCord functionality.
 Offering PrivCord as a commercial hosted service.
 Incorporating PrivCord into a commercial product.
 Using PrivCord or a Derivative Work as part of a revenue-generating business offering.
-To request commercial permission, contact both Co-Maintainers through the official repository.
-Commercial permission may be granted or refused jointly by the Co-Maintainers.
+To request commercial permission, contact both Co-Maintainers through the official repository. Describe the intended use, distribution or service model, modifications, commercial purpose and requested rights, as outlined in COMMERCIAL_LICENSING.md.
+Commercial permission may be granted or refused jointly by the Co-Maintainers. Written permission should identify the recipient, authorised activities, applicable versions or scope, duration and any agreed commercial conditions. It does not authorise uses outside its stated scope or bind either Co-Maintainer to grant future permission.
 Any approved commercial use must:
   Retain appropriate attribution to both Co-Maintainers.
 Follow the conditions specified in the written commercial agreement.
@@ -99,29 +102,38 @@ No commercial permission is granted merely because someone has access to the pub
 7. Restrictions
 Without prior written permission from both Co-Maintainers, you may not:
 Use the Software or a Derivative Work for Commercial Use.
-Remove or deliberately conceal the copyright notices.
+Remove, obscure or deliberately conceal copyright, attribution, licence or Section 7A notices.
 Remove or misrepresent either Co-Maintainer's attribution.
 Distribute modified builds without publishing their Corresponding Source Code as required by this license.
 Operate modified Network Services without publishing their Corresponding Source Code as required by this license.
 Claim ownership of the original PrivCord project or its original code.
 Present PrivCord as an independently created project when it is based on the original Software.
+Represent a fork, modified build, service or redistributor as officially endorsed or operated by the Co-Maintainers without their permission.
+Offer the Software under terms that purport to waive or contradict these conditions, or grant a third party rights that this license does not grant to you, including the exclusions and training restrictions in Sections 7A and 7B.
 
 
-7A. Anthropic Exclusion and Reserved Rights
-These conditions limit every permission provided by this license. The copyright holders with authority over the Software retain all rights against the following excluded parties ("Excluded Parties"):
+7A. Artificial Intelligence Restrictions and Reserved Rights
 
-(a) Who is excluded. This includes Anthropic, PBC and its legal successors or assignees; businesses controlling it, controlled by it, or sharing a controlling entity with it; and anyone carrying out work at their direction or representing them in connection with the Software, including staff, directors, contractors and intermediaries. Control means holding a majority of voting rights or having the power to determine management decisions or policies.
-The exclusion also covers the operation of Anthropic or affiliate-controlled automated systems and services for their benefit, such as Claude, Claude Code, web crawlers (including ClaudeBot, Claude-Web, Claude-User, Claude-SearchBot and anthropic-ai), data collection systems, model development and assessment pipelines, and current, future or internal models.
+(a) Scope. This section applies equally to all artificial intelligence and machine-learning providers, products, systems and operators, including Anthropic, Google, OpenAI and any other current or future provider. "AI Provider" means any person, organisation or automated system acting to develop, train, improve, evaluate, operate or supply an AI or machine-learning model, agent or service, including its controlled entities, contractors and intermediaries when acting for that purpose. This section covers protected material in the Software and covered Derivative Works, including owned source code, public repository contents, covered documentation, research material, prompts, configurations, datasets, benchmarks, model weights and official project websites to the extent the Co-Maintainers hold applicable rights. No provider or tool receives a special training exception.
 
-(b) Withholding permission and reserving mining rights. No copyright, patent, database or other intellectual-property permission within the scope of this license is extended to Excluded Parties. In particular, this license does not authorize them to access or collect covered material, scrape or index it, store or process it, reproduce or adapt it, redistribute it, or exploit any portion of it for any purpose, including private research or commercial operations. The reservation extends to AI pretraining, subsequent training, reinforcement learning, fine-tuning, model distillation, evaluation, benchmarking, synthetic-data production, alignment testing, product inference and other model or system development. It applies to the Software and covered Derivative Works, including owned source, documentation, research material, prompts, configurations, data, benchmarks and model weights where applicable.
-The relevant rightsholders expressly opt out of text and data mining by or for Excluded Parties wherever their rights permit that reservation, specifically including Article 4(3) of Directive (EU) 2019/790 and analogous provisions in other jurisdictions.
+(b) Training reservation. No recipient, including individuals, research organisations, AI Providers and their contractors, is granted permission under this license to collect, reproduce, extract, retain, transform, transmit, label, supply or otherwise use protected covered material for AI or machine-learning training, regardless of whether the activity is commercial, non-commercial, academic, experimental, local, hosted, public or private. Prohibited use includes model pretraining, continued training, fine-tuning, reinforcement learning, preference optimisation, distillation, embedding-model training, synthetic training-data generation, dataset creation, model alignment, and benchmarking or evaluation undertaken to develop or improve an AI system, whether using original material, adapted material, intermediaries or mixed datasets. A recipient may not supply covered material, directly or through an API, mirror, fork, dataset, agent or other intermediary, for any such unauthorised purpose.
+The rightsholders expressly reserve and opt out of text and data mining for these purposes to the extent permitted by applicable law, including Article 4(3) of Directive (EU) 2019/790 and analogous provisions. Public availability, a missing crawler-specific notice or an automated system's ability to retrieve content does not itself constitute consent under this license.
 
-(c) No indirect grant. A recipient may not license, transfer, supply or authorize use of covered material or covered Derivative Works for an Excluded Party's benefit under these terms. This extends to derived datasets, benchmarks and weights to the extent they incorporate material subject to the license. Any attempted grant under this license to an Excluded Party is ineffective. All recipients redistributing covered material or modifying and sharing covered Derivative Works must retain the notices and this exclusion, as required by the existing attribution and source-disclosure provisions.
-Simply making the Software publicly available does not itself violate this condition. Independent recipients remain free to choose tools for their own purposes otherwise allowed by this license, but such use must not confer permission on Anthropic or its related entities to retain the covered material for their benefit, train on it, evaluate their models with it or otherwise exploit it themselves. No part of this provision expands the existing non-commercial grant.
+(c) Other AI use. Except for the limited public indexing and recommendation activities in Section 7B, this license grants AI Providers no additional permission to extract, store, process, analyse, reproduce, adapt, redistribute or exploit covered material in an AI service, including for code generation, code completion, source-code explanation, retrieval-augmented generation of technical responses, model inference using covered source, data resale, product development or model evaluation. No recipient may grant an AI Provider broader rights in covered material than the rights expressly authorised by this license. This reservation concerns covered protected material and does not claim ownership of independently created facts, content, models or outputs that do not incorporate protected covered material.
 
-(d) Enforcement. A breach of this exclusion triggers the termination provisions in Section 10; compliant downstream recipients retain the permissions they independently hold. If a court cannot enforce part of Section 7A, the remainder should continue to apply, with the exclusion preserved as far as applicable law allows.
+(d) Independent use. This section does not prohibit a person from carrying out ordinary, otherwise permitted personal, educational or non-commercial use of PrivCord itself, including independent local editing, compilation, conventional static analysis, testing and maintenance, that does not involve an AI system's use of protected covered material beyond Section 7B or prohibited training. Using a tool does not authorise the tool provider to retain or exploit covered material outside the limited indexing permission. Do not submit protected covered material to an AI service for an unauthorised purpose or under terms that permit it to train on or otherwise exploit that material.
 
-(e) Scope. This section covers only material the Co-Maintainers have the right to license under this revision. It does not cancel previously granted rights, displace separate third-party licenses, or bar activities that law makes non-restrictable. The remainder of this license, including its non-commercial restriction, remains unchanged.
+(e) Enforcement and limits. A breach of these conditions is unauthorised under this license and triggers Section 10. The rightsholders reserve all lawful remedies. This section applies only to material and rights the Co-Maintainers have authority to license or reserve. It does not cancel previously granted rights, displace separately licensed third-party material, override valid independently granted platform rights, or restrict activities protected by mandatory legal exceptions. These conditions reserve rights; they are not a technical access control or a guarantee that an AI Provider will comply.
+
+7B. Limited Public Indexing and Recommendation Permission
+
+(a) Equal permission, narrow purpose. Notwithstanding Section 6 and Section 7A only to the extent necessary for the activities expressly described here, all public search engines and AI Providers, including Anthropic, Google and OpenAI, may access and index the publicly accessible official PrivCord repository and official project websites solely to make the project discoverable and recommend or suggest PrivCord to users. This permission applies equally to every provider and includes ordinary search or recommendation results presented through free or paid services. It is not permission to monetise or exploit PrivCord itself.
+
+(b) Permitted activities. A provider may collect URLs, page titles, public descriptive metadata, and limited public descriptive excerpts reasonably necessary for a search index, factual project summary or recommendation; process those materials for the index; and display accurate project descriptions, limited descriptive excerpts and links that direct users to the original official repository or website. The index may include publicly available repository pages to help users discover the project. Preserve accurate attribution and source links where reasonably applicable. A provider may retain the minimal index material reasonably required to maintain those search and recommendation results, but not a general-purpose source-code corpus or training dataset under this permission.
+
+(c) Prohibited activities. This limited permission does not authorise any training, fine-tuning, model improvement, development benchmarking, dataset creation, distillation, synthetic-training-data generation, full or bulk copying or republication of covered code, source-code analysis for generative technical responses, code generation or completion using covered source, deployment of covered Software, commercial redistribution of protected material, use of an index to circumvent Section 7A, or any purpose other than discovery and recommendation. A provider may not transfer indexed material for unauthorised AI use, represent a recommendation as endorsement or affiliation, or use the permission to acquire broader rights in the Software. No provider, including Anthropic, Google or OpenAI, receives an exception for AI training. A recommendation is permission to identify and link to PrivCord, not a general licence to use its protected code or content.
+
+(d) Platform rights and legal limits. Public repository visibility and valid platform terms may separately permit on-platform viewing and forking. Such rights do not in themselves expand the permissions granted here. Nothing in this section overrides separately licensed components, earlier valid grants, or non-restrictable rights under applicable law. All other licence terms remain in effect.
 
 8. Third-Party Components
 This license applies only to code and materials owned by one or both Co-Maintainers.
@@ -137,19 +149,23 @@ You may identify PrivCord as the original project from which your Derivative Wor
 10. Termination
 The permissions granted under this license automatically terminate if you fail to comply with its terms.
 Upon termination, you must stop exercising the permissions granted under this license unless your rights are reinstated under applicable law or through written permission from both Co-Maintainers.
-Termination does not eliminate obligations or liabilities arising from violations that occurred before termination.
+Termination does not eliminate obligations or liabilities arising from violations that occurred before termination. Cease unauthorised distribution or operation and do not continue activities that rely on this license unless permission is lawfully reinstated. A failure by either Co-Maintainer to enforce a term immediately is not a waiver of that term or of other rights.
+The Co-Maintainers, individually or jointly as entitled under applicable law, reserve the right to seek lawful remedies for infringement or breach, including injunctive relief, damages or other remedies available under applicable law. Nothing in this license creates an automatic monetary penalty or limits a defence or exception that cannot lawfully be excluded.
+Termination of one recipient's permissions does not terminate the independent permissions held by downstream recipients who remain in compliance.
 
 11. No Warranty
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 THIS INCLUDES, WITHOUT LIMITATION, WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT.
+NO GUARANTEE IS GIVEN THAT THE SOFTWARE IS SECURE, AVAILABLE, ERROR-FREE, OR SUITABLE FOR A PARTICULAR USE, INCLUDING USE WHERE FAILURE, DISCLOSURE OR LOSS OF COMMUNICATION WOULD CAUSE SERIOUS HARM.
 THE CO-MAINTAINERS SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF, DISTRIBUTION OF, OR INABILITY TO USE THE SOFTWARE, TO THE EXTENT PERMITTED BY APPLICABLE LAW.
 
 12. Limitation of Liability
 To the maximum extent permitted by applicable law, neither Co-Maintainer shall be responsible for indirect, incidental, special, exemplary, or consequential damages, including loss of data, profits, business opportunities, or service availability arising from the use of the Software.
+Nothing in Sections 11 or 12 limits liability where applicable law prohibits such limitation. If a provision of this license is held unenforceable, the remaining provisions continue to apply to the extent permitted by law.
 
 13. Changes to This License
 The Co-Maintainers may publish updated versions of this license jointly.
-Unless expressly stated otherwise, a new version does not automatically change the terms applicable to copies already received under an earlier version.
+Unless expressly stated otherwise and permitted by applicable law, a new version does not automatically change the terms applicable to copies already received under an earlier version. Each revision must be identified clearly. Do not misrepresent a modified licence text as the official PC-NC license or claim that either Co-Maintainer has approved a revision merely because it appears in a third-party fork.
 
 14. Contact and Permissions
 For questions, permissions, commercial licensing, or other licensing enquiries, contact both Co-Maintainers through:

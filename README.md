@@ -355,7 +355,8 @@ connection codes (`RUST1:`) only work between two Rust builds.
 ## License and credit
 
 PrivCord is distributed under the **PrivCord Community & Non-Commercial License (PC-NC)**. Personal,
-educational and research use is permitted; commercial use needs written permission. See
+educational and research use is permitted; commercial use generally requires written permission from both maintainers.
+Sections 7A–7B reserve AI training and other AI exploitation rights equally against all providers, including Anthropic, Google and OpenAI, while allowing limited public indexing and recommendation. See
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 

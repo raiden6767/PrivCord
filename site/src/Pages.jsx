@@ -425,7 +425,7 @@ export function AboutPage({ Go, repo }) {
             </article>
             <article className="fcard plain">
               <h3>Licence</h3>
-              <p>The source is public and free for personal, educational and research use under the PC-NC licence. Commercial use requires written permission from both co-maintainers. PrivCord is source-available, not OSI-approved open source. Read the full licence in the repository.</p>
+              <p>The source is public and free for personal, educational and research use under the PC-NC licence. Commercial use generally requires written permission from both co-maintainers. The licence prohibits AI training and broader AI use equally across all providers, including Anthropic, Google and OpenAI, while permitting limited public indexing and recommendations. PrivCord is source-available, not OSI-approved open source. Read the full licence in the repository.</p>
             </article>
             <article className="fcard plain">
               <h3>What we promise, and what we don't</h3>

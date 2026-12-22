@@ -39,8 +39,8 @@
     {
       "title": "Polish project and website wording",
       "areas": ["android", "windows", "linux"],
-      "changed": "Project descriptions, contributor credits, citation information and About pages use consistent, clearer wording.",
-      "why": "Documentation and app metadata should present the project consistently."
+      "changed": "Project descriptions, contributor credits, citation information and About pages use consistent, clearer wording. The licence details permitted uses, equal restrictions on AI training and broader AI use, and limited public indexing and recommendation permissions.",
+      "why": "Project documentation and licence permissions should be clear and consistent."
     }
   ],
   "bd7eb5f": [

@@ -2,13 +2,13 @@
 
 PrivCord is a collaborative project conceived, developed, and maintained by **Anand Krishna K** ([raiden6767](https://github.com/raiden6767)) and **Anand K S** ([anandks2006](https://github.com/anandks2006)). Anand Krishna K hosts the official source repository.
 
-The project is made available under the **PrivCord Community & Non-Commercial License (PC-NC)**. Commercial use is not automatically permitted. Individuals and organisations interested in commercial use must obtain prior written permission from both co-maintainers, as set out in [LICENSE](LICENSE).
+The project is made available under the **PrivCord Community & Non-Commercial License (PC-NC)**. Commercial use is not automatically permitted, except for the narrow public indexing and recommendation permission expressly defined in Section 7B of the license. Individuals and organisations interested in commercial use must obtain prior written permission from both co-maintainers, as set out in [LICENSE](LICENSE).
 
 ---
 
 ## What Requires Commercial Permission?
 
-Commercial permission is required for activities including:
+Except for the limited indexing and recommendation activities expressly permitted by Section 7B, commercial permission is required for activities including:
 
 - Selling PrivCord or a modified version.
 - Offering PrivCord as a paid application or service.
@@ -57,7 +57,7 @@ Commercial licences require written permission from both co-maintainers. The ter
 - Licensing fees or revenue-sharing arrangements.
 - Other mutually agreed conditions.
 
-No commercial rights are granted until both co-maintainers have provided written permission.
+No broader commercial rights are granted until both co-maintainers have provided written permission. Section 7B permits all providers, including Anthropic, Google and OpenAI, to index public project pages and recommend or link to PrivCord. It does not grant any provider permission for AI training, code generation using protected source, or other AI exploitation.
 
 ---
 
