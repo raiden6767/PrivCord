@@ -56,26 +56,45 @@ export function PrivacyCheckup({
   };
   // The packaged app asks the shared engine, so Windows and Android give the same answer. The browser-only development
   // engine has no Rust behind it and uses the TypeScript copy of the same rules.
-  const [items, setItems] = useState<CheckupItem[]>(() => privacyCheckup(input).items);
+  const [result, setResult] = useState<{
+    engine: ChatEngineApi; key: string; items: CheckupItem[] | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify({ ...input, now_ms: 0 });
   useEffect(() => {
     let live = true;
-    if (!engine?.insight) {
-      setItems(privacyCheckup(input).items);
-      return;
-    }
+    if (!engine?.insight) return;
+    setResult(null);
     void engine.insight('checkup', input).then(
       (raw) => {
-        if (!live || !Array.isArray(raw)) return;
-        setItems(raw.map((r) => ({ ...(r as Omit<CheckupItem, 'section'>), section: SECTION_OF[(r as { id: string }).id] ?? 'security' })));
+        if (!live) return;
+        if (!Array.isArray(raw) || !raw.length || !raw.every(r => r && typeof r.id === 'string'
+          && typeof r.label === 'string' && typeof r.hint === 'string' && typeof r.ok === 'boolean')) {
+          setResult({ engine, key, items: null });
+          return;
+        }
+        setResult({ engine, key, items: raw.map((r) => ({ ...(r as Omit<CheckupItem, 'section'>), section: SECTION_OF[(r as { id: string }).id] ?? 'security' })) });
       },
-      () => undefined,
+      () => { if (live) setResult({ engine, key, items: null }); },
     );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, key]);
+  }, [engine, key, attempt]);
+  const current = result?.key === key && result.engine === engine ? result : null;
+  const items = engine?.insight ? current?.items : privacyCheckup(input).items;
+  if (!items) return (
+    <div className="card-box checkup">
+      <strong>Privacy checkup</strong>
+      {current && current.items === null ? (
+        <>
+          <p className="status-text error" role="alert">Could not refresh privacy checkup.</p>
+          <button type="button" className="button secondary small" onClick={() => { setResult(null); setAttempt(n => n + 1); }}>Retry</button>
+        </>
+      ) : <p className="muted small" role="status">Loading…</p>}
+    </div>
+  );
   const score = items.filter((x) => x.ok).length;
   const total = items.length;
   return (

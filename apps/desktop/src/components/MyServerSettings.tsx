@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { discover, MAX_SERVERS, MyServerError, type SavedServer } from '../lib/myServer';
 import { loadMyServers, saveMyServers, serverInfo, setServerInfo } from '../lib/network';
 import { refreshMyServers } from '../lib/myServerLoop';
@@ -12,43 +12,61 @@ export function MyServerSettings({ engine }: { engine: ChatEngineApi | null }) {
   const [needsToken, setNeedsToken] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const formVersion = useRef(0);
   const [, bump] = useState(0);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
+    if (inFlight.current || !address.trim()) return;
+    inFlight.current = true;
+    const submittedVersion = formVersion.current;
     setError('');
     setBusy(true);
     try {
       const found = await discover(address, token.trim(), (url, init) => fetch(url, init));
-      const next = [...servers.filter((s) => s.base !== found.saved.base), found.saved].slice(-MAX_SERVERS);
+      const next = [...loadMyServers().filter((s) => s.base !== found.saved.base), found.saved].slice(-MAX_SERVERS);
       saveMyServers(next);
       setServerInfo(found.saved.base, found.info);
       setServers(next);
-      setAddress('');
-      setToken('');
-      setNeedsToken(false);
+      if (formVersion.current === submittedVersion) {
+        setAddress('');
+        setToken('');
+        setNeedsToken(false);
+      }
       engine?.reloadNetwork();
     } catch (err) {
-      if (err instanceof MyServerError && (err.kind === 'needs-token' || err.kind === 'unauthorized')) setNeedsToken(true);
+      if (formVersion.current === submittedVersion && err instanceof MyServerError && (err.kind === 'needs-token' || err.kind === 'unauthorized')) setNeedsToken(true);
       setError(err instanceof Error ? err.message : 'Could not add that server.');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
   function remove(base: string) {
-    const next = servers.filter((s) => s.base !== base);
+    const next = loadMyServers().filter((s) => s.base !== base);
     saveMyServers(next);
     setServers(next);
     engine?.reloadNetwork();
   }
 
   async function check() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
-    await refreshMyServers(true);
-    engine?.reloadNetwork();
-    bump((n) => n + 1);
-    setBusy(false);
+    setError('');
+    try {
+      await refreshMyServers(true);
+      setServers(loadMyServers());
+      engine?.reloadNetwork();
+      bump((n) => n + 1);
+    } catch {
+      setError('Could not check servers.');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   }
 
   return (
@@ -90,12 +108,12 @@ export function MyServerSettings({ engine }: { engine: ChatEngineApi | null }) {
         <form onSubmit={(e) => void add(e)}>
           <label className="field">
             <span>Server address</span>
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="relay.example.com" autoCapitalize="off" spellCheck={false} aria-invalid={Boolean(error)} />
+            <input value={address} onChange={(e) => { formVersion.current += 1; setAddress(e.target.value); }} placeholder="relay.example.com" autoCapitalize="off" spellCheck={false} aria-invalid={Boolean(error)} />
           </label>
           {(needsToken || token) && (
             <label className="field">
               <span>Access token</span>
-              <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" spellCheck={false} />
+              <input type="password" value={token} onChange={(e) => { formVersion.current += 1; setToken(e.target.value); }} autoComplete="off" spellCheck={false} />
             </label>
           )}
           {error && (
@@ -108,6 +126,7 @@ export function MyServerSettings({ engine }: { engine: ChatEngineApi | null }) {
           </button>
         </form>
       )}
+      {error && <p className="error small" role="alert">{error}</p>}
     </div>
   );
 }

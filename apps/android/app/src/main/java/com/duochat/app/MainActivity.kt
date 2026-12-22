@@ -490,6 +490,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                                     conversationId = openChatId,
                                     chatTool = viewModel::chatTool,
                                     queueChatTool = viewModel::queueChatTool,
+                                    pendingDrafts = viewModel.pendingDrafts,
                                     muteUntil = state.prefs.muteUntil[openChatId] ?: 0L,
                                     silent = openChatId in state.prefs.silentChats,
                                     onSetSilent = { on -> viewModel.setSilent(openChatId, on) },

@@ -24,7 +24,7 @@ use std::{
     io::{Read, Write},
     net::{TcpStream, ToSocketAddrs},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{channel, Receiver, Sender},
         Arc,
     },
@@ -49,6 +49,38 @@ const TICK_EVERY: Duration = Duration::from_millis(500);
 /// A put waits this long for a relay to be online, as the page did.
 const PUT_WAIT: Duration = Duration::from_secs(20);
 const PUT_RETRY: Duration = Duration::from_secs(3);
+/// Bound publications across the command queue, retries, and in-flight writes.
+const MAX_PENDING_PUTS: usize = 256;
+/// Give healthy relay sockets a chance to receive even during a burst of commands.
+const COMMANDS_PER_PASS: usize = 32;
+
+struct PutSlot(Arc<AtomicUsize>);
+
+impl PutSlot {
+    fn acquire(count: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut current = count.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_PENDING_PUTS {
+                return None;
+            }
+            match count.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(count.clone())),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for PutSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 const IDLE_SLEEP: Duration = Duration::from_millis(60);
 /// Keep a sustained stream from turning the worker into an unbounded busy loop while keeping traffic responsive.
 const BUSY_SLEEP: Duration = Duration::from_millis(2);
@@ -102,6 +134,8 @@ enum Cmd {
         blob: String,
         kind: PutKind,
         ttl_sec: u32,
+        slot: PutSlot,
+        until: Instant,
     },
     Stop,
 }
@@ -110,6 +144,7 @@ enum Cmd {
 pub struct NativeSignaling {
     tx: Sender<Cmd>,
     online: Arc<AtomicBool>,
+    pending_puts: Arc<AtomicUsize>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -135,7 +170,12 @@ impl NativeSignaling {
             .name("relay-sockets".into())
             .spawn(move || Worker::new(sink, status, diagnostic, flag, timing).run(&rx))
             .ok();
-        Self { tx, online, worker }
+        Self {
+            tx,
+            online,
+            pending_puts: Arc::new(AtomicUsize::new(0)),
+            worker,
+        }
     }
 
     /// New network settings (the page's saved JSON) and, in private mode, Tor's SOCKS proxy. Every mailbox's sockets
@@ -158,18 +198,24 @@ impl NativeSignaling {
         let _ = self.tx.send(Cmd::Reset);
     }
 
-    /// Queues a blob to publish. `false` when no relay is online, so the engine can try another way (mutual contacts).
+    /// Queues a publication. Return false when offline or full so the engine can retry or choose another route.
     pub fn put(&self, mailbox: &str, blob: &str, kind: PutKind, ttl_sec: u32) -> bool {
-        self.online()
-            && self
-                .tx
-                .send(Cmd::Put {
-                    mailbox: mailbox.to_owned(),
-                    blob: blob.to_owned(),
-                    kind,
-                    ttl_sec,
-                })
-                .is_ok()
+        if !self.online() {
+            return false;
+        }
+        let Some(slot) = PutSlot::acquire(&self.pending_puts) else {
+            return false;
+        };
+        self.tx
+            .send(Cmd::Put {
+                mailbox: mailbox.to_owned(),
+                blob: blob.to_owned(),
+                kind,
+                ttl_sec,
+                slot,
+                until: Instant::now() + PUT_WAIT,
+            })
+            .is_ok()
     }
 
     pub fn online(&self) -> bool {
@@ -195,6 +241,7 @@ impl Drop for NativeSignaling {
 }
 
 struct PendingPut {
+    _slot: PutSlot,
     mailbox: String,
     blob: SealedBlob,
     kind: PutKind,
@@ -297,7 +344,7 @@ impl Worker {
         loop {
             let iteration_started = Instant::now();
             let mut busy = false;
-            loop {
+            for _ in 0..COMMANDS_PER_PASS {
                 match rx.try_recv() {
                     Ok(Cmd::Stop) => {
                         self.stop_all();
@@ -383,15 +430,21 @@ impl Worker {
                 blob,
                 kind,
                 ttl_sec,
+                slot,
+                until,
             } => {
+                let now = Instant::now();
+                if until <= now {
+                    return;
+                }
                 if let Some(blob) = SealedBlob::decode(&blob) {
-                    let now = Instant::now();
                     self.puts.push(PendingPut {
+                        _slot: slot,
                         mailbox,
                         blob,
                         kind,
                         ttl_sec,
-                        until: now + PUT_WAIT,
+                        until,
                         retry_at: now,
                     });
                 }
@@ -539,12 +592,12 @@ impl Worker {
         let Some(sock) = self.sockets.get_mut(&url) else {
             return false;
         };
-        let out = match sock.read() {
-            Ok(Message::Text(t)) => self.mux.socket_message(&url, t.as_str(), now),
+        let (out, received_text) = match sock.read() {
+            Ok(Message::Text(t)) => (self.mux.socket_message(&url, t.as_str(), now), true),
             Ok(Message::Close(_)) => {
                 (self.diagnostic)("connection closed", "relay closed the socket");
                 self.sockets.remove(&url);
-                self.mux.socket_closed(&url, now)
+                (self.mux.socket_closed(&url, now), false)
             }
             Ok(_) => {
                 // A pong, a ping, anything: the other end is there.
@@ -562,10 +615,11 @@ impl Worker {
             Err(_) => {
                 (self.diagnostic)("connection closed", "socket read failed");
                 self.sockets.remove(&url);
-                self.mux.socket_closed(&url, now)
+                (self.mux.socket_closed(&url, now), false)
             }
         };
-        let received_text = matches!(out.events.as_slice(), [MuxEvent::Blob { .. }, ..]);
+        // ACKs and subscription responses are also productive reads. Treating them as idle
+        // limited a busy relay to one response per 60 ms and unnecessarily filled the queue.
         self.apply(out);
         received_text
     }
@@ -574,9 +628,11 @@ impl Worker {
         let now = self.now();
         // The worker ticks twice a second. A long gap means the machine slept: every socket is suspect, so all are
         // replaced at once instead of waiting out the silence.
-        let slept =
-            self.last_tick_wall != 0 && now - self.last_tick_wall > self.timing.resume_gap_ms;
-        let out = if slept {
+        let elapsed_wall = now.saturating_sub(self.last_tick_wall);
+        let clock_discontinuity = self.last_tick_wall != 0
+            && (elapsed_wall > self.timing.resume_gap_ms
+                || elapsed_wall < -self.timing.resume_gap_ms);
+        let out = if clock_discontinuity {
             self.mux.suspect_all(now)
         } else {
             self.mux.tick(now)
@@ -616,9 +672,23 @@ impl Worker {
                 put_id: &put_id,
             };
             if let Ok(out) = self.mux.put(req, now, &mut OsEntropy) {
+                // The mux returns an empty step for a duplicate it is still tracking. This can
+                // occur after one relay acknowledged while another remains outstanding. It will
+                // never emit a second PutOk, so do not create a phantom in-flight publication.
+                if out.actions.is_empty() && out.events.is_empty() {
+                    continue;
+                }
                 self.in_flight.insert(put_id, p);
                 self.apply(out);
                 sent = true;
+            } else {
+                // A temporary construction failure must not discard an accepted publication.
+                // Keep the original deadline and ordinary retry interval.
+                let mut p = p;
+                p.retry_at = Instant::now() + PUT_RETRY;
+                if p.retry_at < p.until {
+                    keep.push(p);
+                }
             }
         }
         self.puts.append(&mut keep);
@@ -790,7 +860,102 @@ fn socks5(proxy: &str, host: &str, port: u16) -> Result<TcpStream, String> {
 
 #[cfg(test)]
 mod handshake_tests {
-    use super::{connect_error_class, handshake_status};
+    #![allow(clippy::unwrap_used)]
+    use super::{connect_error_class, handshake_status, PutSlot, MAX_PENDING_PUTS};
+    use super::{
+        MuxConfig, MuxEvent, PendingPut, PutKind, PutRequest, SignalingMux, Timing, Worker,
+        PUT_WAIT,
+    };
+    use privcord_crypto::{identity::Identity, rng::SeededEntropy, seal::seal};
+    use serde_json::json;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Instant;
+
+    #[test]
+    fn publication_slots_cover_all_pending_work_and_return_when_dropped() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let mut pending: Vec<_> = (0..MAX_PENDING_PUTS)
+            .map(|_| PutSlot::acquire(&count).unwrap())
+            .collect();
+        assert!(PutSlot::acquire(&count).is_none());
+        drop(pending.pop());
+        pending.push(PutSlot::acquire(&count).unwrap());
+        assert!(PutSlot::acquire(&count).is_none());
+        drop(pending);
+        assert_eq!(count.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn repeated_publication_does_not_hold_a_slot_after_first_relay_acknowledged() {
+        let mut worker = Worker::new(
+            Arc::new(|_, _| {}),
+            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            Timing::default(),
+        );
+        // Drive the actual mux with two synthetic relay endpoints; no real server is contacted.
+        let one = "ws://relay-one.invalid";
+        let two = "ws://relay-two.invalid";
+        worker.mux = SignalingMux::new(&MuxConfig {
+            relays: vec![one.into(), two.into()],
+            nostr: vec![],
+        });
+        let now = worker.now();
+        let _ = worker.mux.subscribe("box", now);
+        let _ = worker.mux.socket_opened(one, now);
+        let _ = worker.mux.socket_opened(two, now);
+        let mut entropy = SeededEntropy::new("duplicate-native-put");
+        let a = Identity::generate(&mut entropy).unwrap();
+        let b = Identity::generate(&mut entropy).unwrap();
+        let blob = seal(
+            &a,
+            &b.uid().unwrap(),
+            &b.dh_public(),
+            &json!({"hello": "test"}),
+            &mut entropy,
+        )
+        .unwrap();
+        let id = privcord_crypto::kdf::sha256_hex(
+            format!("box|{}|{}", PutKind::Msg.as_str(), blob.encode()).as_bytes(),
+        );
+        let out = worker
+            .mux
+            .put(
+                PutRequest {
+                    mailbox: "box",
+                    blob: &blob,
+                    kind: PutKind::Msg,
+                    ttl_sec: 60,
+                    put_id: &id,
+                },
+                now,
+                &mut entropy,
+            )
+            .unwrap();
+        assert_eq!(out.actions.len(), 2);
+        let ack = worker
+            .mux
+            .socket_message(one, &json!({"op":"ok","id":id}).to_string(), now);
+        assert!(matches!(ack.events.as_slice(), [MuxEvent::PutOk { .. }]));
+        let count = Arc::new(AtomicUsize::new(0));
+        worker.puts.push(PendingPut {
+            _slot: PutSlot::acquire(&count).unwrap(),
+            mailbox: "box".into(),
+            blob,
+            kind: PutKind::Msg,
+            ttl_sec: 60,
+            until: Instant::now() + PUT_WAIT,
+            retry_at: Instant::now(),
+        });
+        assert!(!worker.flush_puts());
+        assert!(worker.in_flight.is_empty());
+        assert_eq!(count.load(Ordering::Acquire), 0);
+    }
 
     #[test]
     fn the_status_of_a_refused_handshake_is_read_from_the_error() {

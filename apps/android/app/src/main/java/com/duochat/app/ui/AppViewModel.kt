@@ -318,13 +318,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ): com.duochat.app.diagnostics.DiagnosticRun =
         com.duochat.app.diagnostics.PhoneDiagnostics.run(getApplication(), engine, role, peer, code, progress)
 
-    suspend fun diagStatusJson(): String = engine?.diagStatusJson() ?: "{}"
+    suspend fun diagStatusJson(): String = checkNotNull(engine) { "Chat is not ready." }.diagStatusJson()
 
-    suspend fun diagExport(about: String): String = engine?.diagExport(about).orEmpty()
+    suspend fun diagExport(about: String): String = checkNotNull(engine) { "Chat is not ready." }.diagExport(about)
 
-    suspend fun diagClear() { engine?.diagClear() }
+    suspend fun diagClear() { checkNotNull(engine) { "Chat is not ready." }.diagClear() }
 
-    suspend fun setDiagEnabled(on: Boolean) { engine?.setDiagEnabled(on) }
+    suspend fun setDiagEnabled(on: Boolean) { checkNotNull(engine) { "Chat is not ready." }.setDiagEnabled(on) }
 
     fun setSecureScreen(on: Boolean) {
         viewModelScope.launch { engine?.setSecureScreen(on) }
@@ -355,8 +355,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _sendingShare = MutableStateFlow(false)
     internal val sendingShare = _sendingShare.asStateFlow()
 
+    internal val pendingDrafts = PendingDrafts()
+    private val pendingShares = PendingShares<SharedDraft>()
+    @Volatile private var shareGeneration = 0L
+
     internal fun receiveShare(intent: Intent) {
-        if (!_sendingShare.value) SharedDraft.read(intent)?.let { _sharedDraft.value = it }
+        val draft = SharedDraft.read(intent) ?: return
+        if (!_sendingShare.value && _sharedDraft.value == null) {
+            _sharedDraft.value = draft
+        } else if (!pendingShares.offer(draft)) {
+            android.widget.Toast.makeText(getApplication<Application>(), "Too many pending shares. Finish one and try again.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun advanceShare() {
+        _sharedDraft.value = pendingShares.next()
     }
 
     private val _notificationChat = MutableStateFlow<String?>(null)
@@ -375,7 +388,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun dismissShare() {
-        if (!_sendingShare.value) _sharedDraft.value = null
+        if (!_sendingShare.value) advanceShare()
     }
 
     internal fun sendShare(destination: String, onSent: () -> Unit) {
@@ -384,17 +397,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val current = engine ?: return
         val account = chat.value?.uid ?: return
         _sendingShare.value = true
+        val generation = shareGeneration
         viewModelScope.launch {
             var remaining = draft.copy(error = null)
             val app = getApplication<Application>()
             fun checkSession() {
-                check(!locked.value && engine === current && chat.value?.uid == account) { "Unlock PrivCord and try again." }
+                check(shareGeneration == generation && !locked.value && engine === current && chat.value?.uid == account) { "Unlock PrivCord and try again." }
             }
             try {
                 remaining.text?.let { text ->
                     checkSession()
                     current.send(destination, text, null).getOrThrow()
                     remaining = remaining.copy(text = null, destination = destination)
+                    if (shareGeneration != generation) return@launch
                     _sharedDraft.value = remaining
                 }
                 while (remaining.files.isNotEmpty()) {
@@ -416,16 +431,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         big?.delete()
                     }
                     remaining = remaining.copy(files = remaining.files.drop(1), destination = destination)
+                    if (shareGeneration != generation) return@launch
                     _sharedDraft.value = remaining
                 }
-                _sharedDraft.value = null
+                if (shareGeneration != generation) return@launch
+                advanceShare()
                 onSent()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _sharedDraft.value = remaining.copy(error = error.message ?: "Could not send the share.")
+                if (shareGeneration == generation) _sharedDraft.value = remaining.copy(error = error.message ?: "Could not send the share.")
             } finally {
-                _sendingShare.value = false
+                if (shareGeneration == generation) _sendingShare.value = false
             }
         }
     }
@@ -459,44 +476,58 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onFirstSent: () -> Unit,
         capture: File? = null,
     ) {
+        val current = engine
+        val account = chat.value?.uid
+        val generation = shareGeneration
         val previous = attachJob
         attachJob = viewModelScope.launch {
             previous?.join()
             var allSent = false
+            var sentCount = 0
+            val batch = uris.take(5)
+            attachCancelled = false
+            fun sameSession() = shareGeneration == generation && current != null && account != null &&
+                !locked.value && engine === current && chat.value?.uid == account
+            fun failure(message: String): String = if (sentCount == 0) message
+                else "$message Added $sentCount of ${batch.size} selected files. Re-select only the remaining files."
             try {
             val app = getApplication<Application>()
             var replyTo = replyToId
-            for (uri in uris.take(5)) {
-                attachCancelled = false
+            for (uri in batch) {
+                if (attachCancelled || !sameSession()) {
+                    if (shareGeneration == generation) _attaching.value = Attaching(chatId, error = failure("Attachment sending stopped."))
+                    return@launch
+                }
                 _attaching.value = Attaching(chatId, "Preparing the file…")
                 val read = withContext(Dispatchers.IO) {
                     runCatching {
                         readPicked(app, uri, { done, total ->
                             val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f
-                            _attaching.value = Attaching(chatId, "Preparing the file…", fraction)
-                        }, { attachCancelled })
+                            if (shareGeneration == generation) _attaching.value = Attaching(chatId, "Preparing the file…", fraction)
+                        }, { attachCancelled || shareGeneration != generation })
                     }
                 }
-                if (attachCancelled) {
+                if (attachCancelled || !sameSession()) {
                     read.getOrNull()?.file?.delete()
-                    _attaching.value = null
+                    if (shareGeneration == generation) _attaching.value = Attaching(chatId, error = failure("Attachment sending stopped."))
                     return@launch
                 }
                 val file = read.getOrNull()
                 if (file == null) {
                     com.duochat.app.engine.Diag.log("ui", "attach: could not read", read.exceptionOrNull()?.javaClass?.simpleName ?: "")
-                    _attaching.value = Attaching(chatId, error = read.exceptionOrNull()?.message ?: "Could not read that file.")
+                    _attaching.value = Attaching(chatId, error = failure(read.exceptionOrNull()?.message ?: "Could not read that file."))
                     return@launch
                 }
                 val big = file.file
                 val sent = try {
-                    val current = engine ?: throw IllegalStateException("Chat is not ready.")
+                    check(sameSession()) { "Unlock the original chat and try again." }
+                    val targetEngine = checkNotNull(current)
                     if (big != null) {
                         // The engine now copies it into its own store (no cancelling that part): an indeterminate bar says it is working.
                         _attaching.value = Attaching(chatId, "Adding ${file.name} to the chat…")
-                        current.sendFileFrom(chatId, file.name, file.mime, big, replyTo)
+                        targetEngine.sendFileFrom(chatId, file.name, file.mime, big, replyTo)
                     } else {
-                        current.sendFile(chatId, file.name, file.mime, file.bytes, replyTo)
+                        targetEngine.sendFile(chatId, file.name, file.mime, file.bytes, replyTo)
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -505,10 +536,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } finally {
                     big?.delete()
                 }
+                if (shareGeneration != generation) return@launch
                 if (sent.isFailure) {
-                    _attaching.value = Attaching(chatId, error = sent.exceptionOrNull()?.message ?: "Could not send that file.")
+                    _attaching.value = Attaching(chatId, error = failure(sent.exceptionOrNull()?.message ?: "Could not send that file."))
                     return@launch
                 }
+                sentCount++
                 if (replyTo != null) { replyTo = null; onFirstSent() }
             }
             // Only the first five are taken at once: say so, instead of dropping the rest without a word.
@@ -518,7 +551,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // A photo taken from the attach menu lives in our cache only until it has been read. It exists nowhere else,
                 // so when it could not be sent it is kept in the gallery first instead of being lost.
                 val app = getApplication<Application>()
-                val keep = !allSent && !attachCancelled && isActive
+                val keep = !allSent && !attachCancelled && isActive && shareGeneration == generation
                 var kept = false
                 capture?.let { checkedCameraCapture(app.cacheDir, it) }?.let { file ->
                     if (keep && file.length() > 0) {
@@ -632,9 +665,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun scheduleMessage(conversationId: String, text: String, at: Long, onResult: (Result<Unit>) -> Unit) =
         withEngine(onResult) { it.scheduleMessage(conversationId, text, at) }
 
-    fun cancelScheduled(id: String) {
-        viewModelScope.launch { engine?.cancelScheduled(id) }
-    }
+    fun cancelScheduled(id: String, onResult: (Result<Unit>) -> Unit) =
+        withEngine(onResult) { it.cancelScheduled(id) }
 
     fun sendFile(conversationId: String, name: String, mime: String, bytes: ByteArray, replyToId: String?, onResult: (Result<Unit>) -> Unit) =
         withEngine(onResult) { it.sendFile(conversationId, name, mime, bytes, replyToId) }
@@ -717,6 +749,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun runNuke() {
         val application = getApplication<Application>()
         viewModelScope.launch {
+            shareGeneration++
+            attachCancelled = true
+            attachJob?.cancel()
+            attachJob = null
+            _attaching.value = null
+            pendingDrafts.clear()
+            pendingShares.clear()
+            _sharedDraft.value = null
+            _sendingShare.value = false
             updateSettings { copy(keepRunning = false, periodicDelivery = false, pushDelivery = false, pushEndpoint = "", pushSecret = "") }
             BackgroundCheck.cancel(application)
             // Message previews in the notification shade and the weekly backups (folder grant and passphrase) would

@@ -31,12 +31,17 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
   const [resetting, setResetting] = useState(false);
   const [repairNote, setRepairNote] = useState<string | null>(null);
   const uid = person?.uid;
-  // The panel is reused for the next friend; a late reset result must not land on them.
-  const shownUid = useRef(uid);
-  shownUid.current = uid;
+  // The panel is reused for the next friend/engine. A late result must not land on them.
+  const generation = useRef(0);
+  const repairAttempt = useRef(0);
+  const requestGate = useRef<'idle' | 'pending' | 'sent'>('idle');
+  const [requestState, setRequestState] = useState<'idle' | 'pending' | 'sent'>('idle');
 
   useEffect(() => {
     if (!engine || !uid) return;
+    const started = ++generation.current;
+    requestGate.current = 'idle';
+    setRequestState('idle');
     setError(null);
     setConfirmRemove(false);
     setResetting(false);
@@ -46,8 +51,17 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
     void engine.safetyNumberFor(uid).then((n) => live && setSafety(n));
     return () => {
       live = false;
+      if (generation.current === started) generation.current += 1;
     };
   }, [engine, uid]);
+
+  // The optimistic label is no longer needed once the engine has acknowledged the request.
+  useEffect(() => {
+    if (person?.chatRequested && requestGate.current === 'sent') {
+      requestGate.current = 'idle';
+      setRequestState('idle');
+    }
+  }, [person?.chatRequested, requestState]);
 
   useEffect(() => {
     if (!resetting) return;
@@ -55,9 +69,28 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
     return () => window.clearTimeout(timer);
   }, [resetting]);
 
-  useEffect(() => setName(person?.name ?? ''), [person?.name]);
+  useEffect(() => setName(person?.name ?? ''), [engine, uid, person?.name]);
 
   if (!person || !engine) return null;
+
+  async function requestChat(target: string, current: ChatEngineApi) {
+    if (requestGate.current !== 'idle') return;
+    const started = generation.current;
+    requestGate.current = 'pending';
+    setRequestState('pending');
+    setError(null);
+    try {
+      await current.requestChat(target);
+      if (started !== generation.current) return;
+      requestGate.current = 'sent';
+      setRequestState('sent');
+    } catch (e) {
+      if (started !== generation.current) return;
+      requestGate.current = 'idle';
+      setRequestState('idle');
+      setError(e instanceof Error ? e.message : 'Could not send the request.');
+    }
+  }
 
   return (
     <>
@@ -79,15 +112,16 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
             </p>
           ) : null}
           {!person.direct && person.trust === 'introduced' ? (
-            person.chatRequested ? (
+            (person.chatRequested || requestState === 'sent') ? (
               <p className="muted small">Request sent. {person.name} has a week to answer.</p>
             ) : (
               <button
                 type="button"
                 className="button secondary small"
-                onClick={() => void engine.requestChat(person.uid).catch((e) => setError(e instanceof Error ? e.message : 'Could not send the request.'))}
+                disabled={requestState === 'pending'}
+                onClick={() => void requestChat(person.uid, engine)}
               >
-                Request to chat
+                {requestState === 'pending' ? 'Sending request…' : 'Request to chat'}
               </button>
             )
           ) : null}
@@ -153,11 +187,16 @@ export function PersonDetails({ onClose, engine, person, onManual, onRemoved }: 
             setResetting(true);
             setRepairNote('Resetting…');
             const target = person.uid;
+            const started = generation.current;
+            const attempt = ++repairAttempt.current;
+            const current = () => started === generation.current && attempt === repairAttempt.current;
             void engine.repairContact(target).then(
-              () =>
-                shownUid.current === target &&
-                setRepairNote('Reset. It can take up to a minute to connect; no need to tap again.'),
-              (caught) => shownUid.current === target && setRepairNote(String(caught?.message ?? caught)),
+              () => current() && setRepairNote('Reset. It can take up to a minute to connect; no need to tap again.'),
+              (caught) => {
+                if (!current()) return;
+                setRepairNote(String(caught?.message ?? caught));
+                setResetting(false);
+              },
             );
           }}
         >

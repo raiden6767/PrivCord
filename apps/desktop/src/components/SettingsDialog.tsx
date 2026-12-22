@@ -55,13 +55,21 @@ interface BackgroundSettings {
 function BackgroundToggles() {
   const [value, setValue] = useState<BackgroundSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
+    let live = true;
+    setLoadFailed(false);
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => invoke<BackgroundSettings>('background_settings'))
-      .then(setValue)
-      .catch(() => setValue(null));
-  }, []);
-  if (!value) return null;
+      .then(value => { if (live) setValue(value); })
+      .catch(() => { if (live) { setValue(null); setLoadFailed(true); } });
+    return () => { live = false; };
+  }, [loadAttempt]);
+  if (!value) return loadFailed ? (
+    <><p role="alert" className="status-text error">Could not load background settings.</p>
+      <button type="button" className="button secondary small" onClick={() => setLoadAttempt(n => n + 1)}>Retry</button></>
+  ) : <p role="status" className="muted small">Loading background settings…</p>;
   const change = (command: string, key: keyof BackgroundSettings, on: boolean) => {
     setError(null);
     void import('@tauri-apps/api/core')
@@ -131,21 +139,39 @@ function BackupControl({ engine }: { engine: ChatEngineApi | null }) {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    generation.current += 1;
+    inFlight.current = false;
+    setPass('');
+    setMessage(null);
+    setBusy(false);
+    return () => { generation.current += 1; inFlight.current = false; };
+  }, [engine]);
 
   async function backUp() {
-    if (!engine) return;
+    if (!engine || inFlight.current || pass.length < MIN_BACKUP_PASSPHRASE) return;
+    inFlight.current = true;
+    const started = generation.current;
     setBusy(true);
     setMessage(null);
     try {
       const text = await engine.exportBackup(pass);
+      if (started !== generation.current) return;
+      if (!text.trim()) throw new Error('Could not make the backup: no data was returned.');
       const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `privcord-backup-${new Date().toISOString().slice(0, 10)}.privcord`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      try {
+        a.href = url;
+        a.download = `privcord-backup-${new Date().toISOString().slice(0, 10)}.privcord`;
+        document.body.appendChild(a);
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        throw e;
+      } finally { a.remove(); }
       try {
         localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
       } catch {
@@ -153,23 +179,28 @@ function BackupControl({ engine }: { engine: ChatEngineApi | null }) {
       }
       setMessage({ text: 'Backup saved. Keep the file and the passphrase safe: you need both, and nobody can recover the passphrase.', error: false });
     } catch (caught) {
-      setMessage({ text: caught instanceof Error ? caught.message : 'Could not make the backup.', error: true });
+      if (started === generation.current) setMessage({ text: caught instanceof Error ? caught.message : 'Could not make the backup.', error: true });
     } finally {
-      setBusy(false);
+      if (started === generation.current) { inFlight.current = false; setBusy(false); }
     }
   }
 
   async function restore(file: File) {
-    if (!engine) return;
+    if (!engine || inFlight.current || pass.length < MIN_BACKUP_PASSPHRASE) return;
+    inFlight.current = true;
+    const started = generation.current;
     setBusy(true);
     setMessage(null);
     try {
-      const result = await engine.importBackup(await file.text(), pass);
+      const text = await file.text();
+      if (started !== generation.current) return;
+      const result = await engine.importBackup(text, pass);
+      if (started !== generation.current) return;
       setMessage({ text: `Restored ${result.friends} friends, ${result.groups} groups and ${result.messages} messages.`, error: false });
     } catch (caught) {
-      setMessage({ text: caught instanceof Error ? caught.message : 'Could not restore.', error: true });
+      if (started === generation.current) setMessage({ text: caught instanceof Error ? caught.message : 'Could not restore.', error: true });
     } finally {
-      setBusy(false);
+      if (started === generation.current) { inFlight.current = false; setBusy(false); }
     }
   }
 
@@ -191,10 +222,10 @@ function BackupControl({ engine }: { engine: ChatEngineApi | null }) {
         onChange={(event) => setPass(event.target.value)}
       />
       <div className="button-row">
-        <button type="button" className="button secondary small" disabled={busy || pass.length < MIN_BACKUP_PASSPHRASE} onClick={() => void backUp()}>
+        <button type="button" className="button secondary small" disabled={!engine || busy || pass.length < MIN_BACKUP_PASSPHRASE} onClick={() => void backUp()}>
           Save a backup
         </button>
-        <button type="button" className="button secondary small" disabled={busy || pass.length < MIN_BACKUP_PASSPHRASE} onClick={() => fileRef.current?.click()}>
+        <button type="button" className="button secondary small" disabled={!engine || busy || pass.length < MIN_BACKUP_PASSPHRASE} onClick={() => fileRef.current?.click()}>
           Restore from a file
         </button>
         <input
@@ -209,6 +240,7 @@ function BackupControl({ engine }: { engine: ChatEngineApi | null }) {
           }}
         />
       </div>
+      {!engine ? <p className="muted small">Backups will be available when the chat engine is ready.</p> : null}
       {message ? (
         <p className={`status-text ${message.error ? 'error' : ''}`} role={message.error ? 'alert' : 'status'}>
           {message.text}

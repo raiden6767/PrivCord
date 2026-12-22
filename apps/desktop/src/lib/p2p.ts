@@ -192,7 +192,8 @@ export class PeerTransport {
     if (!channel) return false;
     if (channel.readyState !== 'open') return false;
     if (channel.bufferedAmount <= highWater) return true;
-    channel.bufferedAmountLowThreshold = highWater / 4;
+    // The wake-up threshold must match the amount drain() promises, especially on slow relayed links.
+    channel.bufferedAmountLowThreshold = highWater;
     return new Promise<boolean>((resolve) => {
       const done = (ok: boolean) => {
         this.pendingDrains.delete(onClose);
@@ -201,7 +202,10 @@ export class PeerTransport {
         channel.removeEventListener('close', onClose);
         resolve(ok);
       };
-      const onLow = () => done(channel.readyState === 'open');
+      const onLow = () => {
+        if (channel !== this.channel || channel.readyState !== 'open') done(false);
+        else if (channel.bufferedAmount <= highWater) done(true);
+      };
       const onClose = () => done(false);
       // A slow connection can take longer than one timeout to drain a full buffer.
       let previous = channel.bufferedAmount;
@@ -308,6 +312,11 @@ export class PeerTransport {
       check();
     };
     pc.ondatachannel = (event) => {
+      // A callback queued by the connection we replaced must never replace the new channel.
+      if (this.pc !== pc || this.closedByUs) {
+        try { event.channel.close(); } catch { /* already closed */ }
+        return;
+      }
       this.bindChannel(event.channel);
     };
     return pc;
@@ -332,32 +341,45 @@ export class PeerTransport {
       }
       return;
     }
+    if (this.channel && this.channel !== channel) {
+      // Retiring a channel must release its waiting file writers immediately.
+      for (const cancel of this.pendingDrains) cancel();
+      this.retireChannel(this.channel);
+    }
     this.channel = channel;
-    channel.onopen = () => this.handlers.onOpen();
-    channel.onclose = () => {
-      if (!this.closedByUs) this.handlers.onClose();
-    };
+    const current = () => !this.closedByUs && this.channel === channel;
+    channel.onopen = () => { if (current()) this.handlers.onOpen(); };
+    channel.onclose = () => { if (current()) this.handlers.onClose(); };
     channel.onerror = () => {
-      this.handlers.onError('The direct channel reported an error.');
+      if (current()) this.handlers.onError('The direct channel reported an error.');
     };
     channel.onmessage = (event) => {
-      if (typeof event.data === 'string') this.handlers.onFrame(event.data);
+      if (current() && typeof event.data === 'string') this.handlers.onFrame(event.data);
     };
   }
 
+  private retireChannel(channel: RTCDataChannel): void {
+    channel.onopen = null;
+    channel.onclose = null;
+    channel.onerror = null;
+    channel.onmessage = null;
+    try { channel.close(); } catch { /* already closed */ }
+  }
+
   private bindGameChannel(channel: RTCDataChannel, reliable: boolean): void {
+    const previous = reliable ? this.gameReliable : this.gameUnreliable;
+    if (previous && previous !== channel) this.retireChannel(previous);
     if (reliable) this.gameReliable = channel;
     else this.gameUnreliable = channel;
+    const current = () => !this.closedByUs && (reliable ? this.gameReliable : this.gameUnreliable) === channel;
     channel.binaryType = 'arraybuffer';
-    channel.onopen = () => this.handlers.onGameChannelOpen?.(reliable);
-    channel.onclose = () => {
-      if (!this.closedByUs) this.handlers.onGameChannelClosed?.(reliable);
-    };
+    channel.onopen = () => { if (current()) this.handlers.onGameChannelOpen?.(reliable); };
+    channel.onclose = () => { if (current()) this.handlers.onGameChannelClosed?.(reliable); };
     channel.onerror = () => {
-      this.handlers.onError('The game channel reported an error.');
+      if (current()) this.handlers.onError('The game channel reported an error.');
     };
     channel.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) this.handlers.onGameFrame?.(reliable, event.data);
+      if (current() && event.data instanceof ArrayBuffer) this.handlers.onGameFrame?.(reliable, event.data);
     };
   }
 }

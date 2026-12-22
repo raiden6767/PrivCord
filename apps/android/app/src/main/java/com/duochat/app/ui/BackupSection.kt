@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,34 +45,76 @@ private var pendingFolderPass: String? = null
 fun BackupSection(
     onExport: (String, (Result<String>) -> Unit) -> Unit,
     onImport: (String, String, (Result<String>) -> Unit) -> Unit,
+    onSaved: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pass by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
+    var manualBusy by remember { mutableStateOf(pendingBackupText != null || pendingRestorePass != null) }
+    var active by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        active = true
+        onDispose { active = false }
+    }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
         val text = pendingBackupText; pendingBackupText = null
-        if (uri != null && text == null) {
+        if (uri == null) {
+            manualBusy = false
+        } else if (text == null) {
             // The app was restarted while the picker was open: remove the empty file it made.
             runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
             status = "Backup not saved. Try again."
-        } else if (uri != null && text != null) scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") }.isSuccess
+            manualBusy = false
+        } else scope.launch {
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        AttachmentSave.complete(
+                            { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") },
+                            { true },
+                            { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                        )
+                    }.isSuccess
+                }
+                if (ok) onSaved()
+                status = if (ok) "Backup saved." else "Could not save the backup."
+            } finally {
+                manualBusy = false
             }
-            status = if (ok) "Backup saved." else "Could not save the backup."
         }
     }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val typed = pendingRestorePass; pendingRestorePass = null
-        if (uri == null) return@rememberLauncherForActivityResult
-        if (typed == null) { status = "Type the passphrase again, then restore."; return@rememberLauncherForActivityResult }
+        if (uri == null) {
+            manualBusy = false
+            return@rememberLauncherForActivityResult
+        }
+        if (typed == null) {
+            status = "Type the passphrase again, then restore."
+            manualBusy = false
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openInputStream(uri)?.use { com.duochat.app.data.readCapped(it, -1, MAX_BACKUP_READ)?.let { b -> String(b) } } }.getOrNull()
             }
-            if (text == null) { status = "Could not read that file (is it a PrivCord backup?)."; return@launch }
-            onImport(text, typed) { r -> status = r.fold({ it }, { it.message ?: "Could not restore." }) }
+            if (text == null) {
+                status = "Could not read that file (is it a PrivCord backup?)."
+                manualBusy = false
+                return@launch
+            }
+            runCatching {
+                onImport(text, typed) { r ->
+                    if (active) {
+                        status = r.fold({ it }, { it.message ?: "Could not restore." })
+                        manualBusy = false
+                    }
+                }
+            }.onFailure {
+                status = "Could not restore."
+                manualBusy = false
+            }
         }
     }
     Column(Modifier.fillMaxWidth()) {
@@ -87,21 +130,52 @@ fun BackupSection(
         )
         Spacer(Modifier.height(8.dp))
         Row {
-            OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = {
-                onExport(pass) { r -> r.onSuccess { pendingBackupText = it; saver.launch("privcord-backup.txt") }.onFailure { status = it.message ?: "Could not create the backup." } }
+            OutlinedButton(enabled = pass.length >= MIN_PASS && !manualBusy, onClick = {
+                if (manualBusy) return@OutlinedButton
+                manualBusy = true
+                status = null
+                runCatching {
+                    onExport(pass) { r ->
+                        // The old launcher is no longer registered after leaving or rotating this screen.
+                        if (active) r.onSuccess {
+                            pendingBackupText = it
+                            runCatching { saver.launch("privcord-backup.txt") }.onFailure {
+                                pendingBackupText = null
+                                manualBusy = false
+                                status = "Could not open the backup file picker."
+                            }
+                        }.onFailure {
+                            status = it.message ?: "Could not create the backup."
+                            manualBusy = false
+                        }
+                    }
+                }.onFailure {
+                    status = "Could not create the backup."
+                    manualBusy = false
+                }
             }) { Text("Save backup") }
             Spacer(Modifier.width(8.dp))
-            OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { pendingRestorePass = pass; opener.launch(arrayOf("*/*")) }) { Text("Restore") }
+            OutlinedButton(enabled = pass.length >= MIN_PASS && !manualBusy, onClick = {
+                if (manualBusy) return@OutlinedButton
+                manualBusy = true
+                status = null
+                pendingRestorePass = pass
+                runCatching { opener.launch(arrayOf("*/*")) }.onFailure {
+                    pendingRestorePass = null
+                    manualBusy = false
+                    status = "Could not open the restore file picker."
+                }
+            }) { Text("Restore") }
         }
         status?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }
         Spacer(Modifier.height(16.dp))
-        AutomaticBackups(pass, onExport)
+        AutomaticBackups(pass, onExport, onSaved)
     }
 }
 
 /** Weekly backups to a folder, made with nobody there (the passphrase typed above is kept, Keystore-encrypted). */
 @Composable
-private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -> Unit) -> Unit) {
+private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -> Unit) -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var folder by remember { mutableStateOf(com.duochat.app.data.AutoBackup.folder(context)) }
@@ -118,6 +192,7 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
                 folder = uri
                 scope.launch {
                     val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
+                    if (ok == true) onSaved()
                     note = if (ok == true) "Automatic backups are on. The first one is saved." else com.duochat.app.data.AutoBackup.lastError(context)
                 }
             }
@@ -147,6 +222,7 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
             OutlinedButton(onClick = {
                 scope.launch {
                     val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
+                    if (ok == true) onSaved()
                     note = if (ok == true) "Backup saved." else com.duochat.app.data.AutoBackup.lastError(context)
                 }
             }) { Text("Back up now") }

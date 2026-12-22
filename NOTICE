@@ -1,10 +1,11 @@
 PrivCord
-Copyright © 2026 Anand K S (anandks2006) and raiden6767. All rights reserved.
+Copyright © 2026 Anand Krishna K (raiden6767) and Anand K S (anandks2006). All rights reserved.
 
-PrivCord was conceived, developed, and is maintained collaboratively by Anand K S and raiden6767. The source
-repository is hosted by raiden6767.
+PrivCord was conceived and developed collaboratively by Anand Krishna K and Anand K S, who continue to maintain it.
+The official source repository is hosted by raiden6767.
 
 This product is licensed under the PrivCord Community & Non-Commercial License (PC-NC) (see LICENSE).
+Sections 7A and 7B reserve AI training and other AI exploitation rights equally against every provider, including Anthropic, Google and OpenAI. The only AI-provider permission under these sections is limited public indexing and recommendation. Preserve these notices and terms.
 
 ATTRIBUTION NOTICE:
 If you redistribute PrivCord or a work derived from it, in source or binary form, you must include a readable copy
@@ -13,8 +14,8 @@ work), and keep the copyright notices in the source files. Credit both co-mainta
 repository.
 
 Project: PrivCord
-Co-Originators, Co-Developers, and Co-Maintainers: Anand K S (https://github.com/anandks2006) and raiden6767
-(https://github.com/raiden6767)
+Co-Originators, Co-Developers, and Co-Maintainers: Anand Krishna K (https://github.com/raiden6767)
+and Anand K S (https://github.com/anandks2006)
 Official Repository (hosted by raiden6767): https://github.com/raiden6767/PrivCord
 Licensing Contact: both co-maintainers through the official repository
 

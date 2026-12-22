@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   DEFAULT_NETWORK_CONFIG,
   DEFAULT_NOSTR_RELAYS,
@@ -52,8 +52,10 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
   const [transportMode, setTransportMode] = useState<TransportMode>(initial.transportMode ?? 'AUTOMATIC');
   const [problems, setProblems] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
-
-  useEffect(() => setSaved(false), [stun, turnUrls, turnUser, turnPass, nostr, relays, storeForward, forceRelay, bluetooth, transportMode, builtinTurn]);
+  function edit<T>(setter: (value: T) => void, value: T) {
+    setSaved(false);
+    setter(value);
+  }
 
   function validate(): { config: NetworkConfig; errors: string[] } {
     const errors: string[] = [];
@@ -151,21 +153,21 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
           <button
             type="button"
             className={`button ${transportMode === 'AUTOMATIC' ? 'primary' : 'secondary'} small`}
-            onClick={() => setTransportMode('AUTOMATIC')}
+            onClick={() => edit(setTransportMode, 'AUTOMATIC')}
           >
             1. Automatic (Default)
           </button>
           <button
             type="button"
             className={`button ${transportMode === 'BLUETOOTH_ONLY' ? 'primary' : 'secondary'} small`}
-            onClick={() => setTransportMode('BLUETOOTH_ONLY')}
+            onClick={() => edit(setTransportMode, 'BLUETOOTH_ONLY')}
           >
             2. Bluetooth Only
           </button>
           <button
             type="button"
             className={`button ${transportMode === 'INTERNET_ONLY' ? 'primary' : 'secondary'} small`}
-            onClick={() => setTransportMode('INTERNET_ONLY')}
+            onClick={() => edit(setTransportMode, 'INTERNET_ONLY')}
           >
             3. Internet Only
           </button>
@@ -179,11 +181,11 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
 
       <label className="field">
         <span>Signaling: Nostr relays (finds your friend; decentralized, one per line)</span>
-        <textarea rows={3} value={nostr} onChange={(e) => setNostr(e.target.value)} placeholder="wss://relay.example" />
+        <textarea rows={3} value={nostr} onChange={(e) => edit(setNostr, e.target.value)} placeholder="wss://relay.example" />
       </label>
       <label className="field">
         <span>Signaling: your own PrivCord relay (optional, one per line)</span>
-        <textarea rows={2} value={relays} onChange={(e) => setRelays(e.target.value)} placeholder="wss://my-relay.example.org" />
+        <textarea rows={2} value={relays} onChange={(e) => edit(setRelays, e.target.value)} placeholder="wss://my-relay.example.org" />
       </label>
       <p className="muted small">
         Signaling status: <strong>{status}</strong>.
@@ -191,7 +193,7 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
 
       <label className="field">
         <span>STUN servers (learn your public address; no messages pass through)</span>
-        <textarea rows={2} value={stun} onChange={(e) => setStun(e.target.value)} placeholder="stun:stun.example.org:3478" />
+        <textarea rows={2} value={stun} onChange={(e) => edit(setStun, e.target.value)} placeholder="stun:stun.example.org:3478" />
       </label>
 
       <label className="field">
@@ -203,6 +205,7 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
           onChange={(e) => {
             const t = parseTurnShare(e.target.value);
             if (!t) return;
+            setSaved(false);
             setTurnUrls(t.urls.join(','));
             setTurnUser(t.username);
             setTurnPass(t.credential);
@@ -212,16 +215,16 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
       </label>
       <label className="field">
         <span>TURN servers (relay traffic when no direct path exists; one per line, comma-separate alternatives)</span>
-        <textarea rows={2} value={turnUrls} onChange={(e) => setTurnUrls(e.target.value)} placeholder="turn:turn.example.org:3478" />
+        <textarea rows={2} value={turnUrls} onChange={(e) => edit(setTurnUrls, e.target.value)} placeholder="turn:turn.example.org:3478" />
       </label>
       <div className="field-row">
         <label className="field">
           <span>TURN username</span>
-          <input value={turnUser} onChange={(e) => setTurnUser(e.target.value)} autoComplete="off" />
+          <input value={turnUser} onChange={(e) => edit(setTurnUser, e.target.value)} autoComplete="off" />
         </label>
         <label className="field">
           <span>TURN password</span>
-          <input type="password" value={turnPass} onChange={(e) => setTurnPass(e.target.value)} autoComplete="off" />
+          <input type="password" value={turnPass} onChange={(e) => edit(setTurnPass, e.target.value)} autoComplete="off" />
         </label>
       </div>
 
@@ -229,21 +232,21 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
         label="Bluetooth (works with no internet)"
         hint="Also look for your friend over Bluetooth LE when you are close by. Needs a Bluetooth-capable build."
         checked={bluetooth}
-        onChange={setBluetooth}
+        onChange={(v) => edit(setBluetooth, v)}
       />
       {BUILTIN_TURN ? (
         <Toggle
           label="PrivCord relay when a direct link fails"
           hint="Some networks block direct connections. The relay then passes the encrypted traffic on; it cannot read it."
           checked={builtinTurn}
-          onChange={setBuiltinTurn}
+          onChange={(v) => edit(setBuiltinTurn, v)}
         />
       ) : null}
       <Toggle
         label="Hide my IP address from friends"
         hint="Hides your IP address from your friend. Slower, and needs a TURN server."
         checked={forceRelay}
-        onChange={setForceRelay}
+        onChange={(v) => edit(setForceRelay, v)}
       />
       <Toggle
         label="Private mode (Tor)"
@@ -258,7 +261,7 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
         label="Store-and-forward relay (messages while your friend is offline)"
         hint="Sends each message, encrypted for your friend, to the relays above so it arrives when they come online. On by default: without it a message only arrives while both of you are online at once."
         checked={storeForward}
-        onChange={setStoreForward}
+        onChange={(v) => edit(setStoreForward, v)}
       />
 
       {problems.length > 0 ? (

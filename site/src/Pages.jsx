@@ -399,16 +399,16 @@ export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
 // Edit these lines to change what the About page says.
 const ABOUT = {
   people: [
-    ['GitHub: raiden6767', 'https://github.com/raiden6767'],
-    ['GitHub: anandks2006', 'https://github.com/anandks2006'],
-    ['X: @AnandKrishnaK1', 'https://x.com/AnandKrishnaK1'],
+    ['Anand Krishna K · GitHub: raiden6767', 'https://github.com/raiden6767'],
+    ['Anand Krishna K · X: @AnandKrishnaK1', 'https://x.com/AnandKrishnaK1'],
+    ['Anand K S · GitHub: anandks2006', 'https://github.com/anandks2006'],
   ],
 };
 
 export function AboutPage({ Go, repo }) {
   return (
     <>
-      <Head eyebrow="About" title="The people behind PrivCord" lead="PrivCord is a collaborative project conceived, developed, and maintained by Anand K S and raiden6767. The source repository is hosted by raiden6767." />
+      <Head eyebrow="About" title="The people behind PrivCord" lead="PrivCord is conceived, developed, and maintained collaboratively by Anand Krishna K (raiden6767) and Anand K S (anandks2006). Anand Krishna K hosts the official source repository." />
       <section className="page-sec">
         <div className="wrap">
           <div className="fgrid">
@@ -421,11 +421,11 @@ export function AboutPage({ Go, repo }) {
             </article>
             <article className="fcard plain">
               <h3>Reaching us</h3>
-              <p>Bugs and ideas go in <a href={`${repo}/issues`}>GitHub issues</a>. Security problems: read the <a href={`${repo}/blob/main/SECURITY.md`}>security policy</a> first and report privately. Licensing questions: message the X account above.</p>
+              <p>Report bugs and share ideas in <a href={`${repo}/issues`}>GitHub issues</a>. For security concerns, consult the <a href={`${repo}/blob/main/SECURITY.md`}>security policy</a> first and report privately. For licensing questions, contact both co-maintainers through the official repository.</p>
             </article>
             <article className="fcard plain">
               <h3>Licence</h3>
-              <p>The source is public and free for personal, educational and research use under the PC-NC licence. Commercial use needs written permission. That makes it source-available rather than open source in the OSI sense, and the licence text is in the repository.</p>
+              <p>The source is public and free for personal, educational and research use under the PC-NC licence. Commercial use generally requires written permission from both co-maintainers. The licence prohibits AI training and broader AI use equally across all providers, including Anthropic, Google and OpenAI, while permitting limited public indexing and recommendations. PrivCord is source-available, not OSI-approved open source. Read the full licence in the repository.</p>
             </article>
             <article className="fcard plain">
               <h3>What we promise, and what we don't</h3>

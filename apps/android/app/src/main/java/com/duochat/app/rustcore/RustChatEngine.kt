@@ -911,7 +911,14 @@ class RustChatEngine(
         // nothing about the new link and must not take it down (the engine saw "link up" and at once "link down", and a
         // message sent right then waited for a reset by hand).
         val mine = arrayOfNulls<WebRtcTransport>(1)
-        links.remove(peer)?.close()
+        val previous = links.remove(peer)
+        val wasOpen = previous?.isOpen == true
+        previous?.close()
+        if (wasOpen && lan?.isOpen(peer) != true && bleLinks[peer]?.isOpen != true) {
+            // An incoming fresh offer can replace an open channel. Report the real gap even
+            // though its obsolete onClose callback is deliberately ignored.
+            inbound.trySend(Inbound.Down(peer))
+        }
         val created = WebRtcTransport(
             app, networkConfig().iceServers(), networkConfig().forceRelay,
             object : WebRtcTransport.Handlers {
@@ -1053,7 +1060,7 @@ class RustChatEngine(
                 if (sdp == null) return
                 val t = links[peer] ?: return
                 if (t.isOpen || t.incomingOffer != null) return
-                if (runCatching { t.applyAnswer(sdp) }.isSuccess && links[peer] === t) {
+                if (runCatching { t.applyAnswer(sdp) }.getOrDefault(false) && links[peer] === t) {
                     // Preserve enough time for ICE checks even when the answer took most of the dial window.
                     val now = android.os.SystemClock.elapsedRealtime()
                     dialStartedAt[peer] = maxOf(dialStartedAt[peer] ?: now, now - OFFER_TIMEOUT_MS + 12_000L)
@@ -1829,16 +1836,16 @@ class RustChatEngine(
         runCatching { engine?.diagLog(category, event, detail) }
     }
 
-    override suspend fun diagExport(about: String): String = call { diagExport(about) }.getOrDefault("")
+    override suspend fun diagExport(about: String): String = call { diagExport(about) }.getOrThrow()
 
-    override suspend fun diagClear() { call { diagClear() } }
+    override suspend fun diagClear() { call { diagClear() }.getOrThrow() }
 
     override suspend fun setDiagEnabled(on: Boolean) {
+        call { setDiagEnabled(on) }.getOrThrow()
         com.duochat.app.engine.Diag.on = on
-        call { setDiagEnabled(on) }
     }
 
-    override suspend fun diagStatusJson(): String = call { diagStatusJson() }.getOrDefault("{}")
+    override suspend fun diagStatusJson(): String = call { diagStatusJson() }.getOrThrow()
 
     override suspend fun setSecureScreen(on: Boolean) { call { setSecureScreen(on) }.also { requestRefresh() } }
     override suspend fun setSyncMedia(on: Boolean) { call { setSyncMedia(on) }.also { requestRefresh() } }
@@ -1954,20 +1961,24 @@ class RustChatEngine(
         val network = networkConfig()
         scope.launch { call { setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY) } }
         val disableWebRtc = network.transportMode == TransportMode.BLUETOOTH_ONLY || network.torMode
-        if (disableWebRtc || network.forceRelay) {
-            for ((peer, link) in links.entries.toList()) {
-                if (!disableWebRtc && link.forceRelay) continue
-                if (!links.remove(peer, link)) continue
-                dialStartedAt.remove(peer)
-                if (link.isOpen && bleLinks[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
-                    stopSender(peer)
-                    inbound.trySend(Inbound.Down(peer))
-                }
-                link.close()
+        val iceServers = network.iceServers()
+        var needsRedial = false
+        for ((peer, link) in links.entries.toList()) {
+            val disallowed = disableWebRtc || (network.forceRelay && !link.forceRelay)
+            val staleAttempt = !link.isOpen && !link.matchesIceServers(iceServers, network.forceRelay)
+            if (!disallowed && !staleAttempt) continue
+            if (!links.remove(peer, link)) continue
+            dialStartedAt.remove(peer)
+            if (link.isOpen && bleLinks[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
+                stopSender(peer)
+                inbound.trySend(Inbound.Down(peer))
             }
-            if (disableWebRtc || manual?.transport?.forceRelay == false) cancelManual()
-            if (disableWebRtc) dialStartedAt.clear()
+            link.close()
+            needsRedial = true
         }
+        if (disableWebRtc || (network.forceRelay && manual?.transport?.forceRelay == false)) cancelManual()
+        if (disableWebRtc) dialStartedAt.clear()
+        if (needsRedial && !disableWebRtc) scope.launch { call { resetDialBackoff(null) } }
         if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
             for ((peer, link) in bleLinks.entries.toList()) {
                 if (!bleLinks.remove(peer, link)) continue

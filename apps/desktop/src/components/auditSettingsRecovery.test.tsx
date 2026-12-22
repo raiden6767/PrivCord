@@ -48,3 +48,23 @@ it('reports a storage query rejection instead of hiding the section, and retries
     expect(request).toHaveBeenCalledTimes(2);
   } finally { a.close(); }
 });
+
+it('does not run two automatic backups or disable while one backup is starting', async () => {
+  const a = mount();
+  let finish!: (result: unknown) => void;
+  try {
+    const current = { folder: '/backup', lastAt: 0, error: null, defaultFolder: null };
+    invoke.mockResolvedValueOnce(current).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => a.root.render(<AutoBackupControl pass="" />));
+    const button = (name: string) => Array.from(a.host.querySelectorAll('button')).find(b => b.textContent?.trim() === name)!;
+    act(() => {
+      button('Back up now').click();
+      button('Back up now').click();
+      button('Turn off').click();
+    });
+    expect(invoke.mock.calls.filter(([name]) => name === 'auto_backup_now')).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([name]) => name === 'auto_backup_disable')).toHaveLength(0);
+    await act(async () => finish({ ...current, lastAt: 1 }));
+    expect(a.host.textContent).toContain('Backup saved.');
+  } finally { a.close(); }
+});

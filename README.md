@@ -355,11 +355,12 @@ connection codes (`RUST1:`) only work between two Rust builds.
 ## License and credit
 
 PrivCord is distributed under the **PrivCord Community & Non-Commercial License (PC-NC)**. Personal,
-educational and research use is permitted; commercial use needs written permission. See
+educational and research use is permitted; commercial use generally requires written permission from both maintainers.
+Sections 7A–7B reserve AI training and other AI exploitation rights equally against all providers, including Anthropic, Google and OpenAI, while allowing limited public indexing and recommendation. See
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 
-**PrivCord is a collaborative project conceived, developed, and maintained by [Anand K S](https://github.com/anandks2006)
-and [raiden6767](https://github.com/raiden6767).** The repository is hosted by raiden6767.
+**PrivCord was conceived and developed collaboratively by [Anand Krishna K (raiden6767)](https://github.com/raiden6767)
+and [Anand K S (anandks2006)](https://github.com/anandks2006), who continue to maintain it.** Anand Krishna K hosts the official repository.
 If you use, modify or redistribute this code, keep the attribution notices and follow the credit terms in
 [LICENSE](LICENSE) and [NOTICE](NOTICE).
