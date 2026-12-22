@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatState } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
 import { copySensitive } from '../lib/clipboard';
@@ -38,8 +38,12 @@ export function ManualConnectDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
 
   useEffect(() => {
+    generation.current += 1;
+    inFlight.current = false;
     if (!open) return;
     setMode(null);
     setOfferCode('');
@@ -50,17 +54,21 @@ export function ManualConnectDialog({
     setBusy(false);
     setError(null);
     setCopied(null);
-  }, [open]);
+    return () => { generation.current += 1; inFlight.current = false; };
+  }, [open, engine, uid]);
 
   const connected = state?.contacts.find((c) => c.uid === uid)?.conn === 'connected';
 
   function close() {
+    generation.current += 1;
+    inFlight.current = false;
     if (!connected && engine) engine.cancelManual();
     onClose();
   }
 
   function switchMode(next: Mode) {
-    if (!engine) return;
+    if (!engine || inFlight.current) return;
+    generation.current += 1;
     engine.cancelManual();
     setMode(next);
     setOfferCode('');
@@ -69,52 +77,63 @@ export function ManualConnectDialog({
     setJoinInput('');
     setAnswerCode('');
     setError(null);
+    setCopied(null);
   }
 
   async function copy(value: string, label: string) {
-    const ok = await copySensitive(value);
+    const started = generation.current;
+    setError(null);
+    let ok = false;
+    try { ok = await copySensitive(value); } catch { /* report failure below */ }
+    if (started !== generation.current) return;
     setCopied(ok ? label : null);
-    if (ok) window.setTimeout(() => setCopied(null), 1800);
+    if (!ok) setError('Could not copy the code. Select it and copy it manually.');
+    else window.setTimeout(() => { if (started === generation.current) setCopied(null); }, 1800);
+  }
+
+  async function run(action: () => Promise<void>, failure: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const started = generation.current;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (caught) {
+      if (started === generation.current) setError(caught instanceof Error ? caught.message : failure);
+    } finally {
+      if (started === generation.current) {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    }
   }
 
   async function generateOffer() {
     if (!engine) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setOfferCode(await engine.createManualOffer(uid));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not create a code.');
-    } finally {
-      setBusy(false);
-    }
+    const started = generation.current;
+    await run(async () => {
+      const made = await engine.createManualOffer(uid);
+      if (started === generation.current) setOfferCode(made);
+    }, 'Could not create a code.');
   }
 
   async function applyAnswer() {
-    if (!engine) return;
-    setBusy(true);
-    setError(null);
-    try {
+    if (!engine || !offerCode || !answerInput.trim()) return;
+    const started = generation.current;
+    await run(async () => {
       await engine.applyManualAnswer(answerInput.trim());
-      setAnswerApplied(true);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not apply the answer.');
-    } finally {
-      setBusy(false);
-    }
+      if (started === generation.current) setAnswerApplied(true);
+    }, 'Could not apply the answer.');
   }
 
   async function createAnswer() {
-    if (!engine) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setAnswerCode(await engine.acceptManualOffer(joinInput.trim()));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not create an answer.');
-    } finally {
-      setBusy(false);
-    }
+    if (!engine || !joinInput.trim()) return;
+    const started = generation.current;
+    await run(async () => {
+      const made = await engine.acceptManualOffer(joinInput.trim());
+      if (started === generation.current) setAnswerCode(made);
+    }, 'Could not create an answer.');
   }
 
   return (
@@ -170,7 +189,7 @@ export function ManualConnectDialog({
         <div className="manual-steps">
           <div className="manual-heading">
             <h3>You start the connection</h3>
-            <button type="button" className="button ghost small" onClick={() => switchMode(null)}>
+            <button type="button" className="button ghost small" disabled={busy} onClick={() => switchMode(null)}>
               Change method
             </button>
           </div>
@@ -227,13 +246,13 @@ export function ManualConnectDialog({
                 onChange={(event) => setAnswerInput(event.target.value)}
                 placeholder="DUO1:…"
                 aria-label="Answer code"
-                disabled={answerApplied}
+                disabled={busy || answerApplied}
               />
               <button
                 type="button"
                 className="button primary small"
                 onClick={() => void applyAnswer()}
-                disabled={busy || answerApplied || !answerInput.trim()}
+                disabled={busy || !offerCode || answerApplied || !answerInput.trim()}
               >
                 {busy ? <LoaderIcon size={15} className="spin" /> : <CheckIcon size={15} />}
                 {answerApplied ? 'Waiting for peer…' : 'Apply answer'}
@@ -245,7 +264,7 @@ export function ManualConnectDialog({
         <div className="manual-steps">
           <div className="manual-heading">
             <h3>Answer a connection code</h3>
-            <button type="button" className="button ghost small" onClick={() => switchMode(null)}>
+            <button type="button" className="button ghost small" disabled={busy} onClick={() => switchMode(null)}>
               Change method
             </button>
           </div>
@@ -264,7 +283,7 @@ export function ManualConnectDialog({
                 onChange={(event) => setJoinInput(event.target.value)}
                 placeholder="DUO1:…"
                 aria-label="Offer code to answer"
-                disabled={Boolean(answerCode)}
+                disabled={busy || Boolean(answerCode)}
               />
               <button
                 type="button"

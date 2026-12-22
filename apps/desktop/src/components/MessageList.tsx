@@ -208,7 +208,9 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   const [url, setUrl] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [missing, setMissing] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   // How many times the file has been looked for again: it may still be on its way from another of the person's devices.
   const [tries, setTries] = useState(0);
   const [manualRetry, setManualRetry] = useState(0);
@@ -289,6 +291,10 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
 
   useEffect(() => {
     if (!preview || !wanted || !near) return;
+    // Cleanup revoked the previous object URL; do not keep rendering it while a new provider loads.
+    setUrl(null);
+    setBlob(null);
+    setViewing(false);
     let revoked = false;
     let made: string | null = null;
     void loadFile(message.messageId).then((f) => {
@@ -298,6 +304,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
         return;
       }
       made = URL.createObjectURL(f.blob);
+      setMissing(false);
       setUrl(made);
       setBlob(f.blob);
     }).catch(() => { if (!revoked) setMissing(true); });
@@ -308,34 +315,52 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
   }, [message.messageId, preview, wanted, near, loadFile, tries, manualRetry]);
 
   async function save() {
-    // Big files never pass through the page: the shell asks where to save and writes them straight to disk.
-    if (saveFile && meta && meta.size > DIRECT_SAVE_BYTES) {
-      setSaveFailed(false);
-      try {
-        if (await saveFile(message.messageId, meta.name)) setMissing(false);
-      } catch (caught) {
-        // Only a file the engine no longer has is "not on this device"; a failed write (a read-only folder, a full disk)
-        // is said as such, and the Save button stays so another folder can be picked.
-        if (String(caught instanceof Error ? caught.message : caught).includes('no longer stored')) setMissing(true);
-        else setSaveFailed(true);
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      // Big files never pass through the page: the shell asks where to save and writes them straight to disk.
+      if (saveFile && meta && meta.size > DIRECT_SAVE_BYTES) {
+        try {
+          if (await saveFile(message.messageId, meta.name)) setMissing(false);
+        } catch (caught) {
+          if (String(caught instanceof Error ? caught.message : caught).includes('no longer stored')) setMissing(true);
+          else setSaveError('Could not save it there. Try another folder.');
+        }
+        return;
       }
-      return;
+      let f: Awaited<ReturnType<LoadFile>>;
+      try {
+        f = await loadFile(message.messageId);
+      } catch {
+        setSaveError('Could not read the file. Try saving again.');
+        return;
+      }
+      if (!f) {
+        setMissing(true);
+        return;
+      }
+      setMissing(false);
+      // Saved as an opaque download: nothing is ever opened or run by the app.
+      const href = URL.createObjectURL(new Blob([f.blob], { type: 'application/octet-stream' }));
+      const a = document.createElement('a');
+      try {
+        a.href = href;
+        a.download = f.meta.name;
+        document.body.appendChild(a);
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(href), 10_000);
+      } catch (e) {
+        URL.revokeObjectURL(href);
+        throw e;
+      } finally { a.remove(); }
+    } catch {
+      setSaveError('Could not save the file. Try again.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    const f = await loadFile(message.messageId).catch(() => null);
-    if (!f) {
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    // Saved as an opaque download: nothing is ever opened or run by the app.
-    const href = URL.createObjectURL(new Blob([f.blob], { type: 'application/octet-stream' }));
-    const a = document.createElement('a');
-    a.href = href;
-    a.download = f.meta.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(href), 10_000);
   }
 
   if (!meta) return <p className="bubble-text">{message.text}</p>;
@@ -350,7 +375,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
         <div className="lightbox" role="dialog" aria-modal="true" aria-label={meta.name} onClick={() => setViewing(false)}>
           <img className="lightbox-image" src={url} alt={meta.name} />
           <div className="lightbox-bar" onClick={(event) => event.stopPropagation()}>
-            <button type="button" className="button secondary small" onClick={() => void save()}>
+            <button type="button" className="button secondary small" disabled={saving} onClick={() => void save()}>
               <DownloadIcon size={15} />
               Save
             </button>
@@ -384,7 +409,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
           </span>
         </span>
         {!missing ? (
-          <button type="button" className="icon-button subtle" onClick={() => void save()} aria-label={`Save ${meta.name}`} title="Save">
+          <button type="button" className="icon-button subtle" disabled={saving} onClick={() => void save()} aria-label={`Save ${meta.name}`} title="Save">
             <DownloadIcon size={17} />
           </button>
         ) : preview && wanted ? (
@@ -392,14 +417,14 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
             Check again
           </button>
         ) : (
-          <button type="button" className="button secondary small" onClick={() => void save()}>
+          <button type="button" className="button secondary small" disabled={saving} onClick={() => void save()}>
             Try saving again
           </button>
         )}
       </div>
-      {saveFailed ? (
+      {saveError ? (
         <p className="status-text error small" role="alert">
-          Could not save it there. Try another folder.
+          {saveError}
         </p>
       ) : null}
       {message.progress !== undefined ? (
