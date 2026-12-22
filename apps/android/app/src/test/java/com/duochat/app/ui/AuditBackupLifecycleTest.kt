@@ -11,7 +11,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -60,8 +61,11 @@ class AuditBackupLifecycleTest {
 
     @Test fun manualBackupPreventsAnotherOperationUntilOriginalExportReturns() {
         mount()
-        compose.onNodeWithText("Save backup").performClick()
+        compose.onNodeWithText("Save backup").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(1, exports) }
         compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
         compose.onNodeWithText("Save backup").assertIsNotEnabled()
         compose.onNodeWithText("Restore").assertIsNotEnabled()
         compose.runOnIdle { assertEquals(1, exports); complete(Result.failure(IllegalStateException("Export failed"))) }
@@ -72,7 +76,9 @@ class AuditBackupLifecycleTest {
 
     @Test fun lateExportDoesNotLaunchPickerAfterLeavingBackupScreen() {
         mount()
-        compose.onNodeWithText("Save backup").performClick()
+        compose.onNodeWithText("Save backup").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(1, exports) }
         compose.mainClock.advanceTimeBy(200)
         compose.runOnIdle { visible.value = false }
         compose.mainClock.advanceTimeBy(200)
