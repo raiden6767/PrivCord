@@ -389,7 +389,11 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onTogglePin = viewModel::togglePin,
                 onMuteUntil = viewModel::setMuteUntil,
                 onMarkRead = viewModel::markChatRead,
-                onSetArchived = viewModel::setArchived,
+                onSetArchived = { id, archived ->
+                    viewModel.setArchived(id, archived) { result ->
+                        result.onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not update archive.", android.widget.Toast.LENGTH_SHORT).show() }
+                    }
+                },
                 onClearChat = viewModel::clearChat,
                 silentChats = state.prefs.silentChats,
                 onAddFriend = { route = "add" },

@@ -1740,7 +1740,11 @@ impl Core {
             .remove(&(peer.clone(), id.clone()))
             .is_some();
         if finished_stream {
-            if self.file_streams.keys().any(|(_, message_id)| *message_id == id) {
+            if self
+                .file_streams
+                .keys()
+                .any(|(_, message_id)| *message_id == id)
+            {
                 self.show_active_file_progress(&id);
             } else {
                 self.finish_progress(&id);
