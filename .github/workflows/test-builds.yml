@@ -34,7 +34,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate build options
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_ONLY: ${{ inputs.android_only }}
+      WINDOWS_ONLY: ${{ inputs.windows_only }}
+      PUBLISH: ${{ inputs.publish }}
+      ANDROID_ARTIFACT_RUN: ${{ inputs.android_artifact_run }}
+      WINDOWS_ARTIFACT_RUN: ${{ inputs.windows_artifact_run }}
+    steps:
+      - name: Reject incompatible options
+        run: |
+          set -euo pipefail
+          if [[ "$ANDROID_ONLY" = true && "$WINDOWS_ONLY" = true ]]; then
+            echo "Choose one platform or neither to build both."
+            exit 1
+          fi
+          if [[ -n "$ANDROID_ARTIFACT_RUN" && ( "$ANDROID_ONLY" != true || "$PUBLISH" != true ) ]]; then
+            echo "Android artifact republish requires Android-only and Publish."
+            exit 1
+          fi
+          if [[ -n "$WINDOWS_ARTIFACT_RUN" && ( "$WINDOWS_ONLY" != true || "$PUBLISH" != true ) ]]; then
+            echo "Windows artifact republish requires Windows-only and Publish."
+            exit 1
+          fi
+
   windows:
+    needs: validate
     if: ${{ !inputs.android_only && inputs.windows_artifact_run == '' }}
     name: Windows installer (unsigned)
     runs-on: windows-latest
@@ -85,6 +112,7 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
 
   android:
+    needs: validate
     if: ${{ !inputs.windows_only && inputs.android_artifact_run == '' }}
     name: Android APK
     runs-on: ubuntu-latest
@@ -145,12 +173,12 @@ jobs:
   publish:
     name: Replace the release files
     if: >-
-      !cancelled() && inputs.publish && !(inputs.android_only && inputs.windows_only) &&
+      !cancelled() && needs.validate.result == 'success' && inputs.publish && !(inputs.android_only && inputs.windows_only) &&
       ((inputs.windows_only && (needs.windows.result == 'success' || inputs.windows_artifact_run != '')) ||
       (inputs.android_only && (needs.android.result == 'success' || inputs.android_artifact_run != '')) ||
       (!inputs.windows_only && !inputs.android_only &&
       needs.windows.result == 'success' && needs.android.result == 'success'))
-    needs: [windows, android]
+    needs: [validate, windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -163,6 +191,7 @@ jobs:
           ANDROID_ARTIFACT_RUN: ${{ inputs.android_artifact_run }}
           WINDOWS_ARTIFACT_RUN: ${{ inputs.windows_artifact_run }}
           WINDOWS_ONLY: ${{ inputs.windows_only }}
+          ANDROID_ONLY: ${{ inputs.android_only }}
         run: |
           set -euo pipefail
           ARTIFACT_RUN=$ANDROID_ARTIFACT_RUN
@@ -180,14 +209,18 @@ jobs:
             version=$(jq -r '.run_number' <<< "$data")
             sha=$(jq -r '.head_sha' <<< "$data")
             [[ "$version" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
-            tag=Android
-            if [ "$WINDOWS_ONLY" = true ]; then tag=Windows; fi
+          fi
+          # A manual rebuild/rerun is subject to the same monotonic version guard as an artifact republish.
+          tags=()
+          if [ "$WINDOWS_ONLY" != true ]; then tags+=(Android); fi
+          if [ "$ANDROID_ONLY" != true ]; then tags+=(Windows); fi
+          for tag in "${tags[@]}"; do
             published=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json name --jq '.name' | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p')
             if [ -n "$published" ] && [ "$version" -lt "$published" ]; then
               echo "The public $tag release already has a newer build."
               exit 1
             fi
-          fi
+          done
           printf 'run=%s\nversion=%s\nsha=%s\n' "$run" "$version" "$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         if: ${{ !inputs.windows_only }}
@@ -219,16 +252,28 @@ jobs:
           if [ "$ANDROID_ONLY" != true ]; then
             # Windows: the installer, and (when it was signed) the update description the app reads.
             exe=$(ls out/duochat-windows-unsigned/*-setup.exe)
+            if [ ! -s "$exe.sig" ]; then
+              assets=$(gh release view Windows --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+              if grep -Fxq latest.json <<< "$assets"; then
+                echo "Refusing to replace the installer without a signature while a signed update manifest is public."
+                exit 1
+              fi
+            fi
             cp "$exe" PrivCord-setup.exe
-            gh release upload Windows PrivCord-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
-            if [ -f "$exe.sig" ]; then
-              jq -n --arg v "0.1.$n" --arg s "$(cat "$exe.sig")" --arg u "$base/Windows/PrivCord-setup.exe" --arg d "$(date -u +%FT%TZ)" \
+            if [ -s "$exe.sig" ]; then
+              digest=$(sha256sum PrivCord-setup.exe | cut -d' ' -f1)
+              versioned="PrivCord-0.1.$n-${digest:0:16}-setup.exe"
+              cp PrivCord-setup.exe "$versioned"
+              gh release upload Windows "$versioned" --clobber --repo "$GITHUB_REPOSITORY"
+              jq -n --arg v "0.1.$n" --arg s "$(cat "$exe.sig")" --arg u "$base/Windows/$versioned" --arg d "$(date -u +%FT%TZ)" \
                 '{version:$v,notes:"",pub_date:$d,platforms:{"windows-x86_64":{signature:$s,url:$u}}}' > latest.json
               gh release upload Windows latest.json --clobber --repo "$GITHUB_REPOSITORY"
             else
               echo "No update signature (the TAURI_SIGNING_PRIVATE_KEY secret is not set): latest.json not published."
             fi
-            # The old, versioned file name is replaced by the fixed one above.
+            # Keep the familiar public link; the updater itself uses the hash-specific asset, so an older
+            # manifest can never be paired with a newer installer while the public alias is replaced.
+            gh release upload Windows PrivCord-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
             gh release delete-asset Windows PrivCord_0.1.0_x64-setup.exe --yes --repo "$GITHUB_REPOSITORY" || true
             tags+=(Windows)
           fi
@@ -236,13 +281,16 @@ jobs:
             # Android: the APK and the small file the app reads to learn there is a newer build.
             cp out/duochat-android/app-arm64-v8a-release.apk PrivCord.apk
             sha=$(sha256sum PrivCord.apk | cut -d' ' -f1)
-            printf '{"versionCode":%s,"versionName":"0.1.%s","url":"%s/Android/PrivCord.apk","sha256":"%s"}\n' "$n" "$n" "$base" "$sha" > android.json
-            gh release upload Android PrivCord.apk android.json --clobber --repo "$GITHUB_REPOSITORY"
+            versioned="PrivCord-0.1.$n-${sha:0:16}.apk"
+            cp PrivCord.apk "$versioned"
+            gh release upload Android "$versioned" --clobber --repo "$GITHUB_REPOSITORY"
+            printf '{"versionCode":%s,"versionName":"0.1.%s","url":"%s/Android/%s","sha256":"%s"}\n' "$n" "$n" "$base" "$versioned" "$sha" > android.json
+            gh release upload Android android.json --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload Android PrivCord.apk --clobber --repo "$GITHUB_REPOSITORY"
             tags+=(Android)
           fi
-          # Say on each release page which build it holds, and publish it again so GitHub shows today's date (it shows
-          # the date a release was published, not when its files last changed). Windows first, so Android keeps the
-          # "Latest" badge. For a few seconds the page is a draft, so a download in that moment fails.
+          # Update the published release in place. Marking it draft to refresh its date can take all stable downloads
+          # offline indefinitely if the final undraft call fails. The notes include the actual new publication time.
           title="${COMMIT_MESSAGE%%$'\n'*}"
           if [ -z "$title" ]; then
             title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq '.commit.message | split("\n")[0]')
@@ -254,6 +302,5 @@ jobs:
           $title
 
           Unsigned test build: see docs/DEPLOYMENT.md. Full history: https://github.com/$GITHUB_REPOSITORY/commits/main"
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$name (build $n)" --notes "$notes" --draft=true
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false $latest
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$name (build $n)" --notes "$notes" --draft=false $latest
           done

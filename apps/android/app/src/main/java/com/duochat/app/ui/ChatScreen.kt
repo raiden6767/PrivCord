@@ -204,6 +204,7 @@ fun ChatScreen(
     onSendCapturedPhoto: (java.io.File, String?, () -> Unit) -> Unit = { _, _, _ -> },
     onCancelAttach: () -> Unit = {},
     onAttachErrorShown: (AppViewModel.Attaching) -> Unit = {},
+    onRetryCapture: (AppViewModel.Attaching) -> Unit = {},
 ) {
     val friend: ContactView? = state.contacts.firstOrNull { it.uid == conversationId }
     val group: GroupView? = state.groups.firstOrNull { it.groupId == conversationId }
@@ -384,6 +385,7 @@ fun ChatScreen(
                     },
                     onCancelAttach = onCancelAttach,
                     onAttachErrorShown = onAttachErrorShown,
+                    onRetryCapture = onRetryCapture,
                 )
             } else if (group != null) {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -644,14 +646,14 @@ private fun MessageList(
         androidx.compose.foundation.lazy.LazyListState()
     }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val newest = remember(messages) { messages.asReversed() }
     // Messages already here when the chat opened are drawn as they are; only ones that arrive while you watch animate in.
     val initialIds = remember(convId) { messages.mapTo(HashSet()) { it.messageId } }
-    val lastId = messages.lastOrNull()?.messageId
     // True while the view follows the newest message. Dragging away turns it off; coming back to the bottom turns it on.
     var pinned by remember(convId) { mutableStateOf(listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) }
     var unseen by remember(convId) { mutableStateOf(0) }
-    var lastSeenId by remember(convId) { mutableStateOf<String?>(null) }
+    var previousIds by remember(convId) { mutableStateOf<List<String>?>(null) }
     val atBottom by remember(listState) {
         androidx.compose.runtime.derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 48
@@ -676,17 +678,18 @@ private fun MessageList(
         }
     }
     // A new message at the bottom: follow it while pinned or when we sent it, otherwise count it on the "new messages" button.
-    LaunchedEffect(convId, lastId) {
-        if (messages.isEmpty() || lastId == lastSeenId) return@LaunchedEffect
-        val first = lastSeenId == null
-        lastSeenId = lastId
-        if (first) return@LaunchedEffect // a reversed list opens at the newest message by itself
-        val mine = messages.last().senderId == selfUid
-        if (pinned || mine) {
+    LaunchedEffect(convId, messages) {
+        val current = messages.map { it.messageId }
+        val before = previousIds
+        previousIds = current
+        if (before.isNullOrEmpty() || current.isEmpty()) return@LaunchedEffect
+        val added = messages.drop(arrivalSuffixStart(before, current))
+        if (added.isEmpty()) return@LaunchedEffect
+        if (pinned || added.last().senderId == selfUid) {
             pinned = true
             listState.animateScrollToItem(0)
         } else {
-            unseen += 1
+            unseen += added.count { it.senderId != selfUid }
         }
     }
 
@@ -773,6 +776,8 @@ private fun MessageList(
                             if (at >= 0) {
                                 pinned = false
                                 scope.launch { listState.animateScrollToItem(at) }
+                            } else {
+                                android.widget.Toast.makeText(context, "Original message is not loaded or was deleted. Load earlier messages to check.", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         },
                     )
@@ -1287,8 +1292,14 @@ private fun FileContent(
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { c ->
                             androidx.media3.ui.PlayerView(c).apply {
-                                player = androidx.media3.exoplayer.ExoPlayer.Builder(c).build().also { p ->
+                                player = androidx.media3.exoplayer.ExoPlayer.Builder(c).setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true).build().also { p ->
                                     p.addListener(object : androidx.media3.common.Player.Listener {
+                                        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                                            if (playWhenReady) {
+                                                nowPlaying?.get()?.takeIf { it !== p }?.pause()
+                                                nowPlaying = java.lang.ref.WeakReference(p)
+                                            }
+                                        }
                                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                                             videoPlaybackFailed = true
                                             playing = false
@@ -1303,6 +1314,7 @@ private fun FileContent(
                         onRelease = { view ->
                             val player = view.player
                             view.player = null
+                            if (nowPlaying?.get() === player) nowPlaying = null
                             player?.release()
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 280.dp),
@@ -1520,6 +1532,7 @@ private fun Composer(
     onSendCapturedPhoto: (java.io.File) -> Unit = {},
     onCancelAttach: () -> Unit = {},
     onAttachErrorShown: (AppViewModel.Attaching) -> Unit = {},
+    onRetryCapture: (AppViewModel.Attaching) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1700,7 +1713,7 @@ private fun Composer(
         val message = shown?.error
         if (shown != null && message != null) {
             error = message
-            onAttachErrorShown(shown)
+            if (shown.retryCapture == null) onAttachErrorShown(shown)
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
@@ -1880,6 +1893,12 @@ private fun Composer(
                 exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(Motion.SMALL_OUT)) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.SMALL_OUT)),
             ) {
                 Text(lastError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 6.dp))
+            }
+            attaching?.takeIf { it.retryCapture != null }?.let { shown ->
+                Row {
+                    TextButton(onClick = { error = null; onRetryCapture(shown) }) { Text("Retry photo") }
+                    TextButton(onClick = { error = null; onAttachErrorShown(shown) }) { Text("Discard photo") }
+                }
             }
             // Messages waiting for their time in this chat.
             if (scheduled.isNotEmpty()) {
@@ -2394,7 +2413,7 @@ private fun VoiceNote(messageId: String, arrived: Boolean, size: Int, color: Col
     }
     fun preparePlayer(): androidx.media3.exoplayer.ExoPlayer? {
         val f = file ?: return null
-        return player ?: androidx.media3.exoplayer.ExoPlayer.Builder(context).build().also { p ->
+        return player ?: androidx.media3.exoplayer.ExoPlayer.Builder(context).setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true).build().also { p ->
             var triedSeekableAudio = false
             p.addListener(object : androidx.media3.common.Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
@@ -2546,3 +2565,7 @@ private fun linkedText(text: String, color: androidx.compose.ui.graphics.Color, 
         append(text.substring(at))
     }
 }
+
+/** New arrivals are the suffix after the newest known message, never older history or a deletion. */
+internal fun arrivalSuffixStart(previous: List<String>, current: List<String>): Int =
+    current.indexOfLast(previous.toHashSet()::contains) + 1

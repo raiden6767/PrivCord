@@ -150,6 +150,7 @@ export class HostedRuntime {
   private readonly attempts = new Map<string, number>();
   private readonly heard = new Set<string>();
   private readonly ble = new Map<string, BleLike>();
+  private readonly manualBle = new WeakSet<BleLike>();
   private bleBusy = false;
   private readonly bleNext = new Map<string, { at: number; attempt: number }>();
   private readonly unsubscribe: (() => void)[] = [];
@@ -219,6 +220,10 @@ export class HostedRuntime {
       this.closeLink(p.peer, true);
       this.ble.delete(p.peer);
       ble?.close();
+      if (ble) {
+        this.clearPeerTransfers(p.peer);
+        this.o.changed();
+      }
     });
     // Idempotent: the engine subscribes again whenever signaling comes back, and reopening a socket that is already open
     // would take it offline and start that over.
@@ -312,11 +317,14 @@ export class HostedRuntime {
     }
     if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
       for (const [peer, link] of [...this.ble]) {
+        if (network.transportMode !== 'INTERNET_ONLY' && this.manualBle.has(link)) continue;
         const wasOpen = link.isOpen;
         this.ble.delete(peer);
         link.close();
-        if (wasOpen && !this.stopped && !this.isOpen(peer)) {
-          void this.o.engine.linkDown(peer).catch(() => undefined);
+        if (wasOpen && !this.isOpen(peer)) {
+          this.clearPeerTransfers(peer);
+          if (!this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+          this.o.changed();
         }
       }
     }
@@ -383,7 +391,10 @@ export class HostedRuntime {
         if (this.ble.get(peer) !== link) return;
         this.ble.delete(peer);
         diag('ble', 'nearby link closed');
-        if (!this.stopped && !this.isOpen(peer)) void this.o.engine.linkDown(peer).catch(() => undefined);
+        if (!this.isOpen(peer)) {
+          this.clearPeerTransfers(peer);
+          if (!this.stopped) void this.o.engine.linkDown(peer).catch(() => undefined);
+        }
         this.o.changed();
       },
       onFrame: (data) => {
@@ -406,6 +417,7 @@ export class HostedRuntime {
       if (!link) throw new Error('Bluetooth is not available in this build or on this computer.');
       const secretHex = await this.o.engine.call<string>('ble_secret', { peer });
       if (!eligible()) throw new Error('Bluetooth search was cancelled.');
+      if (manual) this.manualBle.add(link);
       this.ble.set(peer, link);
       await link.connect(Uint8Array.from(secretHex.match(/../g) ?? [], (h) => Number.parseInt(h, 16)));
     } catch (error) {
@@ -694,7 +706,6 @@ export class HostedRuntime {
     // An open link being replaced (the friend dialled again after their side dropped) is reported down: otherwise the
     // engine kept sending its session's frames into the new, still-negotiating link, which then failed, and was never
     // told to dial again.
-    this.closeLink(peer, this.links.get(peer)?.up === true);
     // The old link reports its closing a moment after the new one is in place; that must not take the new one down.
     let mine: LinkTransport | undefined;
     const current = () => !this.stopped && !!mine && this.links.get(peer)?.transport === mine;
@@ -724,19 +735,22 @@ export class HostedRuntime {
     const transport = this.o.createTransport ? this.o.createTransport(rtc, handlers) : new PeerTransport(rtc, handlers);
     mine = transport;
     const link: Link = { transport, relayOnly: rtc.iceTransportPolicy === 'relay', rtcKey: JSON.stringify(rtc), startedAt: this.dialClock(), outbound: [], outboundChars: 0, writing: false, closing: false, manual: false };
+    // Keep the previous link if constructing its replacement throws.
+    this.closeLink(peer, this.links.get(peer)?.up === true);
     this.links.set(peer, link);
     return link;
   }
 
   private async offer(peer: string): Promise<void> {
-    const link = this.newLink(peer);
+    let link: Link | undefined;
     try {
+      link = this.newLink(peer);
       const sdp = await link.transport.createOffer();
       if (this.links.get(peer) === link) await this.send_signal(peer, 'offer', sdp);
     } catch {
-      if (this.links.get(peer) !== link) return;
+      if (link && this.links.get(peer) !== link) return;
       diag('link', 'offer could not be created or sent');
-      this.closeLink(peer, false);
+      if (link) this.closeLink(peer, false);
     }
   }
 
@@ -782,17 +796,18 @@ export class HostedRuntime {
         }
         return;
       }
-      const link = this.newLink(peer);
-      link.incomingOffer = sdp;
+      let link: Link | undefined;
       try {
+        link = this.newLink(peer);
+        link.incomingOffer = sdp;
         const answer = await link.transport.acceptOffer(sdp);
         if (this.links.get(peer) !== link) return;
         link.localAnswer = answer;
         await this.send_signal(peer, 'answer', answer);
       } catch {
-        if (this.links.get(peer) !== link) return;
+        if (link && this.links.get(peer) !== link) return;
         diag('link', 'offer could not be answered');
-        this.closeLink(peer, false);
+        if (link) this.closeLink(peer, false);
       }
     } else if (kind === 'Answer' && sdp) {
       const link = this.links.get(peer);
@@ -861,6 +876,15 @@ export class HostedRuntime {
     link.outboundChars = 0;
     this.links.delete(peer);
     link.transport.close();
+    this.clearPeerTransfers(peer);
+    if (tellEngine && !this.stopped && !this.ble.get(peer)?.isOpen) {
+      void this.o.engine.linkDown(peer).catch(() => undefined);
+    }
+    if (tellEngine) diag('link', 'connection closed');
+    this.o.changed();
+  }
+
+  private clearPeerTransfers(peer: string): void {
     // A transfer cut by the link going down is not coming back as it was: its half-file bubble goes.
     // The replacement link starts its frame counts from zero.
     this.queuedTotal.delete(peer);
@@ -874,11 +898,6 @@ export class HostedRuntime {
       this.progress.delete(id);
     }
     this.scheduleExpiry();
-    if (tellEngine && !this.stopped && !this.ble.get(peer)?.isOpen) {
-      void this.o.engine.linkDown(peer).catch(() => undefined);
-    }
-    if (tellEngine) diag('link', 'connection closed');
-    this.o.changed();
   }
 
   /** A frame the engine wants sent: queued per friend and written in order, waiting while the channel's buffer is full. */

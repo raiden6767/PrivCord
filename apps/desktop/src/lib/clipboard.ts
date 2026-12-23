@@ -7,19 +7,24 @@ export async function copyText(value: string): Promise<boolean> {
   } catch {
     // Fall through to the legacy path.
   }
+  if (typeof document === 'undefined') return false;
+  const previous = document.activeElement;
+  const textarea = document.createElement('textarea');
   try {
-    const textarea = document.createElement('textarea');
     textarea.value = value;
     textarea.setAttribute('readonly', 'true');
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
     document.body.appendChild(textarea);
     textarea.select();
-    const success = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return success;
+    return document.execCommand('copy');
   } catch {
     return false;
+  } finally {
+    textarea.remove();
+    if (previous instanceof HTMLElement && previous.isConnected) {
+      try { previous.focus({ preventScroll: true }); } catch { /* The original control may no longer be focusable. */ }
+    }
   }
 }
 

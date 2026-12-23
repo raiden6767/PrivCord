@@ -7,11 +7,25 @@ export function mentionChoices(members: Member[]): MentionChoice[] {
   const labels = members.filter(({ uid }) => /^[a-f0-9]{64}$/.test(uid)).map(({ uid, name }) => ({
     uid, label: Array.from(name.replace(/[\[\]\r\n]/g, ' ').trim()).slice(0, 48).join('') || 'Member',
   }));
-  return labels.map((item) => ({
-    ...item,
-    label: labels.filter(({ label }) => label === item.label).length > 1
-      ? `${item.label} #${item.uid.slice(0, 8)}` : item.label,
-  }));
+  const reserved = new Set(labels.map(item => item.label));
+  const used = new Set<string>();
+  return labels.filter((item, index) => labels.findIndex(other => other.uid === item.uid) === index).map(item => {
+    if (labels.filter(other => other.label === item.label).length === 1 && !used.has(item.label)) {
+      used.add(item.label);
+      return item;
+    }
+    let size = 8;
+    let label = `${item.label} #${item.uid.slice(0, size)}`;
+    while ((reserved.has(label) || used.has(label)) && size < item.uid.length) {
+      size += 4;
+      label = `${item.label} #${item.uid.slice(0, size)}`;
+    }
+    const base = label;
+    let suffix = 2;
+    while (reserved.has(label) || used.has(label)) label = `${base} (${suffix++})`;
+    used.add(label);
+    return { ...item, label };
+  });
 }
 
 export function encodeMentions(text: string, choices: MentionChoice[]): string {

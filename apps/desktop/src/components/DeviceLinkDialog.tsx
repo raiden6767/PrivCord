@@ -96,7 +96,7 @@ export function DeviceLinkDialog({
     } catch (e) {
       if (gen === session.current) setError(message(e));
     } finally {
-      setBusy(false);
+      if (gen === session.current) setBusy(false);
     }
   };
 
@@ -111,34 +111,38 @@ export function DeviceLinkDialog({
     } catch (e) {
       if (gen === session.current) setError(message(e));
     } finally {
-      setBusy(false);
+      if (gen === session.current) setBusy(false);
     }
   };
 
   const submitDigits = async (d: string) => {
     if (!engine?.submitLinkCode) return;
+    const gen = session.current;
     setBusy(true);
     setError(null);
     try {
       await engine.submitLinkCode(d);
     } catch (e) {
-      setError(message(e));
+      if (gen === session.current) setError(message(e));
     } finally {
-      setDigits('');
-      setBusy(false);
+      if (gen === session.current) {
+        setDigits('');
+        setBusy(false);
+      }
     }
   };
 
   const confirm = async (accept: boolean) => {
     if (!engine?.confirmDeviceLink) return;
+    const gen = session.current;
     setBusy(true);
     try {
       await engine.confirmDeviceLink(accept);
-      if (!accept) onClose();
+      if (!accept && gen === session.current) onClose();
     } catch (e) {
-      setError(message(e));
+      if (gen === session.current) setError(message(e));
     } finally {
-      setBusy(false);
+      if (gen === session.current) setBusy(false);
     }
   };
 

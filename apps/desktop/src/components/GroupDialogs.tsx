@@ -191,11 +191,12 @@ export function GroupDetailsDialog({
   const room = Math.max(0, group.maxMembers - memberIds.size);
 
   async function run(task: () => Promise<void>) {
+    const scope = batch.current;
     setError(null);
     try {
       await task();
     } catch (caught) {
-      setError(errorText(caught));
+      if (batch.current === scope) setError(errorText(caught));
     }
   }
 

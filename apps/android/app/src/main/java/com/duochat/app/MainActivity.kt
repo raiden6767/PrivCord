@@ -136,6 +136,8 @@ private fun RootScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
 
     var route by rememberSaveable { mutableStateOf(HOME) }
+    val friendAdd by viewModel.friendAdd.collectAsStateWithLifecycle()
+    LaunchedEffect(route) { if (route != "add") viewModel.dismissFriendAdd() }
     val creatingGroup by viewModel.creatingGroup.collectAsStateWithLifecycle()
     val createdGroup by viewModel.createdGroup.collectAsStateWithLifecycle()
     // A group made while the phone turned: its own screen's callback went to the old screen, so open the chat from here.
@@ -148,6 +150,21 @@ private fun RootScreen(viewModel: AppViewModel) {
     var nukeOpen by rememberSaveable { mutableStateOf(false) }
     var panic by remember { mutableStateOf(false) }
     var channelsOpen by rememberSaveable { mutableStateOf(false) }
+    val channelJoin by viewModel.channelJoin.collectAsStateWithLifecycle()
+    val joinedChannel = channelJoin.joined
+    val joinedChannelReady = joinedChannel != null && chat?.channels?.any { it.id == joinedChannel } == true
+    LaunchedEffect(channelsOpen, joinedChannel, joinedChannelReady, locked) {
+        if (!locked && channelsOpen && joinedChannel != null) {
+            if (joinedChannelReady) {
+                channelsOpen = false
+                viewModel.dismissChannelJoin()
+                route = "chat:$joinedChannel"
+            } else {
+                kotlinx.coroutines.delay(10_000)
+                viewModel.channelJoinTimedOut()
+            }
+        }
+    }
     var friendDialog by rememberSaveable { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -255,11 +272,11 @@ private fun RootScreen(viewModel: AppViewModel) {
     LaunchedEffect(settings.updateChecks, settings.network.forceRelay, settings.network.torMode, resumes) {
         val now = System.currentTimeMillis()
         if (update == null && settings.updateChecks && com.duochat.app.data.AppUpdate.mayCheck(settings.network) &&
-            com.duochat.app.data.AppUpdate.dueForCheck(com.duochat.app.UpdateSignal.lastCheck, now)
+            com.duochat.app.data.AppUpdate.dueForCheck(com.duochat.app.UpdateSignal.lastCheck(context), now)
         ) {
             // Only a finished look counts: a failed one (no network yet) or one cut short is tried again at the next resume.
             com.duochat.app.AppUpdater.latest().onSuccess {
-                com.duochat.app.UpdateSignal.lastCheck = now
+                com.duochat.app.UpdateSignal.recordCheck(context, now)
                 // "Later" puts off the build that was shown, not every build after it: a newer one is offered at once.
                 if (it != null && com.duochat.app.data.AppUpdate.shouldOffer(it, settings.updateSnoozedUntil, settings.updateSnoozedFor, now)) update = it
             }
@@ -372,7 +389,11 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onTogglePin = viewModel::togglePin,
                 onMuteUntil = viewModel::setMuteUntil,
                 onMarkRead = viewModel::markChatRead,
-                onSetArchived = viewModel::setArchived,
+                onSetArchived = { id, archived ->
+                    viewModel.setArchived(id, archived) { result ->
+                        result.onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not update archive.", android.widget.Toast.LENGTH_SHORT).show() }
+                    }
+                },
                 onClearChat = viewModel::clearChat,
                 silentChats = state.prefs.silentChats,
                 onAddFriend = { route = "add" },
@@ -434,7 +455,9 @@ private fun RootScreen(viewModel: AppViewModel) {
                     AddFriendScreen(
                         state = state,
                         ownCard = viewModel::ownCard,
+                        addState = friendAdd,
                         onAdd = viewModel::addFriend,
+                        onDismissAdd = viewModel::dismissFriendAdd,
                         onCreateInvite = viewModel::createInvite,
                         onCloseInvite = viewModel::closeInvite,
                         onRetryAnswer = viewModel::retryAnswer,
@@ -508,10 +531,20 @@ private fun RootScreen(viewModel: AppViewModel) {
                                     onOpenDetails = { if (isGroup) route = "group:$openChatId" else friendDialog = openChatId },
                                     onVerify = { friendDialog = openChatId },
                                     onMuteUntil = { until -> viewModel.setMuteUntil(openChatId, until) },
-                                    onSetArchived = { a -> viewModel.setArchived(openChatId, a); if (a) route = HOME },
+                                    onSetArchived = { a ->
+                                        viewModel.setArchived(openChatId, a) { result ->
+                                            result.onSuccess { if (a && route == "chat:$openChatId") route = HOME }
+                                                .onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not change archive status.", android.widget.Toast.LENGTH_SHORT).show() }
+                                        }
+                                    },
                                     quickTimes = viewModel::quickSendTimes,
                                     onClearChat = { viewModel.clearChat(openChatId) },
-                                    onLeaveChannel = { viewModel.leaveChannel(openChatId); route = HOME },
+                                    onLeaveChannel = {
+                                        viewModel.leaveChannel(openChatId) { result ->
+                                            result.onSuccess { if (route == "chat:$openChatId") route = HOME }
+                                                .onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not leave this channel.", android.widget.Toast.LENGTH_SHORT).show() }
+                                        }
+                                    },
                                     onMuteSender = viewModel::muteSender,
                                     onDeleteMessage = viewModel::deleteMessage,
                                     onLoadEarlier = { viewModel.loadEarlier(openChatId) },
@@ -524,6 +557,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                                     onSendCapturedPhoto = { file, replyToId, onFirstSent -> viewModel.sendCapturedPhoto(openChatId, file, replyToId, onFirstSent) },
                                     onCancelAttach = viewModel::cancelAttach,
                                     onAttachErrorShown = viewModel::attachErrorShown,
+                                    onRetryCapture = viewModel::retryCapturedPhoto,
                                     onConnectBluetooth = {
                                         if (settings.network.transportMode == TransportMode.INTERNET_ONLY) {
                                             bluetoothNotice("Connection mode is set to Internet only.")
@@ -553,10 +587,16 @@ private fun RootScreen(viewModel: AppViewModel) {
             if (channelsOpen) {
                 com.duochat.app.ui.ChannelsDialog(
                     channels = state.channels,
+                    joinState = channelJoin,
                     onJoin = viewModel::joinChannel,
-                    onLeave = { id -> viewModel.leaveChannel(id); if (route == "chat:$id") route = HOME },
+                    onLeave = { id ->
+                        viewModel.leaveChannel(id) { result ->
+                            result.onSuccess { if (route == "chat:$id") route = HOME }
+                                .onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not leave this channel.", android.widget.Toast.LENGTH_SHORT).show() }
+                        }
+                    },
                     onOpen = { id -> route = "chat:$id" },
-                    onDismiss = { channelsOpen = false },
+                    onDismiss = { channelsOpen = false; viewModel.dismissChannelJoin() },
                 )
             }
 
@@ -568,7 +608,7 @@ private fun RootScreen(viewModel: AppViewModel) {
                     FriendDetailsDialog(
                         friend = friend,
                         onDismiss = { friendDialog = null },
-                        onRename = { viewModel.renameFriend(uid, it) },
+                        onRename = { name, done -> viewModel.renameFriend(uid, name, done) },
                         onChecked = { viewModel.markChecked(uid) },
                         onRemove = { done -> viewModel.removeFriend(uid) { r -> r.onSuccess { route = HOME }; done(r) } },
                         onRepair = { done -> viewModel.repairFriend(uid, done) },

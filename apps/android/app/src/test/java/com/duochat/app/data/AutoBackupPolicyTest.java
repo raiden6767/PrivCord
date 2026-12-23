@@ -25,4 +25,13 @@ public class AutoBackupPolicyTest {
         assertEquals(List.of("previous3"), AutoBackupPolicy.toPrune(files, "written"));
         assertTrue(AutoBackupPolicy.toPrune(files, "provider-has-not-listed-output").isEmpty());
     }
+    @Test public void numericalProviderSuffixesAreSortedAsNumbers() {
+        Map<String, String> files = Map.of(
+                "written", "PrivCord-backup-2026-12-23-1300 (11).txt",
+                "bare", "PrivCord-backup-2026-12-23-1300.txt",
+                "nine", "PrivCord-backup-2026-12-23-1300 (9).txt",
+                "ten", "PrivCord-backup-2026-12-23-1300 (10).txt",
+                "two", "PrivCord-backup-2026-12-23-1300 (2).txt");
+        assertEquals(List.of("two", "bare"), AutoBackupPolicy.toPrune(files, "written"));
+    }
 }

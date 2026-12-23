@@ -247,12 +247,23 @@ impl Core {
 
     /// Tells the screens how far a file has got with the receiver (what they have confirmed, never the whole until the
     /// delivery receipt comes).
-    fn show_progress(&mut self, id: &MessageId, acked: usize, total: usize) {
-        let percent = u8::try_from((acked * 100 / total.max(1)).min(99)).unwrap_or(99);
-        self.hub.publish(crate::api::EngineEvent::FileProgress {
-            message_id: id.clone(),
-            percent,
-        });
+    pub(super) fn show_active_file_progress(&mut self, id: &MessageId) {
+        // Multiple recipients share one outgoing message. Show the slowest active stream so a
+        // fast recipient's acknowledgments cannot disguise another recipient's unfinished transfer.
+        let percent = self
+            .file_streams
+            .iter()
+            .filter(|((_, message_id), _)| message_id == id)
+            .map(|(_, stream)| {
+                u8::try_from((stream.acked * 100 / stream.total.max(1)).min(99)).unwrap_or(99)
+            })
+            .min();
+        if let Some(percent) = percent {
+            self.hub.publish(crate::api::EngineEvent::FileProgress {
+                message_id: id.clone(),
+                percent,
+            });
+        }
     }
 
     /// Sends the next window of chunks to one recipient: up to `FILE_WINDOW_CHUNKS` past what they have.
@@ -336,7 +347,7 @@ impl Core {
                 quarter: 0,
             },
         );
-        self.show_progress(&id, next, total);
+        self.show_active_file_progress(&id);
         self.pump_stream(peer, &id);
     }
 
@@ -390,7 +401,7 @@ impl Core {
                 &format!("{acked}/{total} chunks, {} ms since the offer was taken, last answer took {gap} ms", now - started),
             );
         }
-        self.show_progress(&id, acked, total);
+        self.show_active_file_progress(&id);
         self.pump_stream(peer, &id);
     }
 

@@ -154,7 +154,7 @@ open class ScreensRenderTest {
             DuoChatTheme(AppSettings(theme = "dark")) {
                 AddFriendScreen(
                     state = state.copy(invite = com.duochat.app.data.ActiveInvite("water because surface fat worth sudden", now + 900_000)),
-                    ownCard = { "DUOID1:eyJ2IjoxfQ" }, onAdd = { _, _ -> }, onCreateInvite = {}, onRetryAnswer = {},
+                    ownCard = { "DUOID1:eyJ2IjoxfQ" }, addState = AppViewModel.FriendAdd(), onAdd = {}, onDismissAdd = {}, onCreateInvite = {}, onRetryAnswer = {},
                     onCloseInvite = {}, onClearAnswer = {}, onChecked = {}, onBack = {}, onOpenChat = {},
                 )
             }

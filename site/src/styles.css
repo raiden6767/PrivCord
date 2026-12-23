@@ -205,7 +205,7 @@ h2, section:not(.hero) h1 { font-size: clamp(2rem, 4.4vw, 3.5rem); letter-spacin
 .lb-scroll img { display: block; max-width: min(100%, 1400px); max-height: 100%; width: auto; height: auto; object-fit: contain; border: 2px solid var(--bone); border-radius: 14px; cursor: zoom-in; background: var(--ink2); }
 .lb-fig.zoomed .lb-scroll { place-items: start center; }
 .lb-fig.zoomed .lb-scroll img { max-width: none; max-height: none; cursor: zoom-out; }
-.lb-fig.is-phone .lb-scroll img { max-height: 100%; }
+.lb-fig.is-phone:not(.zoomed) .lb-scroll img { max-height: 100%; }
 .lb-fig figcaption { display: grid; gap: 2px; text-align: center; padding: 0 56px; } .lb-fig figcaption span { color: var(--on-ink-soft); font-size: .95rem; line-height: 1.45; } .lb-hint { color: var(--on-ink-muted); font-size: .85rem; }
 .lb-prev, .lb-next { position: absolute; top: 50%; translate: 0 -50%; background: rgba(10,10,10,.6); } .lb-prev { left: 12px; } .lb-next { right: 12px; }
 @media (max-width: 700px) { .lb-prev, .lb-next { top: auto; bottom: 14px; translate: none; } .lb-fig figcaption { padding: 0 64px; min-height: 48px; } }

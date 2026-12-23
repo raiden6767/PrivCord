@@ -66,16 +66,24 @@ fun AboutTools(
     var status by remember { mutableStateOf<String?>(null) }
     var tests by remember { mutableStateOf<List<SelfTestRow>?>(null) }
     var running by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(pendingReport != null) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         val text = pendingReport
         pendingReport = null
+        saving = false
         if (uri != null && text == null) {
             // The screen was rebuilt (the phone turned) while the picker was open: remove the empty file it made.
             runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
             status = "Report not saved. Try again."
         } else if (uri != null && text != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") }.isSuccess
+                runCatching {
+                    AttachmentSave.complete(
+                        { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("no stream") },
+                        { true },
+                        { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                    )
+                }.isSuccess
             }
             status = if (ok) "Report saved." else "Could not save the report."
         }
@@ -86,12 +94,20 @@ fun AboutTools(
             "A diagnostics report has counts and settings only: no messages, names or keys. Share it if something is not working.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedButton(onClick = {
+        OutlinedButton(enabled = !saving, onClick = {
+            if (saving || pendingReport != null) return@OutlinedButton
+            saving = true
             scope.launch {
                 val relays = network.signaling.sumOf { s -> if (s is SignalingConfig.Nostr) s.relays.size else 1 }
                 val app = diagnosticsAppJson(AppConfig.APP_VERSION, android.os.Build.VERSION.SDK_INT, network.transportMode.name, relays, network.torMode)
-                pendingReport = diagnosticsJson(app)
-                saver.launch("privcord-diagnostics.json")
+                runCatching {
+                    pendingReport = diagnosticsJson(app)
+                    saver.launch("privcord-diagnostics.json")
+                }.onFailure {
+                    pendingReport = null
+                    saving = false
+                    status = "Could not prepare or open the diagnostics file picker."
+                }
             }
         }) { Text("Save a diagnostics report") }
         status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

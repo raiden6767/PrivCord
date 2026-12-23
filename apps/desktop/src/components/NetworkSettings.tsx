@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   DEFAULT_NETWORK_CONFIG,
   DEFAULT_NOSTR_RELAYS,
@@ -52,7 +52,30 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
   const [transportMode, setTransportMode] = useState<TransportMode>(initial.transportMode ?? 'AUTOMATIC');
   const [problems, setProblems] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savePending = useRef(false);
+  const formVersion = useRef(0);
+  async function persist(config: NetworkConfig) {
+    if (savePending.current) return;
+    savePending.current = true;
+    const version = formVersion.current;
+    setSaving(true);
+    setSaved(false);
+    try {
+      const storage = saveNetworkConfig(config);
+      engine?.reloadNetwork();
+      const stored = await storage;
+      if (version === formVersion.current) {
+        setSaved(stored);
+        if (!stored) setProblems(['Network settings were applied for this run, but could not be saved. Try again before restarting.']);
+      }
+    } finally {
+      savePending.current = false;
+      setSaving(false);
+    }
+  }
   function edit<T>(setter: (value: T) => void, value: T) {
+    formVersion.current += 1;
     setSaved(false);
     setter(value);
   }
@@ -111,9 +134,7 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
     const { config, errors } = validate();
     setProblems(errors);
     if (errors.length > 0) return;
-    saveNetworkConfig(config);
-    engine?.reloadNetwork();
-    setSaved(true);
+    void persist(config);
   }
 
   function reset() {
@@ -130,9 +151,8 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
     setTransportMode(d.transportMode ?? 'AUTOMATIC');
     setBuiltinTurn(true);
     setProblems([]);
-    saveNetworkConfig(d);
-    engine?.reloadNetwork();
-    setSaved(true);
+    formVersion.current += 1;
+    void persist(d);
   }
 
   const status = state?.signaling ?? 'idle';
@@ -275,11 +295,11 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
         </div>
       ) : null}
       <div className="button-row">
-        <button type="button" className="button primary" onClick={save}>
+        <button type="button" className="button primary" disabled={saving} onClick={save}>
           <CheckIcon size={15} />
-          {saved ? 'Saved' : 'Save network settings'}
+          {saving ? 'Saving…' : saved ? 'Saved' : 'Save network settings'}
         </button>
-        <button type="button" className="button ghost" onClick={reset}>
+        <button type="button" className="button ghost" disabled={saving} onClick={reset}>
           Reset to defaults
         </button>
       </div>

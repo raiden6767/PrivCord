@@ -163,6 +163,45 @@ const sentSignals = (calls: { command: string; args: Record<string, unknown> }[]
   calls.filter((c) => c.command === 'send_signal').map((c) => c.args);
 
 describe('HostedRuntime dialing', () => {
+
+  it.each(['offer', 'answer'] as const)('recovers when the %s transport constructor throws', async (side) => {
+    let fail = true;
+    const t = setup({}, { createTransport: (_rtc, handlers) => {
+      if (fail) throw new Error('RTC unavailable');
+      return new FakeTransport(handlers);
+    } });
+    const start = () => side === 'offer' ? t.runtime['offer']('bbb') : t.runtime['onSignal']('bbb', 'Offer', 'THEIR-OFFER');
+    try {
+      await expect(start()).resolves.toBeUndefined();
+      expect(sentSignals(t.calls)).toEqual([]);
+      fail = false;
+      await expect(start()).resolves.toBeUndefined();
+      expect(sentSignals(t.calls)).toEqual([{ peer: 'bbb', kind: side, sdp: side === 'offer' ? 'OFFER-SDP' : 'ANSWER-SDP' }]);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('keeps an existing usable link if constructing a replacement fails', async () => {
+    let fail = false;
+    const transports: FakeTransport[] = [];
+    const t = setup({}, { createTransport: (_rtc, handlers) => {
+      if (fail) throw new Error('RTC unavailable');
+      const link = new FakeTransport(handlers);
+      transports.push(link);
+      return link;
+    } });
+    try {
+      await t.runtime['offer']('bbb');
+      transports[0]!.isOpen = true;
+      transports[0]!.handlers.onOpen();
+      await flush();
+      fail = true;
+      await expect(t.runtime['onSignal']('bbb', 'Offer', 'NEW-OFFER')).resolves.toBeUndefined();
+      expect(transports[0]!.closed).toBe(false);
+      expect(t.runtime.isOpen('bbb')).toBe(true);
+      expect(t.calls.filter(c => c.command === 'link_down')).toHaveLength(0);
+    } finally { t.runtime.stop(); }
+  });
+
   it('does not dial while the relays are not online, and does not use up the retry delay', async () => {
     const t = setup();
     await t.runtime.attach();
@@ -500,8 +539,8 @@ describe('connection replacement', () => {
 
 describe('Bluetooth and relay recovery', () => {
   function radio() {
-    const network = { bluetooth: true };
-    const links: { open: () => void; closed: boolean }[] = [];
+    const network: { bluetooth: boolean; transportMode?: string } = { bluetooth: true };
+    const links: { open: () => void; close: () => void; closed: boolean }[] = [];
     const t = setup(network, {
       createBle: async (handlers) => {
         const link = {
@@ -519,6 +558,40 @@ describe('Bluetooth and relay recovery', () => {
     t.bridge.invoke = async (command, args) => command === 'ble_secret' ? 'ab'.repeat(32) : invoke(command, args);
     return { ...t, network, links };
   }
+
+  it('preserves manual Bluetooth when automatic discovery is off, but obeys Internet-only mode', async () => {
+    const t = radio();
+    t.network.bluetooth = false;
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      t.links[0]!.open();
+      await flush();
+      t.runtime.reloadNetwork();
+      expect(t.links[0]!.closed).toBe(false);
+      expect(t.calls.filter(c => c.command === 'link_down')).toHaveLength(0);
+      t.network.transportMode = 'INTERNET_ONLY';
+      t.runtime.reloadNetwork();
+      await flush();
+      expect(t.links[0]!.closed).toBe(true);
+      expect(t.calls.filter(c => c.command === 'link_down')).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
+
+  it('closes an automatic Bluetooth connection when discovery is disabled', async () => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb', false);
+      t.links[0]!.open();
+      await flush();
+      t.network.bluetooth = false;
+      t.runtime.reloadNetwork();
+      await flush();
+      expect(t.links[0]!.closed).toBe(true);
+      expect(t.calls.filter(c => c.command === 'link_down')).toHaveLength(1);
+    } finally { t.runtime.stop(); }
+  });
 
   it('ignores a late Bluetooth open when WebRTC won the race', async () => {
     const t = radio();
@@ -545,6 +618,25 @@ describe('Bluetooth and relay recovery', () => {
       t.emit('event', { SignalReceived: { peer: 'bbb', kind: 'Offer', sdp: 'OLD' } });
       await flush();
       expect(t.transports).toHaveLength(0);
+    } finally { t.runtime.stop(); }
+  });
+
+  it.each(['radio', 'engine', 'policy'] as const)('clears interrupted file progress after a %s Bluetooth close', async (source) => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb');
+      t.links[0]!.open();
+      await flush();
+      t.emit('event', { FileIncoming: { conversation: 'bbb', sender: 'bbb', message_id: 'half', name: 'x', size: 10 } });
+      t.emit('event', { FileProgress: { message_id: 'half', percent: 40 } });
+      expect(t.runtime.progress.get('half')).toBeCloseTo(0.4);
+      if (source === 'radio') t.links[0]!.close();
+      else if (source === 'engine') t.emit('close', { peer: 'bbb' });
+      else { t.network.transportMode = 'INTERNET_ONLY'; t.runtime.reloadNetwork(); }
+      await flush();
+      expect(t.runtime.incoming.has('half')).toBe(false);
+      expect(t.runtime.progress.has('half')).toBe(false);
     } finally { t.runtime.stop(); }
   });
 

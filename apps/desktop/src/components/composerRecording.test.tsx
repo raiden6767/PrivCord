@@ -73,3 +73,31 @@ it.each(['constructor', 'start'] as const)('releases the mic and permits retry w
     }
   }
 });
+
+it('does not start a second file batch or send another file after leaving the chat', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let finish!: (value: { ok: true }) => void;
+  const onSendFile = vi.fn((_file: File, _progress?: import('../lib/engineApi').BigFileProgress) =>
+    new Promise<{ok:true}>(resolve => { finish = resolve; }));
+  const drop = (files: File[]) => {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files } });
+    host.querySelector('.composer-shell')!.dispatchEvent(event);
+  };
+  try {
+    act(() => root.render(<Composer onSend={async () => ({ok:true})} onSendFile={onSendFile}
+      disabled={false} placeholder="" reply={null} onCancelReply={() => undefined} />));
+    act(() => {
+      drop([new File(['a'], 'first'), new File(['b'], 'second')]);
+      drop([new File(['c'], 'overlap')]);
+    });
+    expect(onSendFile).toHaveBeenCalledTimes(1);
+    const signal = onSendFile.mock.calls[0]![1]?.signal;
+    act(() => root.unmount());
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish({ok:true}));
+    expect(onSendFile).toHaveBeenCalledTimes(1);
+  } finally { host.remove(); }
+});

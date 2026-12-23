@@ -33,7 +33,7 @@ class UpdateService : Service() {
         // Android kills the app unless startForeground() follows startForegroundService() within seconds, whatever else
         // happens, so this comes first and no early return may skip it.
         createChannel(this)
-        val first = notification(0)
+        val first = notification(-1)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -44,6 +44,12 @@ class UpdateService : Service() {
             // Refused: carry on as a plain download, which still works while the app stays open.
         }
         if (running) return START_NOT_STICKY
+        if (UpdateSignal.installResult.awaitingConfirmation) {
+            UpdateSignal.download.value = UpdateDownload(message = "Finish or cancel the pending installation first.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val info = intent?.let {
             UpdateInfo(
                 it.getIntExtra("code", 0), it.getStringExtra("name").orEmpty(),
@@ -59,8 +65,10 @@ class UpdateService : Service() {
         // it starts the service, so that cannot tell whether a download is really running. A second start while one
         // runs does nothing; the first keeps the service alive.
         running = true
+        UpdateSignal.installResult.beginDownload()
         UpdateSignal.download.value = UpdateDownload(busy = true)
         val manager = getSystemService(NotificationManager::class.java)
+        manager?.cancel(READY_ID)
         scope.launch {
             var last = -1
             // A dropped connection (the phone changed network, or the system cut the socket) starts the download again.
@@ -70,7 +78,7 @@ class UpdateService : Service() {
                     if (p != last) {
                         last = p
                         launch {
-                            if (running) {
+                            if (running && UpdateSignal.installResult.terminalMessage == null) {
                                 UpdateSignal.download.value = UpdateDownload(busy = true, percent = p)
                                 runCatching { manager?.notify(NOTIFICATION_ID, notification(p)) }
                             }
@@ -83,9 +91,11 @@ class UpdateService : Service() {
             }
             result
                 .onSuccess {
-                    UpdateSignal.download.value = UpdateDownload(message = "Downloaded. Confirm the install when Android asks.")
+                    UpdateSignal.download.value = UpdateDownload(message = UpdateSignal.installResult.terminalMessage
+                        ?: "Downloaded. Confirm the install when Android asks.")
                 }
                 .onFailure {
+                    UpdateSignal.installResult.sessionFailed()
                     // A file that does not match its checksum is not a connection problem: say what really happened.
                     val wrongFile = it is IllegalStateException && it.message?.contains("checksum") == true
                     UpdateSignal.download.value = UpdateDownload(
@@ -125,8 +135,8 @@ class UpdateService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(com.duochat.app.notifications.DuoNotifications.brandIcon(this))
             .setContentTitle("Downloading the PrivCord update")
-            .setContentText("$percent%")
-            .setProgress(100, percent, false)
+            .setContentText(if (percent < 0) "Downloading…" else "$percent%")
+            .setProgress(100, percent.coerceIn(0, 100), percent < 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)

@@ -225,7 +225,7 @@ const COMPARE_MORE = [
 ];
 const WEAKER = [
   'It has not been independently audited yet, and Signal, Session and Briar have.',
-  'It is young and maintained by one person.',
+  'It is young and maintained by a small team.',
   'Available on Android, Windows, and Linux.',
   'Far fewer people use it, so there is a smaller network of friends to reach.',
   'The Bluetooth mesh is experimental and tested in simulation only.',
@@ -332,7 +332,7 @@ export function DownloadOptions({ repo, active }) {
         for (const { tag, files } of DOWNLOADS) {
           const release = releases.find((item) => item.tag_name === tag && !item.draft);
           const build = release?.name?.match(/\bbuild (\d+)\)$/i)?.[1];
-          if (build && files.every(([, file]) => release.assets?.some((asset) => asset.name === file))) {
+          if (release && Array.isArray(release.assets)) {
             latest[tag] = { build, sizes: Object.fromEntries(release.assets.map(a => [a.name, a.size])) };
           }
         }
@@ -349,12 +349,14 @@ export function DownloadOptions({ repo, active }) {
           {current === tag && <span className="dl-platform">Your platform</span>}
           <div className="dl-head">
             <h3><Icon d={P[icon]} />{tag}</h3>
-            {builds[tag] && <span className="dl-build">Build {builds[tag].build}</span>}
+            {builds[tag]?.build && <span className="dl-build">Build {builds[tag].build}</span>}
           </div>
           <p>{requirement}</p>
           <ul className="dl-links">
             {files.map(([label, file]) => (
-              <li key={file}><a className={files.length === 1 ? 'btn primary' : 'btn ghost'}
+              builds[tag] && !Object.hasOwn(builds[tag].sizes, file)
+                ? <li key={file}><span className="muted small">{label} — currently unavailable</span></li>
+                : <li key={file}><a className={files.length === 1 ? 'btn primary' : 'btn ghost'}
                 href={`${repo}/releases/download/${tag}/${file}`}><span>{label}</span>
                 {builds[tag]?.sizes[file] > 0 && <small>{(builds[tag].sizes[file] / 1000000).toFixed(1)} MB</small>}
                 <span aria-hidden="true">↓</span></a></li>
@@ -399,16 +401,16 @@ export function DownloadPage({ Go, repo, reduce, dlRef, dlOn }) {
 // Edit these lines to change what the About page says.
 const ABOUT = {
   people: [
-    ['Anand Krishna K · GitHub: raiden6767', 'https://github.com/raiden6767'],
-    ['Anand Krishna K · X: @AnandKrishnaK1', 'https://x.com/AnandKrishnaK1'],
-    ['Anand K S · GitHub: anandks2006', 'https://github.com/anandks2006'],
+    ['raiden6767 · GitHub', 'https://github.com/raiden6767'],
+    ['raiden6767 · X', 'https://x.com/AnandKrishnaK1'],
+    ['despedbeing · GitHub', 'https://github.com/despedbeing'],
   ],
 };
 
 export function AboutPage({ Go, repo }) {
   return (
     <>
-      <Head eyebrow="About" title="The people behind PrivCord" lead="PrivCord is conceived, developed, and maintained collaboratively by Anand Krishna K (raiden6767) and Anand K S (anandks2006). Anand Krishna K hosts the official source repository." />
+      <Head eyebrow="About" title="The people behind PrivCord" lead="PrivCord is conceived, developed, and maintained collaboratively by raiden6767 and despedbeing. raiden6767 hosts the official source repository." />
       <section className="page-sec">
         <div className="wrap">
           <div className="fgrid">

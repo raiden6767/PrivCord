@@ -1,4 +1,117 @@
 {
+  "privcord-connection-credits-dec23": [
+    {
+      "title": "Maintain consistent public credits",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "The About screens and project credits show the maintainer handles raiden6767 and despedbeing.",
+      "why": "The app and website now identify the same two maintainers."
+    },
+    {
+      "title": "Recover from failed connection setup",
+      "areas": [
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "WebRTC setup failures are contained without dropping an existing working link; manually opened Bluetooth links survive unrelated settings changes, while Internet-only still disables Bluetooth.",
+      "why": "A failed replacement or settings save should not disconnect a working session."
+    },
+    {
+      "title": "Refresh connection policy on Android",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Changes to Wi-Fi or metering update transfer and relay policy even if internet validation is unchanged. Push wakes interrupted by connectivity can retry.",
+      "why": "Network conditions can change without a new default network."
+    },
+    {
+      "title": "Show Android installer results",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "The updater reports Android's final installation result and dismisses the stale confirmation notification. Delayed results from older sessions are ignored.",
+      "why": "Downloading an update does not guarantee its installation succeeded."
+    },
+    {
+      "title": "Handle Bluetooth transfers and desktop startup failures",
+      "areas": [
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Closing a Bluetooth connection clears stale transfer progress. Superseded startups cannot update first-run state, and failures release engine listeners.",
+      "why": "Disconnected transfers and failed starts should not linger on screen."
+    },
+    {
+      "title": "Recover Android network monitoring and quiet hours",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "Failed network callback registration can be retried, and a failed timezone update is retried instead of being marked complete. Unsupported devices receive a clear update message.",
+      "why": "Transient service errors should not permanently disable policy updates."
+    },
+    {
+      "title": "Protect release downloads and handle old links",
+      "areas": [
+        "android",
+        "windows",
+        "fix"
+      ],
+      "changed": "Incompatible build options fail explicitly, older runs cannot replace newer releases, and signed updater metadata is not left pointing at an unsigned installer. Release pages stay published and invalid legacy hash routes are rejected.",
+      "why": "A release retry should not break stable download links or downgrade the app."
+    },
+    {
+      "title": "Keep chat uploads and history actions consistent",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "File batches stop when the composer leaves a chat, overlapping uploads are prevented, and history loads, quotes, archives and delivery rows report accurate state. Group transfers retain progress when only one recipient is done.",
+      "why": "A canceled action, deleted item or partial delivery must not look like a successful new message or completed transfer."
+    },
+    {
+      "title": "Recover photos, backups and diagnostic export",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Unsent camera captures can be retried, backup work is serialized, retention handles numbered files, and report exports clean incomplete files and prevent overlapping pickers. Media respects audio focus and unplugged headphones.",
+      "why": "A temporary storage, playback or configuration failure should not silently lose a file or leave a device stuck."
+    },
+    {
+      "title": "Avoid stale account and notification actions",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Channel and friend additions survive rotation, outdated device-link, server and group results no longer overwrite newer actions, and notification preferences, reply failures, mentions and invite expiry respect their current context.",
+      "why": "Old asynchronous results should not change the currently selected chat or device."
+    },
+    {
+      "title": "Make update and download choices reliable",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Updates report unknown size and actual required version, wait for installer confirmation, respect persistent check cooldown, and use matching hash-specific artifacts. The website identifies missing assets and provides direct download links without JavaScript, ARM64 server setup and accessible screenshot zoom.",
+      "why": "The version shown to the user and the downloaded artifact need to agree, and downloads should be clear on different devices."
+    }
+  ],
   "privcord-functional-fixes-dec22": [
     {
       "title": "Android media previews recover from missing files and playback failures",

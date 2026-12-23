@@ -23,7 +23,7 @@ export function mayCheckForUpdates(network: { forceRelay: boolean; torMode?: boo
 }
 
 let pendingCheck: Promise<FoundUpdate | null> | null = null;
-let pendingInstall: Promise<void> | null = null;
+let pendingInstall: { version: string; task: Promise<void> } | null = null;
 
 /** Null when this is the newest build. Throws if the update server cannot be reached or its answer is not trusted. */
 export async function checkForUpdate(): Promise<FoundUpdate | null> {
@@ -34,12 +34,13 @@ export async function checkForUpdate(): Promise<FoundUpdate | null> {
 }
 
 /** Downloads, verifies and starts the installer; the app closes and comes back as the new version. */
-export async function installUpdate(): Promise<void> {
+export async function installUpdate(expectedVersion: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
   if (!mayCheckForUpdates(loadNetworkConfig())) throw new Error('Updates are unavailable with your current settings.');
   // Settings and the automatic prompt can both request the same installation.
-  pendingInstall ??= invoke<void>('update_install').finally(() => { pendingInstall = null; });
-  return pendingInstall;
+  if (pendingInstall && pendingInstall.version !== expectedVersion) throw new Error('An update to another version is already in progress.');
+  pendingInstall ??= { version: expectedVersion, task: invoke<void>('update_install', { expectedVersion }).finally(() => { pendingInstall = null; }) };
+  return pendingInstall.task;
 }
 
 /** The automatic check repeats at most this often (it runs at start, when the window comes back, and on a timer). */

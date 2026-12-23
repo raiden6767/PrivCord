@@ -23,12 +23,14 @@ function readLocal(name: SealedName): string | null {
   }
 }
 
-function writeLocal(name: SealedName, text: string | null): void {
+function writeLocal(name: SealedName, text: string | null): boolean {
   try {
     if (text === null) localStorage.removeItem(KEYS[name]);
     else localStorage.setItem(KEYS[name], text);
+    return true;
   } catch {
     // Storage unavailable: the settings simply are not kept.
+    return false;
   }
 }
 
@@ -82,13 +84,10 @@ export function dropSealedSettings(): void {
   }
 }
 
-export function setSealed(name: SealedName, text: string): void {
-  if (erased) return;
+export async function setSealed(name: SealedName, text: string): Promise<boolean> {
+  if (erased) return false;
   copy.set(name, text);
-  if (!inShell()) {
-    writeLocal(name, text);
-    return;
-  }
+  if (!inShell()) return writeLocal(name, text);
   // Never written to local storage: if the shell cannot encrypt it, it is kept for this run only.
-  void shell('settings_set', { name, text }).catch(() => undefined);
+  return shell('settings_set', { name, text }).then(() => true, () => false);
 }

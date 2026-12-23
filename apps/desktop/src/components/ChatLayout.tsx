@@ -86,6 +86,8 @@ export function ChatLayout({
   locked?: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedNow = useRef(selected);
+  selectedNow.current = selected;
   const [filter, setFilter] = useState<ChatFilter>('all');
   const [menuOpen, setMenuOpen] = useState(false);
   const [bluetoothAvailable, setBluetoothAvailable] = useState(false);
@@ -121,6 +123,29 @@ export function ChatLayout({
   const [clearState, setClearState] = useState<'idle' | 'busy' | 'failed'>('idle');
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [mentionsOnly, setMentionsOnly] = useState(false);
+  const notificationPending = useRef(false);
+  const [notificationSaving, setNotificationSaving] = useState(false);
+  async function changeChatNotification(target: string, mode: 'on' | 'silent' | 'mentions' | number, isGroup: boolean) {
+    if (!engine || notificationPending.current) return;
+    notificationPending.current = true;
+    setNotificationSaving(true);
+    try {
+      if (typeof mode === 'number') await engine.setMuteUntil?.(target, mode);
+      else {
+        if (isGroup && engine.chatTool) {
+          await engine.chatTool('set_mentions_only', target, mode === 'mentions' ? 'true' : 'false');
+          if (selectedNow.current === target) setMentionsOnly(mode === 'mentions');
+        }
+        await engine.setSilent?.(target, mode === 'silent');
+        await engine.setMuteUntil?.(target, 0);
+      }
+    } catch {
+      setError('Could not change chat notifications. Check the current settings and try again.');
+    } finally {
+      notificationPending.current = false;
+      setNotificationSaving(false);
+    }
+  }
   // The details column of a chat (wide windows only; on narrow ones the info button opens the dialog). Remembered per device.
   const [panelOpen, setPanelOpen] = useState(() => {
     try { return localStorage.getItem('privcord:details') === '1'; } catch { return false; }
@@ -218,6 +243,8 @@ export function ChatLayout({
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const go = (section: SettingsSection) => () => { setSettingsSection(section); setDialog('settings'); };
     return [
+      ...(state?.uid && state.phase === 'ready' ? [{ id: 'saved-messages', label: 'Saved messages', kind: 'Chat', run: () => setSelected(state.uid) }] : []),
+      ...(state?.channels ?? []).map((c) => ({ id: `channel-${c.id}`, label: `# ${c.name}`, kind: 'Chat', run: () => setSelected(c.id) })),
       // Only people with a direct chat (as in the chat list): a group-only person has none to open.
       ...(state?.contacts ?? []).filter((c) => c.direct).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => setSelected(c.uid) })),
       ...(state?.groups ?? []).map((g) => ({ id: `g-${g.groupId}`, label: g.name, kind: 'Group', run: () => setSelected(g.groupId) })),
@@ -230,7 +257,7 @@ export function ChatLayout({
       { id: 's-backup', label: 'Backup', kind: 'Settings', run: go('backup') },
       { id: 's-devices', label: 'Devices', kind: 'Settings', run: go('devices') },
     ];
-  }, [state?.contacts, state?.groups]);
+  }, [state?.contacts, state?.groups, state?.channels, state?.uid, state?.phase]);
 
   // Panic wipe: three quick Ctrl+Shift+Backspace presses, when the user turned it on.
   useEffect(() => {
@@ -484,7 +511,7 @@ export function ChatLayout({
             <input
               type="search"
               aria-label="Search messages"
-              placeholder="Search messages"
+              placeholder="Search loaded messages"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -492,7 +519,7 @@ export function ChatLayout({
         ) : null}
         {query.trim().length >= 2 ? (
           <div className="search-results" aria-label="Search results">
-            {hits.length === 0 ? <p className="muted small" style={{ padding: 12 }}>Nothing matches “{query.trim()}”.</p> : null}
+            {hits.length === 0 ? <p className="muted small" style={{ padding: 12 }}>Nothing matches “{query.trim()}” in loaded messages. Load earlier messages for more results.</p> : null}
             {hits.map((h) => (
               <button
                 key={h.messageId}
@@ -624,8 +651,13 @@ export function ChatLayout({
                       role="menuitem"
                       onClick={() => {
                         setMenuOpen(false);
-                        engine?.setArchived?.(selected!, !prefs.archived.includes(selected!));
-                        if (!prefs.archived.includes(selected!)) setSelected(null);
+                        const target = selected!;
+                        const archive = !prefs.archived.includes(target);
+                        if (!engine?.setArchived) return;
+                        void Promise.resolve(engine.setArchived(target, archive)).then(
+                          () => { if (archive) setSelected(current => current === target ? null : current); },
+                          () => setError('Could not change archive status. Try again.'),
+                        );
                       }}
                     >
                       {prefs.archived.includes(selected!) ? 'Bring back to chats' : 'Archive chat'}
@@ -776,25 +808,11 @@ export function ChatLayout({
                 {(prefs.muteUntil[selected!] ?? 0) > Date.now() ? 'Muted' : (group && mentionsOnly) ? 'Mentions only' : prefs.silentChats.includes(selected!) ? 'Silent' : 'On'}
               </p>
               <div className="button-row">
-                <button type="button" className="button secondary" onClick={() => {
-                  if (group && engine?.chatTool) void engine.chatTool('set_mentions_only', selected!, 'false').then(() => setMentionsOnly(false), () => undefined);
-                  engine?.setSilent?.(selected!, false);
-                  engine?.setMuteUntil?.(selected!, 0);
-                }}>On</button>
-                <button type="button" className="button secondary" onClick={() => {
-                  if (group && engine?.chatTool) void engine.chatTool('set_mentions_only', selected!, 'false').then(() => setMentionsOnly(false), () => undefined);
-                  engine?.setSilent?.(selected!, true);
-                  engine?.setMuteUntil?.(selected!, 0);
-                }}>Silent</button>
-                {group && engine?.chatTool ? <button type="button" className="button secondary" onClick={() => {
-                  void engine.chatTool!('set_mentions_only', selected!, 'true').then(() => {
-                    setMentionsOnly(true);
-                    engine.setSilent?.(selected!, false);
-                    engine.setMuteUntil?.(selected!, 0);
-                  }, () => undefined);
-                }}>Mentions only</button> : null}
+                <button type="button" className="button secondary" disabled={notificationSaving} onClick={() => void changeChatNotification(selected!, 'on', !!group)}>On</button>
+                <button type="button" className="button secondary" disabled={notificationSaving} onClick={() => void changeChatNotification(selected!, 'silent', !!group)}>Silent</button>
+                {group && engine?.chatTool ? <button type="button" className="button secondary" disabled={notificationSaving} onClick={() => void changeChatNotification(selected!, 'mentions', true)}>Mentions only</button> : null}
                 {muteChoices().map(({ label, until }) => (
-                  <button key={label} type="button" className="button secondary" onClick={() => engine?.setMuteUntil?.(selected!, until)}>
+                  <button key={label} type="button" className="button secondary" disabled={notificationSaving} onClick={() => void changeChatNotification(selected!, until, !!group)}>
                     {label}
                   </button>
                 ))}
@@ -817,7 +835,7 @@ export function ChatLayout({
                       detailsFor.deliveryState,
                       (uid) => state.contacts.find((c) => c.uid === uid)?.name ?? group?.members.find((m) => m.uid === uid)?.name ?? 'Someone',
                     ).map((r) => (
-                      <li key={r.name}>
+                      <li key={r.uid}>
                         <strong>{r.name}</strong>
                         <span className="muted small">{r.status}</span>
                       </li>
@@ -880,6 +898,7 @@ export function ChatLayout({
                   }
                   if (file.size > MAX_FILE_BYTES) return { ok: false as const, error: `Files can be at most ${formatBytes(MAX_FILE_BYTES)}.` };
                   const bytes = new Uint8Array(await file.arrayBuffer());
+                  if (progress?.signal?.aborted) return { ok: false as const, error: 'File sending cancelled.' };
                   const r = (await engine?.sendFile(selected!, { name: file.name, mime: file.type, bytes }, used?.messageId)) ?? { ok: false as const, error: 'Not ready.' };
                   if (r.ok) replyDone(used);
                   return r;
@@ -992,12 +1011,19 @@ export function ChatLayout({
           <div className="chat-actions">
             <button className="button secondary" onClick={() => { engine?.togglePin?.(actionsFor); setActionsFor(null); }}>{prefs.pins.includes(actionsFor) ? 'Unpin' : 'Pin'}</button>
             {actionsFor !== state.uid && <button className="button secondary" onClick={() => {
-              engine?.setMuteUntil?.(actionsFor, (prefs.muteUntil[actionsFor] ?? 0) > Date.now() ? 0 : MUTE_FOREVER);
+              void changeChatNotification(actionsFor, (prefs.muteUntil[actionsFor] ?? 0) > Date.now() ? 0 : MUTE_FOREVER, false);
               setActionsFor(null);
             }}>{(prefs.muteUntil[actionsFor] ?? 0) > Date.now() ? 'Unmute' : 'Mute'}</button>}
             <button className="button secondary" disabled={!engine?.markOpenConversation || !rows.find(row => row.id === actionsFor)?.unread}
               onClick={() => { engine?.markOpenConversation?.(actionsFor); setActionsFor(null); }}>Mark as read</button>
-            <button className="button secondary" onClick={() => { engine?.setArchived?.(actionsFor, !showArchived); setActionsFor(null); }}>{showArchived ? 'Unarchive' : 'Archive'}</button>
+            <button className="button secondary" onClick={() => {
+              if (!engine?.setArchived) return;
+              const target = actionsFor;
+              void Promise.resolve(engine.setArchived(target, !showArchived)).then(
+                () => setActionsFor(current => current === target ? null : current),
+                () => setError('Could not change archive status. Try again.'),
+              );
+            }}>{showArchived ? 'Unarchive' : 'Archive'}</button>
             {engine?.clearConversation && <button className="button secondary" onClick={() => {
               setClearState('idle');
               setClearTarget(actionsFor);

@@ -4,10 +4,10 @@
 
 PrivCord is a collaborative project conceived, developed, and maintained by:
 
-- **Anand Krishna K** ([raiden6767](https://github.com/raiden6767))
-- **Anand K S** ([anandks2006](https://github.com/anandks2006))
+- **[raiden6767](https://github.com/raiden6767)**
+- **[despedbeing](https://github.com/despedbeing)**
 
-The official source repository is hosted by Anand Krishna K. Repository hosting is a separate role; it does not
+The official source repository is hosted by raiden6767. Repository hosting is a separate role; it does not
 establish either collaborator’s relative contribution.
 
 ## Attribution

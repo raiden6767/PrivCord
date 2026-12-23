@@ -7,6 +7,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import com.duochat.app.data.SettingsRepository
 import com.duochat.app.engine.EngineHost
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +48,14 @@ class BackgroundCheck : JobService() {
         if (params.jobId != activeJobId) return false
         waiting?.cancel()
         releaseEngine()
-        // The system cut it short (no network, low battery): the next period tries again.
-        return false
+        // A periodic job will run again on its normal cadence. Keep a one-shot push wake across
+        // a temporary loss of connectivity, but do not retry cancellation or a disabled push setting.
+        return retryInterruptedPush(
+            oneShot = params.jobId == PUSH_JOB_ID,
+            connectivityLost = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                params.stopReason == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY,
+            pushEnabled = runCatching { SettingsRepository(application).settings.value.pushDelivery }.getOrDefault(false),
+        )
     }
 
     override fun onDestroy() {
@@ -124,3 +131,6 @@ class BackgroundCheck : JobService() {
         }
     }
 }
+
+internal fun retryInterruptedPush(oneShot: Boolean, connectivityLost: Boolean, pushEnabled: Boolean): Boolean =
+    oneShot && connectivityLost && pushEnabled

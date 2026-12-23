@@ -46,12 +46,15 @@ pub async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateFound>, 
 
 /// Downloads the newest build, checks its signature and starts the installer (the app closes and restarts).
 #[tauri::command]
-pub async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn update_install(app: tauri::AppHandle, expected_version: String) -> Result<(), String> {
     check_policy()?;
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err("PrivCord is already up to date.".into());
     };
+    if update.version != expected_version {
+        return Err("The available version changed. Check for updates again before installing.".into());
+    }
     if is_rollback(&update) {
         return Err("That update is older than this version, so it was not installed.".into());
     }

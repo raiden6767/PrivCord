@@ -134,7 +134,7 @@ export class HostedChatEngine implements ChatEngineApi {
   private again = false;
   /** Number of additional older messages to keep in view for each chat. */
   private extra = new Map<string, number>();
-  private current: Promise<void> = Promise.resolve();
+  private current: Promise<boolean> = Promise.resolve(false);
   private lookup: { resolve: (p: { uid: string; name: string; safetyNumber: string; already: boolean }) => void; reject: (e: Error) => void } | null = null;
   private off: (() => void) | null = null;
   private offFocus: (() => void) | undefined;
@@ -206,17 +206,19 @@ export class HostedChatEngine implements ChatEngineApi {
    * Read the engine's snapshot and show it. A call made while a read is running is not lost and not answered early: the read
    * runs once more, and every caller gets its promise, so "await refresh()" means the screen state is up to date.
    */
-  private refresh(): Promise<void> {
-    if (this.stopped || this.clearing) return Promise.resolve();
+  private refresh(): Promise<boolean> {
+    if (this.stopped || this.clearing) return Promise.resolve(false);
     if (this.refreshing) {
       this.again = true;
       return this.current;
     }
     this.refreshing = true;
     this.current = (async () => {
+      let applied = false;
       try {
         do {
           this.again = false;
+          applied = false;
           try {
             const epoch = this.refreshEpoch;
             const read = (base: string | null) => this.engine.call<ChatRefresh>('chat_refresh', {
@@ -225,11 +227,11 @@ export class HostedChatEngine implements ChatEngineApi {
               base,
             });
             let update = await read(this.revision);
-            if (this.stopped || this.clearing || epoch !== this.refreshEpoch) return;
+            if (this.stopped || this.clearing || epoch !== this.refreshEpoch) return false;
             let next = applyChatRefresh(this.snapshot, this.revision, update);
             if (!next) {
               update = await read(null);
-              if (this.stopped || this.clearing || epoch !== this.refreshEpoch) return;
+              if (this.stopped || this.clearing || epoch !== this.refreshEpoch) return false;
               next = applyChatRefresh(null, null, update);
             }
             if (next) {
@@ -244,12 +246,14 @@ export class HostedChatEngine implements ChatEngineApi {
               this.revision = update.revision;
               this.runtime?.setOwnUid(next.own_uid ?? '');
               this.prefs = shapePrefs(next.prefs) ?? this.prefs;
+              applied = true;
             }
           } catch {
             // Keep the picture we have.
           }
           this.emit();
         } while (this.again && !this.stopped);
+        return applied;
       } finally {
         this.refreshing = false;
       }
@@ -259,8 +263,13 @@ export class HostedChatEngine implements ChatEngineApi {
 
   /** Show another page of a chat's older messages. */
   async loadEarlier(convId: string): Promise<void> {
-    this.extra.set(convId, (this.extra.get(convId) ?? 0) + PAGE);
-    await this.refresh();
+    const before = this.extra.get(convId) ?? 0;
+    const expanded = before + PAGE;
+    this.extra.set(convId, expanded);
+    if (!await this.refresh()) {
+      if (this.extra.get(convId) === expanded) this.extra.set(convId, before);
+      throw new Error('Could not load earlier messages. Try again.');
+    }
   }
 
   clearNotice(): void {
@@ -326,7 +335,9 @@ export class HostedChatEngine implements ChatEngineApi {
       // Private mode: files between your devices do not go over Tor (they wait for a direct local path).
       await this.engine.call('set_bulk_allowed', { allowed: this.deps.network().torMode !== true }).catch(() => undefined);
       this.card = (await this.engine.call<string>('own_card', { name: name || null }).catch(() => '')) ?? '';
-      await this.refresh();
+      const loaded = await this.refresh();
+      if (this.stopped) return;
+      if (!loaded || !this.snapshot) throw new Error('Could not load your account. Restart PrivCord to try again.');
       const own = this.snapshot?.own_uid ?? null;
       if (this.deps.expectedUid && own !== this.deps.expectedUid) {
         throw new Error(
@@ -338,9 +349,12 @@ export class HostedChatEngine implements ChatEngineApi {
       this.phase = 'ready';
       this.emit();
     } catch (error) {
+      if (this.stopped) return;
       this.phase = 'error';
       this.error = friendly(error);
       this.emit();
+      // Startup already attached listeners; release them even while the fatal screen remains mounted.
+      await this.stopAndWait().catch(() => undefined);
       throw error;
     }
   }
@@ -610,12 +624,14 @@ export class HostedChatEngine implements ChatEngineApi {
     void this.engine.call('toggle_pin', { conversation }).then(() => this.refresh(), () => undefined);
   }
 
-  setArchived(conversation: string, archived: boolean): void {
-    void this.engine.call('set_archived', { conversation, archived }).then(() => this.refresh(), () => undefined);
+  async setArchived(conversation: string, archived: boolean): Promise<void> {
+    await this.engine.call('set_archived', { conversation, archived });
+    await this.refresh();
   }
 
-  setMuteUntil(conversation: string, untilMs: number): void {
-    void this.engine.call('set_mute_until', { conversation, until_ms: Math.max(0, Math.round(untilMs)) }).then(() => this.refresh(), () => undefined);
+  async setMuteUntil(conversation: string, untilMs: number): Promise<void> {
+    await this.engine.call('set_mute_until', { conversation, until_ms: Math.max(0, Math.round(untilMs)) });
+    await this.refresh();
   }
 
   chatTool = async <T>(action: string, id: string, value = ''): Promise<T> => {
@@ -627,8 +643,9 @@ export class HostedChatEngine implements ChatEngineApi {
     this.scheduleRefresh();
   }
 
-  setSilent(conversation: string, silent: boolean): void {
-    void this.engine.call('set_silent', { conversation, silent }).then(() => this.refresh(), () => undefined);
+  async setSilent(conversation: string, silent: boolean): Promise<void> {
+    await this.engine.call('set_silent', { conversation, silent });
+    await this.refresh();
   }
 
   async messageReceipts(messageId: string): Promise<DeviceReceipt[]> {

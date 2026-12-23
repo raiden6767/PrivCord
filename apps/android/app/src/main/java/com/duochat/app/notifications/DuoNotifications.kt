@@ -104,7 +104,7 @@ object DuoNotifications {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setSilent(notice.silent || quietBurst(System.currentTimeMillis()))
+            .setSilent(notice.silent || quietBurst(android.os.SystemClock.elapsedRealtime()))
             .addExtras(android.os.Bundle().apply { putString(LAST_MESSAGE_KEY, latest) })
         if (notice.isMessage) {
             val previous = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == CHAT_NOTIFICATION_ID }
@@ -179,9 +179,10 @@ object DuoNotifications {
     /** A reply from the notification could not be sent: post it again (which ends Android's spinner) with a note. */
     @Synchronized
     @Suppress("DEPRECATION")
-    fun replyFailed(context: Context, tag: String) {
+    fun replyFailed(context: Context, tag: String, latest: String?) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == CHAT_NOTIFICATION_ID } ?: return
+        if (latest == null || active.notification.extras?.getString(LAST_MESSAGE_KEY) != latest) return
         val note = "Reply not sent. Open PrivCord to try again."
         val builder = android.app.Notification.Builder.recoverBuilder(context, active.notification).setOnlyAlertOnce(true)
         val style = builder.style as? android.app.Notification.MessagingStyle

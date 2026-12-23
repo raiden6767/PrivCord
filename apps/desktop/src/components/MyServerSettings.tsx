@@ -36,8 +36,10 @@ export function MyServerSettings({ engine }: { engine: ChatEngineApi | null }) {
       }
       engine?.reloadNetwork();
     } catch (err) {
-      if (formVersion.current === submittedVersion && err instanceof MyServerError && (err.kind === 'needs-token' || err.kind === 'unauthorized')) setNeedsToken(true);
-      setError(err instanceof Error ? err.message : 'Could not add that server.');
+      if (formVersion.current === submittedVersion) {
+        if (err instanceof MyServerError && (err.kind === 'needs-token' || err.kind === 'unauthorized')) setNeedsToken(true);
+        setError(err instanceof Error ? err.message : 'Could not add that server.');
+      }
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -108,18 +110,13 @@ export function MyServerSettings({ engine }: { engine: ChatEngineApi | null }) {
         <form onSubmit={(e) => void add(e)}>
           <label className="field">
             <span>Server address</span>
-            <input value={address} onChange={(e) => { formVersion.current += 1; setAddress(e.target.value); }} placeholder="relay.example.com" autoCapitalize="off" spellCheck={false} aria-invalid={Boolean(error)} />
+            <input value={address} onChange={(e) => { formVersion.current += 1; setAddress(e.target.value); setError(''); setNeedsToken(false); setToken(''); }} placeholder="relay.example.com" autoCapitalize="off" spellCheck={false} aria-invalid={Boolean(error)} />
           </label>
           {(needsToken || token) && (
             <label className="field">
               <span>Access token</span>
-              <input type="password" value={token} onChange={(e) => { formVersion.current += 1; setToken(e.target.value); }} autoComplete="off" spellCheck={false} />
+              <input type="password" value={token} onChange={(e) => { formVersion.current += 1; setToken(e.target.value); setError(''); }} autoComplete="off" spellCheck={false} />
             </label>
-          )}
-          {error && (
-            <p className="error small" role="alert">
-              {error}
-            </p>
           )}
           <button type="submit" className="button primary small" disabled={busy || !address.trim()}>
             {busy ? 'Looking…' : 'Add server'}

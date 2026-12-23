@@ -190,11 +190,11 @@ class RelaySockets(
      * after a quiet hour does not cause a reconnect.
      */
     @Synchronized
-    fun pingPolicyChanged() {
+    fun pingPolicyChanged(forceFaster: Boolean = false) {
         val client = rust ?: return
         if (stopped) return
         val want = pingSeconds(elapsed() - lastBlobAt)
-        val stale = sockets.keys.mapNotNull { pingApplied[it] }.any { want > it || (want == FOREGROUND_PING_SECONDS && it > want) }
+        val stale = sockets.keys.mapNotNull { pingApplied[it] }.any { want > it || ((forceFaster || want == FOREGROUND_PING_SECONDS) && it > want) }
         if (stale) apply(client, client.suspectAll(now()))
     }
 
