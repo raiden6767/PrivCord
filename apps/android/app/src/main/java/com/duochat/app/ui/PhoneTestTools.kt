@@ -34,6 +34,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private var pendingPhoneReport: DiagnosticRun? = null
+
 @Composable
 fun PhoneTestTools(
     contacts: List<ContactView>,
@@ -52,15 +54,23 @@ fun PhoneTestTools(
     var running by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf<Check?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
-    var exportPending by remember { mutableStateOf<DiagnosticRun?>(null) }
+    var exportPending by remember { mutableStateOf(pendingPhoneReport) }
 
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
-        val report = exportPending
+        val report = pendingPhoneReport
+        pendingPhoneReport = null
         exportPending = null
-        if (uri != null && report != null) scope.launch {
+        if (uri != null && report == null) {
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            status = "ZIP not saved. Run the test again."
+        } else if (uri != null && report != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use(report::writeZip) ?: error("no output")
+                    AttachmentSave.complete(
+                        { context.contentResolver.openOutputStream(uri)?.use(report::writeZip) ?: error("no output") },
+                        { true },
+                        { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) },
+                    )
                 }.isSuccess
             }
             status = if (ok) "ZIP saved. Attach it from Files to share it." else "Could not save the ZIP."
@@ -150,8 +160,15 @@ fun PhoneTestTools(
                 Text("${check.label()}: ${step.outcome.name.lowercase().replace('_', ' ')}", style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(enabled = !running && exportPending == null, onClick = {
-                exportPending = run
-                saver.launch("privcord-phone-diagnostics.zip")
+                if (pendingPhoneReport == null) {
+                    pendingPhoneReport = run
+                    exportPending = run
+                    runCatching { saver.launch("privcord-phone-diagnostics.zip") }.onFailure {
+                        pendingPhoneReport = null
+                        exportPending = null
+                        status = "Could not open the ZIP file picker."
+                    }
+                }
             }) { Text("Save diagnostics ZIP") }
         }
     }

@@ -292,9 +292,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun messageReceiptsJson(messageId: String): String = engine?.messageReceiptsJson(messageId) ?: "[]"
 
-    fun setArchived(conversationId: String, archived: Boolean) {
-        viewModelScope.launch { engine?.setArchived(conversationId, archived) }
-    }
+    fun setArchived(conversationId: String, archived: Boolean, onResult: (Result<Unit>) -> Unit) =
+        withEngine(onResult) { it.setArchived(conversationId, archived) }
 
     fun setMuteUntil(conversationId: String, untilMs: Long) {
         viewModelScope.launch { engine?.setMuteUntil(conversationId, untilMs) }
@@ -451,7 +450,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Files picked in a chat, read and sent here so that turning the phone or going Back does not drop the rest.
      * [label] and [fraction] (-1 when unknown) show progress while it works; [error] is what to tell once it ended.
      */
-    data class Attaching(val chatId: String, val label: String? = null, val fraction: Float = -1f, val error: String? = null)
+    data class Attaching(val chatId: String, val label: String? = null, val fraction: Float = -1f, val error: String? = null, val retryCapture: File? = null, val retryReply: String? = null)
 
     private val _attaching = MutableStateFlow<Attaching?>(null)
     internal val attaching = _attaching.asStateFlow()
@@ -557,7 +556,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (keep && file.length() > 0) {
                         kept = runCatching { saveToDevice(app, file.name, "image/jpeg", file)?.isSuccess == true }.getOrDefault(false) || kept
                     }
-                    file.delete()
+                    if (allSent || attachCancelled || shareGeneration != generation || kept || file.length() == 0L) {
+                        file.delete()
+                    } else if (keep) {
+                        val shown = _attaching.value
+                        val note = "The photo could not be saved to your gallery. It is kept for retry in this chat."
+                        _attaching.value = Attaching(chatId, error = shown?.error?.let { "$it $note" } ?: note, retryCapture = file, retryReply = replyToId)
+                    }
                 }
                 if (kept) {
                     val shown = _attaching.value
@@ -574,10 +579,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The screen has shown the error of [shown]. */
     internal fun attachErrorShown(shown: Attaching) {
-        if (_attaching.value == shown) _attaching.value = null
+        if (_attaching.value == shown) {
+            // The retryable capture is discarded only when the person explicitly dismisses that photo.
+            shown.retryCapture?.let { checkedCameraCapture(getApplication<Application>().cacheDir, it)?.delete() }
+            _attaching.value = null
+        }
     }
 
-    fun addFriend(text: String, onResult: (Result<String>) -> Unit) = withEngine(onResult) { it.addFriend(text) }
+    internal fun retryCapturedPhoto(shown: Attaching) {
+        if (_attaching.value != shown || locked.value) return
+        val capture = shown.retryCapture ?: return
+        val checked = checkedCameraCapture(getApplication<Application>().cacheDir, capture) ?: return
+        if (!checked.isFile) {
+            _attaching.value = Attaching(shown.chatId, error = "The saved photo is no longer available.")
+            return
+        }
+        _attaching.value = null
+        sendCapturedPhoto(shown.chatId, checked, shown.retryReply) {}
+    }
+
+    data class FriendAdd(val busy: Boolean = false, val uid: String? = null, val error: String? = null)
+    private val _friendAdd = MutableStateFlow(FriendAdd())
+    internal val friendAdd = _friendAdd.asStateFlow()
+    private var friendAddGeneration = 0L
+
+    fun addFriend(text: String) {
+        if (_friendAdd.value.busy) return
+        val generation = ++friendAddGeneration
+        _friendAdd.value = FriendAdd(busy = true)
+        withEngine<String>({ result ->
+            _friendAdd.value = if (generation == friendAddGeneration) {
+                result.fold(onSuccess = { FriendAdd(uid = it) }, onFailure = { FriendAdd(error = it.message ?: "Could not add that invite.") })
+            } else FriendAdd()
+        }) { it.addFriend(text) }
+    }
+    fun dismissFriendAdd() {
+        friendAddGeneration++
+        _friendAdd.value = FriendAdd(busy = _friendAdd.value.busy)
+    }
 
     fun createInvite(onResult: (Result<com.duochat.app.data.ActiveInvite>) -> Unit) = withEngine(onResult) { it.createInvite() }
 
@@ -599,11 +638,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         engine?.dismissRequest(uid)
     }
 
-    fun joinChannel(name: String, onResult: (Result<String>) -> Unit) = withEngine(onResult) { it.joinChannel(name) }
+    data class ChannelJoin(val busy: Boolean = false, val joined: String? = null, val error: String? = null)
+    private val _channelJoin = MutableStateFlow(ChannelJoin())
+    internal val channelJoin = _channelJoin.asStateFlow()
+    private var channelJoinGeneration = 0L
 
-    fun leaveChannel(id: String) {
-        engine?.leaveChannel(id)
+    fun joinChannel(name: String) {
+        if (_channelJoin.value.busy) return
+        val generation = ++channelJoinGeneration
+        _channelJoin.value = ChannelJoin(busy = true)
+        withEngine<String>({ result ->
+            _channelJoin.value = if (generation == channelJoinGeneration) {
+                result.fold(onSuccess = { ChannelJoin(joined = it) }, onFailure = { ChannelJoin(error = it.message ?: "Could not join this channel.") })
+            } else ChannelJoin()
+        }) { it.joinChannel(name) }
     }
+
+    fun dismissChannelJoin() {
+        channelJoinGeneration++
+        _channelJoin.value = ChannelJoin(busy = _channelJoin.value.busy)
+    }
+
+    fun channelJoinTimedOut() {
+        if (_channelJoin.value.joined != null) _channelJoin.value = ChannelJoin(error = "Joined, but the channel has not appeared yet. Reopen Public channels to find it.")
+    }
+
+    fun leaveChannel(id: String, onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.leaveChannel(id) }
 
     fun muteSender(uid: String) {
         engine?.muteSender(uid)
@@ -613,9 +673,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { engine?.markChecked(uid) }
     }
 
-    fun renameFriend(uid: String, name: String) {
-        viewModelScope.launch { engine?.renameFriend(uid, name) }
-    }
+    fun renameFriend(uid: String, name: String, onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.renameFriend(uid, name) }
 
     fun removeFriend(uid: String, onResult: (Result<Unit>) -> Unit) = withEngine(onResult) { it.removeFriend(uid) }
     fun requestChat(uid: String, onResult: (Result<Unit>) -> Unit = {}) = withEngine(onResult) { it.requestChat(uid) }
@@ -750,6 +808,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val application = getApplication<Application>()
         viewModelScope.launch {
             shareGeneration++
+            dismissChannelJoin()
+            dismissFriendAdd()
             attachCancelled = true
             attachJob?.cancel()
             attachJob = null
@@ -763,7 +823,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Message previews in the notification shade and the weekly backups (folder grant and passphrase) would
             // otherwise outlive the erase.
             runCatching { androidx.core.app.NotificationManagerCompat.from(application).cancelAll() }
-            runCatching { com.duochat.app.data.AutoBackup.disable(application) }
+            runCatching { com.duochat.app.data.AutoBackup.disable(application, wipe = true) }
             // The Rust build keeps its data in the engine's own database and Keystore slot: erase those first.
             val engineWipe = runCatching { engine?.clearLocalData() }
             // Stop all networking before anything is erased.

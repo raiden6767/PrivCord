@@ -726,8 +726,7 @@ class RustChatEngine(
     private fun sendZone(e: PrivcordEngine) {
         val minutes = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
         if (minutes != zoneSent) {
-            runCatching { e.setUtcOffsetMinutes(minutes) }
-            zoneSent = minutes
+            runCatching { e.setUtcOffsetMinutes(minutes) }.onSuccess { zoneSent = minutes }
         }
     }
 
@@ -1698,7 +1697,7 @@ class RustChatEngine(
         }
         return call { joinChannel(raw) }
     }
-    override fun leaveChannel(conversationId: String) { scope.launch { call { leaveChannel(conversationId.removePrefix("chan:")) } } }
+    override suspend fun leaveChannel(conversationId: String): Result<Unit> = call { leaveChannel(conversationId.removePrefix("chan:")) }.also { requestRefresh() }
     override fun muteSender(uid: String) { scope.launch { call { setMuted(uid, true) } } }
 
     override suspend fun createInvite(): Result<ActiveInvite> {
@@ -1714,7 +1713,7 @@ class RustChatEngine(
 
     override suspend fun markChecked(uid: String) { call { setChecked(uid, true) } }
 
-    override suspend fun renameFriend(uid: String, name: String) { call { renameContact(uid, name) } }
+    override suspend fun renameFriend(uid: String, name: String): Result<Unit> = call { renameContact(uid, name) }
 
     /** Why a friend cannot be removed right now, or null: someone you share a group with stays until you leave the group. */
     override fun removeBlocker(uid: String): String? {
@@ -1743,7 +1742,17 @@ class RustChatEngine(
     }
 
     override suspend fun createGroup(name: String, memberUids: List<String>): Result<String> = call { createGroup(name, memberUids) }
-    override suspend fun addToGroup(groupId: String, uids: List<String>): Result<Unit> = call { uids.forEach { addGroupMember(groupId, it) } }
+    override suspend fun addToGroup(groupId: String, uids: List<String>): Result<Unit> {
+        var added = 0
+        val result = call {
+            uids.forEach { uid -> addGroupMember(groupId, uid); added++ }
+        }
+        requestRefresh()
+        return result.fold(
+            onSuccess = { Result.success(Unit) },
+            onFailure = { e -> Result.failure(IllegalStateException("Added $added of ${uids.size} members. ${e.message ?: "Could not add the remaining members."}", e)) },
+        )
+    }
     override suspend fun removeFromGroup(groupId: String, uid: String): Result<Unit> = call { removeGroupMember(groupId, uid) }
     override suspend fun leaveGroup(groupId: String): Result<Unit> =
         call { leaveGroup(groupId) }.onSuccess { com.duochat.app.notifications.DuoNotifications.clear(app, groupId) }
@@ -2000,7 +2009,7 @@ class RustChatEngine(
      * The relay's online callback retries links once signaling can carry the offers. Open links are kept (they close themselves
      * within seconds if their network really went away).
      */
-    override fun onPingPolicyChanged() = sockets.pingPolicyChanged()
+    override fun onPingPolicyChanged(forceFaster: Boolean) = sockets.pingPolicyChanged(forceFaster)
 
     override fun onNetworkAvailable() {
         onTransferNetworkChanged()

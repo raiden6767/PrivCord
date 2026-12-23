@@ -173,6 +173,10 @@ describe('engine and screens agree', () => {
   it('the credits and licence are the same in docs/about.json, the Android app and the LICENSE file', () => {
     const about = JSON.parse(text([join(root, 'docs/about.json')])) as Record<string, string>;
     const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/AppConfig.kt')]);
+    expect(about.author).toBe('raiden6767 and despedbeing');
+    const site = text([join(root, 'site/src/Pages.jsx')]);
+    expect(site).toContain('https://github.com/raiden6767');
+    expect(site).toContain('https://github.com/despedbeing');
     expect(kt).toContain(`CREATED_BY = "${about.author}"`);
     expect(kt).toContain(`LICENSE_SHORT = "${about.licenseShort}"`);
     expect(text([join(root, 'LICENSE')]).split('\n')[0]).toContain(about.licenseName);

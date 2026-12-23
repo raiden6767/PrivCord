@@ -41,7 +41,7 @@ interface ChatEngineApi {
     suspend fun exportBackup(passphrase: String): Result<String>
     suspend fun importBackup(text: String, passphrase: String): Result<String>
     suspend fun joinChannel(raw: String, persist: Boolean = true): Result<String>
-    fun leaveChannel(conversationId: String)
+    suspend fun leaveChannel(conversationId: String): Result<Unit>
     fun muteSender(uid: String)
     fun setMeshEnabled(on: Boolean)
     suspend fun createInvite(): Result<ActiveInvite>
@@ -50,7 +50,7 @@ interface ChatEngineApi {
     suspend fun acceptRequest(uid: String): Result<String>
     fun dismissRequest(uid: String)
     suspend fun markChecked(uid: String)
-    suspend fun renameFriend(uid: String, name: String)
+    suspend fun renameFriend(uid: String, name: String): Result<Unit>
     fun removeBlocker(uid: String): String?
     suspend fun removeFriend(uid: String): Result<Unit>
     /** Start the connection with a friend over (forget the keys exchanged, drop the link, ask again, dial at once). */
@@ -144,7 +144,7 @@ interface ChatEngineApi {
     fun onNetworkAvailable()
 
     /** The app opened or closed, or the network kind changed: relay sockets may need a different ping rate. */
-    fun onPingPolicyChanged() {}
+    fun onPingPolicyChanged(forceFaster: Boolean = false) {}
     suspend fun createManualOffer(): String
     suspend fun applyManualAnswer(code: String)
     suspend fun acceptManualOffer(code: String): String

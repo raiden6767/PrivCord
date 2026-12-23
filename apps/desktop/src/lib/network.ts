@@ -81,10 +81,11 @@ export function loadNetworkConfig(useSavedServers = true): NetworkConfig {
   return torActive ? { ...config, torMode: true } : config;
 }
 
-export function saveNetworkConfig(config: NetworkConfig): void {
+export function saveNetworkConfig(config: NetworkConfig): Promise<boolean> {
   const { torMode: _ignored, ...saved } = strip(config, known());
-  setSealed('network', JSON.stringify(saved));
+  const stored = setSealed('network', JSON.stringify(saved));
   void pushNativeConfig();
+  return stored;
 }
 
 /**

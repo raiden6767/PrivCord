@@ -398,7 +398,7 @@ fun GroupDetailsScreen(
 fun FriendDetailsDialog(
     friend: ContactView,
     onDismiss: () -> Unit,
-    onRename: (String) -> Unit,
+    onRename: (String, (Result<Unit>) -> Unit) -> Unit,
     onChecked: () -> Unit,
     onRemove: ((Result<Unit>) -> Unit) -> Unit,
     onRepair: ((Result<Unit>) -> Unit) -> Unit = {},
@@ -406,6 +406,7 @@ fun FriendDetailsDialog(
     var repairNote by remember { mutableStateOf<String?>(null) }
     var resetting by remember { mutableStateOf(false) }
     var name by remember(friend.uid) { mutableStateOf(friend.name) }
+    var renaming by remember(friend.uid) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -506,6 +507,16 @@ fun FriendDetailsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { if (name.isNotBlank() && name != friend.name) onRename(name); onDismiss() }) { Text("Done") } },
+        confirmButton = {
+            TextButton(enabled = !renaming, onClick = {
+                if (name.isNotBlank() && name != friend.name) {
+                    renaming = true
+                    onRename(name) { result ->
+                        renaming = false
+                        result.onSuccess { onDismiss() }.onFailure { error = it.message ?: "Could not rename this friend." }
+                    }
+                } else onDismiss()
+            }) { Text(if (renaming) "Saving…" else "Done") }
+        },
     )
 }

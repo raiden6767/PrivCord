@@ -29,7 +29,7 @@ class QuickReply : BroadcastReceiver() {
         val app = context.applicationContext as? Application ?: return
         // App lock turned on after this notification was posted: don't send, but stop the spinner and say so.
         if (SettingsRepository(app).settings.value.appLock) {
-            if (tag != null) runCatching { DuoNotifications.replyFailed(app, tag) }
+            if (tag != null) runCatching { DuoNotifications.replyFailed(app, tag, latest) }
             return
         }
         val pending = goAsync()
@@ -46,7 +46,7 @@ class QuickReply : BroadcastReceiver() {
                 // Best effort: the notification stays, so the person can open the app and write it there.
             } finally {
                 // Android shows a spinner until the notification is posted again: say the reply did not go.
-                if (!sent && tag != null) runCatching { DuoNotifications.replyFailed(app, tag) }
+                if (!sent && tag != null) runCatching { DuoNotifications.replyFailed(app, tag, latest) }
                 pending.finish()
             }
         }

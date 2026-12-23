@@ -20,7 +20,7 @@ function InstallButton({ found, onBusyChange }: { found: FoundUpdate; onBusyChan
           setBusy(true);
           onBusyChange?.(true);
           setError(null);
-          installUpdate().catch((e: unknown) => {
+          installUpdate(found.version).catch((e: unknown) => {
             pending.current = false;
             setBusy(false);
             onBusyChange?.(false);

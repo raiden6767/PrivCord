@@ -46,7 +46,7 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun exportBackup(passphrase: String) = tracked("make a backup") { inner.exportBackup(passphrase) }
     override suspend fun importBackup(text: String, passphrase: String) = tracked("restore a backup", "chars=${text.length}") { inner.importBackup(text, passphrase) }
     override suspend fun joinChannel(raw: String, persist: Boolean) = tracked("join a channel", "saved=$persist") { inner.joinChannel(raw, persist) }
-    override fun leaveChannel(conversationId: String) { note("leave a channel"); inner.leaveChannel(conversationId) }
+    override suspend fun leaveChannel(conversationId: String) = tracked("leave a channel") { inner.leaveChannel(conversationId) }
     override fun muteSender(uid: String) { note("mute a sender"); inner.muteSender(uid) }
     override fun setMeshEnabled(on: Boolean) { note("Bluetooth mesh switch", "on=$on"); inner.setMeshEnabled(on) }
     override suspend fun createInvite() = tracked("make a six-word invite") { inner.createInvite() }
@@ -94,7 +94,8 @@ class LoggedEngine(private val inner: ChatEngineApi) : ChatEngineApi by inner {
     override suspend fun clearAllMessages() = tracked("clear all messages") { inner.clearAllMessages() }
     override suspend fun clearLocalData() = tracked("erase everything") { inner.clearLocalData() }
     override fun reloadNetwork() { note("network settings changed"); inner.reloadNetwork() }
-    override fun onPingPolicyChanged() = inner.onPingPolicyChanged()
+    override fun onTransferNetworkChanged() = inner.onTransferNetworkChanged()
+    override fun onPingPolicyChanged(forceFaster: Boolean) = inner.onPingPolicyChanged(forceFaster)
     override fun onNetworkAvailable() { note("the phone's network came back"); inner.onNetworkAvailable() }
     override suspend fun createManualOffer() = tracked("connect with a code: make an offer") { inner.createManualOffer() }
     override suspend fun applyManualAnswer(code: String) = tracked("connect with a code: apply the answer") { inner.applyManualAnswer(code) }

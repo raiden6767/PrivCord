@@ -1,4 +1,4 @@
-import { locatePath } from './siteLocation.js';
+import { locatePath, locateLegacyHash } from './siteLocation.js';
 import Gallery from './Gallery.jsx';
 import StepStack from './StepStack.jsx';
 import { Icon, P, FEATURES, STEPS, FAQ, COMPARE } from './data.jsx';
@@ -54,10 +54,7 @@ const { route: FIRST, root: ROOT } = locate();
 const asset = (n) => `${ROOT}assets/${n}`;
 const hrefOf = (to) => (to === 'home' ? ROOT : `${ROOT}${to}/`);
 // Old hash links (#faq, #/faq) from before pages had addresses still land on the right page.
-const hashPage = () => {
-  const h = location.hash.replace(/^#\/?/, '');
-  return h === 'top' ? 'home' : h === 'screens' ? 'server' : TITLES[h] ? h : null;
-};
+const hashPage = () => locateLegacyHash(location.hash, PAGES);
 function usePage() {
   const [route, setRoute] = useState(() => hashPage() || FIRST);
   useEffect(() => {
@@ -68,21 +65,34 @@ function usePage() {
     fromHash();
     // Switching page cross-fades with the browser's View Transitions where they exist (the header stays put); other browsers
     // get the CSS entrance on .page. Reduced motion switches instantly.
-    const on = () => {
+    let current = hashPage() || FIRST;
+    const on = (event) => {
       const next = locate().route;
+      if (next === current) return;
+      current = next;
+      const reset = event?.type === 'privcord:navigate';
       const animate = typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!animate) { setRoute(next); return; }
+      if (!animate) {
+        flushSync(() => setRoute(next));
+        if (reset) window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
       document.documentElement.classList.add('vt');
       const t = document.startViewTransition(() => {
         flushSync(() => setRoute(next));
-        window.scrollTo({ top: 0, behavior: 'instant' });
+        if (reset) window.scrollTo({ top: 0, behavior: 'instant' });
       });
       t.finished.finally(() => document.documentElement.classList.remove('vt'));
     };
-    const onHash = () => { fromHash(); on(); };
+    const onHash = () => { if (hashPage()) { fromHash(); on(new Event('privcord:navigate')); } };
     addEventListener('popstate', on);
+    addEventListener('privcord:navigate', on);
     addEventListener('hashchange', onHash);
-    return () => { removeEventListener('popstate', on); removeEventListener('hashchange', onHash); };
+    return () => {
+      removeEventListener('popstate', on);
+      removeEventListener('privcord:navigate', on);
+      removeEventListener('hashchange', onHash);
+    };
   }, []);
   return route;
 }
@@ -92,7 +102,7 @@ function Go({ to, children, ...p }) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (hrefOf(to) !== location.pathname) history.pushState(null, '', hrefOf(to));
-    dispatchEvent(new PopStateEvent('popstate'));
+    dispatchEvent(new Event('privcord:navigate'));
   };
   return <a href={hrefOf(to)} onClick={click} {...p}>{children}</a>;
 }
@@ -115,7 +125,6 @@ export default function App() {
   useEffect(() => {
     document.title = TITLES[route];
     if (first.current) { first.current = false; return; }
-    window.scrollTo({ top: 0, behavior: 'instant' });
     mainRef.current?.focus({ preventScroll: true });
   }, [route]);
   const menu = useRef(null);

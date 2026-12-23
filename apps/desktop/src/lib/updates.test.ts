@@ -33,8 +33,8 @@ describe('updates', () => {
     expect(await checkForUpdate()).toEqual({ version: '0.1.9', notes: null });
     expect(invoke).toHaveBeenCalledWith('update_check');
     invoke.mockResolvedValueOnce(undefined);
-    await installUpdate();
-    expect(invoke).toHaveBeenLastCalledWith('update_install');
+    await installUpdate('0.1.9');
+    expect(invoke).toHaveBeenLastCalledWith('update_install', { expectedVersion: '0.1.9' });
   });
 
   it('does not contact the shell updater on Linux or after a network preference changes', async () => {
@@ -43,7 +43,7 @@ describe('updates', () => {
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
     loadNetworkConfig.mockReturnValue({ forceRelay: true });
     await expect(checkForUpdate()).rejects.toThrow('unavailable');
-    await expect(installUpdate()).rejects.toThrow('unavailable');
+    await expect(installUpdate('0.1.9')).rejects.toThrow('unavailable');
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -61,14 +61,15 @@ describe('updates', () => {
   it('starts just one installer across concurrent callers, and allows retry after failure', async () => {
     let fail!: (reason: Error) => void;
     invoke.mockReturnValue(new Promise<void>((_resolve, reject) => { fail = reject; }));
-    const finished = Promise.allSettled([installUpdate(), installUpdate()]);
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('update_install'));
+    const finished = Promise.allSettled([installUpdate('0.1.9'), installUpdate('0.1.9')]);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('update_install', { expectedVersion: '0.1.9' }));
+    await expect(installUpdate('0.1.10')).rejects.toThrow('another version');
     fail(new Error('Download interrupted'));
     const results = await finished;
     expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
     expect(invoke).toHaveBeenCalledTimes(1);
     invoke.mockResolvedValue(undefined);
-    await expect(installUpdate()).resolves.toBeUndefined();
+    await expect(installUpdate('0.1.9')).resolves.toBeUndefined();
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 

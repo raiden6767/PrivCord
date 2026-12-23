@@ -301,6 +301,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
       if (revoked) return;
       if (!f) {
         setMissing(true);
+        setSaveError('That file is no longer stored.');
         return;
       }
       made = URL.createObjectURL(f.blob);
@@ -325,20 +326,21 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
         try {
           if (await saveFile(message.messageId, meta.name)) setMissing(false);
         } catch (caught) {
-          if (String(caught instanceof Error ? caught.message : caught).includes('no longer stored')) setMissing(true);
+          if (String(caught instanceof Error ? caught.message : caught).includes('no longer stored')) { setMissing(true); setSaveError('That file is no longer stored.'); }
           else setSaveError('Could not save it there. Try another folder.');
         }
         return;
       }
       let f: Awaited<ReturnType<LoadFile>>;
       try {
-        f = await loadFile(message.messageId);
+        f = blob && meta ? { blob, meta } : await loadFile(message.messageId);
       } catch {
         setSaveError('Could not read the file. Try saving again.');
         return;
       }
       if (!f) {
         setMissing(true);
+        setSaveError('That file is no longer stored.');
         return;
       }
       setMissing(false);
@@ -382,6 +384,7 @@ function FileBubble({ message, loadFile, saveFile }: { message: UiMessage; loadF
             <button ref={closeViewer} type="button" className="button ghost small" onClick={() => setViewing(false)}>
               Close
             </button>
+            {saveError && <p role="alert" className="status-text error small">{saveError}</p>}
           </div>
         </div>
       ) : null}

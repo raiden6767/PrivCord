@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,6 +181,7 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
     val scope = rememberCoroutineScope()
     var folder by remember { mutableStateOf(com.duochat.app.data.AutoBackup.folder(context)) }
     var note by remember { mutableStateOf<String?>(null) }
+    var automaticBusy by remember { mutableStateOf(false) }
     val export: suspend (String) -> Result<String> = { p ->
         kotlinx.coroutines.suspendCancellableCoroutine { cont -> onExport(p) { r -> if (cont.isActive) cont.resumeWith(Result.success(r)) } }
     }
@@ -190,10 +192,13 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
         runCatching { com.duochat.app.data.AutoBackup.enable(context, uri, typed) }
             .onSuccess {
                 folder = uri
+                automaticBusy = true
                 scope.launch {
-                    val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
-                    if (ok == true) onSaved()
-                    note = if (ok == true) "Automatic backups are on. The first one is saved." else com.duochat.app.data.AutoBackup.lastError(context)
+                    try {
+                        val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
+                        if (ok == true) onSaved()
+                        note = if (ok == true) "Automatic backups are on. The first one is saved." else com.duochat.app.data.AutoBackup.lastError(context)
+                    } finally { automaticBusy = false }
                 }
             }
             .onFailure { note = "That folder can't be used. Choose another one." }
@@ -207,27 +212,43 @@ private fun AutomaticBackups(pass: String, onExport: (String, (Result<String>) -
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(enabled = pass.length >= MIN_PASS, onClick = { pendingFolderPass = pass; picker.launch(null) }) { Text("Choose folder and turn on") }
+        OutlinedButton(enabled = pass.length >= MIN_PASS && !automaticBusy, onClick = {
+            pendingFolderPass = pass
+            runCatching { picker.launch(null) }.onFailure {
+                pendingFolderPass = null
+                note = "Could not open the backup folder picker. Try another file manager or folder."
+            }
+        }) { Text("Choose folder and turn on") }
     } else {
-        val last = com.duochat.app.data.AutoBackup.lastAt(context)
+        val revision by com.duochat.app.data.AutoBackup.statusRevision.collectAsState()
+        val last = remember(revision) { com.duochat.app.data.AutoBackup.lastAt(context) }
         Text(
             if (last > 0) "On. Last backup: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)) else "On. No backup yet.",
             style = MaterialTheme.typography.bodySmall,
         )
-        com.duochat.app.data.AutoBackup.lastError(context)?.let {
+        remember(revision) { com.duochat.app.data.AutoBackup.lastError(context) }?.let {
             Text("Last try failed: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         Spacer(Modifier.height(8.dp))
         Row {
-            OutlinedButton(onClick = {
-                scope.launch {
-                    val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
-                    if (ok == true) onSaved()
-                    note = if (ok == true) "Backup saved." else com.duochat.app.data.AutoBackup.lastError(context)
+            OutlinedButton(enabled = !automaticBusy, onClick = {
+                if (!automaticBusy) {
+                    automaticBusy = true
+                    scope.launch {
+                        try {
+                            val ok = com.duochat.app.data.AutoBackup.runIfDue(context, export, force = true)
+                            if (ok == true) onSaved()
+                            note = if (ok == true) "Backup saved." else com.duochat.app.data.AutoBackup.lastError(context)
+                        } finally { automaticBusy = false }
+                    }
                 }
-            }) { Text("Back up now") }
+            }) { Text(if (automaticBusy) "Backing up…" else "Back up now") }
             Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { com.duochat.app.data.AutoBackup.disable(context); folder = null; note = "Automatic backups are off." }) { Text("Turn off") }
+            OutlinedButton(enabled = !automaticBusy, onClick = {
+                runCatching { com.duochat.app.data.AutoBackup.disable(context) }
+                    .onSuccess { folder = null; note = "Automatic backups are off." }
+                    .onFailure { note = it.message ?: "Could not turn off automatic backups." }
+            }) { Text("Turn off") }
         }
     }
     note?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }

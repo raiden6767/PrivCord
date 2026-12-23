@@ -48,6 +48,7 @@ export function useChatEngine(): UseChatEngine {
     // no uid, and the first-run screen must come back instead of an empty chat list.
     let hadUid = false;
     const watchState = (s: ChatState | null) => {
+      if (cancelled) return;
       setState(s);
       if (s?.uid) hadUid = true;
       else if (hadUid && s?.phase === 'ready') setNeedsIdentity(true);
@@ -72,6 +73,7 @@ export function useChatEngine(): UseChatEngine {
         attachDiag(hosted);
         unsubscribe = hosted.subscribe(watchState);
         await hosted.start();
+        if (cancelled) return;
         setNeedsIdentity(!hosted.getState().uid);
         await pushNativeConfig();
         return;
@@ -87,6 +89,7 @@ export function useChatEngine(): UseChatEngine {
       attachDiag(hosted);
       unsubscribe = hosted.subscribe(watchState);
       await hosted.start();
+      if (cancelled) return;
       // The shell's relay sockets get the settings once the engine runs (and, after a start at sign-in, the hidden
       // window can then go).
       await pushNativeConfig();

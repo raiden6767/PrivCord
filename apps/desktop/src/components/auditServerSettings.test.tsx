@@ -87,3 +87,20 @@ it('recovers when checking a previously saved server fails', async () => {
     expect(v.host.textContent).not.toContain('Could not check servers.');
   } finally { v.close(); }
 });
+
+it('does not report an earlier failed address on a newly entered address', async () => {
+  let fail!:(err:Error)=>void;
+  mock.discover.mockImplementation(() => new Promise((_resolve,reject) => { fail=reject; }));
+  const v=mount();
+  try {
+    await v.render();
+    const address=v.host.querySelector('input')!;
+    act(() => type(address, 'first.example'));
+    act(() => v.host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+    act(() => type(address, 'next.example'));
+    await act(async () => fail(new Error('Earlier server unavailable')));
+    expect(address.value).toBe('next.example');
+    expect(address.getAttribute('aria-invalid')).toBe('false');
+    expect(v.host.querySelector('[role=alert]')).toBeNull();
+  } finally { v.close(); }
+});

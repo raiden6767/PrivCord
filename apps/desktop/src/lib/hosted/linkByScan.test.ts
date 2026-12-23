@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EngineBridge } from '../engineBridge';
 import { HostedChatEngine } from './hostedEngine';
+import { DEFAULT_NETWORK_CONFIG } from '@duochat/protocol';
 
 function make(answers: Record<string, unknown> = {}, relayWaitMs?: number) {
   const calls: [string, unknown][] = [];
@@ -113,4 +114,31 @@ describe('public channels', () => {
     expect(await engine.joinChannel(' General ')).toBe('chan:general');
     expect(calls[0]).toEqual(['join_channel', { name: ' General ' }]);
   });
+});
+
+it('cleans up startup listeners and stops the shell when startup fails', async () => {
+  const unlisteners: ReturnType<typeof vi.fn>[] = [];
+  const stop = vi.fn(async () => undefined);
+  const bridge: EngineBridge = {
+    start: async () => { throw new Error('initialization failed'); },
+    stop,
+    invoke: async () => null,
+    on: async () => {
+      const off = vi.fn();
+      unlisteners.push(off);
+      return off;
+    },
+  };
+  const engine = new HostedChatEngine({
+    bridge, ownName: () => '', network: () => ({ ...DEFAULT_NETWORK_CONFIG, signaling: [], turn: [] }),
+    rtcConfig: () => ({}), onNotify: () => undefined,
+    persistStoreForward: () => undefined, deleteSecret: async () => undefined,
+  });
+  await expect(engine.start()).rejects.toThrow('initialization failed');
+  expect(engine.getState().phase).toBe('error');
+  expect(unlisteners.length).toBeGreaterThan(1);
+  expect(unlisteners.every(off => off.mock.calls.length === 1)).toBe(true);
+  expect(stop).toHaveBeenCalledTimes(1);
+  await engine.stopAndWait();
+  expect(stop).toHaveBeenCalledTimes(1);
 });

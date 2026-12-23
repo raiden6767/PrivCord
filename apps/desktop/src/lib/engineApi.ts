@@ -107,11 +107,11 @@ export interface ChatEngineApi {
   clearConversation?(conversation: string): Promise<void>;
   markOpenConversation?(conversation: string): void;
   togglePin?(conversation: string): void;
-  setArchived?(conversation: string, archived: boolean): void;
+  setArchived?(conversation: string, archived: boolean): void | Promise<void>;
   /** Turn a chat's notifications off until a time in ms (0 turns them on again). */
-  setMuteUntil?(conversation: string, untilMs: number): void;
+  setMuteUntil?(conversation: string, untilMs: number): void | Promise<void>;
   /** Notify without a sound for a chat (a preference that follows the account). */
-  setSilent?(conversation: string, silent: boolean): void;
+  setSilent?(conversation: string, silent: boolean): void | Promise<void>;
   syncNow?(): Promise<void>;
   chatTool?<T>(action: string, id: string, value?: string): Promise<T>;
   /** Per-device receipts of one of our messages: one line per device of the person (the engine builds them). */

@@ -7,3 +7,8 @@ export function locatePath(pathname, pages) {
   const rootParts = route === 'home' ? parts : parts.slice(0, -1);
   return { route, root: `/${rootParts.join('/')}${rootParts.length ? '/' : ''}` };
 }
+
+export function locateLegacyHash(hash, pages) {
+  const h = hash.replace(/^#\/?/, '');
+  return h === 'top' ? 'home' : h === 'screens' ? 'server' : pages.includes(h) ? h : null;
+}

@@ -19,7 +19,7 @@ const OPEN_WINDOW_MS = 30_000;
 let lastNotified: { conversation: string; at: number } | null = null;
 
 export function takeRecentNotified(now = Date.now()): string | null {
-  const recent = lastNotified && now - lastNotified.at <= OPEN_WINDOW_MS ? lastNotified.conversation : null;
+  const recent = lastNotified && now >= lastNotified.at && now - lastNotified.at <= OPEN_WINDOW_MS ? lastNotified.conversation : null;
   lastNotified = null;
   return recent;
 }
@@ -34,7 +34,7 @@ let burst: { start: number; count: number } = { start: 0, count: 0 };
 
 /** 'show' for one of the first few, 'summary' for the one that stands in for the rest, 'skip' after that. */
 export function burstAction(now = Date.now()): 'show' | 'summary' | 'skip' {
-  if (now - burst.start > BURST_MS) burst = { start: now, count: 0 };
+  if (now < burst.start || now - burst.start > BURST_MS) burst = { start: now, count: 0 };
   burst.count += 1;
   if (burst.count <= BURST_MAX) return 'show';
   return burst.count === BURST_MAX + 1 ? 'summary' : 'skip';
@@ -58,7 +58,7 @@ export async function notifyIncoming(
 ): Promise<void> {
   if (!loadSettings().notificationsEnabled) return;
   if (document.visibilityState === 'visible' && document.hasFocus()) return;
-  const granted = await ensureNotificationPermission();
+  const granted = await ensureNotificationPermission().catch(() => false);
   if (!granted) return;
   const settings = loadSettings();
   if (!settings.notificationsEnabled || (document.visibilityState === 'visible' && document.hasFocus())) return;

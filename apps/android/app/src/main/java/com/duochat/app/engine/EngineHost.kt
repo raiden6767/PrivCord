@@ -35,6 +35,8 @@ object EngineHost {
     private var replies = 0
     private var runnerOwner: Any? = null
     private var activeChecks = 0
+    private var lastBackgroundRecovery: Long? = null
+    private const val BACKGROUND_RECOVERY_MS = 5 * 60_000L
     // A rotation or a quick trip out of the app closes the screen for a moment: the engine waits before it stops.
     @Volatile private var idleStop: Job? = null
     private const val SCREEN_GRACE_MS = 60_000L
@@ -52,7 +54,16 @@ object EngineHost {
     }
 
     fun beginBackgroundCheck(app: Application): Boolean {
-        if (runnerOwner != null || screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
+        if (screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
+        val failed = engine?.state?.value?.phase == com.duochat.app.data.EnginePhase.ERROR
+        // A runner which failed during startup cannot deliver messages; give periodic checks a bounded recovery path.
+        if (runnerOwner != null && !failed) return false
+        if (failed) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (lastBackgroundRecovery?.let { now - it < BACKGROUND_RECOVERY_MS } == true) return false
+            lastBackgroundRecovery = now
+            stop()
+        }
         ensureStarted(app)
         activeChecks++
         return true
@@ -246,9 +257,9 @@ object EngineHost {
     }
 
     /** A new network is a reason to retry signaling now instead of waiting out the backoff. Registered once per process. */
+    @Synchronized
     fun watchNetwork(app: Application) {
         if (networkWatching) return
-        networkWatching = true
         runCatching {
             app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 private val route = DefaultNetworkTransition<Network>()
@@ -265,58 +276,81 @@ object EngineHost {
 
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    val restored = route.validated(network, validated) ?: return
-                    if (!restored) scope?.launch { engine?.onTransferNetworkChanged() }
+                    val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    val notMetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    val change = route.capabilities(network, validated, wifi, notMetered) ?: return
                     val kind = when {
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                        wifi -> "wifi"
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
                         else -> "other"
                     }
-                    unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    unmetered = notMetered
                     Diag.log("net", "network capabilities", "kind=$kind validated=$validated")
-                    if (restored) scope?.launch { engine?.onNetworkAvailable() }
+                    scope?.launch {
+                        if (change.restored) engine?.onNetworkAvailable()
+                        else if (change.transferChanged) engine?.onTransferNetworkChanged()
+                        if (change.meteringChanged) engine?.onPingPolicyChanged(forceFaster = true)
+                    }
                 }
 
                 override fun onLost(network: Network) {
                     if (!route.lost(network)) return
                     Diag.log("net", "network lost", "")
                     online = false
+                    unmetered = false
                     BackgroundPolicy.refresh()
                     scope?.launch { engine?.onNetworkAvailable() }
                 }
             })
-        }
+            networkWatching = true
+        }.onFailure { Diag.log("net", "network callback registration failed", "") }
     }
 }
 
 /** Android can report a late loss for the old default after handing over to the new one. */
 internal class DefaultNetworkTransition<T : Any> {
+    internal data class Change(val restored: Boolean, val transferChanged: Boolean, val meteringChanged: Boolean)
+
     private var current: T? = null
     private var wasConnected = false
     private var validated: Boolean? = null
+    private var wifi: Boolean? = null
+    private var unmetered: Boolean? = null
+
+    private fun clearCapabilities() {
+        validated = null
+        wifi = null
+        unmetered = null
+    }
 
     fun available(network: T): Boolean {
         if (current == network) return false
         val changed = wasConnected
         current = network
         wasConnected = true
-        validated = null
+        clearCapabilities()
         return changed
     }
 
     fun lost(network: T): Boolean {
         if (network != current) return false
         current = null
-        validated = null
+        clearCapabilities()
         return true
     }
 
-    /** Null for stale or duplicate callbacks, true if a network that was unvalidated now has internet. */
-    fun validated(network: T, online: Boolean): Boolean? {
-        if (network != current || online == validated) return null
+    /** Only the active network can change policy; a duplicate callback should not reopen sockets. */
+    fun capabilities(network: T, online: Boolean, wifiNow: Boolean, unmeteredNow: Boolean): Change? {
+        if (network != current) return null
+        val validationChanged = online != validated
+        val transferChanged = validationChanged || wifiNow != wifi
+        val meteringChanged = unmeteredNow != unmetered
+        if (!transferChanged && !meteringChanged) return null
         val restored = validated == false && online
         validated = online
-        return restored
+        wifi = wifiNow
+        unmetered = unmeteredNow
+        return Change(restored, transferChanged, meteringChanged)
     }
 }

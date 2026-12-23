@@ -14,6 +14,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Weekly encrypted backups into a folder the person chose (on the phone, an SD card, or a synced cloud folder). The
@@ -24,6 +27,9 @@ object AutoBackup {
     private const val PREFS = "duochat.autobackup"
     private const val ALIAS = "duochat_autobackup"
     private const val PREFIX = "PrivCord-backup-"
+    private val backupMutex = Mutex()
+    private val _statusRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val statusRevision = _statusRevision.asStateFlow()
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -36,21 +42,27 @@ object AutoBackup {
         c.contentResolver.takePersistableUriPermission(
             tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
         )
-        prefs(c).edit().putString("tree", tree.toString()).putString("pass", seal(passphrase))
-            .putLong("lastAt", 0L).remove("error").commit()
+        check(prefs(c).edit().putString("tree", tree.toString()).putString("pass", seal(passphrase))
+            .putLong("lastAt", 0L).remove("error").commit()) { "Could not save automatic backup settings. Check storage and try again." }
+        _statusRevision.value++
     }
 
-    fun disable(c: Context) {
-        folder(c)?.let { runCatching { c.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
-        prefs(c).edit().clear().commit()
+    fun disable(c: Context, wipe: Boolean = false) {
+        val oldFolder = folder(c)
+        // Never destroy the key or folder grant before making the setting change durable.
+        val saved = prefs(c).edit().clear().commit()
+        if (!wipe) check(saved) { "Could not save automatic backup settings. Try again." }
+        oldFolder?.let { runCatching { c.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
+        _statusRevision.value++
+        check(saved) { "Could not save automatic backup settings. Try again." }
     }
 
     /** Makes a backup when one is due (or [force]). Returns null when nothing was due, else whether it worked. */
     // The file is written through the folder's provider (often a cloud app) and can be tens of MB: never on the main
     // thread, where "Back up now" used to freeze the screen until Android offered to close the app.
     suspend fun runIfDue(c: Context, export: suspend (String) -> Result<String>, force: Boolean = false): Boolean? = withContext(Dispatchers.IO) {
-        runDue(c, export, force)
+        backupMutex.withLock { runDue(c, export, force) }
     }
 
     private suspend fun runDue(c: Context, export: suspend (String) -> Result<String>, force: Boolean): Boolean? {
@@ -78,6 +90,7 @@ object AutoBackup {
         prefs(c).edit().apply {
             if (result.isSuccess) putLong("lastAt", now).remove("error") else putString("error", result.exceptionOrNull()?.message ?: "Backup failed.")
         }.commit()
+        _statusRevision.value++
         return result.isSuccess
     }
 

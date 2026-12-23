@@ -360,7 +360,7 @@ Sections 7A–7B reserve AI training and other AI exploitation rights equally ag
 [LICENSE](LICENSE), [NOTICE](NOTICE), [CREDITS.md](CREDITS.md) and
 [COMMERCIAL_LICENSING.md](COMMERCIAL_LICENSING.md).
 
-**PrivCord was conceived and developed collaboratively by [Anand Krishna K (raiden6767)](https://github.com/raiden6767)
-and [Anand K S (anandks2006)](https://github.com/anandks2006), who continue to maintain it.** Anand Krishna K hosts the official repository.
+**PrivCord was conceived and developed collaboratively by [raiden6767](https://github.com/raiden6767)
+and [despedbeing](https://github.com/despedbeing), who continue to maintain it.** raiden6767 hosts the official repository.
 If you use, modify or redistribute this code, keep the attribution notices and follow the credit terms in
 [LICENSE](LICENSE) and [NOTICE](NOTICE).

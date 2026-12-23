@@ -4,6 +4,7 @@ import { Icon, P } from './data.jsx';
 
 const platforms = {
   linux: ['Linux x86-64', 'privcord-server-linux-x86_64'],
+  'linux-arm64': ['Linux ARM64 (aarch64)', 'privcord-server-linux-aarch64'],
   windows: ['Windows x86-64', 'privcord-server-windows-x86_64.exe'],
   macos: ['macOS Apple silicon', 'privcord-server-macos-arm64'],
 };
@@ -17,7 +18,9 @@ function CodeBlock({ label, children }) {
       await navigator.clipboard.writeText(children);
       setStatus('Copied');
     } catch {
+      if (!code.current?.isConnected) return;
       const selection = window.getSelection();
+      if (!selection) return;
       const range = document.createRange();
       range.selectNodeContents(code.current);
       selection.removeAllRanges();

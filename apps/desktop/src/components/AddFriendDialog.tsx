@@ -35,6 +35,8 @@ export function AddFriendDialog({
   const [words, setWords] = useState<string | null>(null);
   const [wordsError, setWordsError] = useState<string | null>(null);
   const [wordsCopied, setWordsCopied] = useState(false);
+  const [expiresAt, setExpiresAt] = useState(0);
+  const [inviteGeneration, setInviteGeneration] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -44,14 +46,19 @@ export function AddFriendDialog({
     setFound(null);
     setDone(null);
     engine?.clearAnswer();
+  }, [open, engine]);
+
+  useEffect(() => {
+    if (!open) return;
     setWords(null);
+    setExpiresAt(0);
     setWordsError(null);
     if (!engine) return;
     let cancelled = false;
     engine
       .createInvite()
       .then((invite) => {
-        if (!cancelled) setWords(invite.words);
+        if (!cancelled) { setWords(invite.words); setExpiresAt(invite.expiresAt); }
       })
       .catch((caught) => {
         if (!cancelled) setWordsError(caught instanceof Error ? caught.message : 'Could not make a six-word invite.');
@@ -61,7 +68,15 @@ export function AddFriendDialog({
       // Closing the screen ends the invite: otherwise it keeps being posted to the relays for up to 15 minutes.
       engine.closeInvite?.();
     };
-  }, [open, engine]);
+  }, [open, engine, inviteGeneration]);
+  useEffect(() => {
+    if (!open || !words || !expiresAt) return;
+    const timer = window.setTimeout(() => {
+      setWords(null);
+      setWordsError('The six-word invite expired. Generate a fresh invite.');
+    }, Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [open, words, expiresAt]);
 
   const invite = open && engine ? engine.myInvite() : '';
 
@@ -196,6 +211,11 @@ export function AddFriendDialog({
                   type="button"
                   className="button secondary small"
                   onClick={async () => {
+                    if (expiresAt && Date.now() >= expiresAt) {
+                      setWords(null);
+                      setWordsError('The six-word invite expired. Generate a fresh invite.');
+                      return;
+                    }
                     setWordsCopied(await copySensitive(words));
                     window.setTimeout(() => setWordsCopied(false), 1800);
                   }}
@@ -205,9 +225,10 @@ export function AddFriendDialog({
                 </button>
               </>
             ) : wordsError ? (
-              <p className="muted small" role="status">
-                {wordsError}
-              </p>
+              <>
+                <p className="muted small" role="status">{wordsError}</p>
+                <button type="button" className="button secondary small" onClick={() => setInviteGeneration(value => value + 1)}>Generate fresh invite</button>
+              </>
             ) : (
               <p className="muted small" role="status">
                 Making your six words…

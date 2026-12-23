@@ -59,6 +59,15 @@ fun UpdateInstallButton(info: UpdateInfo, modifier: Modifier = Modifier) {
     Column(modifier) {
         if (busy) {
             DownloadPill(percent)
+        } else if (UpdateSignal.installResult.awaitingConfirmation) {
+            Button(modifier = Modifier.fillMaxWidth(), enabled = UpdateSignal.installResult.confirmationIntent != null, onClick = {
+                UpdateSignal.installResult.confirmationIntent?.let { confirmation ->
+                    runCatching { context.startActivity(Intent(confirmation)) }.onFailure { message = "Could not open Android's confirmation. Cancel and retry." }
+                }
+            }) { Text("Continue installation") }
+            TextButton(onClick = {
+                AppUpdater.cancelPending(context).onFailure { message = "Could not cancel the pending installation. Use Android's installer screen." }
+            }) { Text("Cancel installation") }
         } else Button(
             modifier = Modifier.fillMaxWidth(),
             onClick = {
@@ -91,6 +100,13 @@ fun UpdateInstallButton(info: UpdateInfo, modifier: Modifier = Modifier) {
 /** The Install button while downloading: same size, the whole pill fills with colour from the left as the download advances. */
 @Composable
 private fun DownloadPill(percent: Int) {
+    if (percent < 0) {
+        Column {
+            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Text("Downloading…", style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
     val progress by animateFloatAsState(percent.coerceIn(0, 100) / 100f, label = "download")
     val shape = RoundedCornerShape(50)
     Box(
@@ -145,7 +161,10 @@ fun UpdateCheckRow(network: NetworkConfig) {
     var status by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableStateOf<UpdateInfo?>(null) }
     Column {
-        if (!AppUpdate.mayCheck(network)) {
+        if (!AppUpdate.supportsPublicApk(android.os.Build.SUPPORTED_ABIS)) {
+            Text("The published Android APK requires ARM64. In-app updates are unavailable on this device.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (!AppUpdate.mayCheck(network)) {
             Text(
                 "Turn off Hide my IP and Tor mode to check for updates: a check contacts GitHub directly.",
                 style = MaterialTheme.typography.bodySmall,

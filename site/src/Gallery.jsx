@@ -51,6 +51,7 @@ export function openShot(src, from) {
 export default function Gallery({ asset, footer, level = 'h2', bare = false, shots = SHOTS }) {
   const H = level;
   const dialogRef = useRef(null);
+  const imageScroll = useRef(null);
   const showRef = useRef(null);
   const opener = useRef(null);
   const touch = useRef(null);
@@ -116,13 +117,21 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false, sho
   useEffect(() => {
     if (open === null) return undefined;
     const onKey = (e) => {
-      if (e.key === 'ArrowRight') show(open + 1);
-      else if (e.key === 'ArrowLeft') show(open - 1);
+      if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      if (zoom) {
+        if (!imageScroll.current) return;
+        e.preventDefault();
+        imageScroll.current.scrollBy({ left: e.key === 'ArrowRight' ? 80 : e.key === 'ArrowLeft' ? -80 : 0,
+          top: e.key === 'ArrowDown' ? 80 : e.key === 'ArrowUp' ? -80 : 0 });
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        show(open + (e.key === 'ArrowRight' ? 1 : -1));
+      }
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, zoom]);
 
   // Warm the neighbours so the arrows feel instant.
   useEffect(() => {
@@ -235,7 +244,7 @@ export default function Gallery({ asset, footer, level = 'h2', bare = false, sho
               <button type="button" className="round" onClick={close} aria-label="Close" autoFocus>✕</button>
             </div>
             <figure className={`lb-fig${zoom ? ' zoomed' : ''}${shot.phone ? ' is-phone' : ''}`}>
-              <div className="lb-scroll">
+              <div className="lb-scroll" ref={imageScroll} tabIndex={zoom ? 0 : -1} aria-label="Screenshot; use arrow keys to pan when zoomed">
                 <img key={shot.src} src={asset(shot.src)} alt={`${shot.title}. ${shot.note}`} width={shot.w} height={shot.h} onClick={() => setZoom((z) => !z)} />
               </div>
               <figcaption><strong>{shot.title}</strong><span>{shot.note}</span><span className="lb-hint">{zoom ? 'Drag to look around. Tap to fit again.' : 'Tap the screen to zoom in.'}</span></figcaption>

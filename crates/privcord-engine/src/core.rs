@@ -1697,18 +1697,6 @@ impl Core {
         if !ours {
             return;
         }
-        // The receiver has the whole file: the transfer is over, and its progress bar goes (and it is not sent again).
-        self.file_waits.remove(&(peer.clone(), id.clone()));
-        if self
-            .file_streams
-            .remove(&(peer.clone(), id.clone()))
-            .is_some()
-        {
-            self.hub.publish(EngineEvent::FileProgress {
-                message_id: id.clone(),
-                percent: 100,
-            });
-        }
         self.record_receipt(&id, peer, state == DeliveryState::Read);
         let Some(current) = self.messages.meta(&id).map(|m| m.delivery_state) else {
             return;
@@ -1745,6 +1733,19 @@ impl Core {
         self.outbox
             .retain(|o| !(o.message_id == id && &o.recipient == who));
         self.messages.set_delivery(&id, next, read_at);
+        // A receipt completes this recipient's stream, not the whole group transfer.
+        self.file_waits.remove(&(peer.clone(), id.clone()));
+        let finished_stream = self
+            .file_streams
+            .remove(&(peer.clone(), id.clone()))
+            .is_some();
+        if finished_stream {
+            if self.file_streams.keys().any(|(_, message_id)| *message_id == id) {
+                self.show_active_file_progress(&id);
+            } else {
+                self.finish_progress(&id);
+            }
+        }
         if next != current {
             self.hub.publish(EngineEvent::MessageStatusChanged {
                 message_id: id,

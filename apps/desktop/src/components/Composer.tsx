@@ -51,6 +51,7 @@ export function Composer({
   const [recording, setRecording] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const uploadingRef = useRef(false);
   /** A big file being copied into the engine: how far it is, and how to stop it. */
   const [staging, setStaging] = useState<{ name: string; sent: number; total: number } | null>(null);
   const stagingAbort = useRef<AbortController | null>(null);
@@ -150,25 +151,30 @@ export function Composer({
   }
 
   async function sendFiles(files: File[]) {
-    if (disabled || files.length === 0) return;
+    if (disabled || !mounted.current || files.length === 0) return;
     // Say so rather than drop them: a voice note stopped, or files dropped, while another file is still going out.
-    if (uploading) {
+    if (uploadingRef.current) {
       setError(`Wait for the file being sent to finish, then send ${files.length === 1 ? files[0]!.name : 'these files'} again.`);
       return;
     }
+    uploadingRef.current = true;
     setUploading(true);
     try {
       // One at a time: each goes to every recipient before the next starts.
       for (const file of files.slice(0, 5)) {
+        if (!mounted.current) return;
         const abort = new AbortController();
         stagingAbort.current = abort;
         // A file that cannot be read (moved or deleted since it was picked) must show a message, not vanish.
         const result = await onSendFile(file, {
           signal: abort.signal,
-          onProgress: (sent, total) => setStaging(total > 0 ? { name: file.name, sent, total } : null),
+          onProgress: (sent, total) => {
+            if (mounted.current && !abort.signal.aborted) setStaging(total > 0 ? { name: file.name, sent, total } : null);
+          },
         }).catch(() => ({ ok: false as const, error: `Could not read ${file.name}. Check that it is still there and try again.` }));
-        setStaging(null);
         stagingAbort.current = null;
+        if (!mounted.current) return;
+        setStaging(null);
         if (abort.signal.aborted) return;
         if (!result.ok) {
           setError(result.error);
@@ -177,7 +183,8 @@ export function Composer({
       }
       setError(files.length > 5 ? `Sent the first 5 files. Send the other ${files.length - 5} again.` : null);
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mounted.current) setUploading(false);
     }
   }
 
@@ -187,6 +194,7 @@ export function Composer({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      stagingAbort.current?.abort();
       if (recorder.current) {
         cancelled.current = true;
         if (recorder.current.state !== 'inactive') recorder.current.stop();
@@ -201,7 +209,7 @@ export function Composer({
       if (recorder.current.state !== 'inactive') recorder.current.stop();
       return;
     }
-    if (disabled || uploading) return;
+    if (disabled || uploadingRef.current) return;
     let stream: MediaStream | undefined;
     try {
       const captured = await navigator.mediaDevices.getUserMedia({ audio: true });

@@ -73,7 +73,9 @@ import com.duochat.app.data.ChatState
 fun AddFriendScreen(
     state: ChatState,
     ownCard: () -> String,
-    onAdd: (String, (Result<String>) -> Unit) -> Unit,
+    addState: AppViewModel.FriendAdd,
+    onAdd: (String) -> Unit,
+    onDismissAdd: () -> Unit,
     onCreateInvite: ((Result<ActiveInvite>) -> Unit) -> Unit,
     onCloseInvite: () -> Unit,
     onRetryAnswer: () -> Unit,
@@ -86,8 +88,8 @@ fun AddFriendScreen(
     val card = remember(state.uid, state.notice == null) { ownCard() }
     val qr = remember(card) { if (card.isEmpty()) null else qrBitmap(card) }
     var pasted by rememberSaveable { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val error = addState.error
+    val busy = addState.busy
     var copied by remember { mutableStateOf(false) }
     var wordsCopied by remember { mutableStateOf(false) }
     var showFull by remember { mutableStateOf(false) }
@@ -106,19 +108,11 @@ fun AddFriendScreen(
     }
     LaunchedEffect(Unit) { makeWords() }
     // The friend just added (uid): shows the optional check.
-    var addedUid by rememberSaveable { mutableStateOf<String?>(null) }
+    val addedUid = addState.uid
+    LaunchedEffect(addedUid) { if (addedUid != null) pasted = "" }
 
     fun add(text: String) {
-        if (busy) return
-        busy = true
-        error = null
-        onAdd(text.trim()) { result ->
-            busy = false
-            result.onSuccess { uid ->
-                addedUid = uid
-                pasted = ""
-            }.onFailure { error = it.message ?: "Could not add that invite." }
-        }
+        if (!busy) onAdd(text.trim())
     }
 
     val scan = rememberQrScanner("Scan your friend's invite code") { add(it) }
@@ -201,7 +195,7 @@ fun AddFriendScreen(
                     Button(onClick = { onChecked(added.uid) }, enabled = !added.checked) {
                         Text(if (added.checked) "Checked" else "The numbers match")
                     }
-                    TextButton(onClick = { addedUid = null; onClearAnswer() }) { Text("Skip for now") }
+                    TextButton(onClick = { onDismissAdd(); onClearAnswer() }) { Text("Skip for now") }
                 }
                 return@Column
             }
@@ -364,7 +358,7 @@ fun AddFriendScreen(
                 Spacer(Modifier.height(16.dp))
                 androidx.compose.material3.TextField(
                     value = pasted,
-                    onValueChange = { pasted = it; error = null },
+                    onValueChange = { pasted = it; if (error != null) onDismissAdd() },
                     placeholder = { Text("six words, or a full invite") },
                     minLines = 3,
                     maxLines = 5,

@@ -81,13 +81,13 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
   };
 
   const finish = useCallback(
-    async (words12: string, pass: string) => {
+    async (words12: string, pass: string, creating: boolean) => {
       setBusy(true);
       setError(null);
       try {
         await createIdentityFromPhrase(words12, pass);
         const trimmed = name.trim();
-        if (trimmed && trimmed !== settings.displayName) updateSettings({ displayName: trimmed });
+        if (creating && trimmed && trimmed !== settings.displayName) updateSettings({ displayName: trimmed });
         try {
           sessionStorage.setItem(FIRST_FRIEND_KEY, '1');
         } catch {
@@ -116,7 +116,7 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
       setError('The two passphrases are not the same. Go back and type them again.');
       return;
     }
-    void finish(phrase, passphrase);
+    void finish(phrase, passphrase, true);
   };
 
   const submitRestore = (event: FormEvent) => {
@@ -126,7 +126,7 @@ export function FirstRun({ settings, updateSettings, onIdentityReady, onLinkDevi
       setError(v.error || 'That is not a valid set of twelve words.');
       return;
     }
-    void finish(restoreText, passphrase);
+    void finish(restoreText, passphrase, false);
   };
 
   // Esc goes back one screen, like the Back button.

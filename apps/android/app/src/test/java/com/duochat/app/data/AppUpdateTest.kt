@@ -59,4 +59,15 @@ class AppUpdateTest {
         assertTrue(AppUpdate.shouldOffer(info(39), now + 500, 38, now))
         assertTrue(AppUpdate.shouldOffer(info(38), now - 1, 38, now))
     }
+    @Test
+    fun `public apk support requires arm64`() {
+        assertTrue(AppUpdate.supportsPublicApk(arrayOf("arm64-v8a", "armeabi-v7a")))
+        assertFalse(AppUpdate.supportsPublicApk(arrayOf("armeabi-v7a")))
+        assertFalse(AppUpdate.supportsPublicApk(arrayOf("x86_64")))
+    }
+    @Test fun `rejects blank versions and handles wall clock rollback`() {
+        assertNull(AppUpdate.parse(json().replace("0.1.7", " ")))
+        assertNull(AppUpdate.parse(json().replace("\"versionCode\":7", "\"versionCode\":0")))
+        assertTrue(AppUpdate.dueForCheck(2_000, 1_000))
+    }
 }

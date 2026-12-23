@@ -327,6 +327,90 @@ fn a_group_file_reaches_every_member_and_survives_a_restart() {
     assert_eq!(file_of(&again, &id).unwrap().bytes, data);
 }
 
+#[test]
+fn the_first_group_file_receipt_does_not_finish_the_other_stream() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    link(&mut [&mut a, &mut b, &mut c], 0, 1);
+    link(&mut [&mut a, &mut b, &mut c], 0, 2);
+    let mut events = a.core.subscribe();
+    let id = a
+        .core
+        .send_group_file(&gid, "photo.png", "image/png", sample(200_000), None)
+        .unwrap();
+    // Let both recipients respond to their initial offers.
+    for (to, frame) in a.transport.drain() {
+        if to == b.uid {
+            b.core.frame_received(&a.uid, &frame);
+        } else if to == c.uid {
+            c.core.frame_received(&a.uid, &frame);
+        }
+    }
+    for (_, frame) in b.transport.drain() {
+        a.core.frame_received(&b.uid, &frame);
+    }
+    for (_, frame) in c.transport.drain() {
+        a.core.frame_received(&c.uid, &frame);
+    }
+    let mut held = Vec::new();
+    // Only Bob receives chunks until the end. Hold Carol's already active stream.
+    for _ in 0..100 {
+        for (to, frame) in a.transport.drain() {
+            if to == b.uid {
+                b.core.frame_received(&a.uid, &frame);
+            } else if to == c.uid {
+                held.push(frame);
+            }
+        }
+        for (_, frame) in b.transport.drain() {
+            a.core.frame_received(&b.uid, &frame);
+        }
+        if file_of(&b, &id).is_some() {
+            break;
+        }
+    }
+    assert!(file_of(&b, &id).is_some());
+    assert!(file_of(&c, &id).is_none());
+    assert!(!held.is_empty());
+    while let Ok((_, event)) = events.try_recv() {
+        if let privcord_engine::EngineEvent::FileProgress {
+            message_id,
+            percent,
+        } = event
+        {
+            if message_id == id {
+                assert!(percent < 100, "Carol has not received the file");
+            }
+        }
+    }
+    for frame in held {
+        c.core.frame_received(&a.uid, &frame);
+    }
+    pump(&mut [&mut a, &mut b, &mut c]);
+    assert!(file_of(&c, &id).is_some());
+    let mut finished = false;
+    while let Ok((_, event)) = events.try_recv() {
+        if let privcord_engine::EngineEvent::FileProgress {
+            message_id,
+            percent,
+        } = event
+        {
+            finished |= message_id == id && percent == 100;
+        }
+    }
+    assert!(finished);
+}
+
 /// Delivers frames one at a time, stopping after `limit` from `from` to `to` (a link that dies mid-transfer).
 fn pump_limited(a: &mut Node, b: &mut Node, limit: usize) -> usize {
     let (au, bu) = (a.uid.clone(), b.uid.clone());
