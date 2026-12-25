@@ -6036,3 +6036,104 @@ fn a_group_made_just_before_the_app_was_closed_still_reaches_the_linked_device()
         "the group reaches the laptop"
     );
 }
+
+#[test]
+fn cancelling_an_unwritten_device_removal_does_not_resurrect_it_on_tick() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    for _ in 0..2 {
+        laptop.online(&mut relay);
+        phone.online(&mut relay);
+    }
+    let laptop_id = laptop.core.this_device_id().unwrap().to_owned();
+    phone.storage.fail_next_applies(1);
+    phone.core.request_device_removal(&laptop_id).unwrap();
+    assert!(phone.core.pending_removals().is_empty());
+    phone.core.cancel_device_removal(&laptop_id).unwrap();
+    clock.advance(2_000);
+    phone.online(&mut relay);
+    laptop.online(&mut relay);
+    assert!(phone.core.pending_removals().is_empty());
+    assert!(laptop.core.pending_removals().is_empty());
+}
+
+#[test]
+fn a_phrase_holding_device_does_not_overwrite_its_signed_revocation_on_restart() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    let phrase = phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let phone_id = phone.core.this_device_id().unwrap().to_owned();
+    laptop
+        .core
+        .remove_device_now(&phone_id, &phrase, "")
+        .unwrap();
+    let revoked = laptop.core.device_list().unwrap().to_json();
+    // Simulate a crash just after the signed list was persisted, before the
+    // next engine tick erased the old phrase-holding installation.
+    phone
+        .storage
+        .apply(&[StorageOp::SetKv {
+            key: "devices.list".into(),
+            value: revoked.as_bytes().to_vec(),
+        }])
+        .unwrap();
+    let mut restarted = Device::on(
+        "restarted",
+        &clock,
+        phone.storage.clone(),
+        phone.secure.clone(),
+    );
+    assert!(!restarted
+        .core
+        .device_list()
+        .unwrap()
+        .get(&phone_id)
+        .unwrap()
+        .active());
+    assert_eq!(
+        restarted.storage.kv("devices.list").unwrap().unwrap(),
+        revoked.into_bytes()
+    );
+    restarted.core.tick();
+    assert!(restarted.core.own_uid().is_none());
+}
+
+#[test]
+fn a_revoked_device_retries_a_failed_local_erase_before_resuming_work() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut relay = Relay::default();
+    let mut phone = Device::new("phone", &clock);
+    let phrase = phone.core.create_identity().unwrap();
+    let mut laptop = link_laptop(&mut phone, &mut relay, &clock);
+    let phone_id = phone.core.this_device_id().unwrap().to_owned();
+    laptop
+        .core
+        .remove_device_now(&phone_id, &phrase, "")
+        .unwrap();
+    let revoked = laptop.core.device_list().unwrap().to_json();
+    phone
+        .storage
+        .apply(&[StorageOp::SetKv {
+            key: "devices.list".into(),
+            value: revoked.into_bytes(),
+        }])
+        .unwrap();
+    let mut restarted = Device::on(
+        "restarted",
+        &clock,
+        phone.storage.clone(),
+        phone.secure.clone(),
+    );
+    restarted.storage.fail_next_applies(100);
+    restarted.core.tick();
+    assert!(restarted.storage.kv("devices.list").unwrap().is_some());
+    restarted.storage.fail_next_applies(0);
+    restarted.core.tick();
+    assert!(restarted.storage.kv("devices.list").unwrap().is_none());
+    assert!(restarted.core.own_uid().is_none());
+}

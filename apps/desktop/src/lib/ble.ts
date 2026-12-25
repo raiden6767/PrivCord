@@ -38,7 +38,10 @@ export interface BleHandlers {
 }
 
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-const unhex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+const unhex = (s: string) => {
+  if (s.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(s)) throw new BleFramingError('Invalid chunk encoding.');
+  return Uint8Array.from(s.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+};
 
 export class BleTransport implements MessageTransport {
   readonly kind = 'ble' as const;
@@ -48,6 +51,7 @@ export class BleTransport implements MessageTransport {
   private reassembler = new Reassembler();
   private unlisten: (() => void) | null = null;
   private closed = false;
+  private connecting = false;
 
   constructor(
     private readonly bridge: BleBridge,
@@ -61,6 +65,8 @@ export class BleTransport implements MessageTransport {
   /** `secret` is the 32-byte ECDH secret shared with the pinned contact (never sent anywhere). */
   async connect(secret: Uint8Array, timeoutSecs = 30, nowMs = Date.now()): Promise<void> {
     if (this.closed) throw new Error('Bluetooth search was cancelled.');
+    if (this.connecting) throw new Error('Bluetooth search is already running.');
+    this.connecting = true;
     const caps = await this.bridge.capabilities();
     if (!caps.central) throw new Error('Bluetooth is not available on this computer.');
     const tags = (await bleAcceptTags(secret, nowMs)).map(hex);
@@ -71,10 +77,11 @@ export class BleTransport implements MessageTransport {
     }
     this.unlisten = unlisten;
     try {
-      this.maxChunk = await this.bridge.connect(tags, timeoutSecs);
+      const size = await this.bridge.connect(tags, timeoutSecs);
+      if (!this.open) this.maxChunk = size;
       if (this.closed) throw new Error('Bluetooth connection closed.');
     } catch (error) {
-      this.teardownListener();
+      this.close();
       throw error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -84,6 +91,11 @@ export class BleTransport implements MessageTransport {
     switch (event.kind) {
       case 'open':
         if (this.open) return;
+        if (!Number.isInteger(event.maxChunk) || event.maxChunk < 4) {
+          this.handlers.onError('Bluetooth negotiated an unusable chunk size.');
+          this.close();
+          return;
+        }
         this.maxChunk = event.maxChunk;
         this.reassembler.reset();
         this.open = true;

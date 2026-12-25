@@ -123,8 +123,14 @@ impl Core {
             .as_ref()
             .is_some_and(|l| l.get(&id).is_some_and(|d| !d.active()))
         {
-            // The account removed this device.
+            // Never overwrite a signed revocation with a fresh first-device
+            // list, even on a phrase-holding installation. A crash before the
+            // erase tick must not turn this device back into an active one.
             self.removed_from_account = true;
+            self.device_id = Some(id);
+            self.device_list = stored;
+            self.sync = None;
+            return Ok(());
         }
         let stored = stored.filter(|l| l.get(&id).is_some_and(|d| d.active()));
         let list = match (stored, self.identity.as_ref()) {

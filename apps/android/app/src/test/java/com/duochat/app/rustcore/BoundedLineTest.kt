@@ -31,4 +31,11 @@ class BoundedLineTest {
     fun aLineExactlyAtTheLimitIsAccepted() {
         assertEquals("x".repeat(8), reader("x".repeat(8) + "\n").readLineMax(8))
     }
+    @Test
+    fun deadlineGateRejectsAHealthyButSlowLine() {
+        var reads = 0
+        val r = reader("abcdef\n")
+        assertNull(r.readLineMax(100) { ++reads <= 3 })
+        assertEquals(4, reads)
+    }
 }

@@ -2787,3 +2787,101 @@ fn an_acceptance_that_could_not_be_sent_is_retried() {
     deliver(&mut b, &mut a);
     assert_eq!(a.core.snapshot().contacts[0].trust, ContactTrust::Verified);
 }
+
+#[test]
+fn corrupt_schedule_cannot_be_hidden_by_a_successful_chat_erase() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let damaged = b"[{".to_vec();
+    a.storage
+        .apply(&[privcord_ports::StorageOp::SetKv {
+            key: "scheduled.v1".into(),
+            value: damaged.clone(),
+        }])
+        .unwrap();
+    let report = a
+        .core
+        .kill_switch_conversation(ConversationId::Direct(b.uid.clone()), false);
+    assert!(!report.summarize().complete, "{report:?}");
+    assert_eq!(a.storage.kv("scheduled.v1").unwrap(), Some(damaged));
+}
+
+#[test]
+fn removing_contact_and_its_scheduled_messages_is_atomic() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let at = 1_700_000_000_000 + 3_600_000;
+    a.core
+        .schedule_message(b.uid.as_str(), false, "secret plan", at)
+        .unwrap();
+    a.storage.fail_next_applies(1);
+    assert!(a.core.remove_contact(&b.uid).is_err());
+    assert_eq!(a.core.scheduled().len(), 1);
+    a.core.remove_contact(&b.uid).unwrap();
+    assert!(a.core.scheduled().is_empty());
+}
+
+#[test]
+fn corrupt_draft_is_not_treated_as_empty_and_overwritten() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let key = format!(
+        "pref.draft.{}.v1",
+        privcord_crypto::kdf::sha256_hex(b.uid.as_str().as_bytes())
+    );
+    let damaged = b"wrong json".to_vec();
+    a.storage
+        .apply(&[privcord_ports::StorageOp::SetKv {
+            key: key.clone(),
+            value: damaged.clone(),
+        }])
+        .unwrap();
+    assert!(a.core.chat_tool("draft", b.uid.as_str(), "").is_err());
+    assert!(a
+        .core
+        .chat_tool(
+            "set_draft",
+            b.uid.as_str(),
+            r#"{"text":"new","expected":""}"#
+        )
+        .is_err());
+    assert_eq!(a.storage.kv(&key).unwrap(), Some(damaged));
+}
+
+#[test]
+fn backup_does_not_succeed_if_indexed_history_is_missing_from_storage() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut a = node("alice", &clock);
+    let id = a.core.send_message(&a.uid, "history", None).unwrap();
+    let mut a = restart(a, "restart");
+    a.storage
+        .apply(&[privcord_ports::StorageOp::DeleteMessage(id)])
+        .unwrap();
+    assert_eq!(
+        a.core.export_backup("long passphrase"),
+        Err(ErrorCode::Storage)
+    );
+}
+
+#[test]
+fn delivery_receipt_and_outbox_removal_share_one_transaction() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    connect(&mut a, &mut b);
+    let id = a.core.send_message(&b.uid, "once", None).unwrap();
+    for (_, frame) in a.transport.drain() {
+        b.core.frame_received(&a.uid, &frame);
+    }
+    let frames = b.transport.drain();
+    assert!(!frames.is_empty());
+    a.storage.fail_next_applies(1);
+    for (_, frame) in frames {
+        a.core.frame_received(&b.uid, &frame);
+    }
+    assert!(a.core.message_receipts(&id).is_empty());
+    assert_eq!(a.core.snapshot().queued, 1);
+}

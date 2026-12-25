@@ -171,3 +171,48 @@ it('closes a stalled write once and drops queued chunks and late errors', async 
     vi.useRealTimers();
   }
 });
+
+it('rejects concurrent connect calls without replacing the event listener', async () => {
+  const { t, emit, seen } = setup();
+  const first = t.connect(secret);
+  await expect(t.connect(secret)).rejects.toThrow(/already running/);
+  await first;
+  emit({ kind: 'open', maxChunk: 8 });
+  expect(seen.open).toBe(1);
+});
+
+it('does not keep the transport half open when native connection setup rejects', async () => {
+  const { t, bridge, emit, seen, log } = setup();
+  bridge.connect = async () => { emit({kind:'open',maxChunk:8}); throw new Error('setup failed'); };
+  await expect(t.connect(secret)).rejects.toThrow(/setup failed/);
+  expect(t.isOpen).toBe(false);
+  expect(seen.close).toBe(1);
+  expect(log.disconnects).toBe(1);
+});
+
+it('does not overwrite the negotiated chunk size with a later connect response', async () => {
+  const { t, bridge, emit, log } = setup();
+  bridge.connect = async () => { emit({kind:'open',maxChunk:8}); return 20; };
+  await t.connect(secret);
+  expect(t.sendText('a multi-chunk frame')).toBe(true);
+  await new Promise(r => setTimeout(r, 0));
+  expect(log.writes.every(c => c.length / 2 <= 8)).toBe(true);
+});
+
+it('rejects invalid native hex instead of silently decoding corrupt bytes', async () => {
+  const { t, emit, seen } = setup();
+  await t.connect(secret);
+  emit({kind:'open',maxChunk:8});
+  emit({kind:'chunk',data:'030000zz'});
+  expect(seen.frames).toEqual([]);
+  expect(seen.errors[0]).toMatch(/invalid chunk encoding/i);
+});
+
+it('rejects unusable negotiated chunk sizes before reporting connected', async () => {
+  const { t, emit, seen } = setup();
+  await t.connect(secret);
+  emit({kind:'open',maxChunk:3});
+  expect(t.isOpen).toBe(false);
+  expect(seen.open).toBe(0);
+  expect(seen.errors[0]).toMatch(/unusable chunk size/);
+});

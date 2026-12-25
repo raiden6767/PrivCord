@@ -5,7 +5,7 @@
 
 use super::{Core, StorageOp};
 use crate::error::ErrorCode;
-use privcord_domain::{MessageId, UserId};
+use privcord_domain::{ConversationId, MessageId, UserId};
 use serde::{Deserialize, Serialize};
 
 const KV_SCHEDULED: &str = "scheduled.v1";
@@ -46,7 +46,7 @@ pub fn quick_times(now_ms: i64, utc_offset_min: i32) -> Vec<QuickTime> {
     let mut times = vec![QuickTime {
         label: "In an hour".into(),
         // A round five minutes, so it reads as a time someone picked.
-        at: (now_ms + HOUR_MS).div_euclid(300_000) * 300_000 + 300_000,
+        at: (now_ms + HOUR_MS + 299_999).div_euclid(300_000) * 300_000,
     }];
     let evening = at_local(midnight_local, 18);
     if evening - now_ms >= HOUR_MS / 2 {
@@ -83,6 +83,30 @@ impl Core {
             serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
         all.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
+    }
+
+    /// Include removal of a chat's scheduled messages in the same durable
+    /// transaction as removing the chat. An unreadable queue cannot be safely replaced.
+    pub(super) fn remove_chat_schedule_op(
+        &self,
+        conv: &ConversationId,
+    ) -> Result<Option<StorageOp>, ErrorCode> {
+        let (group, target) = match conv {
+            ConversationId::Direct(u) => (false, u.as_str()),
+            ConversationId::Group(g) => (true, g.as_str()),
+            ConversationId::Channel(_) => return Ok(None),
+        };
+        let mut all = self.read_schedule()?;
+        let before = all.len();
+        all.retain(|s| s.group != group || s.target != target);
+        if all.len() == before {
+            return Ok(None);
+        }
+        let value = serde_json::to_vec(&all).map_err(|_| ErrorCode::Storage)?;
+        Ok(Some(StorageOp::SetKv {
+            key: KV_SCHEDULED.into(),
+            value,
+        }))
     }
 
     pub(super) fn save_scheduled_list(&mut self, all: &[Scheduled]) -> Result<(), ErrorCode> {
@@ -231,6 +255,12 @@ mod quick_tests {
         assert_eq!(t[1].at, now + 6 * HOUR_MS);
         // 08:00 local tomorrow is 06:00 UTC the next day.
         assert_eq!(t[2].at, now + 20 * HOUR_MS);
+    }
+
+    #[test]
+    fn an_hour_at_an_exact_five_minute_boundary_is_exact() {
+        let now = 1_700_000_100_000;
+        assert_eq!(quick_times(now, 0)[0].at, now + HOUR_MS);
     }
 
     #[test]

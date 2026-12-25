@@ -840,6 +840,9 @@ impl Core {
             .cloned()
             .collect();
         for entry in due {
+            if !self.outbox_recipient_allowed(&entry.message_id, &entry.recipient) {
+                continue;
+            }
             let Some(row) = self.messages.meta(&entry.message_id) else {
                 continue;
             };
@@ -891,16 +894,19 @@ impl Core {
                 // A file (voice note, photo, anything): its offer and every chunk, each sealed to the member, in order.
                 // Both helpers get the same sealed copies; the member keeps the first of each and skips repeats.
                 // Handed on member to member as one sealed blob per frame: only files of the size older versions took.
-                let too_big = self
+                if self.file_blocked(&entry.message_id) {
+                    continue;
+                }
+                let fits = self
                     .ports
                     .storage
                     .file_info(&entry.message_id)
                     .ok()
                     .flatten()
                     .is_some_and(|i| {
-                        i.size > privcord_domain::limits::LEGACY_MAX_FILE_BYTES as u64
+                        i.size <= privcord_domain::limits::LEGACY_MAX_FILE_BYTES as u64
                     });
-                if too_big {
+                if !fits {
                     continue;
                 }
                 let Some(frames) = self.outbox_frames(&entry.message_id) else {
@@ -1027,6 +1033,9 @@ impl Core {
             .cloned()
             .collect();
         for entry in due {
+            if !self.outbox_recipient_allowed(&entry.message_id, &entry.recipient) {
+                continue;
+            }
             let Some(row) = self.message(&entry.message_id) else {
                 continue;
             };

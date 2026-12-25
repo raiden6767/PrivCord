@@ -54,8 +54,10 @@ class WebRtcTransport(
     // Several relays may deliver the same answer. Only the first successful SDP application owns this attempt.
     private val answerApplying = java.util.concurrent.atomic.AtomicBoolean(false)
     private val iceChanges = java.util.concurrent.atomic.AtomicLong()
+    private val peerGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val closeReported = java.util.concurrent.atomic.AtomicBoolean(false)
     private val iceGatherLock = Any()
-    private var iceGatherContinuation: kotlinx.coroutines.CancellableContinuation<Unit>? = null
+    private var iceGatherContinuation: Pair<Long, kotlinx.coroutines.CancellableContinuation<Unit>>? = null
 
     /** What the last offer or answer contained and how ICE ended up; used only to explain failures. */
     @Volatile var lastCandidates: com.duochat.app.data.CandidateCounts? = null
@@ -78,8 +80,11 @@ class WebRtcTransport(
         closedByUs = false
         val pc = createPeerConnection()
         val init = DataChannel.Init().apply { ordered = true }
-        val channel = pc.createDataChannel("duochat", init)
-        bindChannel(channel)
+        synchronized(this) {
+            stillOurs(pc)
+            val channel = pc.createDataChannel("duochat", init)
+            bindChannel(channel)
+        }
         val offer = pc.createOfferSuspending()
         stillOurs(pc)
         pc.setLocalDescriptionSuspending(offer)
@@ -150,16 +155,18 @@ class WebRtcTransport(
      */
     suspend fun beginGameRenegotiation(): String {
         val pc = peerConnection ?: throw IllegalStateException("No live connection to add game channels to.")
-        if (gameReliableChannel == null) {
-            val init = DataChannel.Init().apply { ordered = true }
-            bindGameChannel(pc.createDataChannel(GAME_CHANNEL_RELIABLE, init), true)
-        }
-        if (gameUnreliableChannel == null) {
-            val init = DataChannel.Init().apply {
-                ordered = false
-                maxRetransmits = 0
+        synchronized(this) {
+            stillOurs(pc)
+            fun needsChannel(channel: DataChannel?): Boolean =
+                channel == null || channel.state() == DataChannel.State.CLOSED || channel.state() == DataChannel.State.CLOSING
+            if (needsChannel(gameReliableChannel)) {
+                val init = DataChannel.Init().apply { ordered = true }
+                bindGameChannel(pc.createDataChannel(GAME_CHANNEL_RELIABLE, init), true)
             }
-            bindGameChannel(pc.createDataChannel(GAME_CHANNEL_UNRELIABLE, init), false)
+            if (needsChannel(gameUnreliableChannel)) {
+                val init = DataChannel.Init().apply { ordered = false; maxRetransmits = 0 }
+                bindGameChannel(pc.createDataChannel(GAME_CHANNEL_UNRELIABLE, init), false)
+            }
         }
         stillOurs(pc)
         val offer = pc.createOfferSuspending()
@@ -193,6 +200,7 @@ class WebRtcTransport(
         pc.setRemoteDescriptionSuspending(
             SessionDescription(SessionDescription.Type.ANSWER, answerSdp),
         )
+        stillOurs(pc)
     }
 
     /**
@@ -228,6 +236,7 @@ class WebRtcTransport(
     @Synchronized
     override fun sendJson(value: String): Boolean {
         val channel = dataChannel ?: return false
+        if (!isOpen || channel.state() != DataChannel.State.OPEN) return false
         return try {
             channel.send(
                 DataChannel.Buffer(
@@ -315,8 +324,9 @@ class WebRtcTransport(
     }
 
     override fun close() {
-        val (detached, detachedPc, detachedGame) = synchronized(this) {
+        val (detachedResources, gather) = synchronized(this) {
             closedByUs = true
+            peerGeneration.incrementAndGet()
             incomingOffer = null
             localAnswer = null
             answerApplying.set(false)
@@ -331,12 +341,12 @@ class WebRtcTransport(
                     gameReliableChannel.also { gameReliableChannel = null },
                     gameUnreliableChannel.also { gameUnreliableChannel = null },
                 ),
-            )
+            ) to synchronized(iceGatherLock) {
+                iceGatherContinuation.also { iceGatherContinuation = null }
+            }
         }
-        val gather = synchronized(iceGatherLock) {
-            iceGatherContinuation.also { iceGatherContinuation = null }
-        }
-        gather?.cancel()
+        val (detached, detachedPc, detachedGame) = detachedResources
+        gather?.second?.cancel()
         detached?.let { channel ->
             try {
                 channel.unregisterObserver()
@@ -370,23 +380,26 @@ class WebRtcTransport(
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             if (forceRelay) iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
+        val generation = peerGeneration.incrementAndGet()
+        closeReported.set(false)
+        fun current() = !closedByUs && peerGeneration.get() == generation
         val pc = PeerConnectionFactoryHolder.factory(context).createPeerConnection(
             configuration,
             object : PeerConnection.Observer {
                 override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
 
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                    if (closedByUs || state == null || iceState == state.name.lowercase()) return
+                    if (!current() || state == null || iceState == state.name.lowercase()) return
                     val change = iceChanges.incrementAndGet()
                     iceState = state.name.lowercase()
                     // The network under the link went away (Wi-Fi <-> mobile, out of range). A blip comes back within a
                     // few seconds; if it has not, close now so the engine dials again over what is there, instead of
                     // waiting out the 14 s silence that would otherwise end it.
                     if (state == PeerConnection.IceConnectionState.FAILED) {
-                        mainHandler.post { if (!closedByUs && iceChanges.get() == change) handlers.onClose() }
+                        mainHandler.post { if (current() && iceChanges.get() == change) reportClose(generation) }
                     } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
                         mainHandler.postDelayed({
-                            if (!closedByUs && iceChanges.get() == change && iceState == "disconnected") handlers.onClose()
+                            if (current() && iceChanges.get() == change && iceState == "disconnected") reportClose(generation)
                         }, DISCONNECTED_GRACE_MS)
                     }
                 }
@@ -395,13 +408,13 @@ class WebRtcTransport(
 
                 override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
                     if (state == PeerConnection.IceGatheringState.COMPLETE) {
-                        finishIceGathering()
+                        finishIceGathering(generation)
                     }
                 }
 
                 override fun onIceCandidate(candidate: IceCandidate?) {
                     if (candidate == null) {
-                        finishIceGathering()
+                        finishIceGathering(generation)
                     }
                 }
 
@@ -413,17 +426,20 @@ class WebRtcTransport(
 
                 override fun onDataChannel(channel: DataChannel?) {
                     val ch = channel ?: return
-                    if (closedByUs) {
+                    if (!current()) {
                         disposeChannelLater(ch)
                         return
                     }
                     // Demultiplex by label: chat keeps its exact old behaviour,
                     // game channels report separately, anything else is not ours.
-                    when (ch.label()) {
-                        GAME_CHANNEL_RELIABLE -> bindGameChannel(ch, true)
-                        GAME_CHANNEL_UNRELIABLE -> bindGameChannel(ch, false)
-                        "duochat" -> bindChannel(ch)
-                        else -> disposeChannelLater(ch)
+                    synchronized(this@WebRtcTransport) {
+                        if (!current()) { disposeChannelLater(ch); return }
+                        when (ch.label()) {
+                            GAME_CHANNEL_RELIABLE -> bindGameChannel(ch, true)
+                            GAME_CHANNEL_UNRELIABLE -> bindGameChannel(ch, false)
+                            "duochat" -> bindChannel(ch)
+                            else -> disposeChannelLater(ch)
+                        }
                     }
                 }
 
@@ -435,15 +451,27 @@ class WebRtcTransport(
                     if (
                         (newState == PeerConnection.PeerConnectionState.FAILED ||
                             newState == PeerConnection.PeerConnectionState.CLOSED) &&
-                        !closedByUs
+                        current()
                     ) {
-                        mainHandler.post { if (!closedByUs) handlers.onClose() }
+                        mainHandler.post { if (current()) reportClose(generation) }
                     }
                 }
             },
         ) ?: throw IllegalStateException("Could not create a peer connection.")
-        peerConnection = pc
+        synchronized(this) {
+            if (!current()) {
+                mainHandler.post { runCatching { pc.close() }; runCatching { pc.dispose() } }
+                throw kotlinx.coroutines.CancellationException("The connection was closed.")
+            }
+            peerConnection = pc
+        }
         return pc
+    }
+
+    private fun reportClose(generation: Long) {
+        if (!closedByUs && peerGeneration.get() == generation && closeReported.compareAndSet(false, true)) {
+            handlers.onClose()
+        }
     }
 
     // WebRTC may still be executing its native observer callback. Release obsolete
@@ -467,6 +495,7 @@ class WebRtcTransport(
         dataChannel = channel
         isOpen = false
         val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+        val generation = peerGeneration.get()
         val observer = object : DataChannel.Observer {
             override fun onBufferedAmountChange(previousAmount: Long) = Unit
 
@@ -482,7 +511,7 @@ class WebRtcTransport(
 
                     DataChannel.State.CLOSED -> {
                         isOpen = false
-                        if (!closedByUs) mainHandler.post { if (dataChannel === channel) handlers.onClose() }
+                        if (!closedByUs) mainHandler.post { if (dataChannel === channel) reportClose(generation) }
                     }
 
                     else -> Unit
@@ -490,6 +519,7 @@ class WebRtcTransport(
             }
 
             override fun onMessage(buffer: DataChannel.Buffer) {
+                if (buffer.binary || dataChannel !== channel || closedByUs) return
                 val data = buffer.data
                 val bytes = ByteArray(data.remaining())
                 data.get(bytes)
@@ -514,19 +544,20 @@ class WebRtcTransport(
         previous?.let { disposeChannelLater(it, registered = true) }
         if (reliable) gameReliableChannel = channel else gameUnreliableChannel = channel
         fun current() = if (reliable) gameReliableChannel else gameUnreliableChannel
-        channel.registerObserver(
-            object : DataChannel.Observer {
+        val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val observer = object : DataChannel.Observer {
                 override fun onBufferedAmountChange(previousAmount: Long) = Unit
 
                 override fun onStateChange() {
                     if (current() !== channel || closedByUs) return
                     when (channel.state()) {
-                        DataChannel.State.OPEN -> mainHandler.post {
-                            if (current() === channel) handlers.onGameChannelOpen(reliable)
+                        DataChannel.State.OPEN -> if (opened.compareAndSet(false, true)) mainHandler.post {
+                            if (current() === channel && !closedByUs) handlers.onGameChannelOpen(reliable)
                         }
 
-                        DataChannel.State.CLOSED -> mainHandler.post {
-                            if (current() === channel) handlers.onGameChannelClosed(reliable)
+                        DataChannel.State.CLOSED -> if (closed.compareAndSet(false, true)) mainHandler.post {
+                            if (current() === channel && !closedByUs) handlers.onGameChannelClosed(reliable)
                         }
 
                         else -> Unit
@@ -540,8 +571,9 @@ class WebRtcTransport(
                     data.get(bytes)
                     mainHandler.post { if (current() === channel) handlers.onGameFrame(reliable, bytes) }
                 }
-            },
-        )
+            }
+        channel.registerObserver(observer)
+        observer.onStateChange()
     }
 
     private suspend fun waitForIceGathering(pc: PeerConnection): Boolean {
@@ -551,25 +583,30 @@ class WebRtcTransport(
             }) return true
         return withTimeoutOrNull(ICE_GATHER_TIMEOUT_MS) {
             suspendCancellableCoroutine<Unit> { continuation ->
-                synchronized(iceGatherLock) { iceGatherContinuation = continuation }
-                continuation.invokeOnCancellation {
-                    synchronized(iceGatherLock) {
-                        if (iceGatherContinuation === continuation) iceGatherContinuation = null
-                    }
-                }
-                // Gathering may finish between the first state check and installing the continuation.
                 synchronized(this@WebRtcTransport) {
-                    if (closedByUs || peerConnection !== pc) continuation.cancel()
-                    else if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) finishIceGathering()
+                    if (closedByUs || peerConnection !== pc) {
+                        continuation.cancel()
+                        return@suspendCancellableCoroutine
+                    }
+                    val generation = peerGeneration.get()
+                    synchronized(iceGatherLock) { iceGatherContinuation = generation to continuation }
+                    continuation.invokeOnCancellation {
+                        synchronized(iceGatherLock) {
+                            if (iceGatherContinuation?.second === continuation) iceGatherContinuation = null
+                        }
+                    }
+                    // Gathering may finish between the first state check and installing the continuation.
+                    if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) finishIceGathering(generation)
                 }
             }
             true
         } ?: false
     }
 
-    private fun finishIceGathering() {
+    private fun finishIceGathering(generation: Long) {
         val continuation = synchronized(iceGatherLock) {
-            iceGatherContinuation.also { iceGatherContinuation = null }
+            if (iceGatherContinuation?.first != generation) null
+            else iceGatherContinuation?.second.also { iceGatherContinuation = null }
         }
         if (continuation?.isActive == true) continuation.resume(Unit)
     }

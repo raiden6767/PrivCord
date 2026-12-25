@@ -114,7 +114,9 @@ class BleTransport(
     private val reassembler = BleReassembler()
     private val outbound = ArrayDeque<ByteArray>()
     private var writeBusy = false
-    private var mtu = BleConstants.DEFAULT_MTU
+    private val MAX_QUEUED_BYTES = 512 * 1024
+    @Volatile private var queued = BleQueueBudget(MAX_QUEUED_BYTES)
+    @Volatile private var mtu = BleConstants.DEFAULT_MTU
     private var role: Role? = null
 
     private enum class Role { PERIPHERAL, CENTRAL }
@@ -160,15 +162,26 @@ class BleTransport(
 
     /** Queues the JSON frame as ordered chunks. Returns false if no link is open or the frame is invalid. */
     override fun sendJson(value: String): Boolean {
+        val budget = queued
         if (!isOpen) return false
         val chunks = try {
             BleFraming.chunkJson(value, maxChunk)
         } catch (_: BleFramingException) {
             return false
         }
-        handler.post {
+        if (budget !== queued || !isOpen) return false
+        val bytes = chunks.sumOf { it.size }
+        if (!budget.reserve(bytes)) return false
+        if (!handler.post {
+            if (!isOpen || budget !== queued) {
+                budget.release(bytes)
+                return@post
+            }
             outbound.addAll(chunks)
             pump()
+        }) {
+            budget.release(bytes)
+            return false
         }
         return true
     }
@@ -202,6 +215,9 @@ class BleTransport(
         role = null
         mtu = BleConstants.DEFAULT_MTU
         outbound.clear()
+        queued = BleQueueBudget(MAX_QUEUED_BYTES)
+        writeTurn++
+        busyRetry.reset()
         writeBusy = false
         reassembler.reset()
     }
@@ -303,10 +319,17 @@ class BleTransport(
         if (ok) {
             busyRetry.reset()
             outbound.removeFirst()
+            queued.release(chunk.size)
             writeBusy = true
             // If the radio never reports this write as done, the link would stall for good: release it after a while.
             val turn = ++writeTurn
-            handler.postDelayed({ if (writeBusy && writeTurn == turn) writeDone() }, WRITE_WATCHDOG_MS)
+            handler.postDelayed({
+                if (writeBusy && writeTurn == turn) {
+                    isOpen = false
+                    fail("Bluetooth write timed out.")
+                    close()
+                }
+            }, WRITE_WATCHDOG_MS)
         } else {
             // The radio would not take it right now (usually still busy with the last one): try the same chunk again
             // shortly, and only treat the link as broken after several refusals in a row.
@@ -386,7 +409,7 @@ class BleTransport(
             }
 
             override fun onStartFailure(errorCode: Int) {
-                handler.post { fail("Bluetooth advertising failed (${BleLog.advertiseFailure(errorCode)}).") }
+                handler.post { if (advertiseCallback === this && started) fail("Bluetooth advertising failed (${BleLog.advertiseFailure(errorCode)}).") }
             }
         }
         advertiseCallback = callback
@@ -394,7 +417,7 @@ class BleTransport(
         // Re-advertise with the next tag when the epoch rolls over.
         val epochMs = BleTag.EPOCH_SECONDS * 1000
         val untilNext = epochMs - (System.currentTimeMillis() % epochMs) + 1000
-        handler.postDelayed({ if (started) radio { startAdvertising() } }, untilNext)
+        handler.postDelayed({ if (started && advertiseCallback === callback) radio { startAdvertising() } }, untilNext)
     }
 
     @SuppressLint("MissingPermission")
@@ -483,12 +506,12 @@ class BleTransport(
         ) {
             val copy = value.copyOf()
             handler.post {
-                if (device.address == serverDevice?.address && characteristic.uuid == BleConstants.RX_UUID && isOpen) {
-                    onChunk(copy)
+                val valid = device.address == serverDevice?.address && characteristic.uuid == BleConstants.RX_UUID &&
+                    isOpen && role == Role.PERIPHERAL && !preparedWrite && offset == 0
+                if (responseNeeded) runCatching {
+                    gattServer?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, 0, null)
                 }
-            }
-            if (responseNeeded) {
-                try { gattServer?.sendResponse(device, requestId, 0, offset, value) } catch (_: Exception) {}
+                if (valid) onChunk(copy)
             }
         }
 
@@ -503,13 +526,16 @@ class BleTransport(
             value: ByteArray,
         ) {
             val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            val disabled = value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
             handler.post {
-                if (descriptor.uuid == BleConstants.CCCD_UUID && device.address == serverDevice?.address) {
+                val valid = started && descriptor.uuid == BleConstants.CCCD_UUID && device.address == serverDevice?.address &&
+                    !preparedWrite && offset == 0 && (enabled || disabled)
+                if (responseNeeded) runCatching {
+                    gattServer?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, 0, null)
+                }
+                if (valid) {
                     if (enabled) linkOpened(Role.PERIPHERAL) else linkLost(Role.PERIPHERAL)
                 }
-            }
-            if (responseNeeded) {
-                try { gattServer?.sendResponse(device, requestId, 0, offset, value) } catch (_: Exception) {}
             }
         }
 
@@ -532,7 +558,7 @@ class BleTransport(
     private fun startScan() {
         val scanner = adapter?.bluetoothLeScanner ?: return fail("This phone cannot scan over Bluetooth LE.")
         stopScan()
-        val wait = ScanLimiter.shared.reserve(System.currentTimeMillis())
+        val wait = ScanLimiter.shared.reserve(android.os.SystemClock.elapsedRealtime())
         if (wait > 0) {
             val turn = ++scanWaitTurn
             handler.postDelayed({ if (started && !isOpen && clientGatt == null && scanWaitTurn == turn) startScan() }, wait)

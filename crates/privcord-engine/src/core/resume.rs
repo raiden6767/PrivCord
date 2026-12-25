@@ -8,7 +8,7 @@
 use super::Core;
 use privcord_domain::{
     files::FileOffer,
-    limits::{FILE_CHUNK_BYTES, PROTOCOL_VERSION},
+    limits::{FILE_CHUNK_BYTES, MAX_FILE_CHUNKS, PROTOCOL_VERSION},
     ConversationId, MessageId, UserId,
 };
 use privcord_ports::StorageOp;
@@ -21,6 +21,13 @@ const MAX_PARTS: usize = 3;
 /// A checkpoint nobody went on from is dropped after this long (a day).
 const PART_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const KV_PARTS: &str = "file.parts";
+
+fn valid_staged_prefix(chunks: usize, size: usize) -> bool {
+    chunks > 0
+        && chunks
+            .checked_mul(FILE_CHUNK_BYTES)
+            .is_some_and(|bytes| bytes < size)
+}
 
 fn head_key(id: &str) -> String {
     format!("file.part.{id}")
@@ -36,6 +43,8 @@ impl Core {
     pub(super) fn part_ids(&self) -> Option<Vec<String>> {
         match self.ports.storage.kv(KV_PARTS) {
             Ok(None) => Some(Vec::new()),
+            // Older wipes stored an empty value, not JSON. Treat it as the empty list.
+            Ok(Some(bytes)) if bytes.is_empty() => Some(Vec::new()),
             Ok(Some(bytes)) => serde_json::from_slice(&bytes).ok(),
             Err(_) => None,
         }
@@ -53,7 +62,9 @@ impl Core {
 
     /// Writes that remove everything saved for `id`.
     fn part_removals(&self, id: &str) -> Vec<StorageOp> {
-        let segments = self.part_head(id).map_or(0, |h| h.2);
+        let segments = self
+            .part_head(id)
+            .map_or(0, |h| h.2.min(MAX_FILE_CHUNKS.div_ceil(PART_EVERY)));
         let mut ops = vec![
             StorageOp::SetKv {
                 key: head_key(id),
@@ -95,12 +106,27 @@ impl Core {
             .and_then(|p| p.files.checkpoint(id))
         {
             let key = id.as_str().to_owned();
-            let mut ops = vec![StorageOp::SetKv {
+            // Upgrading an older segmented checkpoint must clear its old
+            // tail/segments, otherwise they remain in storage after commit.
+            let mut ops = if self.part_head(&key).is_some_and(|h| h.2 > 0)
+                || self
+                    .ports
+                    .storage
+                    .kv(&tail_key(&key))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|b| !b.is_empty())
+            {
+                self.part_removals(&key)
+            } else {
+                Vec::new()
+            };
+            ops.push(StorageOp::SetKv {
                 key: head_key(&key),
                 value: json!({ "chat": owner, "sha256": sha, "size": size, "segments": 0, "staged": chunks, "at": self.now() })
                     .to_string()
                     .into_bytes(),
-            }];
+            });
             ids.retain(|i| *i != key);
             ids.push(key);
             // The oldest checkpoints go first, but never one of a file still arriving: dropping its staged bytes would
@@ -133,72 +159,11 @@ impl Core {
                     "storage write failed",
                 );
             }
-            return;
         }
-        let Some(p) = self.peers.get(peer) else {
-            return;
-        };
-        let Some(next) = p.files.next_index(id) else {
-            return;
-        };
-        let key = id.as_str().to_owned();
-        let Some((offer, _)) = p.files.partial(id, 0, 0) else {
-            return;
-        };
-        let (sha, size) = (offer.sha256.clone(), offer.size);
-        let whole = next / PART_EVERY;
-        let kept = self
-            .part_head(&key)
-            .filter(|h| h.0 == sha && h.1 == size as u64)
-            .map_or(0, |h| h.2);
-        let mut ops = Vec::new();
-        if kept == 0 && self.part_head(&key).is_some() {
-            // Saved for another file under this id: start over.
-            ops.extend(self.part_removals(&key));
-        }
-        let Some(p) = self.peers.get(peer) else {
-            return;
-        };
-        for k in kept..whole {
-            if let Some((_, bytes)) = p.files.partial(id, k * PART_EVERY, (k + 1) * PART_EVERY) {
-                ops.push(StorageOp::SetKv {
-                    key: seg_key(&key, k),
-                    value: bytes,
-                });
-            }
-        }
-        let tail = p
-            .files
-            .partial(id, whole * PART_EVERY, next)
-            .map(|(_, b)| b)
-            .unwrap_or_default();
-        ops.push(StorageOp::SetKv {
-            key: tail_key(&key),
-            value: tail,
-        });
-        ops.push(StorageOp::SetKv {
-            key: head_key(&key),
-            value: json!({ "chat": owner, "sha256": sha, "size": size, "segments": whole, "at": self.now() })
-                .to_string()
-                .into_bytes(),
-        });
-        ids.retain(|i| *i != key);
-        ids.push(key);
-        while ids.len() > MAX_PARTS {
-            let old = ids.remove(0);
-            ops.extend(self.part_removals(&old));
-        }
-        ops.push(StorageOp::SetKv {
-            key: KV_PARTS.into(),
-            value: serde_json::to_vec(&ids).unwrap_or_default(),
-        });
-        if self.ports.storage.apply(&ops).is_err() {
-            self.diag(
-                "error",
-                "file resume checkpoint could not be saved",
-                "storage write failed",
-            );
-        }
+        // The engine always uses StagedChunks. A failed checkpoint must
+        // never fall back to copying possibly sparse/corrupt staged pieces
+        // into a legacy in-memory-format checkpoint. A previous durable
+        // checkpoint, if present, remains usable for the next attempt.
     }
 
     /// Checkpoints every transfer from this link (it is about to go).
@@ -219,7 +184,10 @@ impl Core {
         let Some((sha, size, segments)) = self.part_head(id) else {
             return Vec::new();
         };
-        if sha != offer.sha256 || size != offer.size as u64 {
+        if sha != offer.sha256
+            || size != offer.size as u64
+            || segments > offer.size / (PART_EVERY * FILE_CHUNK_BYTES)
+        {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -233,11 +201,15 @@ impl Core {
             out.extend_from_slice(&seg);
         }
         if let Some(tail) = self.ports.storage.kv(&tail_key(id)).ok().flatten() {
-            if tail.len() % FILE_CHUNK_BYTES == 0 {
+            if tail.len() < PART_EVERY * FILE_CHUNK_BYTES && tail.len() % FILE_CHUNK_BYTES == 0 {
                 out.extend_from_slice(&tail);
             }
         }
-        out
+        if out.len() >= offer.size {
+            Vec::new()
+        } else {
+            out
+        }
     }
 
     /// Drops the checkpoints of staged transfers nobody went on from for a day (they hold the file's bytes). One that went
@@ -257,7 +229,7 @@ impl Core {
             .filter(|id| {
                 self.kv_json::<Value>(&head_key(id))
                     .and_then(|h| h.get("at").and_then(Value::as_i64))
-                    .is_some_and(|at| now - at > PART_TTL_MS)
+                    .is_some_and(|at| now.saturating_sub(at) > PART_TTL_MS)
             })
             .filter(|id| {
                 MessageId::new(id.as_str()).map_or(true, |m| {
@@ -301,7 +273,8 @@ impl Core {
             .unwrap_or(0);
         let same = h.get("sha256").and_then(Value::as_str) == Some(offer.sha256.as_str())
             && h.get("size").and_then(Value::as_u64) == Some(offer.size as u64);
-        let there = chunks > 0
+        // A valid resume must be a whole, nonempty prefix shorter than the offered file.
+        let there = valid_staged_prefix(chunks, offer.size)
             && matches!(
                 self.ports
                     .storage
@@ -318,25 +291,36 @@ impl Core {
     /// Forgets the checkpoint of a transfer that is over. The staged file itself is not touched: when the transfer
     /// succeeded it is about to become the stored file.
     pub(super) fn drop_partial(&mut self, id: &MessageId) {
+        if self.try_drop_partial(id).is_err() {
+            self.diag(
+                "error",
+                "file checkpoint cleanup failed",
+                "will retry during cleanup",
+            );
+        }
+    }
+
+    fn try_drop_partial(&mut self, id: &MessageId) -> Result<(), String> {
         let Some(mut ids) = self.part_ids() else {
-            return;
+            return Err("File checkpoint index could not be read.".into());
         };
         if !ids.iter().any(|i| i == id.as_str()) {
-            return;
+            return Ok(());
         }
         ids.retain(|i| i != id.as_str());
         let mut ops = self.part_removals(id.as_str());
         ops.push(StorageOp::SetKv {
             key: KV_PARTS.into(),
-            value: serde_json::to_vec(&ids).unwrap_or_default(),
+            value: serde_json::to_vec(&ids).map_err(|e| e.to_string())?,
         });
-        let _ = self.ports.storage.apply(&ops);
+        self.ports.storage.apply(&ops).map_err(|e| e.to_string())
     }
 
     /// Older checkpoints have no owner. Erase those conservatively on a wipe.
-    pub(super) fn cancel_chat_transfers(&mut self, conv: &ConversationId) {
+    pub(super) fn cancel_chat_transfers(&mut self, conv: &ConversationId) -> Result<(), String> {
         let key = conv.storage_key();
         let ids = self.part_ids();
+        let mut failed = false;
         for (addr, p) in &mut self.peers {
             let person = Self::person_of(addr);
             for id in p.files.active_ids() {
@@ -344,7 +328,9 @@ impl Core {
                     offer.group_id.as_deref().unwrap_or(person.as_str()) == key
                 }) {
                     p.files.abort(&id);
-                    let _ = self.ports.storage.part_drop(&id);
+                    if self.ports.storage.part_drop(&id).is_err() {
+                        failed = true;
+                    }
                 }
             }
         }
@@ -354,10 +340,26 @@ impl Core {
                 "file resume index could not be read",
                 "saved chat checkpoints were left untouched",
             );
-            return;
+            return Err("File checkpoint index could not be read.".into());
         };
         for id in ids {
-            let head = self.kv_json::<Value>(&head_key(&id));
+            // Never mistake a storage read failure for an ownerless old
+            // checkpoint and erase another conversation's transfer.
+            let head = match self.ports.storage.kv(&head_key(&id)) {
+                Ok(None) => None,
+                Ok(Some(bytes)) if bytes.is_empty() => None,
+                Ok(Some(bytes)) => match serde_json::from_slice::<Value>(&bytes) {
+                    Ok(head) => Some(head),
+                    Err(_) => {
+                        failed = true;
+                        continue;
+                    }
+                },
+                Err(_) => {
+                    failed = true;
+                    continue;
+                }
+            };
             if head
                 .as_ref()
                 .and_then(|h| h.get("chat"))
@@ -366,44 +368,51 @@ impl Core {
             {
                 continue;
             }
-            if let Ok(id) = MessageId::new(id) {
-                let _ = self.ports.storage.part_drop(&id);
-                self.drop_partial(&id);
+            match MessageId::new(id) {
+                Ok(id) => {
+                    if self.ports.storage.part_drop(&id).is_err()
+                        || self.try_drop_partial(&id).is_err()
+                    {
+                        failed = true;
+                    }
+                }
+                Err(_) => failed = true,
             }
+        }
+        if failed {
+            Err("Some file checkpoints could not be removed.".into())
+        } else {
+            Ok(())
         }
     }
 
-    /// Forgets every checkpoint (erasing messages or files, cancelling transfers).
-    pub(super) fn drop_all_partials(&mut self) {
+    /// Erase all staging data, including uncheckpointed pieces. Don't report
+    /// success if storage could not prove legacy checkpoint payloads were erased.
+    pub(super) fn drop_all_partials(&mut self) -> Result<(), String> {
+        self.ports
+            .storage
+            .part_sweep(&[])
+            .map_err(|e| e.to_string())?;
         let Some(ids) = self.part_ids() else {
-            // This path is used by explicit erase operations. Remove every staged file even if the index is unreadable.
-            let _ = self.ports.storage.part_sweep(&[]);
-            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                key: KV_PARTS.into(),
-                value: Vec::new(),
-            }]);
             self.diag(
                 "error",
                 "file resume index could not be read",
-                "all staged pieces were removed during erase",
+                "staged rows removed, legacy checkpoint cleanup unverified",
             );
-            return;
+            return Err("Legacy file checkpoint index could not be read.".into());
         };
         if ids.is_empty() {
-            return;
+            return Ok(());
         }
         let mut ops = Vec::new();
         for id in ids {
             ops.extend(self.part_removals(&id));
-            if let Ok(id) = MessageId::new(id) {
-                let _ = self.ports.storage.part_drop(&id);
-            }
         }
         ops.push(StorageOp::SetKv {
             key: KV_PARTS.into(),
-            value: Vec::new(),
+            value: b"[]".to_vec(),
         });
-        let _ = self.ports.storage.apply(&ops);
+        self.ports.storage.apply(&ops).map_err(|e| e.to_string())
     }
 
     /// Receiver: tell the sender where we are (sent after every accepted offer).
@@ -425,5 +434,19 @@ impl Core {
             peer,
             &json!({ "v": PROTOCOL_VERSION, "kind": "file_ack", "messageId": id, "next": next }),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkpoint_prefix_must_fit_and_leave_file_unfinished() {
+        assert!(valid_staged_prefix(1, FILE_CHUNK_BYTES + 1));
+        assert!(!valid_staged_prefix(0, FILE_CHUNK_BYTES));
+        assert!(!valid_staged_prefix(1, FILE_CHUNK_BYTES));
+        assert!(!valid_staged_prefix(2, FILE_CHUNK_BYTES));
+        assert!(!valid_staged_prefix(usize::MAX, FILE_CHUNK_BYTES));
     }
 }

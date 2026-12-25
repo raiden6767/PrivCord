@@ -95,7 +95,10 @@ html:has(.film[open]) { overflow: hidden; }
   .hero .cta .btn { padding-inline: 12px; font-size: .94rem; }
   .watch span { display: none; }
 }
-@media (max-width: 359px) { .hero .cta .btn { width: 100%; } }
+@media (max-width: 359px) { .hero .cta .btn, .hero-download-magnet { width: 100%; } }
+.hero-download-magnet { max-width: 100%; }
+.hero-download-magnet:has(:focus-visible) > div { transform: none !important; }
+@media (hover: none), (prefers-reduced-motion: reduce) { .hero-download-magnet > div { transform: none !important; } }
 .hero-platforms .ic { width: 17px; height: 17px; }
 .hero-screens { position: relative; padding: 0 8% 7% 0; }
 .hero-shot { display: block; padding: 0; overflow: hidden; background: var(--ink2); border: 1px solid var(--line-ink2); cursor: zoom-in; box-shadow: 0 20px 50px rgba(0,0,0,.48); }

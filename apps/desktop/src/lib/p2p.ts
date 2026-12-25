@@ -41,6 +41,7 @@ export class PeerTransport {
   private gameReliable: RTCDataChannel | null = null;
   private gameUnreliable: RTCDataChannel | null = null;
   private closedByUs = false;
+  private closeReported = false;
   /** Address kinds this side found while preparing the connection (host, srflx = via STUN, relay = TURN). */
   candidates: { host: number; srflx: number; relay: number } | null = null;
   /** WebRTC's own view of the connection attempt. */
@@ -62,12 +63,16 @@ export class PeerTransport {
   async createOffer(): Promise<string> {
     this.close();
     this.closedByUs = false;
+    this.closeReported = false;
     const pc = this.createPeerConnection();
     const channel = pc.createDataChannel('duochat', { ordered: true });
     this.bindChannel(channel);
     const offer = await pc.createOffer();
+    this.requireCurrent(pc);
     await pc.setLocalDescription(offer);
+    this.requireCurrent(pc);
     await waitForIceGathering(pc);
+    this.requireCurrent(pc);
     const sdp = pc.localDescription?.sdp;
     if (!sdp) throw new Error('Failed to create a connection offer.');
     this.candidates = countSdpCandidates(sdp);
@@ -77,11 +82,16 @@ export class PeerTransport {
   async acceptOffer(offerSdp: string): Promise<string> {
     this.close();
     this.closedByUs = false;
+    this.closeReported = false;
     const pc = this.createPeerConnection();
     await pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+    this.requireCurrent(pc);
     const answer = await pc.createAnswer();
+    this.requireCurrent(pc);
     await pc.setLocalDescription(answer);
+    this.requireCurrent(pc);
     await waitForIceGathering(pc);
+    this.requireCurrent(pc);
     const sdp = pc.localDescription?.sdp;
     if (!sdp) throw new Error('Failed to create a connection answer.');
     this.candidates = countSdpCandidates(sdp);
@@ -101,18 +111,21 @@ export class PeerTransport {
   async beginGameRenegotiation(): Promise<string> {
     const pc = this.pc;
     if (!pc) throw new Error('No live connection to add game channels to.');
-    if (!this.gameReliable) {
+    if (!this.gameReliable || this.gameReliable.readyState === 'closed' || this.gameReliable.readyState === 'closing') {
       this.bindGameChannel(pc.createDataChannel(GAME_CHANNEL_RELIABLE, { ordered: true }), true);
     }
-    if (!this.gameUnreliable) {
+    if (!this.gameUnreliable || this.gameUnreliable.readyState === 'closed' || this.gameUnreliable.readyState === 'closing') {
       this.bindGameChannel(
         pc.createDataChannel(GAME_CHANNEL_UNRELIABLE, { ordered: false, maxRetransmits: 0 }),
         false,
       );
     }
     const offer = await pc.createOffer();
+    this.requireCurrent(pc);
     await pc.setLocalDescription(offer);
+    this.requireCurrent(pc);
     await waitForIceGathering(pc);
+    this.requireCurrent(pc);
     const sdp = pc.localDescription?.sdp;
     if (!sdp) throw new Error('Failed to create a game renegotiation offer.');
     return sdp;
@@ -123,9 +136,13 @@ export class PeerTransport {
     const pc = this.pc;
     if (!pc) throw new Error('No live connection to renegotiate.');
     await pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+    this.requireCurrent(pc);
     const answer = await pc.createAnswer();
+    this.requireCurrent(pc);
     await pc.setLocalDescription(answer);
+    this.requireCurrent(pc);
     await waitForIceGathering(pc);
+    this.requireCurrent(pc);
     const sdp = pc.localDescription?.sdp;
     if (!sdp) throw new Error('Failed to create a game renegotiation answer.');
     return sdp;
@@ -277,6 +294,17 @@ export class PeerTransport {
     }
   }
 
+  private requireCurrent(pc: RTCPeerConnection): void {
+    if (this.pc !== pc || this.closedByUs) throw new Error('Connection attempt was superseded.');
+  }
+
+  private reportClose(): void {
+    if (this.closeReported || this.closedByUs) return;
+    this.closeReported = true;
+    for (const cancel of this.pendingDrains) cancel();
+    this.handlers.onClose();
+  }
+
   private clearDisconnectTimer(): void {
     if (this.disconnectTimer !== undefined) window.clearTimeout(this.disconnectTimer);
     this.disconnectTimer = undefined;
@@ -292,13 +320,13 @@ export class PeerTransport {
       if (this.pc !== pc || this.closedByUs) return;
       if ([pc.iceConnectionState, pc.connectionState].some(state => state === 'failed' || state === 'closed')) {
         this.clearDisconnectTimer();
-        this.handlers.onClose();
+        this.reportClose();
       } else if (!disconnected()) {
         this.clearDisconnectTimer();
       } else if (this.disconnectTimer === undefined) {
         this.disconnectTimer = window.setTimeout(() => {
           this.disconnectTimer = undefined;
-          if (this.pc === pc && !this.closedByUs && disconnected()) this.handlers.onClose();
+          if (this.pc === pc && !this.closedByUs && disconnected()) this.reportClose();
         }, DISCONNECT_GRACE_MS);
       }
     };
@@ -308,6 +336,7 @@ export class PeerTransport {
       check();
     };
     pc.onconnectionstatechange = () => {
+      if (this.pc !== pc || this.closedByUs) return;
       this.handlers.onStateChange(pc.connectionState);
       check();
     };
@@ -349,7 +378,7 @@ export class PeerTransport {
     this.channel = channel;
     const current = () => !this.closedByUs && this.channel === channel;
     channel.onopen = () => { if (current()) this.handlers.onOpen(); };
-    channel.onclose = () => { if (current()) this.handlers.onClose(); };
+    channel.onclose = () => { if (current()) this.reportClose(); };
     channel.onerror = () => {
       if (current()) this.handlers.onError('The direct channel reported an error.');
     };

@@ -202,6 +202,18 @@ impl Core {
         Ok(())
     }
 
+    pub(super) fn clear_draft_op(conversation: &str) -> StorageOp {
+        let key = format!(
+            "{}{}",
+            super::chat_tools::DRAFT_PREFIX,
+            privcord_crypto::kdf::sha256_hex(conversation.as_bytes())
+        );
+        StorageOp::SetKv {
+            key: kv_for(&key),
+            value: b"\"\"".to_vec(),
+        }
+    }
+
     /// A chat's unsent draft goes too (cleared, not removed, so the clear also reaches the other devices).
     pub(super) fn forget_draft(&mut self, conversation: &str) {
         let key = format!(

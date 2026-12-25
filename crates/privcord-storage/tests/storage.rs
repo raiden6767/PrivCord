@@ -748,3 +748,79 @@ fn a_migration_runs_without_its_copy_when_the_copy_fails() {
     let db = SqliteStorage::open_with(&path, &v2).unwrap();
     assert_eq!(db.schema_version().unwrap(), 2);
 }
+
+#[test]
+fn incomplete_chunk_rows_are_not_committed_as_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("partial.db");
+    let db = SqliteStorage::open(&path).unwrap();
+    let id = mid("11111111-1111-4111-8111-111111111111");
+    let alice = UserId::new("alice").unwrap();
+    let row = StoredMessage {
+        conversation: ConversationId::Direct(alice.clone()),
+        message: ChatMessage::outgoing(alice, "x", 1, id.clone(), None).unwrap(),
+    };
+    db.part_write(&id, (1 << 20) + 4, 0, &[1, 2, 3, 4]).unwrap();
+    assert!(db
+        .apply(&[
+            StorageOp::InsertMessage(row),
+            StorageOp::CommitPart {
+                message_id: id.clone(),
+                name: "incomplete.bin".into(),
+                mime: "application/octet-stream".into(),
+            }
+        ])
+        .is_err());
+    assert!(db.file(&id).unwrap().is_none());
+}
+
+#[test]
+fn committed_file_read_rejects_missing_row_instead_of_inventing_zero_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("corrupt.db");
+    let db = SqliteStorage::open(&path).unwrap();
+    let id = mid("11111111-1111-4111-8111-111111111111");
+    let alice = UserId::new("alice").unwrap();
+    let row = StoredMessage {
+        conversation: ConversationId::Direct(alice.clone()),
+        message: ChatMessage::outgoing(alice, "x", 1, id.clone(), None).unwrap(),
+    };
+    db.part_write(&id, 4, 0, &[1, 2, 3, 4]).unwrap();
+    db.apply(&[
+        StorageOp::InsertMessage(row),
+        StorageOp::CommitPart {
+            message_id: id.clone(),
+            name: "test.bin".into(),
+            mime: "application/octet-stream".into(),
+        },
+    ])
+    .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "DELETE FROM file_chunks WHERE message_id = ?1",
+            [id.as_str()],
+        )
+        .unwrap();
+    assert!(db.file(&id).is_err());
+    assert!(db.file_read(&id, 0, 4).is_err());
+}
+
+#[test]
+fn failed_stage_drop_does_not_erase_the_stage_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("drop-atomic.db");
+    let db = SqliteStorage::open(&path).unwrap();
+    let id = mid("11111111-1111-4111-8111-111111111111");
+    db.part_write(&id, 4, 0, &[1, 2, 3, 4]).unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch("CREATE TRIGGER reject_chunk_delete BEFORE DELETE ON file_chunks BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
+    assert!(db.part_drop(&id).is_err());
+    assert_eq!(db.part_read(&id, 0, 4).unwrap().unwrap(), [1, 2, 3, 4]);
+    assert!(db.part_sweep(&[]).is_err());
+    assert_eq!(db.part_read(&id, 0, 4).unwrap().unwrap(), [1, 2, 3, 4]);
+    raw.execute_batch("DROP TRIGGER reject_chunk_delete;")
+        .unwrap();
+    db.part_drop(&id).unwrap();
+    assert!(db.part_read(&id, 0, 4).unwrap().is_none());
+}

@@ -16,6 +16,7 @@ import SpotlightCard from './rb/SpotlightCard.jsx';
 import ClickSpark from './rb/ClickSpark.jsx';
 import AnimatedContent from './rb/AnimatedContent.jsx';
 import FadeContent from './rb/FadeContent.jsx';
+import Magnet from './rb/Magnet.jsx';
 
 const ChangelogPage = lazy(() => import('./Changelog.jsx').then(m => ({ default: m.ChangelogPage })));
 
@@ -187,7 +188,9 @@ export default function App() {
                 <h1 className="display">Private chats.<mark>No sign-up.</mark></h1>
                 <p className="lead">Start an end-to-end encrypted chat with six words or a QR code. Keep your phone number and email to yourself.</p>
                 <div className="cta">
-                  <Go className="btn primary" to="download">Get PrivCord <span aria-hidden="true">↓</span></Go>
+                  <Magnet disabled={reduce} padding={56} magnetStrength={3} maxOffset={16} wrapperClassName="hero-download-magnet">
+                    <Go className="btn primary" to="download">Get PrivCord <span aria-hidden="true">↓</span></Go>
+                  </Magnet>
                   <Film asset={asset} />
                 </div>
                 <ul className="hero-platforms" aria-label="Available platforms">

@@ -255,3 +255,47 @@ it('ignores stale game channel events after renegotiation replaces a channel', a
   replacement.message(new ArrayBuffer(5));
   expect(handlers.onGameFrame).toHaveBeenCalledWith(true, expect.any(ArrayBuffer));
 });
+
+it('does not publish state changes from replaced peer connections', async () => {
+  const { peer, transport, handlers } = await setup();
+  const late = peer.onconnectionstatechange!;
+  await transport.createOffer();
+  peer.connectionState = 'failed';
+  late();
+  expect(handlers.onStateChange).not.toHaveBeenCalled();
+});
+
+it('coalesces terminal ICE, connection and channel-close notifications', async () => {
+  const { transport, peer, handlers } = await setup();
+  peer.channel.bufferedAmount = 200;
+  const drain = transport.drain(100, 5000);
+  peer.ice('failed');
+  peer.connectionState = 'failed';
+  peer.onconnectionstatechange?.();
+  peer.channel.onclose?.();
+  expect(handlers.onClose).toHaveBeenCalledOnce();
+  expect(await drain).toBe(false);
+});
+
+it('rejects a renegotiation answer that completes after a peer replacement', async () => {
+  const { transport, peer } = await setup();
+  let release!: () => void;
+  peer.setRemoteDescription = () => new Promise<void>(resolve => { release = resolve; });
+  const answer = transport.acceptGameRenegotiation('v=0 stale');
+  const rejected = expect(answer).rejects.toThrow(/superseded/);
+  await transport.createOffer();
+  release();
+  await rejected;
+  expect(peer.seen.filter(x => x === 'setLocal')).toHaveLength(1);
+});
+
+it('recreates closed game channels rather than reusing unusable ones', async () => {
+  const { transport, peer } = await setup();
+  await transport.beginGameRenegotiation();
+  peer.channels[1]!.readyState = 'closed';
+  peer.channels[2]!.readyState = 'closing';
+  await transport.beginGameRenegotiation();
+  expect(peer.channels.map(c => c.label)).toEqual(['duochat', 'duochat-game', 'duochat-game-unrel', 'duochat-game', 'duochat-game-unrel']);
+  expect(transport.isGameOpen(true)).toBe(true);
+  expect(transport.isGameOpen(false)).toBe(true);
+});

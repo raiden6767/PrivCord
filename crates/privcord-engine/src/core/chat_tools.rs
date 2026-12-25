@@ -142,9 +142,12 @@ impl Core {
             }
             "draft" | "set_draft" if group || direct || channel => {
                 let key = draft_key();
-                let current = self
-                    .kv_json::<String>(&format!("{key}.v1"))
-                    .unwrap_or_default();
+                let current = match self.ports.storage.kv(&format!("{key}.v1"))? {
+                    None => String::new(),
+                    Some(bytes) => {
+                        serde_json::from_slice::<String>(&bytes).map_err(|_| ErrorCode::Storage)?
+                    }
+                };
                 if action == "draft" {
                     json!(current)
                 } else {
