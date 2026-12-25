@@ -1455,3 +1455,182 @@ fn a_group_file_offered_before_the_member_knows_the_group_arrives_without_waitin
     pump(&mut [&mut *b, &mut *c]);
     assert_eq!(file_of(c, &id).expect("arrived").bytes, data);
 }
+
+#[test]
+fn an_old_empty_checkpoint_index_does_not_disable_future_resumes() {
+    use privcord_ports::{Storage, StorageOp};
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    b.storage
+        .apply(&[StorageOp::SetKv {
+            key: "file.parts".into(),
+            value: vec![],
+        }])
+        .unwrap();
+    let data = sample(12_288 * 130);
+    let id = a
+        .core
+        .send_file(&b.uid, "test.bin", "application/octet-stream", data, None)
+        .unwrap();
+    let (au, bu) = (a.uid.clone(), b.uid.clone());
+    a.transport.set_connected(&bu, true);
+    b.transport.set_connected(&au, true);
+    a.core.link_up(&bu, ConnectionPath::DirectLan).unwrap();
+    b.core.link_up(&au, ConnectionPath::DirectLan).unwrap();
+    pump_limited(&mut a, &mut b, 100);
+    assert!(file_of(&b, &id).is_none());
+    assert!(b
+        .storage
+        .kv(&format!("file.part.{id}"))
+        .unwrap()
+        .is_some_and(|v| !v.is_empty()));
+}
+
+#[test]
+fn incoming_direct_file_is_refused_if_privacy_changes_mid_transfer() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    let (ac, bc) = (
+        a.core.own_card(None).unwrap(),
+        b.core.own_card(None).unwrap(),
+    );
+    a.core.add_contact(&bc, ContactTrust::Introduced).unwrap();
+    b.core.add_contact(&ac, ContactTrust::Introduced).unwrap();
+    link(&mut [&mut a, &mut b], 0, 1);
+    let id = a
+        .core
+        .send_file(
+            &b.uid,
+            "test.bin",
+            "application/octet-stream",
+            sample(12_288 * 4),
+            None,
+        )
+        .unwrap();
+    // Deliver the offer, then the receiver's file_have but not any file chunks yet.
+    for (_, frame) in a.transport.drain() {
+        b.core.frame_received(&a.uid, &frame);
+    }
+    for (_, frame) in b.transport.drain() {
+        a.core.frame_received(&b.uid, &frame);
+    }
+    b.core.set_group_only(true).unwrap();
+    let held = a.transport.drain();
+    assert!(!held.is_empty(), "the offer got an answer");
+    for (_, frame) in held {
+        b.core.frame_received(&a.uid, &frame);
+    }
+    pump(&mut [&mut a, &mut b]);
+    assert!(file_of(&b, &id).is_none());
+}
+
+#[test]
+fn late_file_ack_from_removed_group_member_cannot_trigger_more_chunks() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    link(&mut [&mut a, &mut b, &mut c], 0, 1);
+    link(&mut [&mut a, &mut b, &mut c], 0, 2);
+    let id = a
+        .core
+        .send_group_file(
+            &gid,
+            "test.bin",
+            "application/octet-stream",
+            sample(12_288 * 100),
+            None,
+        )
+        .unwrap();
+    for (to, frame) in a.transport.drain() {
+        if to == b.uid {
+            b.core.frame_received(&a.uid, &frame);
+        }
+    }
+    for (_, frame) in b.transport.drain() {
+        a.core.frame_received(&b.uid, &frame);
+    }
+    let window = a.transport.drain();
+    assert!(window
+        .iter()
+        .any(|(to, f)| to == &b.uid && f.len() > 10_000));
+    for (to, frame) in window {
+        if to == b.uid {
+            b.core.frame_received(&a.uid, &frame);
+        }
+    }
+    let ack = b.transport.drain();
+    assert!(!ack.is_empty());
+    assert!(file_of(&b, &id).is_none());
+    a.core.remove_group_member(&gid, &b.uid).unwrap();
+    a.transport.drain(); // group update frames are not attachment data
+    for (_, frame) in ack {
+        a.core.frame_received(&b.uid, &frame);
+    }
+    assert!(!a
+        .transport
+        .drain()
+        .iter()
+        .any(|(to, f)| to == &b.uid && f.len() > 10_000));
+}
+
+#[test]
+fn conversation_wipe_reports_unreadable_checkpoint_index_as_failure() {
+    use privcord_domain::ConversationId;
+    use privcord_ports::{Storage, StorageOp};
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let damaged = b"{bad".to_vec();
+    a.storage
+        .apply(&[StorageOp::SetKv {
+            key: "file.parts".into(),
+            value: damaged.clone(),
+        }])
+        .unwrap();
+    let result = a
+        .core
+        .kill_switch_conversation(ConversationId::Direct(b.uid), false);
+    assert!(!result.summarize().complete);
+    assert_eq!(a.storage.kv("file.parts").unwrap(), Some(damaged));
+}
+
+#[test]
+fn wiping_one_chat_does_not_erase_a_checkpoint_with_unreadable_owner() {
+    use privcord_domain::{ConversationId, MessageId};
+    use privcord_ports::{Storage, StorageOp};
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let id = MessageId::new("unknown-owner-part").unwrap();
+    a.storage.part_write(&id, 4, 0, &[1, 2, 3, 4]).unwrap();
+    a.storage
+        .apply(&[
+            StorageOp::SetKv {
+                key: "file.parts".into(),
+                value: serde_json::to_vec(&vec![id.to_string()]).unwrap(),
+            },
+            StorageOp::SetKv {
+                key: format!("file.part.{id}"),
+                value: b"{bad".to_vec(),
+            },
+        ])
+        .unwrap();
+    let result = a
+        .core
+        .kill_switch_conversation(ConversationId::Direct(b.uid), false);
+    assert!(!result.summarize().complete);
+    assert_eq!(
+        a.storage.part_read(&id, 0, 4).unwrap(),
+        Some(vec![1, 2, 3, 4])
+    );
+}

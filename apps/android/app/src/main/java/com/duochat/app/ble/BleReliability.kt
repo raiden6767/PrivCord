@@ -72,3 +72,23 @@ object BleTimeouts {
     /** Some phones never report the agreed packet size: carry on with the default after this. */
     const val MTU_MS = 2_500L
 }
+
+
+/** Nonblocking byte reservation shared by the engine and radio callback thread.
+ * Refused packets never affect the reservation for another sender. */
+internal class BleQueueBudget(private val limit: Int) {
+    private val used = java.util.concurrent.atomic.AtomicInteger(0)
+
+    fun reserve(bytes: Int): Boolean {
+        if (bytes <= 0 || bytes > limit) return false
+        while (true) {
+            val before = used.get()
+            if (bytes > limit - before) return false
+            if (used.compareAndSet(before, before + bytes)) return true
+        }
+    }
+
+    fun release(bytes: Int) {
+        if (bytes > 0) used.updateAndGet { maxOf(0, it - bytes) }
+    }
+}

@@ -50,6 +50,9 @@ impl Core {
     /// Takes back a removal asked for (from any device of the account): every request standing for it, so one made
     /// from another device before they heard of each other does not carry it out a day later.
     pub fn cancel_device_removal(&mut self, device: &str) -> Result<(), ErrorCode> {
+        // A failed log write leaves the request queued in memory. Taking it
+        // back must remove that pending request as well as durable ones.
+        self.cancel_unwritten_removal(device);
         if !self.pending_removals().iter().any(|(d, _)| d == device) {
             return Ok(());
         }
@@ -158,8 +161,13 @@ impl Core {
     /// account's list removed it, and close links to devices no list has any more.
     pub(super) fn tick_removals(&mut self) {
         if self.removed_here() {
-            self.kill_switch_app();
-            self.removed_from_account = false;
+            let report = self.kill_switch_app();
+            // A transient secure-store or database failure must not clear
+            // the revocation latch and resume networking on the next tick.
+            self.removed_from_account = report
+                .steps
+                .iter()
+                .any(|step| step.status == privcord_domain::killswitch::StepStatus::Failed);
             return;
         }
         self.close_removed_links();
@@ -214,7 +222,7 @@ impl Core {
     }
 
     /// Whether the account's list (as this install knows it) has removed this device.
-    fn removed_here(&self) -> bool {
+    pub(super) fn removed_here(&self) -> bool {
         if self.removed_from_account {
             return true;
         }
@@ -273,14 +281,26 @@ impl Core {
             .iter()
             .map(|g| g.group_id.clone())
             .collect();
-        let mut results = Vec::new();
         for gid in ids {
-            if let Ok(r) = groups.announce_devices(&author, &gid, now) {
-                results.push(r);
+            let Some(groups) = self.groups.as_mut() else {
+                return;
+            };
+            let previous = groups.clone();
+            match groups.announce_devices(&author, &gid, now) {
+                Ok(r) => {
+                    if self
+                        .finish_group_result(r, Some(previous), Vec::new())
+                        .is_err()
+                    {
+                        self.diag(
+                            "error",
+                            "group device announcement not saved",
+                            "will be announced by a later group change",
+                        );
+                    }
+                }
+                Err(_) => self.groups = Some(previous),
             }
-        }
-        for r in results {
-            let _ = self.finish_group_result(r);
         }
     }
 

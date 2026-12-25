@@ -182,7 +182,7 @@ impl Core {
             return Err(ErrorCode::WeakPassphrase);
         }
         // The whole history, read once (what is not in memory comes back from storage, which is encrypted).
-        let mut rows = self.all_rows();
+        let mut rows = self.all_rows()?;
         rows.sort_by(|a, b| a.message.message_id.cmp(&b.message.message_id));
         // Photos, videos, voice notes and files: the newest first, as many as fit the budget.
         let mut newest: Vec<&privcord_ports::StoredMessage> = rows

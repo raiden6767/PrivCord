@@ -2,7 +2,7 @@
 //! to each device; the message's own delivery state counts the first answer, so the per-device answers are kept here
 //! (ids, states and times only, never text) for the newest messages.
 
-use super::{Core, StorageOp};
+use super::{Core, ErrorCode, StorageOp};
 use privcord_domain::{ConversationId, MessageId, UserId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -17,6 +17,8 @@ const ACCOUNT_DEVICE: &str = "account";
 struct Answered {
     state: String,
     at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member: Option<String>,
 }
 
 /// Oldest message first.
@@ -34,32 +36,52 @@ pub struct Receipt {
 }
 
 impl Core {
-    fn load_receipts(&self) -> Stored {
-        self.ports
-            .storage
-            .kv(KV_RECEIPTS)
-            .ok()
-            .flatten()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+    fn load_receipts(&self) -> Result<Stored, ErrorCode> {
+        match self.ports.storage.kv(KV_RECEIPTS)? {
+            None => Ok(Vec::new()),
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage),
+        }
     }
 
-    /// Remember that `peer` (an address: `uid` or `uid.<device>`) answered `state` for our message `id`.
-    pub(super) fn record_receipt(&mut self, id: &MessageId, peer: &UserId, read: bool) {
-        // In a group every member answers: members answering from their bare account address are told apart by who they
-        // are (all of them as "account" kept one row, and one member's "read" hid the others' answers).
+    /// A later read receipt is authorized after that member's delivery
+    /// receipt removed the outbox entry. Don't assume new group members
+    /// received old messages.
+    pub(super) fn has_group_receipt_from(&self, id: &MessageId, person: &UserId) -> bool {
+        self.load_receipts()
+            .ok()
+            .and_then(|all| all.into_iter().find(|(m, _)| m == id.as_str()))
+            .is_some_and(|(_, devices)| {
+                devices.iter().any(|(key, answer)| {
+                    answer.member.as_deref() == Some(person.as_str())
+                        || (answer.member.is_none()
+                            && (key == person.as_str()
+                                || self
+                                    .contact_device_list(person)
+                                    .is_some_and(|list| list.get(key).is_some())))
+                })
+            })
+    }
+
+    /// The receipt, delivery transition and outbox removal belong to one
+    /// transaction. If storage fails, the recipient is still owed the message.
+    pub(super) fn receipt_update_op(
+        &self,
+        id: &MessageId,
+        peer: &UserId,
+        read: bool,
+    ) -> Result<Option<StorageOp>, ErrorCode> {
         let in_group = matches!(
             self.messages.meta(id).map(|m| &m.conversation),
             Some(ConversationId::Group(_))
         );
-        let device = match Self::device_of(peer) {
-            Some(d) => d.to_owned(),
-            None if in_group => peer.to_string(),
-            None => ACCOUNT_DEVICE.to_owned(),
+        let person = Self::person_of(peer);
+        let device = if in_group {
+            peer.to_string()
+        } else {
+            Self::device_of(peer).unwrap_or(ACCOUNT_DEVICE).to_owned()
         };
         let state = if read { "read" } else { "delivered" };
-        let at = self.now();
-        let mut all = self.load_receipts();
+        let mut all = self.load_receipts()?;
         let pos = match all.iter().position(|(m, _)| m == id.as_str()) {
             Some(p) => p,
             None => {
@@ -68,31 +90,59 @@ impl Core {
             }
         };
         if let Some((_, devices)) = all.get_mut(pos) {
-            // "read" is never taken back by a later "delivered".
-            if devices.get(&device).is_some_and(|d| d.state == "read") && !read {
-                return;
+            // Migrate a legacy group device key when the same authenticated device answers.
+            if in_group {
+                if let Some(old_key) = Self::device_of(peer).filter(|d| *d != device.as_str()) {
+                    if let Some(old) = devices.remove(old_key) {
+                        devices.entry(device.clone()).or_insert(old);
+                    }
+                }
             }
-            devices.insert(
-                device,
-                Answered {
-                    state: state.into(),
-                    at,
-                },
-            );
+            if let Some(old) = devices.get(&device) {
+                if old.state == state || (old.state == "read" && !read) {
+                    // The first timestamp is the useful one. A migrated group receipt
+                    // still needs writing so later lookups use its new key.
+                    if !in_group || old.member.as_deref() == Some(person.as_str()) {
+                        return Ok(None);
+                    }
+                    let mut old = old.clone();
+                    old.member = Some(person.to_string());
+                    devices.insert(device, old);
+                } else {
+                    devices.insert(
+                        device,
+                        Answered {
+                            state: state.into(),
+                            at: self.now(),
+                            member: in_group.then(|| person.to_string()),
+                        },
+                    );
+                }
+            } else {
+                devices.insert(
+                    device,
+                    Answered {
+                        state: state.into(),
+                        at: self.now(),
+                        member: in_group.then(|| person.to_string()),
+                    },
+                );
+            }
         }
         let drop = all.len().saturating_sub(MAX_MESSAGES);
         all.drain(..drop);
-        if let Ok(value) = serde_json::to_vec(&all) {
-            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                key: KV_RECEIPTS.into(),
-                value,
-            }]);
-        }
+        let value = serde_json::to_vec(&all).map_err(|_| ErrorCode::Storage)?;
+        Ok(Some(StorageOp::SetKv {
+            key: KV_RECEIPTS.into(),
+            value,
+        }))
     }
 
     /// Forgets the receipts of messages that are gone (a chat erased here): who got them and when is part of the chat.
     pub(super) fn forget_receipts(&mut self, ids: &[MessageId]) {
-        let mut all = self.load_receipts();
+        let Ok(mut all) = self.load_receipts() else {
+            return;
+        };
         let before = all.len();
         all.retain(|(m, _)| !ids.iter().any(|id| id.as_str() == m));
         if all.len() != before {
@@ -110,6 +160,7 @@ impl Core {
     pub fn message_receipts(&self, id: &MessageId) -> Vec<Receipt> {
         let answered = self
             .load_receipts()
+            .unwrap_or_default()
             .into_iter()
             .find(|(m, _)| m == id.as_str())
             .map(|(_, d)| d)

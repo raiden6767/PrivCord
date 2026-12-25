@@ -369,7 +369,7 @@ pub struct GroupState {
 }
 
 /// All the events of one group and the state they fold to.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GroupLog {
     group_id: String,
     events: HashMap<String, GroupEvent>,

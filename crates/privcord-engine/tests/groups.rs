@@ -679,3 +679,70 @@ fn a_dismissed_group_from_before_v2_is_not_offered_again_after_a_restart() {
         "a dismissed old group stays dismissed"
     );
 }
+
+#[test]
+fn failed_group_creation_neither_creates_phantom_group_nor_gossips() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    link(&mut [&mut a, &mut b], 0, 1);
+    a.storage.fail_next_applies(1);
+    assert!(a.core.create_group("Failed", &[b.uid.clone()]).is_err());
+    assert!(a.core.snapshot().groups.is_empty());
+    pump(&mut [&mut a, &mut b]);
+    assert!(b.core.snapshot().groups.is_empty());
+}
+
+#[test]
+fn group_creation_with_duplicate_member_is_not_partially_applied() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    assert!(a
+        .core
+        .create_group("Failed", &[b.uid.clone(), b.uid.clone()])
+        .is_err());
+    assert!(a.core.snapshot().groups.is_empty());
+}
+
+#[test]
+fn group_leave_and_scheduled_message_removal_are_atomic() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let gid = a.core.create_group("Trip", &[b.uid.clone()]).unwrap();
+    a.core
+        .schedule_message(&gid, true, "private plan", 1_700_003_600_000)
+        .unwrap();
+    a.storage.fail_next_applies(1);
+    assert!(a.core.leave_group(&gid).is_err());
+    assert_eq!(a.core.snapshot().groups.len(), 1);
+    assert_eq!(a.core.scheduled().len(), 1);
+    a.core.leave_group(&gid).unwrap();
+    assert!(a.core.snapshot().groups.is_empty());
+    assert!(a.core.scheduled().is_empty());
+}
+
+#[test]
+fn corrupt_saved_groups_are_not_replaced_with_an_empty_group_log() {
+    use privcord_ports::{Storage, StorageOp};
+    let clock = FakeClock::at(1_700_000_000_000);
+    let a = node("alice", &clock);
+    let damaged = b"{broken".to_vec();
+    a.storage
+        .apply(&[StorageOp::SetKv {
+            key: "groups.v1".into(),
+            value: damaged.clone(),
+        }])
+        .unwrap();
+    let result = Core::new(Ports {
+        storage: a.storage.clone(),
+        secure: a.secure.clone(),
+        clock: clock.clone(),
+        transport: RecordingTransport::new(),
+        notifier: RecordingNotifier::new(),
+        entropy: Box::new(SeededEntropy::new("restart")),
+    });
+    assert!(result.is_err());
+    assert_eq!(a.storage.kv("groups.v1").unwrap(), Some(damaged));
+}

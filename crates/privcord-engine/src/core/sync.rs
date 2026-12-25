@@ -1271,6 +1271,15 @@ impl Core {
         }
     }
 
+    /// Withdraw a removal that never made it into the durable log.
+    pub(super) fn cancel_unwritten_removal(&mut self, device: &str) {
+        if let Some(sync) = self.sync.as_mut() {
+            sync.pending_items.retain(|(k, body)| {
+                *k != kind::REMOVE || body.get("device").and_then(Value::as_str) != Some(device)
+            });
+        }
+    }
+
     /// Writes entries of this device's log, saved with its counter and index in one batch.
     pub(super) fn append_items(
         &mut self,
@@ -2154,7 +2163,11 @@ impl Core {
             return;
         }
         self.note_device_seen(device);
-        if self.learn_list(&list, text) {
+        let learned = self.learn_list(&list, text);
+        if self.removed_here() {
+            return;
+        }
+        if learned {
             let Some(ours) = self.device_list.clone() else {
                 return;
             };
@@ -2221,7 +2234,19 @@ impl Core {
             return;
         }
         self.note_device_seen(device);
-        if self.learn_list(&list, text) {
+        let learned = self.learn_list(&list, text);
+        // A historically valid signed list is not proof that its author
+        // remains active on the newer list we have since accepted.
+        if self.removed_here()
+            || self
+                .device_list
+                .as_ref()
+                .and_then(|l| l.get(device))
+                .is_some_and(|d| !d.active())
+        {
+            return;
+        }
+        if learned {
             // A device we did not know: tell it about us, so it starts posting what it writes, and give it our history.
             self.backfill();
             self.record();
@@ -2339,16 +2364,27 @@ impl Core {
             .values()
             .map(|c| StorageOp::PutContact(c.stored.clone()))
             .collect();
-        if let Ok(Some(value)) = self.ports.storage.kv(super::KV_GROUPS) {
-            if let Some(s) = self.sync.as_mut() {
-                s.group_sent.clear();
+        match self.ports.storage.kv(super::KV_GROUPS) {
+            Ok(Some(value)) => {
+                if let Some(s) = self.sync.as_mut() {
+                    s.group_sent.clear();
+                }
+                ops.push(StorageOp::SetKv {
+                    key: super::KV_GROUPS.into(),
+                    value,
+                });
             }
-            ops.push(StorageOp::SetKv {
-                key: super::KV_GROUPS.into(),
-                value,
-            });
+            Ok(None) => {}
+            Err(_) => return,
         }
-        let mut rows: Vec<StoredMessage> = self.all_rows().into_iter().collect();
+        let Ok(mut rows) = self.all_rows() else {
+            self.diag(
+                "error",
+                "initial sync history could not be read",
+                "will retry instead of marking complete",
+            );
+            return;
+        };
         rows.sort_by_key(|m| std::cmp::Reverse(m.message.client_created_at));
         for m in rows {
             let id = m.message.message_id.clone();
@@ -2515,6 +2551,10 @@ impl Core {
         if let Some(s) = self.sync.as_mut() {
             s.others
                 .extend(list.active().map(|d| d.id.clone()).filter(|d| d != &own));
+            if let Some(current) = self.device_list.as_ref() {
+                s.others
+                    .retain(|d| current.get(d).is_none_or(|entry| entry.active()));
+            }
             return s.others.len() > before.len();
         }
         false
@@ -2630,6 +2670,11 @@ impl Core {
                 self.learn_list(list, text);
             }
         }
+        // The revocation is actionable before handling any further mailbox
+        // requests, including media wants and key handovers.
+        if self.removed_here() {
+            return;
+        }
         // Still on the list, by what we know now.
         if !self
             .device_list
@@ -2678,24 +2723,6 @@ impl Core {
         else {
             return;
         };
-        let k0 = payload
-            .get("k0")
-            .and_then(Value::as_str)
-            .and_then(privcord_domain::codec::decode)
-            .and_then(|b| SyncKey::from_bytes(0, &b));
-        if let Some(k0) = k0 {
-            if self.sync.as_ref().is_some_and(|s| s.first_key.is_none()) {
-                let value =
-                    json!({ "v": 0, "key": privcord_domain::codec::encode(&k0.to_bytes()) });
-                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                    key: KV_FIRST_KEY.into(),
-                    value: value.to_string().into_bytes(),
-                }]);
-                if let Some(s) = self.sync.as_mut() {
-                    s.first_key = Some(k0);
-                }
-            }
-        }
         let sig = payload
             .get("sig")
             .and_then(Value::as_str)
@@ -2710,6 +2737,30 @@ impl Core {
             }
             if !privcord_crypto::synclog::ruling_valid(&body, &account) {
                 return;
+            }
+        }
+        let k0 = payload
+            .get("k0")
+            .and_then(Value::as_str)
+            .and_then(privcord_domain::codec::decode)
+            .and_then(|b| SyncKey::from_bytes(0, &b));
+        if let Some(k0) = k0 {
+            if self.sync.as_ref().is_some_and(|s| s.first_key.is_none()) {
+                let value =
+                    json!({ "v": 0, "key": privcord_domain::codec::encode(&k0.to_bytes()) });
+                if self
+                    .ports
+                    .storage
+                    .apply(&[StorageOp::SetKv {
+                        key: KV_FIRST_KEY.into(),
+                        value: value.to_string().into_bytes(),
+                    }])
+                    .is_ok()
+                {
+                    if let Some(s) = self.sync.as_mut() {
+                        s.first_key = Some(k0);
+                    }
+                }
             }
         }
         let hash = |k: &SyncKey| privcord_crypto::kdf::sha256_hex(&k.to_bytes());

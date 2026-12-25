@@ -2,9 +2,24 @@ package com.duochat.app.ble
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class BleReliabilityTest {
+    @Test
+    fun rejectedPacketDoesNotConsumeAnotherSendersBudget() {
+        val budget = BleQueueBudget(100)
+        assertFalse(budget.reserve(101))
+        assertTrue(budget.reserve(80))
+        assertFalse(budget.reserve(21))
+        assertTrue(budget.reserve(20))
+        assertFalse(budget.reserve(1))
+        budget.release(50)
+        assertTrue(budget.reserve(50))
+        assertFalse(budget.reserve(1))
+    }
+
     @Test
     fun scanStartsStayUnderAndroidsLimit() {
         val limiter = ScanLimiter(maxStarts = 4, windowMs = 30_000)

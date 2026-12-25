@@ -266,9 +266,17 @@ impl Core {
         }
     }
 
+    fn file_recipient_allowed(&self, peer: &UserId, id: &MessageId) -> bool {
+        let who = Self::person_of(peer);
+        self.outbox
+            .iter()
+            .any(|o| &o.message_id == id && o.recipient == who)
+            && self.outbox_recipient_allowed(id, &who)
+    }
+
     /// Sends the next window of chunks to one recipient: up to `FILE_WINDOW_CHUNKS` past what they have.
     fn pump_stream(&mut self, peer: &UserId, id: &MessageId) {
-        if self.file_blocked(id) {
+        if self.file_blocked(id) || !self.file_recipient_allowed(peer, id) {
             return;
         }
         let key = (peer.clone(), id.clone());
@@ -324,6 +332,7 @@ impl Core {
             .file_waits
             .remove(&(peer.clone(), id.clone()))
             .is_none()
+            || !self.file_recipient_allowed(peer, &id)
             || !self.ensure_send(&id)
         {
             return;
@@ -365,6 +374,9 @@ impl Core {
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(0);
+        if !self.file_recipient_allowed(peer, &id) {
+            return;
+        }
         let now = self.now();
         let key = (peer.clone(), id.clone());
         let Some(st) = self.file_streams.get_mut(&key) else {
@@ -500,7 +512,7 @@ impl Core {
             .collect();
         for (peer, id) in due {
             self.file_waits.remove(&(peer.clone(), id.clone()));
-            if self.file_blocked(&id) {
+            if self.file_blocked(&id) || !self.file_recipient_allowed(&peer, &id) {
                 continue;
             }
             let small = self

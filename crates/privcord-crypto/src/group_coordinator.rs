@@ -236,14 +236,24 @@ pub struct Who<'a> {
 
 /// How many events one non-member contact may feed a group's log before we stop listening to them (per run).
 const MAX_OUTSIDER_EVENTS: usize = 200;
+const MAX_OUTSIDER_GROUPS_PER_PEER: usize = 200;
+const MAX_TRACKED_OUTSIDER_GROUPS: usize = 10_000;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GroupCoordinator {
     own_uid: String,
     own_card: ContactCard,
     logs: BTreeMap<String, GroupLog>,
     /// Events taken from senders who are not (yet) members, per (group, sender), since start: bounds what a contact outside
     /// the group can make us store and refold.
+    outsider_intake: BTreeMap<(String, String), usize>,
+}
+
+/// Only the group logs touched by a received batch. A failed write can be
+/// rolled back without copying unrelated (possibly very large) histories.
+#[derive(Debug)]
+pub struct GroupCheckpoint {
+    logs: BTreeMap<String, Option<GroupLog>>,
     outsider_intake: BTreeMap<(String, String), usize>,
 }
 
@@ -261,6 +271,39 @@ impl GroupCoordinator {
             own_card,
             logs: BTreeMap::new(),
             outsider_intake: BTreeMap::new(),
+        }
+    }
+
+    pub fn checkpoint_for_frame(&self, frame: &GroupFrame) -> GroupCheckpoint {
+        let ids: BTreeSet<String> = match frame {
+            GroupFrame::Push(event) => std::iter::once(event.group_id.clone()).collect(),
+            GroupFrame::Events(events) => events.iter().map(|e| e.group_id.clone()).collect(),
+            _ => BTreeSet::new(),
+        };
+        GroupCheckpoint {
+            logs: ids
+                .iter()
+                .map(|id| (id.clone(), self.logs.get(id).cloned()))
+                .collect(),
+            outsider_intake: self
+                .outsider_intake
+                .iter()
+                .filter(|((group, _), _)| ids.contains(group))
+                .map(|(key, count)| (key.clone(), *count))
+                .collect(),
+        }
+    }
+
+    pub fn restore_checkpoint(&mut self, checkpoint: GroupCheckpoint) {
+        self.outsider_intake
+            .retain(|(group, _), _| !checkpoint.logs.contains_key(group));
+        self.outsider_intake.extend(checkpoint.outsider_intake);
+        for (id, log) in checkpoint.logs {
+            if let Some(log) = log {
+                self.logs.insert(id, log);
+            } else {
+                self.logs.remove(&id);
+            }
         }
     }
 
@@ -650,14 +693,23 @@ impl GroupCoordinator {
                 continue;
             }
             if !self.is_member(&event.group_id, from) {
-                let n = self
-                    .outsider_intake
-                    .entry((event.group_id.clone(), from.to_owned()))
-                    .or_default();
-                *n += 1;
-                if *n > MAX_OUTSIDER_EVENTS {
+                let key = (event.group_id.clone(), from.to_owned());
+                if !self.outsider_intake.contains_key(&key)
+                    && (self.outsider_intake.len() >= MAX_TRACKED_OUTSIDER_GROUPS
+                        || self
+                            .outsider_intake
+                            .keys()
+                            .filter(|(_, sender)| sender == from)
+                            .count()
+                            >= MAX_OUTSIDER_GROUPS_PER_PEER)
+                {
                     continue;
                 }
+                let n = self.outsider_intake.entry(key).or_default();
+                if *n >= MAX_OUTSIDER_EVENTS {
+                    continue;
+                }
+                *n += 1;
             }
             let is_new = !self.logs.contains_key(&event.group_id);
             let log = self
@@ -683,7 +735,9 @@ impl GroupCoordinator {
                     }
                     // Gossip the news to members the author could not reach (only news that counted: an event that had no
                     // effect is stored, and peers that need it pull it, but it is not spread).
-                    if let Some(s) = log.state().filter(|_| log.is_effective(&event.event_id)) {
+                    if let Some(s) = log.state().filter(|s| {
+                        s.members.contains_key(&own) && log.is_effective(&event.event_id)
+                    }) {
                         for uid in s.members.keys() {
                             if *uid != own && uid != from && *uid != event.actor {
                                 result.outgoing.push(OutgoingFrame {
@@ -720,8 +774,9 @@ impl GroupCoordinator {
             if !member {
                 // Never a member (spam from a contact): forget it. Previously a member: keep it, we were removed.
                 let ever_member = log.all().iter().any(|e| {
-                    (e.kind == EventType::Add && e.target.as_deref() == Some(own.as_str()))
-                        || (e.kind == EventType::Create && e.actor == own)
+                    log.is_effective(&e.event_id)
+                        && ((e.kind == EventType::Add && e.target.as_deref() == Some(own.as_str()))
+                            || (e.kind == EventType::Create && e.actor == own))
                 });
                 if !ever_member {
                     self.logs.remove(&group_id);

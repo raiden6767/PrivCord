@@ -51,7 +51,7 @@ const arbitrate = () => {
 
 const attach = () => {
   const onPointerMove = event => {
-    if (event.pointerType === 'touch') return;
+    if (event.pointerType === 'touch') { field.pointer = null; arbitrate(); return; }
     field.pointer = { x: event.clientX, y: event.clientY };
     arbitrate();
   };
@@ -113,7 +113,8 @@ const Magnet = ({
     const inner = innerRef.current;
     if (!wrapper || !inner) return undefined;
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reduce = reducedMotion?.matches ?? false;
     const current = { x: 0, y: 0, tiltX: 0, tiltY: 0, scale: 1 };
     const velocity = { x: 0, y: 0, tiltX: 0, tiltY: 0, scale: 0 };
     let active = false;
@@ -201,6 +202,13 @@ const Magnet = ({
 
     const entry = { wrapper, settings: settingsRef, reduce, wake, active: false };
     registry.add(entry);
+    const motionChanged = event => {
+      reduce = event.matches;
+      entry.reduce = reduce;
+      arbitrate();
+      wake();
+    };
+    reducedMotion?.addEventListener('change', motionChanged);
     if (!detach) detach = attach();
     wakeRef.current = () => {
       arbitrate();
@@ -209,9 +217,11 @@ const Magnet = ({
 
     return () => {
       cancelAnimationFrame(raf);
+      reducedMotion?.removeEventListener('change', motionChanged);
       wakeRef.current = null;
       registry.delete(entry);
       if (field.owner === entry) field.owner = null;
+      if (registry.size) arbitrate();
       if (!registry.size && detach) {
         detach();
         detach = null;

@@ -103,6 +103,9 @@ class RelaySockets(
             runCatching { ws.cancel() }
         }
         runCatching { old?.close() }
+        http?.connectionPool?.evictAll()
+        http = null
+        pingApplied.clear()
     }
 
     /** All callers hold the socket lock. Open sockets with nothing pending need no timer. */
@@ -202,6 +205,9 @@ class RelaySockets(
     @Synchronized
     fun put(mailbox: String, blob: String, live: Boolean, ttlSec: Int): Boolean {
         val client = rust ?: return false
+        val at = elapsed()
+        waiting.removeAll { it.until <= at }
+        inFlight.entries.removeAll { it.value.until <= at }
         if (waiting.size + inFlight.size >= MAX_PENDING) return false
         if (client.status() == RelayStatus.ERROR || client.status() == RelayStatus.IDLE) return false
         waiting.add(RelayPublication(mailbox, blob, live, ttlSec, elapsed() + PUT_WAIT_MS))
@@ -319,15 +325,17 @@ class RelaySockets(
             return
         }
         val gen = generation.getOrPut(url) { AtomicInteger() }.incrementAndGet()
+        sockets.remove(url)?.cancel()
         val current = { generation[url]?.get() == gen && rust === client }
         val seconds = pingSeconds(elapsed() - lastBlobAt)
         pingApplied[url] = seconds
-        val ws = (http ?: return).newBuilder().pingInterval(seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
+        val transport = http ?: run { pingApplied.remove(url); queue.add(client.socketClosed(url, now())); return }
+        val ws = try { transport.newBuilder().pingInterval(seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(this@RelaySockets) {
-                        if (!current()) return
+                        if (!current() || over) { webSocket.cancel(); return }
                         sockets[url] = webSocket
                         apply(client, client.socketOpened(url, now()))
                         flush(client)
@@ -336,7 +344,7 @@ class RelaySockets(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     synchronized(this@RelaySockets) {
-                        if (current()) apply(client, client.socketMessage(url, text, now()))
+                        if (current() && !over) apply(client, client.socketMessage(url, text, now()))
                     }
                 }
 
@@ -360,6 +368,7 @@ class RelaySockets(
                         if (over || !current()) return
                         over = true
                         sockets.remove(url, webSocket)
+                        pingApplied.remove(url)
                         apply(
                             client,
                             if (status != null) {
@@ -371,8 +380,12 @@ class RelaySockets(
                     }
                 }
             },
-        )
-        sockets[url] = ws
+        ) } catch (_: Exception) {
+            pingApplied.remove(url)
+            queue.add(client.socketClosed(url, now()))
+            return
+        }
+        sockets.put(url, ws)?.let { old -> if (old !== ws) old.cancel() }
     }
 
     private companion object {

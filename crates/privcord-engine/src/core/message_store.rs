@@ -576,11 +576,17 @@ impl super::Core {
     }
 
     /// Every message, whole, in message order (a full snapshot, a backup).
-    pub(super) fn all_rows(&self) -> Vec<StoredMessage> {
+    pub(super) fn all_rows(&self) -> Result<Vec<StoredMessage>, super::ErrorCode> {
         let mut ids: Vec<(&MessageId, &Meta)> = self.messages.iter().collect();
         ids.sort_by(|a, b| compare(*a, *b));
         let ids: Vec<MessageId> = ids.into_iter().map(|(id, _)| id.clone()).collect();
-        self.rows_for(&ids)
+        let rows = self.rows_for(&ids);
+        // Ordinary snapshots are best effort; a backup or initial sync must
+        // never silently mark an incomplete history as exported.
+        if rows.len() != ids.len() {
+            return Err(super::ErrorCode::Storage);
+        }
+        Ok(rows)
     }
 }
 

@@ -1496,17 +1496,30 @@ impl Core {
         }) {
             return Err(ErrorCode::StillInGroup);
         }
-        self.ports.storage.apply(&[
-            StorageOp::Erase(EraseScope::Conversation(ConversationId::Direct(
-                uid.clone(),
-            ))),
+        let conv = ConversationId::Direct(uid.clone());
+        let mut ops = vec![
+            StorageOp::Erase(EraseScope::Conversation(conv.clone())),
             StorageOp::DeleteContact(uid.clone()),
-        ])?;
+            Core::clear_draft_op(uid.as_str()),
+        ];
+        if let Some(op) = self.remove_chat_schedule_op(&conv)? {
+            ops.push(op);
+        }
+        self.ports.storage.apply(&ops)?;
         self.forget_contact_devices(uid);
         self.forget_keys_of_person(uid);
         self.forget_person_state(uid);
         self.forget_owed_reads(uid);
-        self.cancel_chat_transfers(&ConversationId::Direct(uid.clone()));
+        if self
+            .cancel_chat_transfers(&ConversationId::Direct(uid.clone()))
+            .is_err()
+        {
+            self.diag(
+                "error",
+                "removed friend's file checkpoint cleanup failed",
+                "saved checkpoints may remain until cleanup succeeds",
+            );
+        }
         // They know our private inbox: move to a new one and tell everyone else.
         self.rotate_inbox();
         let addrs: Vec<UserId> = self

@@ -148,19 +148,19 @@ impl Wipe<'_> {
                 for p in self.core.peers.values_mut() {
                     p.files.clear();
                 }
-                self.core.drop_all_partials();
+                self.core.drop_all_partials()?;
                 Ok((StepStatus::Erased, None))
             }
             "messages.erase" => {
                 let r = self.storage(StorageOp::Erase(EraseScope::Messages));
-                self.core.drop_all_partials();
+                let cleanup = self.core.drop_all_partials();
                 if r.is_ok() {
                     self.core.messages.clear();
                     self.core.outbox.clear();
                     self.core.reactions.clear();
                     self.core.deleted.clear();
                 }
-                r
+                cleanup.and(r)
             }
             "contacts.erase" => {
                 let r = self.storage(StorageOp::Erase(EraseScope::Contacts));
@@ -173,8 +173,9 @@ impl Wipe<'_> {
                 r
             }
             "attachments.erase" => {
-                self.core.drop_all_partials();
-                self.storage(StorageOp::Erase(EraseScope::Files))
+                let cleanup = self.core.drop_all_partials();
+                let erased = self.storage(StorageOp::Erase(EraseScope::Files));
+                cleanup.and(erased)
             }
             "queues.erase" => {
                 let r = self.storage(StorageOp::Erase(EraseScope::Outbox));
@@ -224,7 +225,7 @@ impl Wipe<'_> {
         };
         match id {
             "conv.transfers.cancel" => {
-                self.core.cancel_chat_transfers(&conv);
+                self.core.cancel_chat_transfers(&conv)?;
                 Ok((StepStatus::Erased, None))
             }
             "conv.messages.erase" => {
@@ -240,6 +241,14 @@ impl Wipe<'_> {
                 let mut ops: Vec<StorageOp> =
                     ids.iter().cloned().map(StorageOp::DeleteMessage).collect();
                 ops.push(StorageOp::Erase(EraseScope::Conversation(conv.clone())));
+                ops.push(Core::clear_draft_op(&conv.storage_key()));
+                if let Some(op) = self
+                    .core
+                    .remove_chat_schedule_op(&conv)
+                    .map_err(|e| e.to_string())?
+                {
+                    ops.push(op);
+                }
                 let r = self
                     .core
                     .ports
@@ -255,19 +264,7 @@ impl Wipe<'_> {
                     }
                     self.forget_messages_where(|c| *c != conv);
                     // The half-written draft is this chat's text too (and it syncs to the other devices).
-                    self.core.forget_draft(&conv.storage_key());
-                    // A message scheduled for this chat would otherwise still go out later (and its text stay here).
-                    let (group, target) = match &conv {
-                        ConversationId::Direct(u) => (false, u.as_str()),
-                        ConversationId::Group(g) => (true, g.as_str()),
-                        ConversationId::Channel(_) => (false, ""),
-                    };
-                    let mut waiting = self.core.scheduled();
-                    let before = waiting.len();
-                    waiting.retain(|s| s.group != group || s.target != target);
-                    if waiting.len() != before {
-                        let _ = self.core.save_scheduled_list(&waiting);
-                    }
+                    self.core.hub.publish(EngineEvent::DraftsChanged);
                 }
                 r
             }

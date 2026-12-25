@@ -724,12 +724,26 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
                 .map_err(rej)?;
             let known: i64 = tx
                 .query_row(
-                    "SELECT count(*) FROM messages WHERE message_id = ?1",
+                    "SELECT count(*) FROM messages WHERE message_id = ?1 AND deleted = 0",
                     params![message_id.as_str()],
                     |r| r.get(0),
                 )
                 .map_err(rej)?;
             if known == 0 {
+                return Err(StorageError::Rejected);
+            }
+            let size_u = u64::try_from(size).map_err(|_| StorageError::Corrupt)?;
+            if size_u == 0 {
+                return Err(StorageError::Rejected);
+            }
+            let expected =
+                i64::try_from(size_u.div_ceil(CHUNK)).map_err(|_| StorageError::Rejected)?;
+            let (count, valid): (i64, i64) = tx.query_row(
+                "SELECT count(*), coalesce(sum(CASE WHEN idx >= 0 AND idx < ?2 AND length(bytes) = min(?3, ?4 - idx * ?3) THEN 1 ELSE 0 END), 0) FROM file_chunks WHERE message_id = ?1",
+                params![message_id.as_str(), expected, CHUNK as i64, size],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ).map_err(rej)?;
+            if count != expected || valid != expected {
                 return Err(StorageError::Rejected);
             }
             // The staged rows become the file's own: nothing is copied.
@@ -873,6 +887,7 @@ fn read_chunks(
     size: u64,
     offset: u64,
     len: usize,
+    allow_sparse: bool,
 ) -> Result<Vec<u8>, StorageError> {
     let end = offset.saturating_add(len as u64).min(size);
     let mut out = Vec::with_capacity(usize::try_from(end.saturating_sub(offset)).unwrap_or(0));
@@ -899,12 +914,16 @@ fn read_chunks(
                     .map_err(unavailable)?;
                 let from = usize::try_from(within).map_err(|_| StorageError::Rejected)?;
                 let have = blob.len().saturating_sub(from).min(n);
+                if have != n && !allow_sparse {
+                    return Err(StorageError::Corrupt);
+                }
                 let mut piece = vec![0u8; have];
                 blob.read_at_exact(&mut piece, from).map_err(unavailable)?;
                 out.extend_from_slice(&piece);
                 out.resize(out.len() + (n - have), 0);
             }
-            None => out.resize(out.len() + n, 0),
+            None if allow_sparse => out.resize(out.len() + n, 0),
+            None => return Err(StorageError::Corrupt),
         }
         at += n as u64;
     }
@@ -1161,7 +1180,14 @@ impl Storage for SqliteStorage {
                 if size > MAX_WHOLE_READ {
                     return Ok(None);
                 }
-                read_chunks(&conn, id, size, 0, usize::try_from(size).unwrap_or(0))?
+                read_chunks(
+                    &conn,
+                    id,
+                    size,
+                    0,
+                    usize::try_from(size).unwrap_or(0),
+                    false,
+                )?
             }
         };
         Ok(Some(StoredFile {
@@ -1178,8 +1204,8 @@ impl Storage for SqliteStorage {
         offset: u64,
         len: usize,
     ) -> Result<Option<Vec<u8>>, StorageError> {
-        let size: Option<Option<i64>> = self
-            .lock()
+        let conn = self.lock();
+        let size: Option<Option<i64>> = conn
             .query_row(
                 "SELECT size FROM files WHERE message_id = ?1",
                 params![id.as_str()],
@@ -1189,11 +1215,19 @@ impl Storage for SqliteStorage {
             .map_err(unavailable)?;
         match size {
             None => Ok(None),
-            Some(None) => self.read_blob("files", id, offset, len),
-            Some(Some(size)) => {
-                let conn = self.lock();
-                read_chunks(&conn, id, u64::try_from(size).unwrap_or(0), offset, len).map(Some)
+            Some(None) => {
+                drop(conn);
+                self.read_blob("files", id, offset, len)
             }
+            Some(Some(size)) => read_chunks(
+                &conn,
+                id,
+                u64::try_from(size).map_err(|_| StorageError::Corrupt)?,
+                offset,
+                len,
+                false,
+            )
+            .map(Some),
         }
     }
 
@@ -1275,55 +1309,65 @@ impl Storage for SqliteStorage {
             .map_err(unavailable)?;
         match size {
             None => Ok(None),
-            Some(size) => {
-                read_chunks(&conn, id, u64::try_from(size).unwrap_or(0), offset, len).map(Some)
-            }
+            Some(size) => read_chunks(
+                &conn,
+                id,
+                u64::try_from(size).map_err(|_| StorageError::Corrupt)?,
+                offset,
+                len,
+                true,
+            )
+            .map(Some),
         }
     }
 
     fn part_drop(&self, id: &MessageId) -> Result<(), StorageError> {
         let conn = self.lock();
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(unavailable)?;
+        tx.execute(
             "DELETE FROM file_stage WHERE message_id = ?1",
             params![id.as_str()],
         )
         .map_err(unavailable)?;
         // The rows stay if the id is also a stored file's (a part is dropped after it was committed).
-        conn.execute(
+        tx.execute(
             "DELETE FROM file_chunks WHERE message_id = ?1
              AND message_id NOT IN (SELECT message_id FROM files WHERE size IS NOT NULL)",
             params![id.as_str()],
         )
         .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)?;
         reclaim(&conn);
         Ok(())
     }
 
     fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError> {
         let conn = self.lock();
-        let mut stmt = conn
+        let tx = conn.unchecked_transaction().map_err(unavailable)?;
+        let mut stmt = tx
             .prepare_cached("SELECT message_id FROM file_stage")
             .map_err(unavailable)?;
         let ids: Vec<String> = stmt
             .query_map([], |r| r.get(0))
             .map_err(unavailable)?
-            .filter_map(Result::ok)
-            .collect();
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(unavailable)?;
         drop(stmt);
         for id in ids {
             if !keep.iter().any(|k| k.as_str() == id) {
-                conn.execute("DELETE FROM file_stage WHERE message_id = ?1", params![id])
+                tx.execute("DELETE FROM file_stage WHERE message_id = ?1", params![id])
                     .map_err(unavailable)?;
             }
         }
         // Rows that belong to neither a file being received nor a stored file (left by a crash, or by a message that was
         // deleted) go too.
-        conn.execute(
+        tx.execute(
             "DELETE FROM file_chunks WHERE message_id NOT IN (SELECT message_id FROM file_stage)
              AND message_id NOT IN (SELECT message_id FROM files WHERE size IS NOT NULL)",
             [],
         )
         .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)?;
         reclaim(&conn);
         Ok(())
     }

@@ -158,6 +158,10 @@ fn android_chat_windows_only_load_history_for_the_selected_chat() {
         .unwrap();
     a.send_message(own.clone(), "old note".into(), None)
         .unwrap();
+    // Chat ordering uses the sender's millisecond timestamp, then message ID.
+    // This test is about paging, not the deterministic tie-break for two
+    // messages created in the same millisecond.
+    std::thread::sleep(std::time::Duration::from_millis(10));
     a.send_message(own.clone(), "new note".into(), None)
         .unwrap();
     a.send_message(friend.clone(), "hello friend".into(), None)

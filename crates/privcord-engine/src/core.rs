@@ -113,25 +113,6 @@ fn over_storage_cap(stored: u64, offered: usize) -> bool {
     stored.saturating_add(offered as u64) > MAX_STORED_FILE_BYTES
 }
 
-#[cfg(test)]
-mod storage_cap_tests {
-    use super::{free_space_needed, over_storage_cap, MAX_STORED_FILE_BYTES};
-
-    #[test]
-    fn a_file_needs_its_size_an_eighth_over_and_a_margin() {
-        assert_eq!(free_space_needed(0), 64 << 20);
-        assert_eq!(free_space_needed(800), 800 + 100 + (64 << 20));
-        assert!(free_space_needed(usize::MAX) >= u64::MAX / 2);
-    }
-
-    #[test]
-    fn an_offer_that_would_pass_the_cap_is_turned_away() {
-        assert!(!over_storage_cap(0, 1_000_000));
-        assert!(!over_storage_cap(MAX_STORED_FILE_BYTES - 10, 10));
-        assert!(over_storage_cap(MAX_STORED_FILE_BYTES - 10, 11));
-        assert!(over_storage_cap(u64::MAX, 1));
-    }
-}
 const PQ_SETUP_MS: i64 = 10_000;
 /// A link that is open but whose own handshake never finishes (the other side froze, does not know us, or dropped our hello)
 /// is dropped after this long, so it cannot hold one of the few dial slots for ever.
@@ -731,7 +712,7 @@ impl Core {
     }
 
     fn require_live(&self) -> Result<(), ErrorCode> {
-        if self.shut_down {
+        if self.shut_down || self.removed_here() {
             Err(ErrorCode::ShuttingDown)
         } else {
             Ok(())
@@ -1693,11 +1674,23 @@ impl Core {
             _ => return,
         };
         // Only the person we sent it to may acknowledge it.
-        let ours = self.is_ours_to(&id, who);
+        let ours = self.is_ours_to(&id, who)
+            || self.messages.meta(&id).is_some_and(|m| {
+                Some(&m.sender_id) == self.uid.as_ref()
+                    && matches!(&m.conversation, ConversationId::Group(_))
+                    && self.has_group_receipt_from(&id, who)
+            });
         if !ours {
             return;
         }
-        self.record_receipt(&id, peer, state == DeliveryState::Read);
+        let Ok(receipt_op) = self.receipt_update_op(&id, peer, state == DeliveryState::Read) else {
+            self.diag(
+                "error",
+                "delivery receipt could not be saved",
+                "the queued message will be retried",
+            );
+            return;
+        };
         let Some(current) = self.messages.meta(&id).map(|m| m.delivery_state) else {
             return;
         };
@@ -1716,7 +1709,7 @@ impl Core {
         // The first READ sets the time; a later one (another device, a resent receipt) keeps it.
         let read_at =
             (next == DeliveryState::Read && current != DeliveryState::Read).then(|| self.now());
-        let ops = [
+        let mut ops = vec![
             StorageOp::SetDelivery {
                 id: id.clone(),
                 state: next,
@@ -1727,6 +1720,9 @@ impl Core {
                 recipient: who.clone(),
             },
         ];
+        if let Some(op) = receipt_op {
+            ops.push(op);
+        }
         if self.ports.storage.apply(&ops).is_err() {
             return;
         }
@@ -1975,6 +1971,23 @@ impl Core {
         Some(frames)
     }
 
+    /// A queued message must still be authorized for this recipient at the
+    /// moment it leaves the device, even if persisting an outbox prune failed.
+    pub(super) fn outbox_recipient_allowed(&self, id: &MessageId, recipient: &UserId) -> bool {
+        self.messages
+            .meta(id)
+            .is_some_and(|row| match &row.conversation {
+                ConversationId::Direct(peer) => peer == recipient && self.may_start_direct(peer),
+                ConversationId::Group(group) => self.groups.as_ref().is_some_and(|g| {
+                    self.uid
+                        .as_ref()
+                        .is_some_and(|own| g.is_member(group.as_str(), own.as_str()))
+                        && g.is_member(group.as_str(), recipient.as_str())
+                }),
+                ConversationId::Channel(_) => false,
+            })
+    }
+
     fn flush(&mut self, peer: &UserId) {
         let who = Self::person_of(peer);
         if !self.peers.get(peer).is_some_and(Peer::ready) {
@@ -1996,6 +2009,9 @@ impl Core {
             return;
         }
         for entry in due {
+            if !self.outbox_recipient_allowed(&entry.message_id, &entry.recipient) {
+                continue;
+            }
             let Some(row) = self.messages.meta(&entry.message_id) else {
                 continue;
             };
@@ -2225,6 +2241,12 @@ impl Core {
         if self.shut_down {
             return;
         }
+        // A revocation loaded from disk or learned between ticks is acted on
+        // before any queued message, direct link or mailbox work.
+        if self.removed_here() {
+            self.tick_removals();
+            return;
+        }
         let now = self.now();
         // A wall-clock correction must not strand timers in the future. Keep
         // offer ordering separate: the remote side remembers our last stamp.
@@ -2318,6 +2340,9 @@ impl Core {
         // Before the store-and-forward pass: a message's sync copy goes up no later than the message does.
         self.tick_sync();
         self.tick_removals();
+        if self.removed_here() {
+            return;
+        }
         self.tick_scheduled();
         // Before the check below: a new device that is being linked has no account yet, and its offer still runs out
         // (and its request is posted again) on this tick.
@@ -2426,30 +2451,31 @@ impl Core {
         };
         let mut coordinator = GroupCoordinator::new(uid.as_str(), own_card);
         if let Some(bytes) = self.ports.storage.kv(KV_GROUPS)? {
-            if let Ok(saved) = serde_json::from_slice::<BTreeMap<String, Vec<Value>>>(&bytes) {
-                coordinator.load(&saved);
-                // A group we are no longer in under our v2 id (its history may still half-load) counts as gone.
-                let live = coordinator
-                    .my_groups()
-                    .into_iter()
-                    .map(|g| g.group_id.clone())
-                    .collect();
-                self.remember_legacy_groups(&saved, &live);
-            }
+            let saved = serde_json::from_slice::<BTreeMap<String, Vec<Value>>>(&bytes)
+                .map_err(|_| ErrorCode::Storage)?;
+            coordinator.load(&saved);
+            // A group we are no longer in under our v2 id (its history may still half-load) counts as gone.
+            let live = coordinator
+                .my_groups()
+                .into_iter()
+                .map(|g| g.group_id.clone())
+                .collect();
+            self.remember_legacy_groups(&saved, &live);
         }
         self.groups = Some(coordinator);
         Ok(())
     }
 
-    fn persist_groups(&mut self) -> Result<(), ErrorCode> {
+    fn persist_groups(&mut self, mut extra: Vec<StorageOp>) -> Result<(), ErrorCode> {
         let Some(g) = self.groups.as_ref() else {
             return Ok(());
         };
         let value = serde_json::to_vec(&g.export()).map_err(|_| ErrorCode::Storage)?;
-        self.ports.storage.apply(&[StorageOp::SetKv {
+        extra.push(StorageOp::SetKv {
             key: KV_GROUPS.into(),
             value,
-        }])?;
+        });
+        self.ports.storage.apply(&extra)?;
         Ok(())
     }
 
@@ -2473,15 +2499,25 @@ impl Core {
     }
 
     /// Save what a group operation changed, tell members, add the people it introduced and publish the news.
-    fn finish_group_result(&mut self, result: GroupResult) -> Result<(), ErrorCode> {
+    fn finish_group_result(
+        &mut self,
+        result: GroupResult,
+        previous: Option<GroupCoordinator>,
+        extra: Vec<StorageOp>,
+    ) -> Result<(), ErrorCode> {
         // Write only when something changed: a plain "here is what I have" must not touch the disk.
         let changed =
             !(result.changed.is_empty() && result.joined.is_empty() && result.left.is_empty());
-        let saved = if changed {
-            self.persist_groups()
-        } else {
-            Ok(())
-        };
+        if changed || !extra.is_empty() {
+            if let Err(error) = self.persist_groups(extra) {
+                // No gossip, contact additions or outbox pruning on a failed
+                // group write. Restore the exact pre-operation state.
+                if let Some(previous) = previous {
+                    self.groups = Some(previous);
+                }
+                return Err(error);
+            }
+        }
         if changed {
             self.prune_group_outbox(result.changed.iter().chain(result.left.iter()));
         }
@@ -2513,7 +2549,7 @@ impl Core {
             self.connect_group_members(result.changed.iter().chain(result.joined.iter()));
         }
         self.release_pending_group();
-        saved
+        Ok(())
     }
 
     /// Stop owing group messages to people who are no longer in the group (to anyone, once we are out): otherwise they
@@ -2657,6 +2693,7 @@ impl Core {
         let Some(groups) = self.groups.as_mut() else {
             return;
         };
+        let previous = groups.checkpoint_for_frame(&frame);
         let result = groups.handle(
             peer.as_str(),
             &frame,
@@ -2665,7 +2702,11 @@ impl Core {
                 trusted: None,
             },
         );
-        let _ = self.finish_group_result(result);
+        if self.finish_group_result(result, None, Vec::new()).is_err() {
+            if let Some(groups) = self.groups.as_mut() {
+                groups.restore_checkpoint(previous);
+            }
+        }
     }
 
     pub fn create_group(&mut self, name: &str, members: &[UserId]) -> Result<String, ErrorCode> {
@@ -2684,10 +2725,15 @@ impl Core {
         let Some(groups) = self.groups.as_mut() else {
             return Err(ErrorCode::NoIdentity);
         };
-        let (group_id, result) = groups
-            .create_group(&author, name, &cards, now)
-            .map_err(|e| Self::group_error(&e))?;
-        self.finish_group_result(result)?;
+        let previous = groups.clone();
+        let (group_id, result) = match groups.create_group(&author, name, &cards, now) {
+            Ok(result) => result,
+            Err(error) => {
+                self.groups = Some(previous);
+                return Err(Self::group_error(&error));
+            }
+        };
+        self.finish_group_result(result, Some(previous), Vec::new())?;
         Ok(group_id)
     }
 
@@ -2704,10 +2750,15 @@ impl Core {
         let Some(groups) = self.groups.as_mut() else {
             return Err(ErrorCode::NoIdentity);
         };
-        let result = groups
-            .add_member(&author, group_id, &card, now)
-            .map_err(|e| Self::group_error(&e))?;
-        self.finish_group_result(result)
+        let previous = groups.clone();
+        let result = match groups.add_member(&author, group_id, &card, now) {
+            Ok(result) => result,
+            Err(error) => {
+                self.groups = Some(previous);
+                return Err(Self::group_error(&error));
+            }
+        };
+        self.finish_group_result(result, Some(previous), Vec::new())
     }
 
     pub fn remove_group_member(&mut self, group_id: &str, uid: &UserId) -> Result<(), ErrorCode> {
@@ -2722,14 +2773,25 @@ impl Core {
         let Some(groups) = self.groups.as_mut() else {
             return Err(ErrorCode::NoIdentity);
         };
-        let result = groups
-            .remove_member(&author, group_id, uid.as_str(), now)
-            .map_err(|e| Self::group_error(&e))?;
-        self.finish_group_result(result)
+        let previous = groups.clone();
+        let result = match groups.remove_member(&author, group_id, uid.as_str(), now) {
+            Ok(result) => result,
+            Err(error) => {
+                self.groups = Some(previous);
+                return Err(Self::group_error(&error));
+            }
+        };
+        self.finish_group_result(result, Some(previous), Vec::new())
     }
 
     pub fn leave_group(&mut self, group_id: &str) -> Result<(), ErrorCode> {
         self.require_live()?;
+        let conv =
+            ConversationId::Group(GroupId::new(group_id).map_err(|_| ErrorCode::NoSuchGroup)?);
+        let mut extra = vec![Core::clear_draft_op(group_id)];
+        if let Some(op) = self.remove_chat_schedule_op(&conv)? {
+            extra.push(op);
+        }
         let now = self.now();
         let author = Self::group_author(
             self.uid.as_ref(),
@@ -2740,18 +2802,18 @@ impl Core {
         let Some(groups) = self.groups.as_mut() else {
             return Err(ErrorCode::NoIdentity);
         };
-        let result = groups
-            .leave(&author, group_id, now)
-            .map_err(|e| Self::group_error(&e))?;
-        // A group we have left has no pin, archive, silence or mute any more, and no message waiting to go to it.
+        let previous = groups.clone();
+        let result = match groups.leave(&author, group_id, now) {
+            Ok(result) => result,
+            Err(error) => {
+                self.groups = Some(previous);
+                return Err(Self::group_error(&error));
+            }
+        };
+        self.finish_group_result(result, Some(previous), extra)?;
+        // Clear the display preferences only after the leave was durable.
         self.forget_chat_prefs(group_id);
-        let mut waiting = self.scheduled();
-        let before = waiting.len();
-        waiting.retain(|s| !s.group || s.target != group_id);
-        if waiting.len() != before {
-            let _ = self.save_scheduled_list(&waiting);
-        }
-        self.finish_group_result(result)
+        Ok(())
     }
 
     pub fn rename_group(&mut self, group_id: &str, name: &str) -> Result<(), ErrorCode> {
@@ -2766,10 +2828,15 @@ impl Core {
         let Some(groups) = self.groups.as_mut() else {
             return Err(ErrorCode::NoIdentity);
         };
-        let result = groups
-            .rename(&author, group_id, name, now)
-            .map_err(|e| Self::group_error(&e))?;
-        self.finish_group_result(result)
+        let previous = groups.clone();
+        let result = match groups.rename(&author, group_id, name, now) {
+            Ok(result) => result,
+            Err(error) => {
+                self.groups = Some(previous);
+                return Err(Self::group_error(&error));
+            }
+        };
+        self.finish_group_result(result, Some(previous), Vec::new())
     }
 
     /// Write to a group: stored once, with one outbox entry per other member, each sent when that member's link is up.
@@ -3335,6 +3402,17 @@ impl Core {
         // The same file offered again while it is arriving (the sender's retry timer ran out) is not a new start: say where
         // we are and carry on. Otherwise start from what an earlier try left (nothing if there is none).
         let continuing = self.peers.get(peer).is_some_and(|p| p.files.holds(&offer));
+        // Several devices of one account can offer the same id. The staging
+        // file is keyed by message id, so two assemblers must never write it.
+        if self
+            .peers
+            .iter()
+            .any(|(address, p)| address != peer && p.files.active_offer(&id).is_some())
+        {
+            self.decline(peer, &id, DeclineReason::Busy);
+            return;
+        }
+
         // A contact cannot fill the disk: past a total of files kept on this device, new offers are declined.
         // Past the cap, or a disk with no room for it: the wire says "too large" (older apps know no other reason), but the
         // person here is told it is their room that ran out: they would otherwise never learn why a friend's file did not
@@ -3524,6 +3602,20 @@ impl Core {
             return;
         }
         let who = &Self::person_of(peer);
+        let permitted = match &offer.group_id {
+            None => self
+                .contacts
+                .get(who)
+                .is_some_and(|c| accepts_direct(c.stored.trust, self.group_only)),
+            Some(group) => self.groups.as_ref().is_some_and(|g| {
+                matches!(g.check_message(who.as_str(), group), MessageVerdict::Ok)
+            }),
+        };
+        if !permitted {
+            let _ = self.ports.storage.part_drop(&offer.message_id);
+            self.decline(peer, &offer.message_id, DeclineReason::DirectNotAccepted);
+            return;
+        }
         let conversation = match &offer.group_id {
             None => ConversationId::Direct(who.clone()),
             Some(g) => match GroupId::new(g.as_str()) {
@@ -4324,4 +4416,24 @@ fn id_is_from(id: &MessageId, author: &UserId) -> bool {
     id.as_str()
         .strip_prefix(author_tag(author).as_str())
         .is_some_and(|rest| rest.starts_with('-'))
+}
+
+#[cfg(test)]
+mod storage_cap_tests {
+    use super::{free_space_needed, over_storage_cap, MAX_STORED_FILE_BYTES};
+
+    #[test]
+    fn a_file_needs_its_size_an_eighth_over_and_a_margin() {
+        assert_eq!(free_space_needed(0), 64 << 20);
+        assert_eq!(free_space_needed(800), 800 + 100 + (64 << 20));
+        assert!(free_space_needed(usize::MAX) >= u64::MAX / 2);
+    }
+
+    #[test]
+    fn an_offer_that_would_pass_the_cap_is_turned_away() {
+        assert!(!over_storage_cap(0, 1_000_000));
+        assert!(!over_storage_cap(MAX_STORED_FILE_BYTES - 10, 10));
+        assert!(over_storage_cap(MAX_STORED_FILE_BYTES - 10, 11));
+        assert!(over_storage_cap(u64::MAX, 1));
+    }
 }
