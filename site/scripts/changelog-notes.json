@@ -1,4 +1,48 @@
 {
+  "466ea9f": [
+    {
+      "title": "Recover from interrupted connections",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "WebRTC and Bluetooth connections retire stale callbacks and queued frames safely, retry failed setup and respect current network policy. Android LAN connections now enforce a total handshake timeout and stop on policy changes.",
+      "why": "A replaced or stalled connection should not interfere with a newer working one."
+    },
+    {
+      "title": "Keep attachment transfers consistent",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Resumable files validate their checkpoints, preserve valid partial data, enforce transfer limits and avoid committing incomplete attachments. Revoked group membership and privacy changes also stop queued transfers.",
+      "why": "Interrupted transfers should resume accurately without corrupting files or sending to the wrong recipients."
+    },
+    {
+      "title": "Protect chat history and account state",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "fix"
+      ],
+      "changed": "Scheduled messages, group updates, receipts, draft changes and erasure use stronger storage consistency. Device revocation is checked on restart and before further account activity, with failed erasure retried.",
+      "why": "A storage failure or restart should not silently lose state or revive canceled activity."
+    },
+    {
+      "title": "Restore the magnetic download button",
+      "areas": [
+        "website",
+        "fix"
+      ],
+      "changed": "The homepage Get PrivCord button gently follows the cursor nearby, with a bounded movement and support for touch, keyboard focus and reduced motion.",
+      "why": "The familiar hover interaction is back without interfering with accessible navigation."
+    }
+  ],
   "privcord-connection-credits-dec23": [
     {
       "title": "Maintain consistent public credits",
