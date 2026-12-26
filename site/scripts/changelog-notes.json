@@ -1,4 +1,12 @@
 {
+  "92b0ff9": [
+    {
+      "title": "Nearby BitChat works with smaller Bluetooth writes",
+      "areas": ["Android"],
+      "changed": "Nearby BitChat divides oversized Bluetooth packets into complete BitChat fragments and reassembles incoming public fragments per connection.",
+      "why": "Discovery and private messaging can work on links with smaller negotiated Bluetooth write limits."
+    }
+  ],
   "location-channels": [
     {
       "title": "Location channels",
