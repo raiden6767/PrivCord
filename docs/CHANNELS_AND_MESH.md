@@ -21,6 +21,21 @@ the same name is in the same room. There is no owner, no member list and no hist
   new identities. Keep this in mind before treating a public channel as safe.
 * Up to 8 channels at a time on one device (each keeps its own relay connection).
 
+## Location channels
+
+In **Public channels**, use **Location channels** to join a public room with a 3–5 character geohash.
+The Android app can suggest a local area, district and region after you request an approximate network
+location. It derives the codes on the device and discards the coordinates. Android and desktop both
+support joining by code without requesting location. Room names are stored as `area-<code>`. Other
+participants can infer the room's approximate location and see the signing identity on each post.
+
+Area rooms use the same public channel service and Android Bluetooth mesh as named rooms. Over an
+established, authenticated PrivCord WebRTC connection, the app also sends a post to a contact who has
+posted in that room within the past 30 minutes and the last 64 locally stored messages. The same
+signed post can arrive over multiple routes and appears once. Joining an area doesn't open WebRTC
+connections to strangers. PrivCord area rooms have their own address space. BitChat geohash rooms
+use separate relays and wire formats. The location picker is hidden in Private Network mode.
+
 ## Bluetooth mesh (Android)
 
 With the mesh on (Settings > Connection), a phone advertises and scans for other phones running the mesh and keeps up
@@ -52,5 +67,5 @@ to 5 Bluetooth links to strangers. Messages are passed along:
   simulation: chains, rings with loops, a random 30-phone network, hop limit, carry and expiry, flooding limits.
 * The radio (`AndroidMeshRadio.kt`) is **compiled but never run on a real phone**. Expect to find bugs when two
   phones first connect (GATT quirks differ across devices). It only runs if you turn the mesh on.
-* Windows cannot take part in the Bluetooth mesh (the desktop app can only scan), so on Windows channels use the
-  internet relays only.
+* Windows cannot take part in the Bluetooth mesh (the desktop app can only scan), so Windows channels use the
+  internet relays. Area rooms can also use established WebRTC contact links.

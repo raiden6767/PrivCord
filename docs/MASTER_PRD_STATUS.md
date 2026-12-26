@@ -13,7 +13,7 @@ The [master PRD](MASTER_PRD_000-003.md) defines this milestone. PrivCord2 is the
 
 The candidate imports 33 upstream source commits through `13a0a67` with source commit references. They cover sync durability, device/media readiness, resumable transfers, storage failure handling, backup behavior, and platform queue and reconnect fixes. The upstream release workflow and subsequent publication and maintainer metadata updates remain outside the native reliability port.
 
-The imported application, crate and protocol directories matched the original source baseline before these ports. PrivCord2 uses `main` as the default branch. Published client download links in the README refer to the original PrivCord repository.
+The imported application, crate and protocol directories matched the original source baseline before these ports. PrivCord2 uses `main` as the default branch. The README links to the verified PrivCord2 test prerelease and original PrivCord stable downloads.
 
 | Workstream | Branches brought together | Review evidence at the audited heads |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Prior checks are evidence for their own branch heads. The combined tree requires
 | 000 §3.1 | Repository tips and source range above. [Native risks](KNOWN_LIMITATIONS.md), [security audit](../AUDIT.md), [architecture](ARCHITECTURE.md), [licenses](../LICENSE) and [dependency rules](../deny.toml) | Independent security review and cross-platform release evidence |
 | 000 §§3.2–3.3 | Upstream commits, one tip per cumulative stack, separate delivery/admission heads, regenerated Kotlin bindings and migration map | Combined CI and native packaged-host, emulator and device regression checks |
 | 001 §5.1 | Rust adapter boundary, protocol-scoped model, and an opt-in BitChat public adapter with a bounded Android UniFFI packet interface, per-link BLE frame assembly, Android GATT integration for an explicit foreground public room and a dedicated Android Keystore slot. [Interop audit](INTEROPERABILITY.md) | Physical-device GATT, room delivery and identity lifecycle validation |
-| 001 §5.2 A–D | Reviewed official source revisions and licenses, signed BitChat public codec, bounded peer pinning and duplicate suppression, authenticated Noise XX private transport, a Rust host interface for directed BLE routing, an experimental Android private inbox, and encrypted delivery receipts verified on simulated links | Official-client discovery, reconnect and encrypted one-to-one delivery tests, bounded mesh and external Nostr envelopes |
+| 001 §5.2 A–D | Reviewed official source revisions and licenses, signed BitChat public codec, bounded peer pinning and duplicate suppression, authenticated Noise XX private transport, a Rust host interface for directed BLE routing, an experimental Android private inbox, encrypted delivery receipts verified on simulated links, bounded routed packet receive, and an optional Nostr private text adapter with in-memory tests | Official-client discovery, reconnect and encrypted one-to-one delivery tests, BitChat mesh forwarding, and a native Nostr relay host |
 | 001 §§5.3–5.4 | Native product remains on the existing engine. External messaging is unshipped. | Capability-gated UI and bidirectional tests against official Android and Apple builds |
 | 002 §6.1 | Shared policy for Automatic, Bluetooth Only, Offline Only, Internet Only and Battery Saver. Versioned settings carry restrictive legacy modes. Unknown or unreadable saved policy suspends internet and LAN startup. Saved-server HTTP discovery and app update entry points observe restrictive modes. | Installed older-build downgrade, rapid switching, independent background traffic and packet capture |
 | 002 §6.2 | Persisted per-recipient outbox, 4,096-entry admission, authenticated ACK handling, bounded retry delay, seven-day expiry for newly queued direct and group texts and files, queued text cancellation, outgoing file cancellation on Android and desktop, distinct, retryable expiry and file cancellation statuses on Android and desktop, and a shared 8 GiB budget for retained files and reserved partial transfers. [Admission](OUTBOX_CAPACITY.md) · [Recovery](DELIVERY_RECOVERY.md) | Native-device disk measurements and partial delivery drills on physical hardware |
@@ -57,6 +57,20 @@ The [test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-
 Offline Only writes a Bluetooth Only fallback for older clients and keeps local LAN eligibility in the versioned setting. Battery Saver writes an Internet Only fallback for older clients. Existing unversioned settings remain readable on the candidate. For a rollback, use a reader that understands the restrictive legacy modes. The fallback applies to settings saved by the candidate. Android and desktop request handling checks the current mode before each new discovery request. A mode transition can occur while a previously started HTTP request is in flight. Android and Windows apply the same policy before starting public update checks and downloads. Android stops the download at the next read boundary when the policy changes. Android also pauses UnifiedPush registration, configuration export and wake delivery while public internet routes are disabled. Previously registered distributors and operator relays have their own state. In-progress requests and external push traffic still need packet-capture coverage.
 
 The desktop and Android app settings enable store-and-forward by default and pass their effective mode to the engine. The Rust settings parser has a separate default of false. Existing persisted values remain authoritative for each app. Consent and effective behavior after restore, older tray startup and missing preferences need a dedicated parity review.
+
+## Current test candidate
+
+The [v0.1.10 test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-e8a43ab)
+packages `e8a43ab`. Both Android APK signatures and their published SHA-256 checksums were verified.
+The signed Android builds, unsigned Windows installer, Linux packages and four server binaries
+correspond to the green source CI. All eleven entries in the release checksum manifest match the
+downloaded files. The APKs still need official BitChat and physical-device acceptance.
+[Source CI](https://github.com/raiden6767/PrivCord2/actions/runs/51950185499)
+
+Native location channels add coarse area codes and an authenticated direct WebRTC path for recent
+room participants who already have a contact connection. A controlled Rust test covers a direct
+exchange after discovery through the channel service and excludes a contact in another area.
+[Location channel guide](CHANNELS_AND_MESH.md#location-channels)
 
 ## Combined validation
 

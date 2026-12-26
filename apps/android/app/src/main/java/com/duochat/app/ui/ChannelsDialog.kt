@@ -1,5 +1,9 @@
 package com.duochat.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,18 +18,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.duochat.app.data.ChannelView
+import com.duochat.app.data.locationChannelName
+import com.duochat.app.data.nearbyLocationAreas
 
 private val SUGGESTIONS = listOf("general", "random", "help", "news", "music", "tech")
 
@@ -39,10 +47,30 @@ fun ChannelsDialog(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenBitChat: (() -> Unit)? = null,
+    locationChannelsAllowed: Boolean = true,
 ) {
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var areaCode by remember { mutableStateOf("") }
+    var nearby by remember { mutableStateOf(emptyList<String>()) }
+    var locating by remember { mutableStateOf(false) }
+    var locationStatus by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && locationChannelsAllowed) locating = true
+        else locationStatus = "Enter an area code to join without location access."
+    }
+    LaunchedEffect(locating, locationChannelsAllowed) {
+        if (!locationChannelsAllowed) {
+            nearby = emptyList()
+            locating = false
+        } else if (locating) {
+            nearby = nearbyLocationAreas(context)
+            locationStatus = if (nearby.isEmpty()) "Couldn't find a nearby area. You can enter an area code." else null
+            locating = false
+        }
+    }
 
     fun join(raw: String) {
         if (busy) return
@@ -72,6 +100,36 @@ fun ChannelsDialog(
                 Spacer(Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SUGGESTIONS.forEach { s -> AssistChip(onClick = { join(s) }, label = { Text("#$s") }) }
+                }
+                if (locationChannelsAllowed) {
+                    Spacer(Modifier.height(14.dp))
+                    Text("Location channels", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Public rooms by approximate area. Joining shares a room code. Coordinates stay on this device.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(enabled = !locating && !busy, onClick = {
+                        locationStatus = null
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+                            == PackageManager.PERMISSION_GRANTED
+                        ) locating = true else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }) { Text(if (locating) "Finding nearby areas…" else "Find nearby areas") }
+                    nearby.forEachIndexed { index, code ->
+                        val label = listOf("Local area", "District", "Region")[index]
+                        TextButton(enabled = !busy, onClick = { join("area-$code") }) { Text("$label · $code") }
+                    }
+                    DuoTextField(
+                        value = areaCode, onValueChange = { areaCode = it.take(12); locationStatus = null },
+                        label = { Text("Area code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(enabled = !busy && areaCode.isNotBlank(), onClick = {
+                        val area = locationChannelName(areaCode)
+                        if (area != null) join(area)
+                        else locationStatus = "Enter a geohash with 3 to 5 characters."
+                    }) { Text("Join area") }
+                    locationStatus?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
                 if (channels.isNotEmpty()) {

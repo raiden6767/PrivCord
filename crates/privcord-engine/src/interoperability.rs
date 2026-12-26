@@ -1,6 +1,8 @@
 //! Lifecycle and routing for opt-in protocol adapters. The native engine keeps its own runtime.
 
 pub mod bitchat;
+#[cfg(feature = "external-nostr")]
+pub mod nostr;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;

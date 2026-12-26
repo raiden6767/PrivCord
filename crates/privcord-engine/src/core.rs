@@ -31,7 +31,7 @@ use privcord_domain::{
     signaling::PutKind,
 };
 use privcord_domain::{
-    channel::normalize_channel_name,
+    channel::{location_channel_code, normalize_channel_name},
     files::{file_chunks, AssembleResult, BeginOutcome, FileAssembler, FileChunk, FileOffer},
     limits::{MAX_STORED_FILE_BYTES, PROTOCOL_VERSION},
     link_policy::{
@@ -1604,6 +1604,15 @@ impl Core {
             }
             Some("gmsg") => self.on_group_message(peer, frame),
             Some("relay_blob") => self.on_relay_blob(peer, frame),
+            Some("location_channel") if self.channel_webrtc_ready(peer) => {
+                if let Some(blob) = frame
+                    .get("blob")
+                    .and_then(Value::as_str)
+                    .and_then(SealedBlob::decode)
+                {
+                    self.accept_channel_blob(&blob, None, Some(peer));
+                }
+            }
             Some("delete") => self.on_delete_frame(&Self::person_of(peer), frame),
             Some("react") => self.on_react_frame(&Self::person_of(peer), frame),
             Some("file_offer") => self.on_file_offer(peer, frame),
@@ -3814,6 +3823,49 @@ impl Core {
         live || stored
     }
 
+    fn channel_webrtc_ready(&self, peer: &UserId) -> bool {
+        self.peers
+            .get(peer)
+            .is_some_and(|link| link.ready() && matches!(link.session, Some(Session::Legacy(_))))
+    }
+
+    /// Share an area post with a connected contact only after a recent authenticated post from them in the same room.
+    fn put_location_channel(&mut self, name: &str, blob: &SealedBlob, now: i64) -> bool {
+        if location_channel_code(name).is_none() {
+            return false;
+        }
+        let conversation = ConversationId::Channel(name.to_owned());
+        let Ok((recent, _)) = self.messages.page(&conversation, None, 64) else {
+            return false;
+        };
+        let since = now.saturating_sub(30 * 60 * 1000);
+        let members: BTreeSet<_> = recent
+            .iter()
+            .filter_map(|id| self.messages.meta(id))
+            .filter(|message| {
+                message.client_created_at >= since
+                    && self.contacts.contains_key(&message.sender_id)
+                    && !self.muted.contains(&message.sender_id)
+            })
+            .map(|message| message.sender_id.clone())
+            .collect();
+        let peers: Vec<_> = self
+            .peers
+            .keys()
+            .filter(|peer| {
+                self.channel_webrtc_ready(peer) && members.contains(&Self::person_of(peer))
+            })
+            .cloned()
+            .collect();
+        let frame =
+            json!({ "v": PROTOCOL_VERSION, "kind": "location_channel", "blob": blob.encode() });
+        let mut sent = false;
+        for peer in peers {
+            sent |= self.send_secure(&peer, &frame);
+        }
+        sent
+    }
+
     /// Write to a channel you joined: sealed, signed, stored, sent through the signaling service and flooded over the
     /// mesh to every neighbour (and carried for neighbours that arrive later). Nobody is told it arrived: a channel is a
     /// broadcast.
@@ -3847,10 +3899,15 @@ impl Core {
         let out = self
             .mesh
             .inject(blob.clone(), u64::try_from(now).unwrap_or(0));
+        let over_webrtc = self.put_location_channel(&name, &blob, now);
         let over_signaling = self.put_channel(&mailbox, &blob);
         // A signaling service is configured but took nothing, and no neighbour can carry it: say so instead of storing a
         // message that nobody will ever get. (With no service configured the mesh may still carry it later.)
-        if self.ports.transport.signal_available() && !over_signaling && out.is_empty() {
+        if self.ports.transport.signal_available()
+            && !over_webrtc
+            && !over_signaling
+            && out.is_empty()
+        {
             return Err(ErrorCode::NoSignaling);
         }
         let conversation = ConversationId::Channel(name);
@@ -3920,7 +3977,7 @@ impl Core {
         let result = self.mesh.handle(&value, link, now);
         self.mesh_send(result.forward);
         if let Some(blob) = result.accepted {
-            self.accept_channel_blob(&blob, Some(result.hops));
+            self.accept_channel_blob(&blob, Some(result.hops), None);
         }
     }
 
@@ -3935,7 +3992,12 @@ impl Core {
 
     /// A sealed blob for one of our channels, from the mesh or from the signaling service: open it, remember who wrote
     /// it, keep it, tell the app. Repeats, our own messages and people we muted are dropped.
-    fn accept_channel_blob(&mut self, blob: &SealedBlob, mesh_hops: Option<u32>) {
+    fn accept_channel_blob(
+        &mut self,
+        blob: &SealedBlob,
+        mesh_hops: Option<u32>,
+        direct_peer: Option<&UserId>,
+    ) {
         let Ok(blob_value) = serde_json::to_value(blob) else {
             return;
         };
@@ -3947,6 +4009,11 @@ impl Core {
         let Some(m) = opened else {
             return;
         };
+        if direct_peer.is_some_and(|peer| {
+            location_channel_code(&m.channel).is_none() || Self::person_of(peer) != m.contact.uid
+        }) {
+            return;
+        }
         let Ok(id) = MessageId::new(privcord_domain::mesh::packet_id(blob)) else {
             return;
         };

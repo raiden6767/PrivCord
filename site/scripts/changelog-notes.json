@@ -1,4 +1,12 @@
 {
+  "location-channels": [
+    {
+      "title": "Location channels",
+      "areas": ["Android", "Desktop"],
+      "changed": "Join public chat rooms by coarse area code. Android can suggest nearby areas on request. Established WebRTC contact connections can carry posts between recent participants.",
+      "why": "People can meet in public area rooms while keeping their coordinates on their device."
+    }
+  ],
   "privcord2-update-feeds": [
     {
       "title": "PrivCord2 update feeds",

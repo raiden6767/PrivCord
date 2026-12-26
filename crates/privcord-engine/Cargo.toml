@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+external-nostr = ["privcord-crypto/external-nostr"]
+
 [dependencies]
 privcord-domain.workspace = true
 privcord-crypto.workspace = true

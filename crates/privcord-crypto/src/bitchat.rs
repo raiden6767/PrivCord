@@ -9,6 +9,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+#[cfg(feature = "external-nostr")]
+pub mod nostr;
 pub mod private;
 
 const ANNOUNCE: u8 = 1;

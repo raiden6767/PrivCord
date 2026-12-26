@@ -45,6 +45,7 @@ import com.duochat.app.ble.AndroidBleEnvironment
 import com.duochat.app.ble.BleAvailability
 import com.duochat.app.ble.BlePermissions
 import com.duochat.app.data.EnginePhase
+import com.duochat.app.data.TransportMode
 import com.duochat.app.ui.AddFriendScreen
 import com.duochat.app.ui.AppViewModel
 import com.duochat.app.ui.ChatScreen
@@ -581,6 +582,7 @@ private fun RootScreen(viewModel: AppViewModel) {
             if (channelsOpen) {
                 com.duochat.app.ui.ChannelsDialog(
                     channels = state.channels,
+                    locationChannelsAllowed = settings.network.transportMode != TransportMode.PRIVATE_NETWORK,
                     onJoin = viewModel::joinChannel,
                     onLeave = { id -> viewModel.leaveChannel(id); if (route == "chat:$id") route = HOME },
                     onOpen = { id -> route = "chat:$id" },

@@ -259,7 +259,7 @@ const PEER_STATE: u8 = 0x21;
 const PEER_STATE_VERSION: u8 = 1;
 
 impl PrivateText {
-    fn encode(&self) -> Option<Vec<u8>> {
+    pub(super) fn encode(&self) -> Option<Vec<u8>> {
         if self.message_id.is_empty() || self.text.is_empty() {
             return None;
         }
@@ -271,7 +271,7 @@ impl PrivateText {
         Some(bytes)
     }
 
-    fn decode(mut bytes: &[u8]) -> Option<Self> {
+    pub(super) fn decode(mut bytes: &[u8]) -> Option<Self> {
         if take(&mut bytes)? != &[PRIVATE_TEXT] {
             return None;
         }

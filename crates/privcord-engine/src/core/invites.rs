@@ -1214,7 +1214,7 @@ impl Core {
         };
         // A message in a public channel we joined, carried by the signaling service.
         if self.channels.values().any(|k| k.mailbox == mailbox) {
-            self.accept_channel_blob(&blob, None);
+            self.accept_channel_blob(&blob, None, None);
             return;
         }
         // Someone answered our words.

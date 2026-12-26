@@ -314,3 +314,94 @@ fn a_public_channel_keeps_only_its_newest_messages() {
         .count();
     assert_eq!(stored, 2_000);
 }
+
+#[test]
+fn area_post_uses_an_authenticated_webrtc_link_to_a_recent_room_author() {
+    use privcord_domain::{privacy::ContactTrust, state::ConnectionPath};
+    use privcord_engine::LinkSecurity;
+    use privcord_ports::testing::SignalOp;
+
+    fn link(a: &mut Node, b: &mut Node) {
+        let alice = a.core.own_uid().unwrap().clone();
+        let bob = b.core.own_uid().unwrap().clone();
+        a.core
+            .add_contact(&b.core.own_card(None).unwrap(), ContactTrust::Verified)
+            .unwrap();
+        b.core
+            .add_contact(&a.core.own_card(None).unwrap(), ContactTrust::Verified)
+            .unwrap();
+        a.transport.set_connected(&bob, true);
+        b.transport.set_connected(&alice, true);
+        a.core
+            .link_up_with(
+                &bob,
+                ConnectionPath::DirectNat,
+                LinkSecurity::TransportEncrypted,
+            )
+            .unwrap();
+        b.core
+            .link_up_with(
+                &alice,
+                ConnectionPath::DirectNat,
+                LinkSecurity::TransportEncrypted,
+            )
+            .unwrap();
+        loop {
+            let (from_a, from_b) = (a.transport.drain(), b.transport.drain());
+            if from_a.is_empty() && from_b.is_empty() {
+                break;
+            }
+            for (_, frame) in from_a {
+                b.core.frame_received(&alice, &frame);
+            }
+            for (_, frame) in from_b {
+                a.core.frame_received(&bob, &frame);
+            }
+        }
+    }
+
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut alice, mut bob, mut carol) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    for node in [&mut alice, &mut bob] {
+        node.core.join_channel("area-u4pru").unwrap();
+    }
+    carol.core.join_channel("area-u4ps").unwrap();
+    link(&mut alice, &mut bob);
+    link(&mut alice, &mut carol);
+    bob.transport.set_signaling(true);
+    bob.core
+        .send_channel_message("area-u4pru", "hello area")
+        .unwrap();
+    for op in bob.transport.drain_signals() {
+        if let SignalOp::Put { mailbox, blob, .. } = op {
+            alice.core.signal_blob(&mailbox, &blob);
+        }
+    }
+    assert_eq!(channel_texts(&alice, "area-u4pru"), ["hello area"]);
+    alice.transport.drain();
+    alice.transport.drain_signals();
+    clock.advance(1);
+    alice
+        .core
+        .send_channel_message("area-u4pru", "WebRTC reply")
+        .unwrap();
+    let alice_uid = alice.core.own_uid().unwrap().clone();
+    let bob_uid = bob.core.own_uid().unwrap().clone();
+    let frames = alice.transport.drain();
+    assert_eq!(frames.len(), 1);
+    for (peer, frame) in frames {
+        assert_eq!(peer, bob_uid);
+        assert!(!frame.contains("WebRTC reply"));
+        bob.core.frame_received(&alice_uid, &frame);
+    }
+    assert_eq!(
+        channel_texts(&bob, "area-u4pru"),
+        ["hello area", "WebRTC reply"]
+    );
+    assert!(alice.transport.drain_signals().is_empty());
+    assert!(channel_texts(&carol, "area-u4ps").is_empty());
+}
