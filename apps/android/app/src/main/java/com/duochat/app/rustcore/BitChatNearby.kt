@@ -85,10 +85,7 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         var accepted = true
         for (packet in session.drainDirectedPackets()) {
             val link = links.entries.firstOrNull { it.value == packet.linkId }?.key
-            val bytes = packet.bytes
-            // Directed v1 frames carry a recipient and have no outer signature.
-            val length = (bytes[12].toUByte().toInt() shl 8) or bytes[13].toUByte().toInt()
-            if (link == null || !radio.sendBitChat(link, bytes.copyOf(30 + length))) accepted = false
+            if (link == null || !radio.sendBitChat(link, packet.bytes)) accepted = false
         }
         return accepted
     }
@@ -96,14 +93,10 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
     private fun broadcast(): Boolean {
         var textQueued = false
         for (packet in session.drainPackets()) {
-            // This sender emits v1. Strip optional wire padding to fit more
-            // links' negotiated MTU. The signed packet itself is unchanged.
-            val length = (packet[12].toUByte().toInt() shl 8) or packet[13].toUByte().toInt()
-            val bytes = packet.copyOf(22 + length + 64)
             val isAnnouncement = packet[1] == 1.toByte()
-            if (isAnnouncement) announcement = bytes
+            if (isAnnouncement) announcement = packet
             for (link in links.keys) {
-                if (radio.sendBitChat(link, bytes) && !isAnnouncement) textQueued = true
+                if (radio.sendBitChat(link, packet) && !isAnnouncement) textQueued = true
             }
         }
         return textQueued

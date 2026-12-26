@@ -965,6 +965,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_privcord_ffi_checksum_func_server_verify_proof(
     ): Int
+    external fun uniffi_privcord_ffi_checksum_func_bitchat_gatt_frames(
+    ): Int
     external fun uniffi_privcord_ffi_checksum_method_gametransportcallbacks_send_game_binary(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_legacydecryptor_decrypt_text(
@@ -1737,6 +1739,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_privcord_ffi_fn_func_server_verify_proof(`key`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`sig`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_privcord_ffi_fn_func_bitchat_gatt_frames(`packet`: RustBuffer.ByValue,`limit`: Short,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_privcord_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_privcord_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1881,6 +1885,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_func_server_verify_proof() and 0xFFFF) != 6171) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_func_bitchat_gatt_frames() and 0xFFFF) != 51512) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_gametransportcallbacks_send_game_binary() and 0xFFFF) != 45742) {
@@ -15278,6 +15285,21 @@ public object FfiConverterMapStringULong: FfiConverterRustBuffer<Map<kotlin.Stri
         FfiConverterString.lower(`key`),
         FfiConverterString.lower(`nonce`),
         FfiConverterString.lower(`sig`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Convert a locally generated BitChat packet to complete GATT values.
+         */ fun `bitchatGattFrames`(`packet`: kotlin.ByteArray, `limit`: kotlin.UShort): List<kotlin.ByteArray> {
+            return FfiConverterSequenceByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_func_bitchat_gatt_frames(
+    
+        
+        FfiConverterByteArray.lower(`packet`),
+        FfiConverterUShort.lower(`limit`),_status)
 }
     )
     }

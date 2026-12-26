@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use privcord_ffi::{BitChatKeyCallbacks, BitChatSession, FfiError};
+use privcord_ffi::{bitchat_gatt_frames, BitChatKeyCallbacks, BitChatSession, FfiError};
 use std::sync::Arc;
 
 struct Keys(u8);
@@ -165,9 +165,60 @@ fn ble_stream_shares_inbound_capacity_with_complete_packets() {
 
 #[test]
 fn private_sessions_exchange_messages_on_the_selected_ble_link() {
+    exercise_private_ble_link(None);
+}
+
+#[test]
+fn private_sessions_discover_and_exchange_receipts_at_a_small_gatt_limit() {
+    exercise_private_ble_link(Some(72));
+}
+
+#[test]
+fn a_fragmented_announcement_establishes_only_its_ingress_route() {
+    let sender = BitChatSession::open_with_private("Alice".into(), Arc::new(Keys(1))).unwrap();
+    let receiver = BitChatSession::open_with_private("Bob".into(), Arc::new(Keys(2))).unwrap();
+    sender.set_enabled(true).unwrap();
+    receiver.set_enabled(true).unwrap();
+    sender.poll_nearby_messages().unwrap();
+    let mut fragments = bitchat_gatt_frames(sender.drain_packets().remove(0), 72);
+    assert!(fragments.len() > 1);
+    let first = fragments.remove(0);
+    assert!(receiver.push_ble_chunk(9, first.clone()));
+    for part in fragments {
+        assert!(receiver.push_ble_chunk(10, part));
+    }
+    receiver.poll_nearby_messages().unwrap();
+    assert!(receiver.list_peers().unwrap().is_empty());
+
+    receiver.close_ble_link(9);
+    assert!(receiver.push_ble_chunk(10, first));
+    receiver.poll_nearby_messages().unwrap();
+    let peer = receiver.list_peers().unwrap().remove(0);
+    receiver
+        .send_private_text(peer, "Hello Alice".into())
+        .unwrap();
+    assert_eq!(receiver.drain_directed_packets().remove(0).link_id, 10);
+}
+
+fn exercise_private_ble_link(att_limit: Option<u16>) {
     let a = BitChatSession::open_with_private("Alice".into(), Arc::new(Keys(1))).unwrap();
     let b = BitChatSession::open_with_private("Bob".into(), Arc::new(Keys(2))).unwrap();
     let c = BitChatSession::open_with_private("Carol".into(), Arc::new(Keys(3))).unwrap();
+
+    let deliver = |receiver: &BitChatSession, link, wire: &[u8]| {
+        if let Some(limit) = att_limit {
+            let values = bitchat_gatt_frames(wire.to_vec(), limit);
+            assert!(!values.is_empty());
+            for value in values {
+                assert!(value.len() <= usize::from(limit));
+                assert!(receiver.push_ble_chunk(link, value));
+            }
+        } else {
+            for chunk in wire.chunks(39) {
+                assert!(receiver.push_ble_chunk(link, chunk.to_vec()));
+            }
+        }
+    };
 
     let mut announcements = Vec::new();
     for (sender, receiver, link) in [(&a, &b, 201), (&b, &a, 101), (&c, &a, 102)] {
@@ -175,7 +226,7 @@ fn private_sessions_exchange_messages_on_the_selected_ble_link() {
         receiver.set_enabled(true).unwrap();
         assert!(sender.poll_nearby_messages().unwrap().is_empty());
         for packet in sender.drain_packets() {
-            assert!(receiver.push_ble_chunk(link, packet.clone()));
+            deliver(receiver, link, &packet);
             announcements.push(packet);
         }
     }
@@ -202,15 +253,14 @@ fn private_sessions_exchange_messages_on_the_selected_ble_link() {
         for packet in packets {
             assert_eq!(packet.link_id, outbound_link);
             assert!(!receiver.push_packet(packet.bytes.clone()));
-            for chunk in packet.bytes.chunks(39) {
-                assert!(receiver.push_ble_chunk(inbound_link, chunk.to_vec()));
-            }
+            deliver(receiver, inbound_link, &packet.bytes);
         }
         receiver.poll_nearby_messages().unwrap()
     };
 
+    let text = "Hello Bob. ".repeat(20);
     let sent_id = a
-        .send_private_text_tracked(bob.clone(), "Hello Bob".into())
+        .send_private_text_tracked(bob.clone(), text.clone())
         .unwrap();
     assert!(a.drain_delivery_receipts().is_empty());
     assert!(pump(&a, &b, 101, 201).is_empty());
@@ -219,7 +269,7 @@ fn private_sessions_exchange_messages_on_the_selected_ble_link() {
     assert_eq!(received.len(), 1);
     assert!(received[0].is_private);
     assert_eq!(received[0].sender, alice);
-    assert_eq!(received[0].text, "Hello Bob");
+    assert_eq!(received[0].text, text);
     // The encrypted receipt returns on the selected link without a chat entry.
     assert!(pump(&b, &a, 201, 101).is_empty());
     let receipt = a.drain_delivery_receipts().remove(0);
@@ -247,8 +297,8 @@ fn private_sessions_exchange_messages_on_the_selected_ble_link() {
     assert!(a.drain_packets().is_empty());
 
     b.close_ble_link(201);
-    assert!(b.push_ble_chunk(202, announcements.remove(0)));
-    assert!(a.push_ble_chunk(103, announcements.remove(0)));
+    deliver(&b, 202, &announcements.remove(0));
+    deliver(&a, 103, &announcements.remove(0));
     assert!(b.poll_nearby_messages().unwrap().is_empty());
     assert!(a.poll_nearby_messages().unwrap().is_empty());
     a.send_private_text(bob, "Hello again".into()).unwrap();

@@ -37,6 +37,7 @@ const MAX_PUBLIC_PEERS: usize = 256;
 const MAX_SEEN_TEXTS: usize = 4_096;
 const MAX_FRAGMENT_SETS: usize = 16;
 const MAX_FRAGMENTS: usize = 32;
+const FRAGMENT_HEADER_BYTES: usize = 13;
 const FRAGMENT_WINDOW_MS: u64 = 30_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +103,54 @@ fn frame_length(bytes: &[u8]) -> Option<usize> {
     }
     let signature = if flags & HAS_SIGNATURE != 0 { 64 } else { 0 };
     Some(prefix.saturating_add(payload).saturating_add(signature))
+}
+
+/// Prepare complete BitChat frames for one GATT link. The signed or encrypted
+/// inner frame stays intact, apart from its optional wire padding.
+pub fn gatt_frames(wire: &[u8], limit: usize, now: u64) -> Option<Vec<Vec<u8>>> {
+    if !(1..=MAX_BLE_CHUNK_BYTES).contains(&limit) {
+        return None;
+    }
+    let (packet, _) = Packet::decode_wire(wire, now)?;
+    let frame = wire.get(..frame_length(wire)?)?;
+    if frame.len() <= limit {
+        return Some(vec![frame.to_vec()]);
+    }
+    if packet.kind == FRAGMENT {
+        return None;
+    }
+    let fragment = Packet {
+        kind: FRAGMENT,
+        compressed: false,
+        wire_payload: &[],
+        ..packet
+    };
+    let ttl = *wire.get(2)?;
+    let overhead = fragment.encode_unpadded(ttl, None).len() + FRAGMENT_HEADER_BYTES;
+    let available = limit.checked_sub(overhead).filter(|size| *size != 0)?;
+    let total = frame.len().div_ceil(available);
+    if total > MAX_FRAGMENTS {
+        return None;
+    }
+    let id = crate::rng::random_array::<8>(&mut crate::rng::OsEntropy).ok()?;
+    let total = u16::try_from(total).ok()?.to_be_bytes();
+    frame
+        .chunks(available)
+        .enumerate()
+        .map(|(index, data)| {
+            let mut payload = Vec::with_capacity(FRAGMENT_HEADER_BYTES + data.len());
+            payload.extend(id);
+            payload.extend(u16::try_from(index).ok()?.to_be_bytes());
+            payload.extend(total);
+            payload.push(packet.kind);
+            payload.extend_from_slice(data);
+            let part = Packet {
+                wire_payload: &payload,
+                ..fragment
+            };
+            Some(part.encode_unpadded(ttl, None))
+        })
+        .collect()
 }
 
 /// One BLE connection's ordered characteristic values. Complete frames still go
@@ -323,6 +372,10 @@ impl<'a> Packet<'a> {
     }
 
     fn encode(&self, ttl: u8, signature: Option<&[u8]>) -> Vec<u8> {
+        pad(self.encode_unpadded(ttl, signature))
+    }
+
+    fn encode_unpadded(&self, ttl: u8, signature: Option<&[u8]>) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(16 + 16 + self.wire_payload.len() + 64);
         bytes.extend([self.version, self.kind, ttl]);
         bytes.extend(self.timestamp.to_be_bytes());
@@ -349,7 +402,7 @@ impl<'a> Packet<'a> {
         if let Some(signature) = signature {
             bytes.extend(signature);
         }
-        pad(bytes)
+        bytes
     }
 
     fn verify(&self, key: &[u8; 32], signature: &[u8; 64]) -> Option<()> {
@@ -508,6 +561,34 @@ impl FragmentAssembler {
             && inner.timestamp == fragment.timestamp
             && inner.kind == set.kind)
             .then_some(wire)
+    }
+}
+
+/// Reassemble public frames at the BLE boundary while retaining ingress-link
+/// identity. The reconstructed frame still needs signature verification.
+#[derive(Default)]
+pub struct PublicFragments(FragmentAssembler);
+
+impl std::fmt::Debug for PublicFragments {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicFragments").finish_non_exhaustive()
+    }
+}
+
+impl PublicFragments {
+    pub fn reassemble(&mut self, wire: Vec<u8>, now: u64, link: u64) -> Option<Vec<u8>> {
+        if wire.get(1) != Some(&FRAGMENT) {
+            return Some(wire);
+        }
+        let (fragment, _) = Packet::decode_wire(&wire, now)?;
+        if fragment.recipient.is_some_and(|peer| peer != BROADCAST) {
+            return None;
+        }
+        self.0.add(&fragment, now, link)
+    }
+
+    pub fn forget_link(&mut self, link: u64) {
+        self.0.sets.retain(|(ingress, _, _), _| *ingress != link);
     }
 }
 
@@ -730,6 +811,32 @@ mod tests {
 
     fn signer() -> Ed25519KeyPair {
         Ed25519KeyPair::from_seed_unchecked(&[0x42; 32]).unwrap()
+    }
+
+    #[test]
+    fn gatt_frames_fit_the_link_and_keep_the_original_signed_frame() {
+        let signer = signer();
+        let announcement = encode_announcement("Alice", &NOISE, &signer, NOW).unwrap();
+        let text = "This text spans several GATT values.";
+        let wire = encode_local(TEXT, text.as_bytes(), &NOISE, &signer, NOW).unwrap();
+        let length = frame_length(&wire).unwrap();
+        let single = gatt_frames(&wire, length, NOW).unwrap();
+        assert_eq!(single, [wire[..length].to_vec()]);
+        assert!(gatt_frames(&wire, MAX_BLE_CHUNK_BYTES + 1, NOW).is_none());
+        assert!(gatt_frames(&wire, 35, NOW).is_none());
+        let fragments = gatt_frames(&wire, 64, NOW).unwrap();
+        assert!(fragments.len() > 1);
+        let mut receiver = PublicReceiver::default();
+        receiver.receive(&announcement, NOW).unwrap();
+        let mut texts = Vec::new();
+        for frame in fragments.iter().rev() {
+            assert_eq!(frame.get(1), Some(&FRAGMENT));
+            assert!(frame.len() <= 64);
+            if let Some(PublicEvent::Text { text, .. }) = receiver.receive(frame, NOW) {
+                texts.push(text.into_owned());
+            }
+        }
+        assert_eq!(texts, [text]);
     }
 
     #[test]

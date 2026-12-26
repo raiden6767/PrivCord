@@ -2,8 +2,8 @@
 
 use super::{FfiError, SystemClock};
 use privcord_crypto::bitchat::{
-    private::is_private_packet, verify_announcement, BlePublicStream, PublicSender,
-    MAX_BLE_CHUNK_BYTES, MAX_PUBLIC_PACKET_BYTES,
+    gatt_frames, private::is_private_packet, verify_announcement, BlePublicStream, PublicFragments,
+    PublicSender, MAX_BLE_CHUNK_BYTES, MAX_PUBLIC_PACKET_BYTES,
 };
 use privcord_domain::interoperability::{
     Content, Destination, Encryption, InteroperableMessage, Protocol, ProtocolIdentity,
@@ -22,6 +22,16 @@ use zeroize::Zeroizing;
 const MAX_PACKETS: usize = 64;
 const MAX_BLE_LINKS: usize = 8;
 const MAX_PEER_ROUTES: usize = 32;
+
+/// Convert a locally generated BitChat packet to complete GATT values.
+#[uniffi::export]
+pub fn bitchat_gatt_frames(packet: Vec<u8>, limit: u16) -> Vec<Vec<u8>> {
+    u64::try_from(SystemClock.now_ms())
+        .ok()
+        .and_then(|now| gatt_frames(&packet, usize::from(limit), now))
+        .unwrap_or_default()
+}
+
 /// Supplies an identity from the host's separate BitChat key store.
 #[uniffi::export(with_foreign)]
 pub trait BitChatKeyCallbacks: Send + Sync {
@@ -82,6 +92,7 @@ struct Packets {
     directed: Vec<BitChatDirectedPacket>,
     receipts: Vec<BitChatDeliveryReceipt>,
     ble_links: BTreeMap<u64, BlePublicStream>,
+    public_fragments: PublicFragments,
     peer_routes: BTreeMap<[u8; 8], PeerRoute>,
 }
 
@@ -300,20 +311,34 @@ impl BitChatSession {
             return false;
         }
         let Packets {
-            ble_links, inbound, ..
+            ble_links,
+            inbound,
+            public_fragments,
+            ..
         } = &mut *packets;
         if ble_links.len() >= MAX_BLE_LINKS && !ble_links.contains_key(&link_id) {
             return false;
         }
+        let Ok(now) = u64::try_from(SystemClock.now_ms()) else {
+            return false;
+        };
         ble_links.entry(link_id).or_default().push(&chunk, |frame| {
-            if !self.private_enabled && is_private_packet(&frame) {
-                return true;
-            }
+            let wire = if is_private_packet(&frame) {
+                if !self.private_enabled {
+                    return true;
+                }
+                frame
+            } else {
+                let Some(wire) = public_fragments.reassemble(frame, now, link_id) else {
+                    return true;
+                };
+                wire
+            };
             if inbound.len() >= MAX_PACKETS {
                 return false;
             }
             inbound.push_back(InboundPacket {
-                wire: frame,
+                wire,
                 link_id: self.private_enabled.then_some(link_id),
             });
             true
@@ -325,6 +350,7 @@ impl BitChatSession {
     pub fn close_ble_link(&self, link_id: u64) {
         if let Ok(mut packets) = self.packets.lock() {
             packets.ble_links.remove(&link_id);
+            packets.public_fragments.forget_link(link_id);
             packets
                 .peer_routes
                 .retain(|_, route| route.link_id != link_id);

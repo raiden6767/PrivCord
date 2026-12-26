@@ -230,9 +230,8 @@ class AndroidMeshRadio private constructor(
     internal fun sendBitChat(link: String, packet: ByteArray): Boolean {
         if (bitChat == null || !permitted()) return false
         val l = links[link]?.takeIf { it.ready } ?: return false
-        // Official Android expects one complete BitChat packet per GATT write.
-        if (packet.isEmpty() || packet.size > BleConstants.chunkBytes(l.mtu)) return false
-        return enqueue(l, listOf(packet))
+        val chunks = uniffi.privcord_ffi.bitchatGattFrames(packet, BleConstants.chunkBytes(l.mtu).toUShort())
+        return chunks.isNotEmpty() && enqueue(l, chunks)
     }
 
     override fun send(link: String, json: String): Boolean {
