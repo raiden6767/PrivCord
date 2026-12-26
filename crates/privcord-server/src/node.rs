@@ -1,6 +1,7 @@
 //! A versioned inventory signed by the server identity for a fresh client challenge.
 
 use crate::identity::{verify_proof_for, Identity};
+use privcord_domain::network::valid_private_network_id;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, net::IpAddr};
 
@@ -82,15 +83,6 @@ pub struct SignedCapabilities {
 
 pub(crate) fn valid_nonce(value: &str) -> bool {
     (16..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-pub(crate) fn valid_private_network_id(id: &str) -> bool {
-    (1..=64).contains(&id.len())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !id.starts_with('-')
-        && !id.ends_with('-')
 }
 
 impl SignedCapabilities {
@@ -240,6 +232,31 @@ pub async fn inspect_for_network(
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
+
+    #[test]
+    fn one_operator_key_namespaces_each_private_network_separately() -> serde_json::Result<()> {
+        use privcord_crypto::server_identity::verify_private_profile;
+
+        let identity = Identity::ephemeral();
+        let key = identity.public_hex();
+        let roles = Capabilities {
+            relay: true,
+            mailbox: true,
+            nostr: false,
+            turn: false,
+            requires_token: true,
+        };
+        let namespace = |network, nonce| {
+            let reply = SignedCapabilities::new(&identity, nonce, roles, Some(network));
+            let proof = serde_json::to_string(&reply)?;
+            Ok::<_, serde_json::Error>(verify_private_profile(&key, nonce, network, &proof))
+        };
+        let orchard = namespace("orchard", "0123456789abcdef")?;
+        let harbor = namespace("harbor", "fedcba9876543210")?;
+        assert!(orchard.is_some() && harbor.is_some());
+        assert_ne!(orchard, harbor);
+        Ok(())
+    }
 
     #[test]
     fn bootstrap_links_include_the_pin_and_only_allow_an_https_origin() {

@@ -35,8 +35,8 @@ export function useChatEngine(): UseChatEngine {
     const verify = engine.serverVerifyProof?.bind(engine);
     const fingerprint = engine.serverFingerprint?.bind(engine);
     const verifyCapabilities = engine.serverVerifyCapabilities?.bind(engine);
-    const verifyPrivateCapabilities = engine.serverVerifyPrivateCapabilities?.bind(engine);
-    setIdentityChecker(verify && fingerprint ? { verify, fingerprint, verifyCapabilities, verifyPrivateCapabilities } : null);
+    const verifyPrivateProfile = engine.serverVerifyPrivateProfile?.bind(engine);
+    setIdentityChecker(verify && fingerprint ? { verify, fingerprint, verifyCapabilities, verifyPrivateProfile } : null);
     return watchMyServers(() => engine.reloadNetwork());
   }, [engine]);
 

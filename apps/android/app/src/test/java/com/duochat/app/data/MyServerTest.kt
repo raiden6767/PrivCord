@@ -25,6 +25,7 @@ class MyServerTest {
     @Test
     fun `private relay probe sends only a fresh challenge to the pinned HTTPS origin`() {
         val key = "ab".repeat(32)
+        val profileNamespace = "private-v1-" + "cd".repeat(32)
         val base = "https://private.example.org"
         val link = "$base/#privcord-node=$key"
         val nonces = mutableSetOf<String>()
@@ -39,14 +40,23 @@ class MyServerTest {
         MyServer.checker = object : IdentityChecker {
             override fun verify(key: String, nonce: String, sig: String) = false
             override fun fingerprint(key: String) = ""
-            override fun verifyPrivateCapabilities(key: String, nonce: String, network: String, proof: String) =
-                key == "ab".repeat(32) && network == "orchard" && nonce == proof
+            override fun verifyPrivateProfile(key: String, nonce: String, network: String, proof: String) =
+                profileNamespace.takeIf { key == "ab".repeat(32) && network == "orchard" && nonce == proof }
         }
         try {
-            assertEquals(VerifiedPrivateRelay(base, key, "orchard"), MyServer.verifyPrivateRelay(link, "orchard", fetchProof))
+            assertEquals(
+                VerifiedPrivateRelay(base, key, "orchard", profileNamespace),
+                MyServer.verifyPrivateRelay(link, "orchard", fetchProof),
+            )
             try {
                 MyServer.verifyPrivateRelay(link, "harbor", fetchProof)
                 fail("expected the wrong scope to fail")
+            } catch (e: MyServerException) {
+                assertEquals(MyServerException.Kind.IDENTITY_CHANGED, e.kind)
+            }
+            try {
+                MyServer.verifyPrivateRelay(link, "orchard") { _, _ -> 200 to "x".repeat(4097) }
+                fail("expected an oversized proof to fail")
             } catch (e: MyServerException) {
                 assertEquals(MyServerException.Kind.IDENTITY_CHANGED, e.kind)
             }

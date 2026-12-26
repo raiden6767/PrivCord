@@ -42,7 +42,7 @@ data class ServerInfo(
 interface IdentityChecker {
     fun verify(key: String, nonce: String, sig: String): Boolean
     fun verifyCapabilities(key: String, nonce: String, proof: String): Boolean = false
-    fun verifyPrivateCapabilities(key: String, nonce: String, network: String, proof: String): Boolean = false
+    fun verifyPrivateProfile(key: String, nonce: String, network: String, proof: String): String? = null
     fun fingerprint(key: String): String
 }
 
@@ -51,8 +51,8 @@ object RustIdentityChecker : IdentityChecker {
     override fun verify(key: String, nonce: String, sig: String) = uniffi.privcord_ffi.serverVerifyProof(key, nonce, sig)
     override fun verifyCapabilities(key: String, nonce: String, proof: String) =
         uniffi.privcord_ffi.serverVerifyCapabilities(key, nonce, proof)
-    override fun verifyPrivateCapabilities(key: String, nonce: String, network: String, proof: String) =
-        uniffi.privcord_ffi.serverVerifyPrivateCapabilities(key, nonce, network, proof)
+    override fun verifyPrivateProfile(key: String, nonce: String, network: String, proof: String) =
+        uniffi.privcord_ffi.serverVerifyPrivateProfile(key, nonce, network, proof)
     override fun fingerprint(key: String) = uniffi.privcord_ffi.serverFingerprint(key)
 }
 
@@ -63,9 +63,10 @@ class MyServerException(message: String, val kind: Kind) : Exception(message) {
 /** (status, body) of a GET with an optional bearer token. Throws on a network failure. */
 typealias Fetch = (url: String, token: String) -> Pair<Int, String>
 
-data class VerifiedPrivateRelay(val base: String, val key: String, val network: String)
+data class VerifiedPrivateRelay(val base: String, val key: String, val network: String, val profileNamespace: String)
 
 object MyServer {
+    private const val MAX_PRIVATE_PROOF_BYTES = 4096
     const val MAX_SERVERS = 4
     const val REFRESH_BEFORE_MS = 15 * 60_000L
     const val RECHECK_MS = 6 * 3_600_000L
@@ -169,7 +170,8 @@ object MyServer {
 
     /** Credential-free provisioning check. Run off the main thread. */
     fun verifyPrivateRelay(
-        provisionedAddress: String, network: String, fetch: Fetch = ::httpGet,
+        provisionedAddress: String, network: String,
+        fetch: Fetch = { url, _ -> httpGet(url, "", privateProof = true) },
     ): VerifiedPrivateRelay {
         val pin = bootstrapAddress(provisionedAddress)
         val origin = pin?.first?.let { runCatching { java.net.URI(it) }.getOrNull() }
@@ -190,10 +192,10 @@ object MyServer {
         } catch (_: Exception) {
             throw reject()
         }
-        if (status !in 200..299 || proof.toByteArray(Charsets.UTF_8).size > 4096 ||
-            !check.verifyPrivateCapabilities(key, nonce, network, proof)
-        ) throw reject()
-        return VerifiedPrivateRelay(base, key, network)
+        if (status !in 200..299 || proof.toByteArray(Charsets.UTF_8).size > MAX_PRIVATE_PROOF_BYTES) throw reject()
+        val profileNamespace = check.verifyPrivateProfile(key, nonce, network, proof)
+            ?.takeIf { Regex("^private-v1-[0-9a-f]{64}$").matches(it) } ?: throw reject()
+        return VerifiedPrivateRelay(base, key, network, profileNamespace)
     }
 
     /** Plain http is for this machine and private networks only: a token must never cross the internet unencrypted. */
@@ -366,16 +368,21 @@ object MyServer {
     }
 
     /** A plain HTTP GET for the app (call off the main thread). */
-    fun httpGet(url: String, token: String): Pair<Int, String> {
+    fun httpGet(url: String, token: String): Pair<Int, String> = httpGet(url, token, privateProof = false)
+
+    private fun httpGet(url: String, token: String, privateProof: Boolean): Pair<Int, String> {
+        require(!privateProof || (url.startsWith("https://") && token.isEmpty()))
         val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 8000
             c.readTimeout = 8000
+            if (privateProof) c.useCaches = false
             if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
             val status = c.responseCode
+            if (privateProof && status !in 200..299) return status to ""
             val body = (if (status in 200..299) c.inputStream else c.errorStream)?.use {
-                val bytes = ByteArray(65537)
+                val bytes = ByteArray(if (privateProof) MAX_PRIVATE_PROOF_BYTES + 1 else 65537)
                 var size = 0
                 // The read timeout is per read: a server sending a byte every few seconds would otherwise hold this for days.
                 val deadline = System.nanoTime() + 20_000_000_000L
@@ -386,7 +393,11 @@ object MyServer {
                     size += read
                 }
                 require(size < bytes.size) { "Server response is too large" }
-                String(bytes, 0, size, Charsets.UTF_8)
+                if (privateProof) {
+                    Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes, 0, size)).toString()
+                } else {
+                    String(bytes, 0, size, Charsets.UTF_8)
+                }
             } ?: ""
             return status to body
         } finally {

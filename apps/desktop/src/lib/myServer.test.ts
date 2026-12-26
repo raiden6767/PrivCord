@@ -27,6 +27,7 @@ function server(opts: { token?: string; about?: unknown } = {}): FetchLike {
 describe('my server', () => {
   it('probes only the pinned private origin with a fresh challenge and no credentials', async () => {
     const key = 'ab'.repeat(32);
+    const profileNamespace = `private-v1-${'cd'.repeat(32)}`;
     const base = 'https://private.example.org';
     const nonces = new Set<string>();
     const fetchProof: typeof fetch = async (input, init) => {
@@ -42,12 +43,12 @@ describe('my server', () => {
     };
     setIdentityChecker({
       verify: async () => false, fingerprint: async () => '',
-      verifyPrivateCapabilities: async (pin, nonce, network, proof) =>
-        pin === key && network === 'orchard' && JSON.parse(proof).nonce === nonce,
+      verifyPrivateProfile: async (pin, nonce, network, proof) =>
+        pin === key && network === 'orchard' && JSON.parse(proof).nonce === nonce ? profileNamespace : null,
     });
     try {
       const link = `${base}/#privcord-node=${key}`;
-      await expect(verifyPrivateRelay(link, 'orchard', fetchProof)).resolves.toEqual({ base, key, network: 'orchard' });
+      await expect(verifyPrivateRelay(link, 'orchard', fetchProof)).resolves.toEqual({ base, key, network: 'orchard', profileNamespace });
       await expect(verifyPrivateRelay(link, 'harbor', fetchProof)).rejects.toMatchObject({ kind: 'identity-changed' });
       expect(nonces.size).toBe(2);
       await expect(verifyPrivateRelay(link, 'orchard', async () => new Response('x'.repeat(4097))))

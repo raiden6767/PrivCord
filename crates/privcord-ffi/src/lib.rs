@@ -2815,6 +2815,17 @@ pub fn server_verify_private_capabilities(
     privcord_crypto::server_identity::verify_private_capabilities(&key, &nonce, &network, &proof)
 }
 
+/// Verifies private provisioning and returns its stable local profile namespace.
+#[uniffi::export]
+pub fn server_verify_private_profile(
+    key: String,
+    nonce: String,
+    network: String,
+    proof: String,
+) -> Option<String> {
+    privcord_crypto::server_identity::verify_private_profile(&key, &nonce, &network, &proof)
+}
+
 /// Version of the Rust core inside this build.
 #[uniffi::export]
 pub fn core_version() -> String {

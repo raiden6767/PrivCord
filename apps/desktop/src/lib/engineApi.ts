@@ -100,7 +100,7 @@ export interface ChatEngineApi {
   /** Whether the holder of a server's key signed a challenge (the Rust crypto checks it). Absent on engines that cannot. */
   serverVerifyProof?(key: string, nonce: string, sig: string): Promise<boolean>;
   serverVerifyCapabilities?(key: string, nonce: string, proof: string): Promise<boolean>;
-  serverVerifyPrivateCapabilities?(key: string, nonce: string, network: string, proof: string): Promise<boolean>;
+  serverVerifyPrivateProfile?(key: string, nonce: string, network: string, proof: string): Promise<string | null>;
   /** The short form of a server's key that two people compare. */
   serverFingerprint?(key: string): Promise<string>;
   /** Hide the app from screenshots and recording (a preference that follows the account). */

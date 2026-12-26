@@ -963,6 +963,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_privcord_ffi_checksum_func_server_verify_private_capabilities(
     ): Int
+    external fun uniffi_privcord_ffi_checksum_func_server_verify_private_profile(
+    ): Int
     external fun uniffi_privcord_ffi_checksum_func_server_verify_proof(
     ): Int
     external fun uniffi_privcord_ffi_checksum_func_bitchat_gatt_frames(
@@ -1737,6 +1739,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_privcord_ffi_fn_func_server_verify_private_capabilities(`key`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`network`: RustBuffer.ByValue,`proof`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_privcord_ffi_fn_func_server_verify_private_profile(`key`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`network`: RustBuffer.ByValue,`proof`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_func_server_verify_proof(`key`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`sig`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_privcord_ffi_fn_func_bitchat_gatt_frames(`packet`: RustBuffer.ByValue,`limit`: Short,uniffi_out_err: Pointer, 
@@ -1882,6 +1886,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_func_server_verify_private_capabilities() and 0xFFFF) != 64319) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_func_server_verify_private_profile() and 0xFFFF) != 9417) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_func_server_verify_proof() and 0xFFFF) != 6171) {
@@ -15262,6 +15269,23 @@ public object FfiConverterMapStringULong: FfiConverterRustBuffer<Map<kotlin.Stri
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_privcord_ffi_fn_func_server_verify_private_capabilities(
+    
+        
+        FfiConverterString.lower(`key`),
+        FfiConverterString.lower(`nonce`),
+        FfiConverterString.lower(`network`),
+        FfiConverterString.lower(`proof`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Verifies private provisioning and returns its stable local profile namespace.
+         */ fun `serverVerifyPrivateProfile`(`key`: kotlin.String, `nonce`: kotlin.String, `network`: kotlin.String, `proof`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_func_server_verify_private_profile(
     
         
         FfiConverterString.lower(`key`),

@@ -18,6 +18,7 @@ turn = ["dep:turn", "dep:webrtc-util", "dep:async-trait", "dep:socket2"]
 test-support = []
 
 [dependencies]
+privcord-domain.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "ws", "tokio", "query", "json"] }
 tokio = { workspace = true, features = ["net", "signal", "io-util", "fs"] }
 futures-util = "0.3"

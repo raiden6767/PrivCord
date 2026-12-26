@@ -225,6 +225,7 @@ async fn private_relays_require_membership_and_keep_mailboxes_separate() {
 
 #[tokio::test]
 async fn private_node_capabilities_prove_the_expected_network() {
+    use privcord_crypto::server_identity::verify_private_profile;
     use privcord_server::node::{inspect, inspect_for_network};
 
     let dir = tempfile::tempdir().unwrap();
@@ -260,6 +261,43 @@ async fn private_node_capabilities_prove_the_expected_network() {
     assert!(inspect_for_network(&base, key, Some("harbor"))
         .await
         .is_err());
+
+    let namespace = verify_private_profile(key, &proof.nonce, "orchard", &wire).unwrap();
+    assert!(namespace.starts_with("private-v1-"));
+    assert_eq!(namespace.len(), "private-v1-".len() + 64);
+    assert!(verify_private_profile(key, "fedcba9876543210", "orchard", &wire).is_none());
+    let next = inspect_for_network(&base, key, Some("orchard"))
+        .await
+        .unwrap();
+    assert_ne!(next.nonce, proof.nonce);
+    assert_eq!(
+        verify_private_profile(
+            &key.to_ascii_uppercase(),
+            &next.nonce,
+            "orchard",
+            &serde_json::to_string(&next).unwrap(),
+        ),
+        Some(namespace.clone())
+    );
+    let alternate = tempfile::tempdir().unwrap();
+    let (other, _) = spawn(private_config(alternate.path(), "orchard", ORCHARD_TOKEN)).await;
+    let (_, other_identity) = http_get(other.addr, "/identity", "").await;
+    let other_identity: Value = serde_json::from_str(&other_identity).unwrap();
+    let other_key = other_identity["key"].as_str().unwrap();
+    let other_proof = inspect_for_network(
+        &format!("http://{}", other.addr),
+        other_key,
+        Some("orchard"),
+    )
+    .await
+    .unwrap();
+    let other_wire = serde_json::to_string(&other_proof).unwrap();
+    assert!(verify_private_profile(key, &other_proof.nonce, "orchard", &other_wire).is_none());
+    assert_ne!(
+        verify_private_profile(other_key, &other_proof.nonce, "orchard", &other_wire).unwrap(),
+        namespace
+    );
+    other.stop().await;
 
     let mut wrong_scope = proof.clone();
     wrong_scope.private_network_id = Some("harbor".into());

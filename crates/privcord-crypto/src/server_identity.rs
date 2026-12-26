@@ -6,6 +6,7 @@
 //! an imposter cannot answer the challenge for a key it does not hold.
 
 use k256::schnorr::{Signature, VerifyingKey};
+use privcord_domain::{codec, network::valid_private_network_id};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -145,14 +146,7 @@ pub fn verify_capabilities(key: &str, nonce: &str, proof: &str) -> bool {
 
 /// Verify the network ID and roles against a separately provisioned pin and network ID.
 pub fn verify_private_capabilities(key: &str, nonce: &str, network: &str, proof: &str) -> bool {
-    if proof.len() > 4096
-        || !(1..=64).contains(&network.len())
-        || !network
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        || network.starts_with('-')
-        || network.ends_with('-')
-    {
+    if proof.len() > 4096 || !valid_private_network_id(network) {
         return false;
     }
     let Ok(reply) = serde_json::from_str::<PrivateCapabilityProof>(proof) else {
@@ -174,6 +168,25 @@ pub fn verify_private_capabilities(key: &str, nonce: &str, network: &str, proof:
             nonce,
             &reply.sig,
         )
+}
+
+/// Return the local namespace for a private profile after its anchor relay
+/// proves the expected key and network against the current challenge.
+pub fn verify_private_profile(
+    key: &str,
+    nonce: &str,
+    network: &str,
+    proof: &str,
+) -> Option<String> {
+    if !verify_private_capabilities(key, nonce, network, proof) {
+        return None;
+    }
+    let anchor = from_hex::<32>(key)?;
+    let mut hash = Sha256::new();
+    hash.update(b"privcord-private-profile-v1\0");
+    hash.update(anchor);
+    hash.update(network.as_bytes());
+    Some(format!("private-v1-{}", codec::hex(&hash.finalize())))
 }
 
 #[cfg(test)]

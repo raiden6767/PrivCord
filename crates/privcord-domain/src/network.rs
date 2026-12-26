@@ -20,6 +20,16 @@ pub const DEFAULT_NOSTR_RELAYS: [&str; 3] = [
     "wss://relay.primal.net",
 ];
 
+/// The network ID used in proofs and relay admission headers.
+pub fn valid_private_network_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TransportMode {
     #[default]

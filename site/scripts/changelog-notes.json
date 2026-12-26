@@ -1,4 +1,12 @@
 {
+  "private-profile-provisioning": [
+    {
+      "title": "Private relay provisioning identifies the local profile",
+      "areas": ["Android", "Desktop", "Self-hosting"],
+      "changed": "Verified private relay provisioning returns a stable local profile identifier on Android and desktop. Android caps the proof body while downloading it.",
+      "why": "Private networks with the same name and different operators can have independent profiles."
+    }
+  ],
   "92b0ff9": [
     {
       "title": "Nearby BitChat works with smaller Bluetooth writes",

@@ -2539,6 +2539,7 @@ dependencies = [
  "log",
  "negentropy",
  "privcord-crypto",
+ "privcord-domain",
  "rcgen",
  "redb",
  "rustls",

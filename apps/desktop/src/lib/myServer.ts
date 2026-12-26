@@ -40,7 +40,7 @@ export interface ServerIdentity {
 export interface IdentityChecker {
   verify(key: string, nonce: string, sig: string): Promise<boolean>;
   verifyCapabilities?(key: string, nonce: string, proof: string): Promise<boolean>;
-  verifyPrivateCapabilities?(key: string, nonce: string, network: string, proof: string): Promise<boolean>;
+  verifyPrivateProfile?(key: string, nonce: string, network: string, proof: string): Promise<string | null>;
   fingerprint(key: string): Promise<string>;
 }
 
@@ -213,7 +213,7 @@ function randomNonce(): string {
 /** Credential-free private provisioning probe. The expected scope comes from the operator. */
 export async function verifyPrivateRelay(
   provisionedAddress: string, network: string, fetchImpl: typeof fetch = fetch,
-): Promise<{ base: string; key: string; network: string }> {
+): Promise<{ base: string; key: string; network: string; profileNamespace: string }> {
   const pin = bootstrapAddress(provisionedAddress);
   const validNetwork = network.trim() === network && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(network);
   let base: string | undefined;
@@ -227,7 +227,7 @@ export async function verifyPrivateRelay(
   }
   const check = checker;
   const reject = () => new MyServerError('The relay could not prove membership in the expected private network.', 'identity-changed');
-  if (!check?.verifyPrivateCapabilities) throw reject();
+  if (!check?.verifyPrivateProfile) throw reject();
   const nonce = randomNonce();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -253,8 +253,9 @@ export async function verifyPrivateRelay(
       reader.releaseLock();
     }
     const proof = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
-    if (!(await check.verifyPrivateCapabilities(pin.key, nonce, network, proof))) throw reject();
-    return { base, key: pin.key, network };
+    const profileNamespace = await check.verifyPrivateProfile(pin.key, nonce, network, proof);
+    if (!profileNamespace || !/^private-v1-[0-9a-f]{64}$/.test(profileNamespace)) throw reject();
+    return { base, key: pin.key, network, profileNamespace };
   } catch (error) {
     if (error instanceof MyServerError) throw error;
     throw reject();

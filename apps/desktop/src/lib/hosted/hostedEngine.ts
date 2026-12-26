@@ -577,8 +577,8 @@ export class HostedChatEngine implements ChatEngineApi {
     return this.engine.call<boolean>('server_verify_capabilities', { key, nonce, proof }).catch(() => false);
   }
 
-  async serverVerifyPrivateCapabilities(key: string, nonce: string, network: string, proof: string): Promise<boolean> {
-    return this.engine.call<boolean>('server_verify_private_capabilities', { key, nonce, network, proof }).catch(() => false);
+  async serverVerifyPrivateProfile(key: string, nonce: string, network: string, proof: string): Promise<string | null> {
+    return this.engine.call<string | null>('server_verify_private_profile', { key, nonce, network, proof }).catch(() => null);
   }
 
   async serverFingerprint(key: string): Promise<string> {
