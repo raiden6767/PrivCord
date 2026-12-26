@@ -84,7 +84,7 @@ The Android and desktop provisioning probes now receive a stable native namespac
 
 ## Update channels
 
-Android test APKs built with the repository test certificate use the separate `Android-Test` feed. The live manifest points to both verified v0.1.10 APKs. A build that predates automatic checks needs a one-time manual installation of an update-enabled APK, such as v0.1.10. Production Windows uses the PrivCord2 signed feed and requires the matching repository signing secret. The workspace token cannot list Actions secrets. [Live feed](https://github.com/raiden6767/PrivCord2/releases/tag/Android-Test) · [Deployment](docs/DEPLOYMENT.md)
+Android test APKs built with the repository test certificate use the separate `Android-Test` feed. Main CI now queues behind the running main revision so a source push cannot cancel the CI that a test publication is waiting on. The live manifest points to both verified v0.1.10 APKs. A build that predates automatic checks needs a one-time manual installation of an update-enabled APK, such as v0.1.10. Production Windows uses the PrivCord2 signed feed and requires the matching repository signing secret. The workspace token cannot list Actions secrets. [Live feed](https://github.com/raiden6767/PrivCord2/releases/tag/Android-Test) · [Deployment](docs/DEPLOYMENT.md)
 
 ## Local verification
 
