@@ -66,7 +66,7 @@ typealias Fetch = (url: String, token: String) -> Pair<Int, String>
 data class VerifiedPrivateRelay(val base: String, val key: String, val network: String, val profileNamespace: String)
 
 object MyServer {
-    private const val MAX_PRIVATE_PROOF_BYTES = 4096
+    internal const val MAX_PRIVATE_PROOF_BYTES = 4096
     const val MAX_SERVERS = 4
     const val REFRESH_BEFORE_MS = 15 * 60_000L
     const val RECHECK_MS = 6 * 3_600_000L
@@ -172,7 +172,11 @@ object MyServer {
     fun verifyPrivateRelay(
         provisionedAddress: String, network: String,
         fetch: Fetch = { url, _ -> httpGet(url, "", privateProof = true) },
-    ): VerifiedPrivateRelay {
+    ): VerifiedPrivateRelay = verifyPrivateRelayProof(provisionedAddress, network, fetch).first
+
+    internal fun verifyPrivateRelayProof(
+        provisionedAddress: String, network: String, fetch: Fetch,
+    ): Pair<VerifiedPrivateRelay, uniffi.privcord_ffi.PrivateProfileProof> {
         val pin = bootstrapAddress(provisionedAddress)
         val origin = pin?.first?.let { runCatching { java.net.URI(it) }.getOrNull() }
         if (pin == null || origin?.host == null || origin.port > 65535 ||
@@ -195,7 +199,8 @@ object MyServer {
         if (status !in 200..299 || proof.toByteArray(Charsets.UTF_8).size > MAX_PRIVATE_PROOF_BYTES) throw reject()
         val profileNamespace = check.verifyPrivateProfile(key, nonce, network, proof)
             ?.takeIf { Regex("^private-v1-[0-9a-f]{64}$").matches(it) } ?: throw reject()
-        return VerifiedPrivateRelay(base, key, network, profileNamespace)
+        return VerifiedPrivateRelay(base, key, network, profileNamespace) to
+            uniffi.privcord_ffi.PrivateProfileProof(key, network, nonce, proof)
     }
 
     /** Plain http is for this machine and private networks only: a token must never cross the internet unencrypted. */
