@@ -73,7 +73,7 @@
 
 ## Chat network navigation
 
-Android Chats separates PrivCord and BitChat contacts and has an All chats view. Matrix displays Coming soon without a connection flow. Desktop has network views and refers users to Android for BitChat. The compatibility table pins the official reference and records the remaining BitChat group, media, mesh, Nostr and other platform work. [Compatibility table](docs/INTEROPERABILITY.md#official-bitchat-compatibility)
+Android Chats separates PrivCord and BitChat contacts and has an All chats view. Matrix displays Coming soon without a connection flow. Desktop has network views and refers users to Android for BitChat. The compatibility table pins the official reference and records the remaining BitChat group, media, mesh, Nostr and other platform work. The filters are on main at `39b96fc`. Precheck, 339 desktop tests and the desktop renderer build passed. Android validation and publication are queued for the same source revision. [CI](https://github.com/raiden6767/PrivCord2/actions/runs/52103551657) · [Android build](https://github.com/raiden6767/PrivCord2/actions/runs/52103552695) · [Publication](https://github.com/raiden6767/PrivCord2/actions/runs/52103577990). [Compatibility table](docs/INTEROPERABILITY.md#official-bitchat-compatibility)
 
 ## BitChat display names and saved peers
 
