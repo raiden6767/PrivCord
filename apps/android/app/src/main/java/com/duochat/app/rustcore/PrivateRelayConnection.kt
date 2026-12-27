@@ -71,10 +71,10 @@ internal class PrivateRelayConnection(
 
     companion object {
         /** Verify a prospective profile before storing its metadata or credential. */
-        fun probe(bootstrap: String, networkId: String, tor: Boolean): VerifiedPrivateRelay {
+        fun probe(bootstrap: String, networkId: String, tor: Boolean): Pair<VerifiedPrivateRelay, PrivateProfileProof> {
             val client = proofClient(strictClient(newSignalingClient(tor)), tor)
             return try {
-                readProof(client, bootstrap, networkId).first
+                readProof(client, bootstrap, networkId)
             } finally {
                 client.connectionPool.evictAll()
             }

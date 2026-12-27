@@ -15,6 +15,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.privcord_ffi.PrivateProfileProof
 import java.io.File
 import java.io.IOException
 import javax.crypto.KeyGenerator
@@ -41,7 +42,10 @@ class PrivateProfileCatalogTest {
         tokens.getOrPut(it, ::key)
     }
 
-    private fun catalog(probe: (String, String, Boolean) -> VerifiedPrivateRelay) = PrivateProfileCatalog(
+    private fun proof(relay: VerifiedPrivateRelay, challenge: String = "f".repeat(32)) =
+        relay to PrivateProfileProof(relay.key, relay.network, challenge, """{"signature":"fixture"}""")
+
+    private fun catalog(probe: (String, String, Boolean) -> Pair<VerifiedPrivateRelay, PrivateProfileProof>) = PrivateProfileCatalog(
         context, files.root, { catalogKey }, { catalogKey ?: key().also { catalogKey = it } }, ::tokensFor, probe,
     )
 
@@ -51,8 +55,8 @@ class PrivateProfileCatalogTest {
             assertTrue(tor)
             assertEquals("orchard", network)
             when (address) {
-                first.base -> first
-                second.base -> second
+                first.base -> proof(first)
+                second.base -> proof(second)
                 else -> throw IOException("Wrong relay")
             }
         }
@@ -79,8 +83,24 @@ class PrivateProfileCatalogTest {
     }
 
     @Test
+    fun reenrollmentUpdatesProofWithoutChangingSelectionOrOrigin() {
+        var nonce = "a".repeat(32)
+        val store = catalog { address, _, _ ->
+            proof(if (address == first.base) first else first.copy(base = second.base), nonce)
+        }
+        val original = store.provision(first.base, "orchard", token, tor = false)
+        assertTrue(store.select(original.namespace))
+        nonce = "b".repeat(32)
+        val current = store.provision(first.base, "orchard", token, tor = false)
+        assertEquals(current, store.read()?.active)
+        assertEquals(nonce, store.read()?.active?.enrollmentProof()?.challenge)
+        assertThrows(IllegalStateException::class.java) { store.provision(second.base, "orchard", token, tor = false) }
+        assertEquals(current, store.read()?.active)
+    }
+
+    @Test
     fun unreadableCatalogCannotSilentlySelectPublicOrReplaceProfiles() {
-        val store = catalog { _, _, _ -> first }
+        val store = catalog { _, _, _ -> proof(first) }
         val saved = store.provision(first.base, "orchard", token, tor = false)
         assertTrue(store.select(saved.namespace))
         val path = File(files.root, "private-profile-catalog")

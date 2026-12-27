@@ -2,11 +2,13 @@ package com.duochat.app.rustcore
 
 import android.content.Context
 import android.util.AtomicFile
+import com.duochat.app.data.MyServer
 import com.duochat.app.data.VerifiedPrivateRelay
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.privcord_ffi.PrivateProfileProof
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.KeyStore
@@ -14,11 +16,19 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal data class PrivateProfileEnrollment(val challenge: String, val signedCapabilities: String) {
+    init {
+        require(Regex("[0-9a-f]{32}").matches(challenge))
+        require(signedCapabilities.toByteArray(Charsets.UTF_8).size in 1..MyServer.MAX_PRIVATE_PROOF_BYTES)
+    }
+}
+
 internal data class AndroidPrivateProfile(
     val namespace: String,
     val origin: HttpUrl,
     val pin: String,
     val networkId: String,
+    val enrollment: PrivateProfileEnrollment? = null,
 ) {
     init {
         require(Regex("private-v1-[0-9a-f]{64}").matches(namespace))
@@ -30,6 +40,10 @@ internal data class AndroidPrivateProfile(
     }
 
     val bootstrap: String get() = "$origin#privcord-node=$pin"
+
+    fun enrollmentProof(): PrivateProfileProof? = enrollment?.let {
+        PrivateProfileProof(pin, networkId, it.challenge, it.signedCapabilities)
+    }
 }
 
 /** Null active means an explicit public selection, or a device that has never stored a profile. */
@@ -51,7 +65,7 @@ internal class PrivateProfileCatalog(
     },
     private val createKey: () -> SecretKey = { getOrCreateAndroidAesKey(ALIAS) },
     private val credentials: (String) -> PrivateRelayCredentials = { PrivateRelayCredentials(context, it) },
-    private val probe: (String, String, Boolean) -> VerifiedPrivateRelay = { address, id, tor -> PrivateRelayConnection.probe(address, id, tor) },
+    private val probe: (String, String, Boolean) -> Pair<VerifiedPrivateRelay, PrivateProfileProof> = { address, id, tor -> PrivateRelayConnection.probe(address, id, tor) },
 ) {
     private val file = AtomicFile(File(directory, "private-profile-catalog"))
 
@@ -61,18 +75,27 @@ internal class PrivateProfileCatalog(
     fun provision(bootstrap: String, networkId: String, token: String, tor: Boolean): AndroidPrivateProfile {
         require(validPrivateRelayToken(token)) { "Enter the private relay membership token." }
         val attempt = synchronized(lock) { eraseGeneration }
-        val verified = probe(bootstrap, networkId, tor)
-        val profile = AndroidPrivateProfile(verified.profileNamespace, verified.base.toHttpUrl(), verified.key, verified.network)
+        val (verified, proof) = probe(bootstrap, networkId, tor)
+        check(proof.anchorKey == verified.key && proof.network == verified.network)
+        val profile = AndroidPrivateProfile(
+            verified.profileNamespace, verified.base.toHttpUrl(), verified.key, verified.network,
+            PrivateProfileEnrollment(proof.challenge, proof.signedCapabilities),
+        )
         synchronized(lock) {
             check(attempt == eraseGeneration) { "Private profiles were erased while checking this relay." }
             val before = checkNotNull(readLocked()) { "Private profiles could not be opened." }
             val saved = before.profiles.firstOrNull { it.namespace == profile.namespace }
-            if (saved == null) {
+            val profiles = if (saved == null) {
                 check(before.profiles.size < MAX_PROFILES) { "The private profile limit has been reached." }
-                check(writeLocked(before.copy(profiles = before.profiles + profile))) { "Could not save the private profile." }
+                before.profiles + profile
             } else {
-                check(saved == profile) { "This profile already has a different relay origin." }
+                check(saved.copy(enrollment = null) == profile.copy(enrollment = null)) {
+                    "This profile already has a different relay origin."
+                }
+                before.profiles.map { if (it.namespace == profile.namespace) profile else it }
             }
+            val active = if (before.active?.namespace == profile.namespace) profile else before.active
+            check(writeLocked(PrivateProfileSelection(profiles, active))) { "Could not save the private profile." }
             check(credentials(profile.namespace).save(profile.origin, token)) { "Could not save the membership token." }
         }
         return profile
@@ -115,6 +138,9 @@ internal class PrivateProfileCatalog(
             AndroidPrivateProfile(
                 record.getString("namespace"), record.getString("origin").toHttpUrl(),
                 record.getString("pin"), record.getString("network"),
+                if (record.has("enrollment")) record.getJSONObject("enrollment").let {
+                    PrivateProfileEnrollment(it.getString("challenge"), it.getString("capabilities"))
+                } else null,
             )
         }
         check(profiles.map(AndroidPrivateProfile::namespace).distinct().size == profiles.size)
@@ -136,8 +162,12 @@ internal class PrivateProfileCatalog(
     private fun writeLocked(selection: PrivateProfileSelection): Boolean = runCatching {
         val records = JSONArray()
         selection.profiles.forEach { profile ->
-            records.put(JSONObject().put("namespace", profile.namespace).put("origin", profile.origin.toString())
-                .put("pin", profile.pin).put("network", profile.networkId))
+            val record = JSONObject().put("namespace", profile.namespace).put("origin", profile.origin.toString())
+                .put("pin", profile.pin).put("network", profile.networkId)
+            profile.enrollment?.let {
+                record.put("enrollment", JSONObject().put("challenge", it.challenge).put("capabilities", it.signedCapabilities))
+            }
+            records.put(record)
         }
         val clear = JSONObject().put("version", 1).put("profiles", records)
             .put("active", selection.active?.namespace ?: JSONObject.NULL).toString().toByteArray(Charsets.UTF_8)
@@ -179,7 +209,7 @@ internal class PrivateProfileCatalog(
 
         private const val MAX_PROFILES = 16
         private const val IV_SIZE = 12
-        private const val MAX_RECORD = 16_384
+        private const val MAX_RECORD = 160_000
         private const val ALIAS = "duochat_private_profile_catalog"
         private val AAD = "privcord-private-profile-catalog-v1".toByteArray(Charsets.UTF_8)
         private val lock = Any()
