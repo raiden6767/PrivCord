@@ -6,12 +6,12 @@ import uniffi.privcord_ffi.PrivcordEngine
 import uniffi.privcord_ffi.SignalKind
 import uniffi.privcord_ffi.TransportCallbacks
 import java.io.File
+import java.nio.file.Files
+import java.util.UUID
 
 /**
- * Starts a real Rust engine on this phone against a throwaway database and Keystore slot, makes an identity, reads back
- * its own contact card and snapshot, then shuts down and deletes everything. It never touches the app's real data. Its
- * result is shown in Settings > About so a tester can see that the engine, its SQLite storage and the Keystore adapter all
- * work on this device, before the chat screens move onto the engine.
+ * Exercises the Rust engine, SQLCipher, and Android Keystore with throwaway accounts. The diagnostics also verify
+ * private-profile restart and queue isolation. The app's saved accounts and routes are outside this probe.
  */
 object RustEngineProbe {
     private object NoTransport : TransportCallbacks {
@@ -50,6 +50,8 @@ object RustEngineProbe {
             check(!uid.isNullOrEmpty()) { "no uid in snapshot" }
             step = "keystore reload"
             check(secure.loadIdentity()?.size == 64) { "identity did not round-trip through the Keystore" }
+            step = "private profile storage"
+            checkPrivateProfiles(context)
             "ok"
         } catch (t: Throwable) {
             "failed at $step: ${t.javaClass.simpleName} ${t.message.orEmpty()}".take(160)
@@ -58,6 +60,53 @@ object RustEngineProbe {
             runCatching { engine?.close() }
             secure.deleteIdentity()
             dir.listFiles()?.forEach { it.delete() }
+        }
+    }
+
+    private fun checkPrivateProfiles(context: Context) {
+        fun namespace() = "private-v1-" + (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "")
+        val first = namespace()
+        val second = namespace()
+        val firstStore = PrivateProfileKeystore(context, first)
+        val secondStore = PrivateProfileKeystore(context, second)
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "private-profile-probe-").toFile()
+        val message = "Offline diagnostic"
+        fun <T> withProfile(scope: String, store: PrivateProfileKeystore, inspect: (PrivcordEngine) -> T): T =
+            PrivcordEngine.startOfflinePrivateProfile(root.path, scope, store).use {
+                try {
+                    inspect(it)
+                } finally {
+                    it.shutdown()
+                }
+            }
+        try {
+            val (recipientCard, recipientUid) = withProfile(second, secondStore) {
+                it.createIdentity()
+                it.ownCard("Private probe recipient") to checkNotNull(it.snapshot().ownUid)
+            }
+            val senderUid = withProfile(first, firstStore) {
+                it.createIdentity()
+                val peer = it.addContact(recipientCard, true)
+                it.sendMessage(peer, message, null)
+                val snapshot = it.snapshot()
+                check(snapshot.queued == 1UL)
+                checkNotNull(snapshot.ownUid)
+            }
+            check(senderUid != recipientUid)
+            withProfile(first, firstStore) {
+                val snapshot = it.snapshot()
+                check(snapshot.ownUid == senderUid && snapshot.queued == 1UL)
+                check(snapshot.conversations.single().messages.single().text == message)
+            }
+            withProfile(second, secondStore) {
+                val snapshot = it.snapshot()
+                check(snapshot.ownUid == recipientUid && snapshot.queued == 0UL)
+                check(snapshot.conversations.isEmpty())
+            }
+        } finally {
+            root.deleteRecursively()
+            runCatching { firstStore.removeProbeSlot() }
+            runCatching { secondStore.removeProbeSlot() }
         }
     }
 }

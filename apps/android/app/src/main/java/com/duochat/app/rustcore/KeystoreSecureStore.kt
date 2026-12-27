@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import uniffi.privcord_ffi.DatabaseKeyRead
+import uniffi.privcord_ffi.PrivateProfileSecureStoreCallbacks
 import uniffi.privcord_ffi.SecureStoreCallbacks
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -18,7 +19,9 @@ import javax.crypto.spec.GCMParameterSpec
  * the preferences file, so a throwaway instance (the probe) never shares anything with the real one.
  */
 class KeystoreSecureStore(context: Context, private val slot: String) : SecureStoreCallbacks {
-    private val prefs = context.applicationContext.getSharedPreferences("rust_secure_$slot", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefsName = "rust_secure_$slot"
+    private val prefs = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val alias = "duochat_rust_$slot"
 
     private fun key(): SecretKey {
@@ -147,4 +150,39 @@ class KeystoreSecureStore(context: Context, private val slot: String) : SecureSt
         val out = cipher.iv + cipher.doFinal(key)
         prefs.edit().putString("database", Base64.encodeToString(out, Base64.NO_WRAP)).commit()
     }.getOrDefault(false)
+
+    internal fun removeEmptyPreferences() {
+        check(prefs.all.isEmpty())
+        app.deleteSharedPreferences(prefsName)
+    }
+}
+
+/** One private profile's identity and SQLCipher key entries. */
+internal class PrivateProfileKeystore(context: Context, private val namespace: String) : PrivateProfileSecureStoreCallbacks {
+    init {
+        require(Regex("^private-v1-[0-9a-f]{64}$").matches(namespace))
+    }
+
+    private val store = KeystoreSecureStore(context, "profile_$namespace")
+
+    private fun matchingStore(requested: String): KeystoreSecureStore {
+        require(requested == namespace)
+        return store
+    }
+
+    override fun loadIdentity(namespace: String): ByteArray? {
+        val scoped = matchingStore(namespace)
+        return scoped.loadIdentity() ?: if (scoped.hasSavedIdentity()) ByteArray(0) else null
+    }
+    override fun saveIdentity(namespace: String, secrets: ByteArray) = matchingStore(namespace).saveIdentity(secrets)
+    override fun deleteIdentity(namespace: String) = matchingStore(namespace).deleteIdentity()
+    override fun loadDatabaseKey(namespace: String) = matchingStore(namespace).loadDatabaseKey()
+    override fun saveDatabaseKey(namespace: String, key: ByteArray) = matchingStore(namespace).saveDatabaseKey(key)
+
+    /** The diagnostics own this random slot and its temporary database. */
+    internal fun removeProbeSlot() {
+        store.deleteIdentity()
+        store.deleteDatabaseKey()
+        store.removeEmptyPreferences()
+    }
 }
