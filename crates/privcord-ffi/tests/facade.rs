@@ -36,6 +36,112 @@ impl SecureStoreCallbacks for FakeKeystore {
 }
 
 #[derive(Default)]
+struct ProfileKeystore(Mutex<std::collections::BTreeMap<String, Arc<FakeKeystore>>>);
+
+impl ProfileKeystore {
+    fn slot(&self, namespace: String) -> Arc<FakeKeystore> {
+        self.0.lock().unwrap().entry(namespace).or_default().clone()
+    }
+}
+
+impl PrivateProfileSecureStoreCallbacks for ProfileKeystore {
+    fn load_identity(&self, namespace: String) -> Option<Vec<u8>> {
+        self.slot(namespace).load_identity()
+    }
+
+    fn save_identity(&self, namespace: String, secrets: Vec<u8>) -> bool {
+        self.slot(namespace).save_identity(secrets)
+    }
+
+    fn delete_identity(&self, namespace: String) {
+        self.slot(namespace).delete_identity();
+    }
+
+    fn load_database_key(&self, namespace: String) -> DatabaseKeyRead {
+        self.slot(namespace).load_database_key()
+    }
+
+    fn save_database_key(&self, namespace: String, key: Vec<u8>) -> bool {
+        self.slot(namespace).save_database_key(key)
+    }
+}
+
+#[test]
+fn private_profile_restart_keeps_identity_and_outbox_in_their_own_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let keys = Arc::new(ProfileKeystore::default());
+    let first = format!("private-v1-{}", "a1".repeat(32));
+    let second = format!("private-v1-{}", "b2".repeat(32));
+    let open = |namespace: &str| {
+        PrivcordEngine::start_offline_private_profile(root.clone(), namespace.into(), keys.clone())
+    };
+    assert!(matches!(open("../invalid"), Err(FfiError::InvalidArgument)));
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    let public = PrivcordEngine::start(
+        dir.path().join("engine.db").to_string_lossy().into_owned(),
+        "duo".into(),
+        Arc::new(FakeKeystore::default()),
+        Arc::new(Wire::default()),
+        Arc::new(Bell::default()),
+    )
+    .unwrap();
+    public.create_identity().unwrap();
+    let card = public.own_card(Some("Peer".into())).unwrap();
+    let profile = open(&first).unwrap();
+    assert!(matches!(open(&first), Err(FfiError::Busy)));
+    profile.create_identity().unwrap();
+    let peer = profile.add_contact(card, true).unwrap();
+    profile
+        .send_message(peer, "only the first profile can see this".into(), None)
+        .unwrap();
+    let before = profile.snapshot().unwrap();
+    assert_eq!(before.queued, 1);
+    assert_eq!(public.snapshot().unwrap().queued, 0);
+
+    let other = open(&second).unwrap();
+    other.create_identity().unwrap();
+    let separate = other.snapshot().unwrap();
+    assert_ne!(before.own_uid, separate.own_uid);
+    assert_eq!(separate.queued, 0);
+    assert!(separate.conversations.is_empty());
+    assert_ne!(
+        keys.load_database_key(first.clone()),
+        keys.load_database_key(second.clone()),
+    );
+    profile.shutdown().unwrap();
+    drop(profile);
+    let restarted = open(&first).unwrap();
+    let after = restarted.snapshot().unwrap();
+    assert_eq!(before.own_uid, after.own_uid);
+    assert_eq!(after.queued, 1);
+    assert_eq!(
+        after.conversations[0].messages[0].text,
+        "only the first profile can see this"
+    );
+    restarted.shutdown().unwrap();
+    drop(restarted);
+
+    let db = dir
+        .path()
+        .join("private-profiles")
+        .join(format!("{first}.db"));
+    let saved = std::fs::read(&db).unwrap();
+    assert!(!saved.starts_with(b"SQLite format 3"));
+    let slot = keys.slot(first.clone());
+    let correct_key = slot.1.lock().unwrap().take().unwrap();
+    assert!(matches!(open(&first), Err(FfiError::SecureStorage)));
+    assert!(slot.1.lock().unwrap().is_none());
+    assert_eq!(std::fs::read(&db).unwrap(), saved);
+    assert!(slot.save_database_key(vec![0xff; 32]));
+    assert!(matches!(open(&first), Err(FfiError::Storage)));
+    assert_eq!(std::fs::read(&db).unwrap(), saved);
+    assert!(slot.save_database_key(correct_key));
+    assert_eq!(open(&first).unwrap().snapshot().unwrap().queued, 1);
+}
+
+#[derive(Default)]
 struct Wire {
     to: OnceLock<Arc<PrivcordEngine>>,
     me: OnceLock<String>,

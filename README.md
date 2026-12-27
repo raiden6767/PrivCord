@@ -17,7 +17,7 @@ The Android app uses Kotlin and Jetpack Compose. The Windows and Linux apps use 
 PrivCord connects devices directly over WebRTC when possible. Self-hosted relays can hold sealed messages for offline contacts, and TURN can assist connections on restrictive networks. Android also has an experimental Bluetooth mesh for nearby messaging without internet access.
 
 [Official website](https://raiden6767.github.io/PrivCord/)
- · [PrivCord2 test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-e8a43ab)
+ · [PrivCord2 test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-92b0ff9)
  · [Download Android APK](https://github.com/raiden6767/PrivCord/releases/tag/Android)
  · [Download Windows installer](https://github.com/raiden6767/PrivCord/releases/tag/Windows)
  · [Download Linux packages](https://github.com/raiden6767/PrivCord/releases/tag/Linux)
@@ -43,7 +43,7 @@ The [master PRD](docs/MASTER_PRD_000-003.md) brings the three workstreams into o
 | **Adaptive delivery** · PRD 002 | Offline Only and Battery Saver are on `main`. Queued work can recover after an authenticated route change. Newly queued texts and files retry for up to seven days. Android and desktop show **Expired** when the window closes and **Stopped** when you stop a file send. The message and any attachment stay available for a manual retry. The message menu can also remove queued texts before dispatch. Retained attachments and partial transfers share an 8 GiB budget. Offline modes also pause saved-server discovery, app updates and Android push wake. [Adaptive communication](docs/ADAPTIVE_COMMUNICATION.md) · [Outbox capacity](docs/OUTBOX_CAPACITY.md) |
 | **Distributed networking** · PRD 003 | Signed capabilities, pinned HTTPS bootstrap links, independent discovery and controlled relay failover are on `main`. Private relays enforce membership and sign their network ID. The unprovisioned Private Network policy suspends ordinary messaging routes on Android and desktop. The credential-free relay probe returns a local profile namespace only after verifying the pinned node and network. Profile setup, private relay routing and physical-device validation are still open. [PRD](docs/DISTRIBUTED_NETWORK_PRD.md) · [Implementation and test results](docs/DISTRIBUTED_NETWORK.md) |
 
-Android test builds with the test update channel check for newer verified PrivCord2 prereleases while the app is open. Android asks you to confirm installation. On Android test builds v0.1.8 or earlier, install an update-enabled test APK over your existing app once. The v0.1.10 prerelease has a compatible APK for ARM64 and ARMv7. [Android test APKs](https://github.com/raiden6767/PrivCord2/releases/tag/test-e8a43ab) Windows uses its separate signed update feed. Public update checks respect private network, Tor and Hide my IP settings.
+Android test builds with the test update channel check for newer verified PrivCord2 prereleases while the app is open. Android asks you to confirm installation. On Android test builds v0.1.8 or earlier, install an update-enabled test APK over your existing app once. The v0.1.13 prerelease has an APK for both ARM64 and ARMv7. Windows uses its separate signed update feed. Public update checks respect private network, Tor and Hide my IP settings. [Test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-92b0ff9)
 
 ## What you can do
 

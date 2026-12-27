@@ -34,10 +34,12 @@ use std::{
 use zeroize::Zeroizing;
 
 mod bitchat;
+mod private_profile;
 pub use bitchat::{
     bitchat_gatt_frames, BitChatDeliveryReceipt, BitChatDirectedPacket, BitChatKeyCallbacks,
     BitChatNearbyMessage, BitChatNearbyPeer, BitChatPublicMessage, BitChatSession,
 };
+pub use private_profile::PrivateProfileSecureStoreCallbacks;
 
 uniffi::setup_scaffolding!();
 
@@ -1203,6 +1205,8 @@ pub struct PrivcordEngine {
     events: Mutex<EventStream>,
     /// The game-channel sender slot shared with the transport adapter.
     game: Arc<Mutex<Option<Arc<dyn GameTransportCallbacks>>>>,
+    /// Kept until this handle releases its database, including after shutdown.
+    _private_profile: Option<Arc<private_profile::ProfileSecrets>>,
 }
 
 impl std::fmt::Debug for PrivcordEngine {
@@ -1236,12 +1240,18 @@ impl PrivcordEngine {
             notifier: Arc::new(NotifierAdapter(notifier)),
             entropy: Box::new(OsEntropy),
         };
-        let (handle, events) = EngineHandle::start_with_context(ports, &context)?;
-        Ok(Arc::new(Self {
-            handle,
-            events: Mutex::new(events),
-            game,
-        }))
+        Self::start_with_ports(ports, &context, game, None)
+    }
+
+    /// Open the database and identity of a provisioned private profile for
+    /// offline use. The namespace comes from server_verify_private_profile.
+    #[uniffi::constructor]
+    pub fn start_offline_private_profile(
+        data_dir: String,
+        namespace: String,
+        secure: Arc<dyn PrivateProfileSecureStoreCallbacks>,
+    ) -> Result<Arc<Self>, FfiError> {
+        private_profile::start_offline(&std::path::PathBuf::from(data_dir), namespace, secure)
     }
 
     /// Make a new identity. Returns the 12 recovery words, once. Show them, make the person save them, then drop them.
@@ -2243,6 +2253,23 @@ impl PrivcordEngine {
     /// Stop the engine and wait for it to finish. Safe to call more than once.
     pub fn shutdown(&self) -> Result<(), FfiError> {
         Ok(pollster::block_on(self.handle.shutdown())?)
+    }
+}
+
+impl PrivcordEngine {
+    fn start_with_ports(
+        ports: Ports,
+        context: &str,
+        game: Arc<Mutex<Option<Arc<dyn GameTransportCallbacks>>>>,
+        private_profile: Option<Arc<private_profile::ProfileSecrets>>,
+    ) -> Result<Arc<Self>, FfiError> {
+        let (handle, events) = EngineHandle::start_with_context(ports, context)?;
+        Ok(Arc::new(Self {
+            handle,
+            events: Mutex::new(events),
+            game,
+            _private_profile: private_profile,
+        }))
     }
 }
 
