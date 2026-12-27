@@ -45,14 +45,14 @@ internal fun areaLabels(code: String, openAsset: (String) -> InputStream): AreaL
     fun open(file: String) = GZIPInputStream(openAsset(file).buffered())
     val local = decodeCell(code)
     // Index the province from the centre of the city cell, including cells near a border.
-    val regionId = DataInputStream(open("regions.u16.gz")).use { index ->
+    val regionId = DataInputStream(open("regions.u16.pack")).use { index ->
         val x = local.x shr (local.longitudeBits - 10)
         val y = local.y shr (local.latitudeBits - 10)
         val offset = 2 * (y * REGION_GRID_SIZE + x)
         if (index.skipBytes(offset) != offset) throw IOException("Incomplete region index")
         index.readUnsignedShort()
     }
-    val region = open("regions.tsv.gz").bufferedReader().useLines { lines ->
+    val region = open("regions.tsv.pack").bufferedReader().useLines { lines ->
         lines.drop(regionId).firstOrNull()?.split('\t', limit = 2).orEmpty()
     }
     val latitude = local.latitude
@@ -60,7 +60,7 @@ internal fun areaLabels(code: String, openAsset: (String) -> InputStream): AreaL
     val longitudeScale = cos(Math.toRadians(latitude))
     var nearestCity: String? = null
     var nearestDistance = 0.27 * 0.27 // About 30 km from the centre of the city cell.
-    open("cities.tsv.gz").bufferedReader().useLines { lines ->
+    open("cities.tsv.pack").bufferedReader().useLines { lines ->
         lines.forEach { line ->
             val fields = line.split('\t', limit = 3)
             val north = fields[0].toDouble() - latitude

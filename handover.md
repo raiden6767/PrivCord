@@ -88,6 +88,8 @@ The offline private-profile engine creates a separate encrypted database and cal
 
 Android Public channels now opens a native sheet with tappable City, Province, and Region rows, offline Natural Earth labels, saved areas, and manual geohash entry. Desktop accepts the same two-character region codes. Existing three- to five-character area rooms still work. The Public channels picker no longer links to Nearby BitChat. Use **New chat → Nearby BitChat** for the official-client hardware test. Location channels are disabled in Private Network mode. See [channel routing](docs/CHANNELS_AND_MESH.md#location-channels).
 
+APK v0.1.15 compiled and signed, but AAPT unpacked the bundled `.gz` files and changed their asset names. Its public prerelease was canceled. The follow-up uses `.pack` for the gzipped assets and verifies the exact asset bytes in both APK variants. Use the replacement build for device testing.
+
 ## Update channels
 
 Android test APKs built with the repository test certificate use the separate `Android-Test` feed. Main CI now queues behind the running main revision so a source push cannot cancel the CI that a test publication is waiting on. The live manifest points to both verified v0.1.13 APKs. Android v0.1.8 and earlier need a one-time manual install over the existing app. The v0.1.13 prerelease also includes the Windows test installer and Linux packages. [Public v0.1.13 prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-92b0ff9) Production Windows uses the PrivCord2 signed feed and requires the matching repository signing secret. The workspace token cannot list Actions secrets. [Live feed](https://github.com/raiden6767/PrivCord2/releases/tag/Android-Test) · [Deployment](docs/DEPLOYMENT.md)

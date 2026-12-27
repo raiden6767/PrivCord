@@ -131,10 +131,15 @@ jobs:
         run: >
           ./gradlew :app:assembleRelease -Pduochat.ciSign=true --console=plain
           -Pduochat.versionCode=${{ github.run_number }} -Pduochat.versionName=0.1.${{ github.run_number }}
-      - name: Each APK contains the Rust core for its CPU type
+      - name: Verify the Rust core and offline location assets in each APK
         run: |
+          set -euo pipefail
           for abi in arm64-v8a armeabi-v7a; do
-            unzip -l apps/android/app/build/outputs/apk/release/app-$abi-release.apk | grep "lib/$abi/libprivcord_ffi.so"
+            apk="apps/android/app/build/outputs/apk/release/app-$abi-release.apk"
+            unzip -l "$apk" "lib/$abi/libprivcord_ffi.so"
+            for asset in regions.u16.pack regions.tsv.pack cities.tsv.pack; do
+              unzip -p "$apk" "assets/location/$asset" | cmp - "apps/android/app/src/main/assets/location/$asset"
+            done
           done
       - name: Verify APK signatures and record build provenance
         working-directory: apps/android/app/build/outputs/apk/release

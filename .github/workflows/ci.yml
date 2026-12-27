@@ -177,10 +177,15 @@ jobs:
           PRIVCORD_TURN_URLS: ${{ secrets.PRIVCORD_TURN_URLS }}
           PRIVCORD_TURN_USERNAME: ${{ secrets.PRIVCORD_TURN_USERNAME }}
           PRIVCORD_TURN_CREDENTIAL: ${{ secrets.PRIVCORD_TURN_CREDENTIAL }}
-      - name: Each APK contains the Rust core for its CPU type
+      - name: Verify the Rust core and offline location assets in each APK
         run: |
+          set -euo pipefail
           for abi in arm64-v8a armeabi-v7a; do
-            unzip -l apps/android/app/build/outputs/apk/release/app-$abi-release.apk | grep "lib/$abi/libprivcord_ffi.so"
+            apk="apps/android/app/build/outputs/apk/release/app-$abi-release.apk"
+            unzip -l "$apk" "lib/$abi/libprivcord_ffi.so"
+            for asset in regions.u16.pack regions.tsv.pack cities.tsv.pack; do
+              unzip -p "$apk" "assets/location/$asset" | cmp - "apps/android/app/src/main/assets/location/$asset"
+            done
           done
       # R8 cannot see what native code reaches by name (JNI exports, class lookups); a miss crashes at run time, not
       # here (WebRTC's org.jni_zero.JniZero did, on every launch). Check the shipped APKs.

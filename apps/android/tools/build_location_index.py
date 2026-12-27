@@ -19,6 +19,7 @@ OUTPUT = Path(__file__).resolve().parents[1] / "app/src/main/assets/location"
 
 
 def write_index(filename, data):
+    # AAPT unpacks assets ending in .gz, so these gzip streams use .pack.
     (OUTPUT / filename).write_bytes(gzip.compress(data, mtime=0))
 
 
@@ -50,8 +51,8 @@ def build_regions(source):
         order = np.argsort(regions)[::-1]
         tile[cells[order]] = identifiers[regions[order]]
 
-    write_index("regions.u16.gz", grid.tobytes())
-    write_index("regions.tsv.gz", "\n".join(f"{province}\t{country}" for province, country in names).encode("utf-8"))
+    write_index("regions.u16.pack", grid.tobytes())
+    write_index("regions.tsv.pack", "\n".join(f"{province}\t{country}" for province, country in names).encode("utf-8"))
 
 
 def build_cities(source):
@@ -61,7 +62,7 @@ def build_cities(source):
             for entry in reader.iterRecords()
             if (record := entry.as_dict())["name"]
         ]
-    write_index("cities.tsv.gz", "\n".join(rows).encode("utf-8"))
+    write_index("cities.tsv.pack", "\n".join(rows).encode("utf-8"))
 
 
 if __name__ == "__main__":
