@@ -13,6 +13,20 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun getOrCreateAndroidAesKey(alias: String): SecretKey {
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+    val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+    gen.init(
+        KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build(),
+    )
+    return gen.generateKey()
+}
+
 /**
  * Where the Rust engine keeps the identity's private scalars (64 bytes). They are encrypted with an AES-GCM key that never
  * leaves the Android Keystore; only the ciphertext is stored (in app-private preferences). [slot] names both the key and
@@ -23,20 +37,6 @@ class KeystoreSecureStore(context: Context, private val slot: String) : SecureSt
     private val prefsName = "rust_secure_$slot"
     private val prefs = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val alias = "duochat_rust_$slot"
-
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return gen.generateKey()
-    }
 
     /**
      * null only when there is no identity, or it can never be read again. A Keystore that is busy or failing right now
@@ -70,7 +70,7 @@ class KeystoreSecureStore(context: Context, private val slot: String) : SecureSt
 
     override fun saveIdentity(secrets: ByteArray): Boolean = runCatching {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAndroidAesKey(alias))
         val out = cipher.iv + cipher.doFinal(secrets)
         prefs.edit().putString("identity", Base64.encodeToString(out, Base64.NO_WRAP)).commit()
     }.getOrDefault(false)
@@ -93,20 +93,6 @@ class KeystoreSecureStore(context: Context, private val slot: String) : SecureSt
      * too) removes it.
      */
     private val dbAlias = "${alias}_database"
-
-    private fun dbKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(dbAlias, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(dbAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return gen.generateKey()
-    }
 
     /**
      * Only a key that is not there, or can never be read again, is [DatabaseKeyRead.Missing] (the engine then sets the
@@ -146,7 +132,7 @@ class KeystoreSecureStore(context: Context, private val slot: String) : SecureSt
 
     override fun saveDatabaseKey(key: ByteArray): Boolean = runCatching {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, dbKey())
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAndroidAesKey(dbAlias))
         val out = cipher.iv + cipher.doFinal(key)
         prefs.edit().putString("database", Base64.encodeToString(out, Base64.NO_WRAP)).commit()
     }.getOrDefault(false)

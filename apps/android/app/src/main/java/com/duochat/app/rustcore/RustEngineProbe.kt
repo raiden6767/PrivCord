@@ -1,6 +1,7 @@
 package com.duochat.app.rustcore
 
 import android.content.Context
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import uniffi.privcord_ffi.NotifierCallbacks
 import uniffi.privcord_ffi.PrivcordEngine
 import uniffi.privcord_ffi.SignalKind
@@ -52,6 +53,8 @@ object RustEngineProbe {
             check(secure.loadIdentity()?.size == 64) { "identity did not round-trip through the Keystore" }
             step = "private profile storage"
             checkPrivateProfiles(context)
+            step = "private relay credential storage"
+            checkPrivateRelayCredentials(context)
             "ok"
         } catch (t: Throwable) {
             "failed at $step: ${t.javaClass.simpleName} ${t.message.orEmpty()}".take(160)
@@ -61,6 +64,22 @@ object RustEngineProbe {
             secure.deleteIdentity()
             dir.listFiles()?.forEach { it.delete() }
         }
+    }
+
+    private fun checkPrivateRelayCredentials(context: Context) {
+        val namespace = "private-v1-" + (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "")
+        val first = "https://probe-a.invalid".toHttpUrl()
+        val second = "https://probe-b.invalid".toHttpUrl()
+        val token = UUID.randomUUID().toString()
+        val store = PrivateRelayCredentials(context, namespace)
+        try {
+            check(store.save(first, token))
+            check(PrivateRelayCredentials(context, namespace).load(first) == token)
+            check(store.load(second) == null)
+        } finally {
+            check(store.eraseProfile())
+        }
+        check(store.load(first) == null)
     }
 
     private fun checkPrivateProfiles(context: Context) {

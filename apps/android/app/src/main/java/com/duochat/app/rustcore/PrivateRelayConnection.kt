@@ -3,6 +3,7 @@ package com.duochat.app.rustcore
 import com.duochat.app.data.MyServer
 import com.duochat.app.signaling.newSignalingClient
 import okhttp3.CacheControl
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,7 +16,7 @@ internal class PrivateRelayConnection(
     private val bootstrap: String,
     private val networkId: String,
     val namespace: String,
-    private val readToken: () -> String?,
+    private val readToken: (HttpUrl) -> String?,
     private val newClient: (Boolean) -> OkHttpClient = ::newSignalingClient,
 ) {
     private val origin = bootstrap.substringBefore('#').toHttpUrl()
@@ -81,7 +82,7 @@ internal class PrivateRelayConnection(
                 verify(proof)
                 if (!active() || chain.call().isCanceled()) throw IOException("Private relay route is inactive")
                 val token = try {
-                    readToken()?.takeIf { value -> value.length in 32..512 && value.all { it in '!'..'~' } }
+                    readToken(origin)?.takeIf(::validPrivateRelayToken)
                 } catch (_: Exception) {
                     null
                 } ?: throw IOException("Private relay credential is unavailable")

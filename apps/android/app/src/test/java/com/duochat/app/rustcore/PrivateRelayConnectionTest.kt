@@ -4,6 +4,7 @@ import com.duochat.app.data.IdentityChecker
 import com.duochat.app.data.MyServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -82,6 +83,7 @@ class PrivateRelayConnectionTest {
             }
             val origin = "https://localhost:${relay.address.port}"
             fun route(pin: String) = PrivateRelayConnection("$origin/#privcord-node=$pin", "orchard", scope, {
+                assertEquals(origin.toHttpUrl(), it)
                 tokenReads.incrementAndGet()
                 "local-fixture-token-0123456789abcdef"
             }) { OkHttpClient.Builder().sslSocketFactory(tls.socketFactory, trust).build() }
