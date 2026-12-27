@@ -36,8 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
@@ -127,6 +127,8 @@ fun HomeScreen(
     draftTool: (suspend (String, String, String) -> Result<String>)? = null,
     selectedId: String? = null,
     onNearbyBitChat: (() -> Unit)? = null,
+    bitChatPeers: Map<String, String> = emptyMap(),
+    onOpenBitChatPeer: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
@@ -143,7 +145,7 @@ fun HomeScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Shown when there is something to filter: people and groups both, or unread chats (or the Unread filter is the one in use,
     // so there is always a way back out of an empty list).
-    val showFilters = (state.chats.any { it.isGroup } && state.chats.any { !it.isGroup }) || state.chats.any { it.unread > 0 } || filter == Filter.UNREAD
+    val showFilters = (state.chats.any { it.isGroup } && (state.chats.any { !it.isGroup } || bitChatPeers.isNotEmpty())) || state.chats.any { it.unread > 0 } || filter == Filter.UNREAD
     // With the chips hidden (only people, or only groups), a filter picked earlier must not hide chats with no way back.
     val active = if (showFilters) filter else Filter.ALL
     val chats = com.duochat.app.data.withPinsFirst(
@@ -160,7 +162,7 @@ fun HomeScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            if (state.chats.isNotEmpty() && !searching) {
+            if ((state.chats.isNotEmpty() || bitChatPeers.isNotEmpty()) && !searching) {
                 ExtendedFloatingActionButton(
                     onClick = { sheetOpen = true },
                     expanded = atTop,
@@ -179,19 +181,25 @@ fun HomeScreen(
             state.notice?.let { Notice(it, onClearNotice) }
             whatsNew?.let { n -> Notice("What's new: " + n.lines.joinToString(" \u00B7 "), onDismissWhatsNew) }
             state.legacyGroups.forEach { g -> OldGroup(g, onRecreate = { onRecreateGroup(g.oldId) }, onDismiss = { onDismissOldGroup(g.oldId) }) }
-            if (state.chats.isEmpty()) {
+            if (state.chats.isEmpty() && bitChatPeers.isEmpty()) {
                 EmptyHome(onAddFriend, onChannels, onNearbyBitChat)
                 return@Column
             }
             SearchField(query, onChange = { query = it })
             if (searching) {
+                val matchingPeers = bitChatPeers.entries.filter { (id, name) ->
+                    id.contains(query.trim(), ignoreCase = true) || name.contains(query.trim(), ignoreCase = true)
+                }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = navBottom + 24.dp)) {
-                    if (hits.isEmpty()) item {
+                    if (hits.isEmpty() && matchingPeers.isEmpty()) item {
                         Text(
                             "Nothing matches “${query.trim()}”.",
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    items(matchingPeers, key = { "bitchat:${it.key}" }) { (id, name) ->
+                        SavedBitChatRow(id, name) { onOpenBitChatPeer(id); query = "" }
                     }
                     items(hits, key = { h -> h.messageId }) { h ->
                         Column(
@@ -239,7 +247,8 @@ fun HomeScreen(
                 // Room under the last chat so the floating button (and the navigation bar under it) never covers it.
                 contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 96.dp),
             ) {
-                if (chats.isEmpty() && active != Filter.ALL && !showArchived) item {
+                val showBitChat = !showArchived && active in setOf(Filter.ALL, Filter.PEOPLE)
+                if (chats.isEmpty() && active != Filter.ALL && !showArchived && !(showBitChat && bitChatPeers.isNotEmpty())) item {
                     Text(
                         when (active) {
                             Filter.UNREAD -> "You are all caught up."
@@ -299,6 +308,11 @@ fun HomeScreen(
                                 confirmClear = chat
                             })
                         }
+                    }
+                }
+                if (showBitChat) {
+                    items(bitChatPeers.entries.toList().asReversed(), key = { "bitchat:${it.key}" }) { (id, name) ->
+                        SavedBitChatRow(id, name) { onOpenBitChatPeer(id) }
                     }
                 }
                 if (archived.isNotEmpty() || showArchived) item(key = "archived-toggle") {
@@ -633,6 +647,30 @@ private fun ChatRow(chat: ChatSummary, selected: Boolean, hasDraft: Boolean, men
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SavedBitChatRow(id: String, nickname: String, onClick: () -> Unit) {
+    val title = nickname.ifBlank { "BitChat peer" }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        InitialsAvatar(name = title, size = 54)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(id, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(
+            Icons.Filled.Bluetooth, contentDescription = "BitChat contact",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp).size(20.dp),
+        )
     }
 }
 

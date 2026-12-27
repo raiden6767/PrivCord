@@ -133,6 +133,7 @@ private fun RootScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
 
     var route by rememberSaveable { mutableStateOf(HOME) }
+    var bitChatPeer by rememberSaveable { mutableStateOf<String?>(null) }
     val creatingGroup by viewModel.creatingGroup.collectAsStateWithLifecycle()
     val createdGroup by viewModel.createdGroup.collectAsStateWithLifecycle()
     // A group made while the phone turned: its own screen's callback went to the old screen, so open the chat from here.
@@ -147,6 +148,12 @@ private fun RootScreen(viewModel: AppViewModel) {
     var channelsOpen by rememberSaveable { mutableStateOf(false) }
     val canOpenBitChat = {
         route == BITCHAT && !viewModel.locked.value && !nukeOpen && viewModel.settings.value.network.allowsPublicBitChat
+    }
+    val showSavedBitChat = !locked && !nukeOpen && settings.network.allowsPublicBitChat
+    val savedBitChatPeers by androidx.compose.runtime.produceState(emptyMap<String, String>(), route, showSavedBitChat) {
+        value = if (showSavedBitChat) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.duochat.app.rustcore.BitChatSavedPeers(context.applicationContext).load()
+        } else emptyMap()
     }
     val bitChatRestriction = when {
         !settings.network.bluetooth -> "Turn on Bluetooth in PrivCord’s connection settings."
@@ -398,7 +405,9 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onAddFriend = { route = "add" },
                 onNewGroup = { route = "newgroup" },
                 onChannels = { channelsOpen = true },
-                onNearbyBitChat = { route = BITCHAT },
+                onNearbyBitChat = { bitChatPeer = null; route = BITCHAT },
+                bitChatPeers = if (showSavedBitChat) savedBitChatPeers else emptyMap(),
+                onOpenBitChatPeer = { bitChatPeer = it; route = BITCHAT },
                 onOpenSettings = { settingsOpen = true },
                 onClearNotice = viewModel::clearNotice,
                 onSearch = viewModel::search,
@@ -453,6 +462,8 @@ private fun RootScreen(viewModel: AppViewModel) {
             when {
                 shown == BITCHAT -> com.duochat.app.ui.BitChatScreen(
                     allowed = canOpenBitChat,
+                    displayName = settings.displayName,
+                    initialPeer = bitChatPeer,
                     restriction = bitChatRestriction,
                     onOpenSettings = {
                         route = HOME

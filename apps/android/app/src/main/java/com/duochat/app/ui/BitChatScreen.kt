@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,10 +55,14 @@ import com.duochat.app.ble.BleAvailability
 import com.duochat.app.ble.BlePermissions
 import com.duochat.app.rustcore.BitChatKeyStore
 import com.duochat.app.rustcore.BitChatNearby
+import com.duochat.app.rustcore.BitChatSavedPeers
+import com.duochat.app.rustcore.bitChatName
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -81,6 +86,8 @@ private data class NearbyLine(
 @Composable
 internal fun BitChatScreen(
     allowed: () -> Boolean,
+    displayName: String,
+    initialPeer: String? = null,
     restriction: String?,
     onOpenSettings: () -> Unit,
     onBack: () -> Unit,
@@ -89,6 +96,10 @@ internal fun BitChatScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateAsState()
     val currentAllowed by rememberUpdatedState(allowed)
+    val scope = rememberCoroutineScope()
+    val store = remember(context) { BitChatSavedPeers(context.applicationContext) }
+    val nickname = bitChatName(displayName).ifBlank { "Anonymous" }
+    var savedPeers by remember { mutableStateOf(emptyMap<String, String>()) }
     var join by remember { mutableStateOf(false) }
     var room by remember { mutableStateOf<BitChatNearby?>(null) }
     var publicMessages by remember { mutableStateOf(emptyList<NearbyLine>()) }
@@ -96,7 +107,7 @@ internal fun BitChatScreen(
     var onlinePeers by remember { mutableStateOf(emptySet<String>()) }
     var unreadPeers by remember { mutableStateOf(emptySet<String>()) }
     var peerNames by remember { mutableStateOf(emptyMap<String, String>()) }
-    var thread by remember { mutableStateOf<NearbyThread?>(null) }
+    var thread by remember(initialPeer) { mutableStateOf<NearbyThread?>(initialPeer?.let { NearbyThread.Private(it) }) }
     var draft by remember(thread) { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
@@ -108,21 +119,50 @@ internal fun BitChatScreen(
         if (next is NearbyThread.Private) unreadPeers = unreadPeers - next.address
     }
 
-    BackHandler(enabled = permitted && thread != null) { openThread(null) }
+    fun leaveThread() {
+        if ((thread as? NearbyThread.Private)?.address == initialPeer && initialPeer != null) onBack()
+        else openThread(null)
+    }
+
+    BackHandler(enabled = permitted && thread != null) { leaveThread() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (BlePermissions.granted(context) && currentAllowed()) join = true
         else error = "Allow Nearby devices to discover BitChat peers."
     }
-    LaunchedEffect(visible, permitted) {
-        if (!visible || !permitted) join = false
+    fun joinRoom() {
+        error = null
+        when (AndroidBleEnvironment(context).availability()) {
+            BleAvailability.NEEDS_PERMISSION -> permission.launch(BlePermissions.required())
+            BleAvailability.ADAPTER_OFF -> error = "Turn on Bluetooth to find nearby peers."
+            BleAvailability.UNSUPPORTED -> error = "This device does not support Bluetooth LE."
+            BleAvailability.READY -> join = true
+        }
     }
-    LaunchedEffect(join, visible, permitted) {
+
+    suspend fun savePeers(peers: Map<String, String>) {
+        val saved = withContext(NonCancellable + Dispatchers.IO) { store.remember(peers) }
+        if (saved != null) savedPeers = saved
+        else error = "Could not save these BitChat peers."
+    }
+
+    LaunchedEffect(visible, permitted) {
+        if (!visible || !permitted) {
+            join = false
+            if (!permitted) savedPeers = emptyMap()
+            return@LaunchedEffect
+        }
+        savedPeers = withContext(Dispatchers.IO) { store.load() }
+        if (currentAllowed() && savedPeers.isNotEmpty() &&
+            AndroidBleEnvironment(context).availability() == BleAvailability.READY
+        ) join = true
+    }
+    LaunchedEffect(join, visible, permitted, nickname) {
         if (!join || !visible || !permitted) return@LaunchedEffect
         var opened: BitChatNearby? = null
         try {
             // Retain ownership through cancellation so a session opened during screen exit always closes.
             withContext(NonCancellable + Dispatchers.IO) {
-                val session = BitChatKeyStore.open(context.applicationContext, "PrivCord")
+                val session = BitChatKeyStore.open(context.applicationContext, nickname)
                 opened = BitChatNearby(context.applicationContext, session) {
                     currentAllowed() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
                 }
@@ -135,11 +175,10 @@ internal fun BitChatScreen(
                 val update = nearby.poll()
                 onlinePeers = update.peers.mapTo(mutableSetOf()) { it.address }
                 val visibleNames = update.peers.associate { peer ->
-                    val name = peer.nickname.filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
-                    peer.address to name.trim().ifBlank { peer.address }
+                    peer.address to bitChatName(peer.nickname)
                 }
-                val addresses = onlinePeers + privateMessages.mapNotNull { it.address }
-                peerNames = peerNames.filterKeys { it in addresses } + visibleNames
+                val addresses = onlinePeers + savedPeers.keys + privateMessages.mapNotNull { it.address }
+                peerNames = peerNames.filterKeys { it in addresses } + visibleNames.filterValues { it.isNotEmpty() }
                 val (direct, public) = update.messages.partition { it.isPrivate }
                 if (public.isNotEmpty()) {
                     publicMessages = (publicMessages + public.map {
@@ -147,6 +186,7 @@ internal fun BitChatScreen(
                     }).distinctBy { it.id }.takeLast(HISTORY_LIMIT)
                 }
                 if (direct.isNotEmpty()) {
+                    savePeers(direct.associate { it.sender to peerNames[it.sender].orEmpty() })
                     val openAddress = (thread as? NearbyThread.Private)?.address
                     unreadPeers = unreadPeers + direct.filter { it.sender != openAddress }.map { it.sender }
                     privateMessages = (privateMessages + direct.map {
@@ -179,17 +219,17 @@ internal fun BitChatScreen(
             onlinePeers = emptySet()
             peerNames = emptyMap()
             unreadPeers = emptySet()
-            thread = null
+            if (!currentAllowed() || thread == NearbyThread.Public) thread = null
         }
     }
 
-    val current = thread.takeIf { permitted && room != null }
+    val current = thread.takeIf { permitted && (room != null || it is NearbyThread.Private) }
     val peer = (current as? NearbyThread.Private)?.address
     val online = if (peer != null) peer in onlinePeers else onlinePeers.isNotEmpty()
     val title = when (current) {
         null -> "Nearby BitChat"
         NearbyThread.Public -> "Public room"
-        is NearbyThread.Private -> peerNames[current.address] ?: current.address
+        is NearbyThread.Private -> peerNames[current.address] ?: savedPeers[current.address]?.takeIf { it.isNotBlank() } ?: current.address
     }
     val subtitle = when (current) {
         null -> null
@@ -202,7 +242,7 @@ internal fun BitChatScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
-                    IconButton(onClick = { if (current == null) onBack() else openThread(null) }) {
+                    IconButton(onClick = { if (current == null) onBack() else leaveThread() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -222,35 +262,30 @@ internal fun BitChatScreen(
     ) { padding ->
         val body = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
         when {
-            room == null || !permitted -> Column(
+            !permitted -> Column(
                 body.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(restriction ?: "Find people using BitChat nearby. Keep this screen open to stay connected.")
-                if (join && permitted) Text("Starting Bluetooth…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (restriction != null) {
-                    Button(onClick = onOpenSettings) { Text("Open settings") }
-                } else {
-                    Button(enabled = !join && visible && permitted, onClick = {
-                        error = null
-                        when (AndroidBleEnvironment(context).availability()) {
-                            BleAvailability.NEEDS_PERMISSION -> permission.launch(BlePermissions.required())
-                            BleAvailability.ADAPTER_OFF -> error = "Turn on Bluetooth to find nearby peers."
-                            BleAvailability.UNSUPPORTED -> error = "This device does not support Bluetooth LE."
-                            BleAvailability.READY -> join = true
-                        }
-                    }) { Text("Join nearby room") }
-                }
+                Text(restriction ?: "Nearby BitChat is unavailable.")
+                Button(onClick = onOpenSettings) { Text("Open settings") }
             }
             current == null -> {
-                val addresses = (onlinePeers + privateMessages.mapNotNull { it.address }).sortedWith(
-                    compareBy<String> { it !in onlinePeers }.thenBy { peerNames[it] ?: it }.thenBy { it },
+                val addresses = (onlinePeers + savedPeers.keys + privateMessages.mapNotNull { it.address }).sortedWith(
+                    compareBy<String> { it !in onlinePeers }.thenBy { peerNames[it] ?: savedPeers[it] ?: it }.thenBy { it },
                 )
                 LazyColumn(body) {
                     item {
-                        NearbyRow("Public room", "Anyone nearby can read this room", onlinePeers.isNotEmpty(), group = true) {
-                            openThread(NearbyThread.Public)
+                        if (room != null) {
+                            NearbyRow("Public room", "Anyone nearby can read this room", onlinePeers.isNotEmpty(), group = true) {
+                                openThread(NearbyThread.Public)
+                            }
+                        } else {
+                            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                                Text("Find people using BitChat nearby. Keep this screen open to stay connected.")
+                                Button(enabled = !join && visible, onClick = ::joinRoom) {
+                                    Text(if (join) "Starting Bluetooth…" else "Join nearby room")
+                                }
+                            }
                         }
                         HorizontalDivider()
                         Text(
@@ -259,7 +294,7 @@ internal fun BitChatScreen(
                         )
                         if (addresses.isEmpty()) {
                             Text(
-                                "Looking for nearby BitChat peers…",
+                                if (room == null) "Private conversations you start will appear here." else "Looking for nearby BitChat peers…",
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -269,7 +304,7 @@ internal fun BitChatScreen(
                     items(addresses, key = { it }) { address ->
                         val nearby = address in onlinePeers
                         val detail = if (nearby) address else "$address · Offline"
-                        NearbyRow(peerNames[address] ?: "BitChat peer", detail, nearby, unread = address in unreadPeers) {
+                        NearbyRow(peerNames[address] ?: savedPeers[address]?.takeIf { it.isNotBlank() } ?: "BitChat peer", detail, nearby, unread = address in unreadPeers) {
                             openThread(NearbyThread.Private(address))
                         }
                     }
@@ -285,6 +320,11 @@ internal fun BitChatScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
+                    if (peer != null && room == null) {
+                        Button(enabled = !join && visible, onClick = ::joinRoom, modifier = Modifier.padding(horizontal = 20.dp)) {
+                            Text(if (join) "Starting Bluetooth…" else "Join nearby room")
+                        }
+                    }
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(),
                         reverseLayout = true,
@@ -335,7 +375,13 @@ internal fun BitChatScreen(
                                 if (acceptedId != null) {
                                     val line = NearbyLine(acceptedId, peer, text, System.currentTimeMillis(), own = true)
                                     if (peer == null) publicMessages = (publicMessages + line).takeLast(HISTORY_LIMIT)
-                                    else privateMessages = (privateMessages + line).takeLast(HISTORY_LIMIT)
+                                    else {
+                                        privateMessages = (privateMessages + line).takeLast(HISTORY_LIMIT)
+                                        if (peer != null) {
+                                            val name = peerNames[peer].orEmpty()
+                                            scope.launch(start = CoroutineStart.UNDISPATCHED) { savePeers(mapOf(peer to name)) }
+                                        }
+                                    }
                                     draft = ""
                                     error = null
                                 } else {

@@ -37,7 +37,9 @@ internal class BitChatKeyStore(context: Context) : BitChatKeyCallbacks {
 
         fun erase(context: Context): Boolean = synchronized(lock) {
             val store = KeystoreSecureStore(context, SLOT)
-            !store.hasSavedIdentity() || store.eraseIdentityKey()
+            val identityErased = !store.hasSavedIdentity() || store.eraseIdentityKey()
+            val peersErased = BitChatSavedPeers.erase(context)
+            identityErased && peersErased
         }
     }
 }

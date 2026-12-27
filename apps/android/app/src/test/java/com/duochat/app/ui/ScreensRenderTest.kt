@@ -276,12 +276,34 @@ open class ScreensRenderTest {
     }
 
     @Test
+    fun savedBitChatPeersOpenDirectlyFromChats() {
+        val id = "0123456789abcdef"
+        var opened: String? = null
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state.copy(chats = emptyList()),
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {},
+                    bitChatPeers = mapOf(id to "BitChat Alex"),
+                    onOpenBitChatPeer = { opened = it },
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithContentDescription("BitChat contact").assertExists()
+        compose.onNodeWithText("BitChat Alex").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(id, opened) }
+    }
+
+    @Test
     fun nearbyBitChatExplainsRestrictedModeAndLinksToSettings() {
         var opens = 0
         snapshot {
             DuoChatTheme(AppSettings(theme = "dark")) {
                 BitChatScreen(
                     allowed = { false },
+                    displayName = "Alex",
                     restriction = "This connection mode disables Nearby BitChat.",
                     onOpenSettings = { opens++ },
                     onBack = {},

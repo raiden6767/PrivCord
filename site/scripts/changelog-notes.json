@@ -1,4 +1,14 @@
 {
+  "bitchat-saved-peers": [
+    {
+      "title": "Nearby BitChat remembers private peers",
+      "areas": [
+        "Android"
+      ],
+      "changed": "Nearby BitChat uses your PrivCord display name and saves the IDs of people you make private contact with. Saved BitChat contacts appear alongside other chats with a Bluetooth icon. Tap one to open the private conversation directly.",
+      "why": "You can return to a private BitChat conversation from the main chat list."
+    }
+  ],
   "android-area-picker": [
     {
       "title": "Join your area from Public channels",
