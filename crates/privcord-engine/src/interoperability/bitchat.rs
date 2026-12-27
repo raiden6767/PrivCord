@@ -133,6 +133,79 @@ impl BitChatAdapter {
             .map_or_else(Vec::new, groups::Groups::summaries)
     }
 
+    pub fn create_group(
+        &mut self,
+        name: &str,
+        addresses: &[String],
+    ) -> Result<[u8; 16], AdapterError> {
+        self.ready()?;
+        if !(1..=7).contains(&addresses.len()) {
+            return Err(AdapterError::Unsupported);
+        }
+        let peers: Vec<_> = addresses
+            .iter()
+            .map(|address| {
+                let id = direct::peer_address(address)?;
+                (id != self.sender.id() && self.transport.peer_link(id).is_some()).then_some(())?;
+                self.receiver.peers().find(|peer| peer.id() == id)
+            })
+            .collect::<Option<_>>()
+            .ok_or(AdapterError::Unavailable)?;
+        let signer = self
+            .sender
+            .group_identity()
+            .ok_or(AdapterError::Unavailable)?;
+        let signed =
+            privcord_crypto::bitchat::group::GroupState::create(&self.sender, name, &peers)
+                .ok_or(AdapterError::Unsupported)?;
+        let state =
+            privcord_crypto::bitchat::group::GroupState::verify_invite(&signed, signer, signer)
+                .ok_or(AdapterError::Unavailable)?;
+        let id = state.epoch().id;
+        self.groups
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?
+            .accept(&groups::VerifiedGroup::new(state, &signed, signer))?;
+        Ok(id)
+    }
+
+    pub fn group_invite_targets(&self, id: [u8; 16]) -> Vec<String> {
+        let Some(groups) = self
+            .groups
+            .as_ref()
+            .filter(|_| self.state() == AdapterState::Ready)
+        else {
+            return Vec::new();
+        };
+        self.receiver
+            .peers()
+            .filter(|peer| {
+                self.transport.peer_link(peer.id()).is_some()
+                    && groups.invitation(id, peer.group_identity()).is_some()
+            })
+            .map(|peer| hex(&peer.id()))
+            .collect()
+    }
+
+    pub fn invite_group_peer(&mut self, id: [u8; 16], address: &str) -> Result<(), AdapterError> {
+        self.ready()?;
+        let now = self.now()?;
+        let peer = direct::peer_address(address).ok_or(AdapterError::Unsupported)?;
+        let known = self
+            .receiver
+            .peers()
+            .find(|known| known.id() == peer)
+            .ok_or(AdapterError::Unavailable)?;
+        let groups = self
+            .groups
+            .as_ref()
+            .ok_or(AdapterError::ProtectionUnavailable)?;
+        self.direct
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?
+            .invite(self.transport.as_mut(), known, id, groups, now)
+    }
+
     pub fn accept_group(&mut self, id: [u8; 16], token: &str) -> Result<(), AdapterError> {
         self.ready()?;
         let now = self.now()?;
@@ -432,6 +505,9 @@ impl Adapter for BitChatAdapter {
         }
         if let Some(groups) = &mut self.groups {
             let _ = groups.flush();
+            if let Some(direct) = &mut self.direct {
+                direct.flush_invites(self.transport.as_mut(), &self.receiver, groups, now);
+            }
         }
         Ok(messages)
     }

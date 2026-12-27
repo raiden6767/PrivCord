@@ -100,6 +100,19 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         return messageId.takeIf { sendDirected() }
     }
 
+    suspend fun createGroup(name: String, peers: List<String>): String {
+        check(active())
+        return withContext(Dispatchers.IO) { session.createGroup(name, peers) }
+    }
+
+    fun inviteTargets(group: String): List<String> =
+        if (active()) session.groupInviteTargets(group) else emptyList()
+
+    fun queueGroupInvites(group: String, peers: List<String>): Int {
+        if (!active()) return 0
+        return peers.count { peer -> runCatching { session.inviteGroupPeer(group, peer) }.isSuccess }
+    }
+
     fun canSendGroup(): Boolean = active() && links.isNotEmpty()
 
     suspend fun acceptGroup(invite: BitChatGroupInvite): Boolean {

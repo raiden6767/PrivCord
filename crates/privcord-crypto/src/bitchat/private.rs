@@ -20,7 +20,7 @@ const MESSAGE_LIMIT: u32 = 10_000;
 const REPLAY_WINDOW: u32 = 1_024;
 const NONCE_BYTES: usize = 4;
 const TAG_BYTES: usize = 16;
-const MAX_PRIVATE_PLAINTEXT: usize = MAX_PAYLOAD - NONCE_BYTES - TAG_BYTES;
+pub(super) const MAX_PRIVATE_PLAINTEXT: usize = MAX_PAYLOAD - NONCE_BYTES - TAG_BYTES;
 
 /// BitChat packet types containing Noise handshakes or encrypted transport data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

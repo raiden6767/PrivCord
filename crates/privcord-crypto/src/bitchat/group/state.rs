@@ -1,12 +1,16 @@
 //! Verification of modern signed BitChat group invites and key updates.
 
-use crate::kdf::sha256;
+use crate::{
+    kdf::sha256,
+    rng::{random_array, OsEntropy},
+};
 use privcord_domain::codec::hex;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use std::{collections::BTreeSet, fmt};
 use zeroize::Zeroizing;
 
-use super::{fields, take, GroupEpoch, GroupText, PublicSender};
+use super::{fields, put, take, GroupEpoch, GroupText, PublicSender};
+use crate::bitchat::PublicPeer;
 
 const MAX_MEMBERS: usize = 64;
 const MAX_STATE_BYTES: usize = 16 * 1024;
@@ -96,6 +100,73 @@ pub enum GroupUpdate {
 }
 
 impl GroupState {
+    /// Generate a creator-signed epoch for a new nearby group. Invitees must
+    /// come from verified discovery and receive the payload only through Noise.
+    pub fn create(
+        creator: &PublicSender,
+        name: &str,
+        invitees: &[&PublicPeer],
+    ) -> Option<Zeroizing<Vec<u8>>> {
+        let epoch = GroupEpoch {
+            id: random_array(&mut OsEntropy).ok()?,
+            number: 1,
+        };
+        let key = Zeroizing::new(random_array(&mut OsEntropy).ok()?);
+        Self::sign_initial(creator, name, invitees, epoch, &key)
+    }
+
+    fn sign_initial(
+        creator: &PublicSender,
+        name: &str,
+        invitees: &[&PublicPeer],
+        epoch: GroupEpoch,
+        key: &[u8; 32],
+    ) -> Option<Zeroizing<Vec<u8>>> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.len() > 160
+            || name.chars().count() > 40
+            || name.chars().any(char::is_control)
+            || invitees.len() >= MAX_MEMBERS
+        {
+            return None;
+        }
+        let owner = creator.group_identity()?;
+        let mut roster = vec![u8::try_from(invitees.len() + 1).ok()?];
+        for (member, nickname) in std::iter::once((owner, creator.nickname.as_str())).chain(
+            invitees
+                .iter()
+                .map(|peer| (peer.group_identity(), peer.nickname.as_str())),
+        ) {
+            let mut end = nickname.len().min(64);
+            while !nickname.is_char_boundary(end) {
+                end -= 1;
+            }
+            let nickname = nickname.get(..end)?;
+            roster.extend_from_slice(&member.fingerprint);
+            roster.extend_from_slice(&member.signing_key);
+            roster.push(u8::try_from(nickname.len()).ok()?);
+            roster.extend_from_slice(nickname.as_bytes());
+        }
+        // Reject duplicate Noise fingerprints or signing keys before signing.
+        parse_roster(&roster)?;
+        let common = signature_body(epoch, key, &roster, name);
+        let fingerprint_hash = sha256(hex(&owner.fingerprint).as_bytes());
+        let legacy = [b"bitchat-group-v1".as_slice(), &common].concat();
+        let authority = [fingerprint_hash.as_slice(), &fingerprint_hash, &[0]].concat();
+        let modern = modern_signature_body(&common, &owner.fingerprint, &authority, &[]);
+        let mut payload = Zeroizing::new(Vec::with_capacity(roster.len() + name.len() + 256));
+        put(&mut payload, 1, &epoch.id)?;
+        put(&mut payload, 2, name.as_bytes())?;
+        put(&mut payload, 3, key)?;
+        put(&mut payload, 4, &epoch.number.to_be_bytes())?;
+        put(&mut payload, 5, &roster)?;
+        put(&mut payload, 6, &owner.fingerprint)?;
+        put(&mut payload, 7, creator.signer.sign(&legacy).as_ref())?;
+        put(&mut payload, 12, creator.signer.sign(&modern).as_ref())?;
+        (payload.len() < crate::bitchat::private::MAX_PRIVATE_PLAINTEXT).then_some(payload)
+    }
+
     /// Verify an invite from an authenticated peer for this local identity.
     /// The group service must still obtain user consent and reject any
     /// previously known group ID, including recorded removals.
@@ -155,6 +226,14 @@ impl GroupState {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn is_creator(&self, identity: GroupIdentity) -> bool {
+        self.creator == identity
+    }
+
+    pub fn has_member(&self, identity: GroupIdentity) -> bool {
+        self.contains(identity)
     }
 
     pub fn members(&self) -> &[GroupMember] {
@@ -240,11 +319,7 @@ impl GroupState {
         }
 
         let key = Zeroizing::new(<[u8; 32]>::try_from(fields[3]?).ok()?);
-        let mut signed = Vec::new();
-        signed.extend_from_slice(&epoch.context());
-        signed.extend_from_slice(&sha256(key.as_ref()));
-        signed.extend_from_slice(&sha256(roster));
-        signed.extend_from_slice(&sha256(name.as_bytes()));
+        let signed = signature_body(epoch, &key, roster, name);
 
         let admins_hex = admins
             .iter()
@@ -266,14 +341,7 @@ impl GroupState {
         verifying_key.verify(&compat, fields[7]?).ok()?;
 
         let routes = fields[8].unwrap_or_default();
-        let modern = [
-            b"bitchat-group-v3".as_slice(),
-            &signed,
-            &sha256(hex(&creator_fp).as_bytes()),
-            &authority,
-            &sha256(routes),
-        ]
-        .concat();
+        let modern = modern_signature_body(&signed, &creator_fp, &authority, routes);
         verifying_key.verify(&modern, fields[12]?).ok()?;
         if fields[8].is_some() {
             apply_routes(&mut members, routes)?;
@@ -289,6 +357,32 @@ impl GroupState {
             crew_mode,
         })
     }
+}
+
+fn signature_body(epoch: GroupEpoch, key: &[u8; 32], roster: &[u8], name: &str) -> Vec<u8> {
+    [
+        epoch.context().as_slice(),
+        &sha256(key),
+        &sha256(roster),
+        &sha256(name.as_bytes()),
+    ]
+    .concat()
+}
+
+fn modern_signature_body(
+    common: &[u8],
+    creator: &[u8; 32],
+    authority: &[u8],
+    routes: &[u8],
+) -> Vec<u8> {
+    [
+        b"bitchat-group-v3".as_slice(),
+        common,
+        &sha256(hex(creator).as_bytes()),
+        authority,
+        &sha256(routes),
+    ]
+    .concat()
 }
 
 fn parse_roster(mut roster: &[u8]) -> Option<Vec<GroupMember>> {
@@ -353,6 +447,31 @@ fn apply_routes(members: &mut [GroupMember], mut routes: &[u8]) -> Option<()> {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn founder_encoding_matches_the_independent_noise_invite_fixture() {
+        use crate::bitchat::PublicReceiver;
+        let creator = PublicSender::from_secrets("Alice".into(), &[1; 32], &[0x42; 32]).unwrap();
+        let bob = PublicSender::from_secrets("Bob".into(), &[2; 32], &[0x43; 32]).unwrap();
+        let now = 1_700_000_000_000;
+        let mut discovery = PublicReceiver::default();
+        discovery.receive(&bob.announce(now).unwrap(), now).unwrap();
+        let peer = discovery.peers().next().unwrap();
+        let signed = GroupState::sign_initial(
+            &creator,
+            "Night route",
+            &[peer],
+            GroupEpoch {
+                id: [0x10; 16],
+                number: 7,
+            },
+            &[0x20; 32],
+        )
+        .unwrap();
+        assert_eq!(signed.as_slice(), fixture("NOISE_INVITE"));
+        assert!(GroupState::create(&creator, "Room", &[peer, peer]).is_none());
+        assert!(GroupState::create(&creator, "  ", &[]).is_none());
+    }
 
     fn fixture(name: &str) -> Vec<u8> {
         // Independent Python Ed25519/SHA-256 fixture following the pinned Swift group-state encoding.

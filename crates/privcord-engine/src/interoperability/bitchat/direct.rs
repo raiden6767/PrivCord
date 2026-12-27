@@ -39,6 +39,7 @@ struct Session {
     ready: Option<PrivateTransport>,
     peer_state: Option<PrivatePeerState>,
     queued: Option<PrivateText>,
+    queued_invite: Option<[u8; 16]>,
     awaiting_ack: VecDeque<String>,
 }
 
@@ -155,6 +156,7 @@ impl DirectSessions {
             {
                 session.pending = None;
                 session.queued = None;
+                session.queued_invite = None;
             }
             if session
                 .ready
@@ -239,6 +241,107 @@ impl DirectSessions {
         }
         session.queued = Some(message);
         Ok(message_id)
+    }
+
+    pub(super) fn invite(
+        &mut self,
+        radio: &mut dyn PublicTransport,
+        known: &privcord_crypto::bitchat::PublicPeer,
+        id: [u8; 16],
+        groups: &Groups,
+        now: u64,
+    ) -> Result<(), AdapterError> {
+        let peer = known.id();
+        let signed = groups
+            .invitation(id, known.group_identity())
+            .ok_or(AdapterError::Unsupported)?;
+        self.reap(radio);
+        let link_id = radio.peer_link(peer).ok_or(AdapterError::Unavailable)?;
+        if self.peers.len() >= MAX_PEERS && !self.peers.contains_key(&peer) {
+            return Err(AdapterError::Unavailable);
+        }
+        let session = self.peers.entry(peer).or_insert_with(|| Session {
+            link_id,
+            ..Session::default()
+        });
+        if session.queued_invite.is_some_and(|queued| queued != id) {
+            return Err(AdapterError::Unavailable);
+        }
+        if session.peer_state.is_some() {
+            let ready = session.ready.as_mut().ok_or(AdapterError::Unavailable)?;
+            let cipher = ready
+                .seal_group_invite(signed)
+                .ok_or(AdapterError::Unavailable)?;
+            send_packet(
+                radio,
+                PrivatePacketKind::Transport,
+                self.local,
+                peer,
+                now,
+                &cipher,
+            )?;
+            session.queued_invite = None;
+            return Ok(());
+        }
+        if session.pending.is_none() && session.ready.is_none() {
+            let (pending, first) =
+                PrivateHandshake::initiate(&self.secret, known).ok_or(AdapterError::Unavailable)?;
+            send_packet(
+                radio,
+                PrivatePacketKind::Handshake,
+                self.local,
+                peer,
+                now,
+                &first,
+            )?;
+            session.pending = Some(pending);
+        }
+        session.queued_invite = Some(id);
+        Ok(())
+    }
+
+    pub(super) fn flush_invites(
+        &mut self,
+        radio: &mut dyn PublicTransport,
+        public: &PublicReceiver,
+        groups: &Groups,
+        now: u64,
+    ) {
+        for (peer, session) in &mut self.peers {
+            let Some(id) = session.queued_invite else {
+                continue;
+            };
+            if session.peer_state.is_none() {
+                continue;
+            }
+            let Some(signed) = public
+                .peers()
+                .find(|known| known.id() == *peer)
+                .and_then(|known| groups.invitation(id, known.group_identity()))
+            else {
+                session.queued_invite = None;
+                continue;
+            };
+            let Some(cipher) = session
+                .ready
+                .as_mut()
+                .and_then(|ready| ready.seal_group_invite(signed))
+            else {
+                continue;
+            };
+            if send_packet(
+                radio,
+                PrivatePacketKind::Transport,
+                self.local,
+                *peer,
+                now,
+                &cipher,
+            )
+            .is_ok()
+            {
+                session.queued_invite = None;
+            }
+        }
     }
 
     pub(super) fn receive(
@@ -340,6 +443,7 @@ impl DirectSessions {
                     session.ready = None;
                     session.peer_state = None;
                     session.awaiting_ack.clear();
+                    session.queued_invite = None;
                 } else {
                     session.peer_state = Some(state);
                 }

@@ -1,4 +1,12 @@
 {
+  "bitchat-group-founder": [
+    {
+      "title": "Create private BitChat groups on Android",
+      "areas": ["android"],
+      "changed": "Choose nearby peers in PrivCord to create an encrypted BitChat group. The group is saved before invitations are queued over authenticated Bluetooth sessions.",
+      "why": "A group conversation can start from PrivCord."
+    }
+  ],
   "bitchat-private-groups": [
     {
       "title": "Accept BitChat group invites on Android",

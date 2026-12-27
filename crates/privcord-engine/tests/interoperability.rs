@@ -634,6 +634,76 @@ fn bit_chat_group_invites_persist_after_consent_and_route_only_current_epoch_tex
 }
 
 #[test]
+fn a_founder_sends_an_invite_only_after_the_direct_noise_handshake() {
+    use privcord_domain::codec::hex;
+    use zeroize::Zeroizing;
+
+    let now = 1_700_000_000_000;
+    let clock = FakeClock::at(now);
+    let alice_seed = [1; 32];
+    let bob_seed = [2; 32];
+    let alice = PublicSender::from_secrets("Alice".into(), &alice_seed, &[0x42; 32]).unwrap();
+    let bob = PublicSender::from_secrets("Bob".into(), &bob_seed, &[0x43; 32]).unwrap();
+    let alice_id = alice.id();
+    let bob_id = bob.id();
+    let a_inbox = WireQueue::default();
+    let b_inbox = WireQueue::default();
+    let open = |sender, seed, remote_peer, inbox, remote| {
+        BitChatAdapter::new(
+            Box::new(Radio {
+                inbox,
+                remote,
+                remote_peer: Some(remote_peer),
+                online: false,
+            }),
+            clock.clone(),
+            sender,
+        )
+        .with_private_identity(Zeroizing::new(seed))
+        .unwrap()
+        .with_group_storage(Arc::new(GroupStore::default()))
+        .unwrap()
+    };
+    let mut alice = open(alice, alice_seed, bob_id, a_inbox.clone(), b_inbox.clone());
+    let mut bob = open(bob, bob_seed, alice_id, b_inbox.clone(), a_inbox.clone());
+    alice.start().unwrap();
+    bob.start().unwrap();
+    assert!(alice.receive().unwrap().is_empty());
+    assert!(bob.receive().unwrap().is_empty());
+    assert!(alice.receive().unwrap().is_empty());
+    let address = hex(&bob_id);
+    assert!(alice
+        .create_group("Duplicate", &[address.clone(), address.clone()])
+        .is_err());
+    let id = alice
+        .create_group("Night route", std::slice::from_ref(&address))
+        .unwrap();
+    assert_eq!(alice.group_invite_targets(id), vec![address.clone()]);
+    assert!(bob.pending_group_invites().is_empty());
+    assert!(alice.invite_group_peer(id, &hex(&[9; 8])).is_err());
+    alice.invite_group_peer(id, &address).unwrap();
+    for wire in b_inbox.lock().unwrap().iter() {
+        // The queue initially carries a handshake rather than the signed group state.
+        assert_eq!(wire.get(1), Some(&0x10));
+    }
+    for _ in 0..4 {
+        assert!(bob.receive().unwrap().is_empty());
+        assert!(alice.receive().unwrap().is_empty());
+    }
+    let invite = bob.pending_group_invites().pop().unwrap();
+    assert_eq!(invite.group_id, id);
+    assert!(bob.list_groups().is_empty());
+    bob.accept_group(id, &invite.token).unwrap();
+    assert!(bob.invite_group_peer(id, &hex(&alice_id)).is_err());
+    alice.send_group_text(id, "Hello from the founder").unwrap();
+    assert!(bob.receive().unwrap().is_empty());
+    assert_eq!(
+        bob.drain_group_messages().pop().unwrap().text,
+        "Hello from the founder"
+    );
+}
+
+#[test]
 fn only_matching_protocol_and_protection_can_enter_the_inbox() {
     let mesh = Protocol::BitChatMesh;
     let public = InteroperableMessage {

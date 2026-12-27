@@ -404,6 +404,32 @@ impl BitChatSession {
             .collect())
     }
 
+    pub fn create_group(&self, name: String, peers: Vec<String>) -> Result<String, FfiError> {
+        let id = self
+            .adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .create_group(&name, &peers)
+            .map_err(ffi_error)?;
+        Ok(privcord_domain::codec::hex(&id))
+    }
+
+    pub fn group_invite_targets(&self, id: String) -> Result<Vec<String>, FfiError> {
+        Ok(self
+            .adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .group_invite_targets(group_id(&id)?))
+    }
+
+    pub fn invite_group_peer(&self, id: String, peer: String) -> Result<(), FfiError> {
+        self.adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .invite_group_peer(group_id(&id)?, &peer)
+            .map_err(ffi_error)
+    }
+
     pub fn accept_group(&self, id: String, token: String) -> Result<(), FfiError> {
         self.adapter
             .lock()

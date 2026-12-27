@@ -245,6 +245,18 @@ impl Groups {
         Ok(())
     }
 
+    pub(super) fn invitation(&self, id: [u8; 16], peer: GroupIdentity) -> Option<&[u8]> {
+        let SavedGroup::Active(group) = self.saved.get(&id)? else {
+            return None;
+        };
+        (!self.dirty
+            && group.state.is_creator(self.owner)
+            && group.signer == self.owner
+            && peer != self.owner
+            && group.state.has_member(peer))
+        .then_some(group.signed.as_slice())
+    }
+
     pub(super) fn apply_update(&mut self, signer: GroupIdentity, signed: &[u8]) -> Option<()> {
         let id = GroupState::state_group_id(signed)?;
         let SavedGroup::Active(previous) = self.saved.get(&id)? else {

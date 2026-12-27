@@ -9,10 +9,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -340,6 +342,26 @@ open class ScreensRenderTest {
         compose.onNodeWithText("PrivCord").performClick()
         compose.onNodeWithText("Ann Lee").assertExists()
         compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+    }
+
+    @Test
+    fun bitChatGroupCreationConfirmsANameAndSelectedPeer() {
+        val peer = "0123456789abcdef"
+        var created: Pair<String, List<String>>? = null
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                BitChatCreateGroupDialog(mapOf(peer to "Alice"), false, {}, { name, peers ->
+                    created = name to peers
+                })
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Create group").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("Night route")
+        compose.onNodeWithText("Create group").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Invite peer $peer").performClick()
+        compose.onNodeWithText("Create group").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals("Night route" to listOf(peer), created) }
     }
 
     @Test
