@@ -33,6 +33,7 @@ object EngineHost {
         private set
     private var startJob: Job? = null
     private var stopJob: Job? = null
+    @Volatile internal var switchingProfile = false
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var scope: CoroutineScope? = null
     private var networkWatching = false
@@ -50,7 +51,7 @@ object EngineHost {
 
     fun startRunner(app: Application, owner: Any) {
         runnerOwner = owner
-        ensureStarted(app)
+        if (!switchingProfile) ensureStarted(app)
     }
 
     /** A late destroy from an older service instance must not release the current one's engine. */
@@ -61,7 +62,7 @@ object EngineHost {
     }
 
     fun beginBackgroundCheck(app: Application): Boolean {
-        if (runnerOwner != null || screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
+        if (switchingProfile || runnerOwner != null || screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
         ensureStarted(app)
         activeChecks++
         return true
@@ -107,7 +108,7 @@ object EngineHost {
     }
 
     suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
-        if (SettingsRepository(app).settings.value.network.transportMode == TransportMode.PRIVATE_NETWORK) {
+        if (switchingProfile || SettingsRepository(app).settings.value.network.transportMode == TransportMode.PRIVATE_NETWORK) {
             return@withContext Result.failure<Unit>(IllegalStateException("Open PrivCord to reply in a private profile."))
         }
         replies++
@@ -166,9 +167,11 @@ object EngineHost {
         val s = settings.settings.value
         val newScope = newScope()
         val closing = stopJob
+        val startedDuringSwitch = switchingProfile
         val profile = newScope.async(Dispatchers.IO) {
             closing?.join()
             runCatching {
+                check(!startedDuringSwitch && !switchingProfile) { "A profile switch is in progress." }
                 resolvePrivateProfile(PrivateProfileCatalog(app).read(), settings.settings.value.network.transportMode)
             }
         }

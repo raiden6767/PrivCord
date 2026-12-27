@@ -2672,5 +2672,27 @@
       "changed": "Connection settings explain that an online signaling service helps devices find one another but does not prove a live data route is available. The chat's delivery details show the actual route when connected.",
       "why": "A working signaling service can coexist with a blocked direct connection or unavailable TURN relay."
     }
+  ],
+  "android-private-profiles": [
+    {
+      "title": "Switch private networks on Android",
+      "areas": [
+        "android",
+        "privacy"
+      ],
+      "changed": "Verify a private relay and switch profiles in Settings. Returning to your public account restores its previous connection settings.",
+      "why": "Each private network keeps its own identity, chats, relay credentials and message queue."
+    }
+  ],
+  "bitchat-link-stability": [
+    {
+      "title": "Keep BitChat text connected during media traffic",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "PrivCord skips unsupported large media frames, keeps early Bluetooth notifications and waits briefly before retrying a dropped connection.",
+      "why": "A file offer or rapid reconnect could interrupt Nearby BitChat. File exchange is still in development."
+    }
   ]
 }

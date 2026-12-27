@@ -55,6 +55,7 @@ data class AppSettings(
     /** The build that "Later" put off: a newer build than this is offered at once, whatever the snooze. */
     val updateSnoozedFor: Int = 0,
     val network: NetworkConfig = NetworkConfig(),
+    val publicNetworkBeforePrivate: NetworkConfig? = null,
     /** PrivCord servers added with "Use my server" (address and token; what they offer is asked for again at each start). */
     val servers: List<SavedServer> = emptyList(),
 ) {
@@ -70,6 +71,18 @@ val ACCENTS: List<Pair<String, String>> = listOf(
     "Rose" to "#B83A5E",
     "Slate" to "#3E4C5E",
 )
+
+internal fun AppSettings.withProfileMode(privateProfile: Boolean): AppSettings {
+    val currentIsPrivate = network.transportMode == TransportMode.PRIVATE_NETWORK
+    if (privateProfile == currentIsPrivate) return this
+    return if (privateProfile) {
+        copy(network = NetworkConfig.privateNetwork(network.torMode), publicNetworkBeforePrivate = network)
+    } else {
+        val restored = publicNetworkBeforePrivate
+            ?: NetworkConfig(transportMode = TransportMode.OFFLINE_ONLY, torMode = network.torMode)
+        copy(network = restored, publicNetworkBeforePrivate = null)
+    }
+}
 
 /** Settings saved before the "bgDefaultOn" marker get the background runner switched on once; a choice made after that is kept. */
 internal fun keepRunningFrom(o: JSONObject): Boolean = !o.has("bgDefaultOn") || o.optBoolean("keepRunning", true)
@@ -98,6 +111,20 @@ class SettingsRepository(context: Context) {
         val next = _settings.value.patch()
         save(next)
         _settings.value = next
+    }
+
+    /** Persist the mode before publishing it to new engines. Call from the IO dispatcher. */
+    internal fun selectProfileMode(privateProfile: Boolean): Boolean = synchronized(SettingsRepository) {
+        val current = if (loadFailed) {
+            prefs.getString(SEALED, null)?.let(::open) ?: return@synchronized false
+        } else _settings.value
+        val next = current.withProfileMode(privateProfile)
+        if (next == current) return@synchronized true
+        val sealed = runCatching { crypto?.encrypt(toJson(next).toString()) }.getOrNull()
+            ?: return@synchronized false
+        if (!prefs.edit().clear().putString(SEALED, sealed).commit()) return@synchronized false
+        _settings.value = next
+        true
     }
 
     /**
@@ -130,6 +157,7 @@ class SettingsRepository(context: Context) {
         .put("lastBackupAt", s.lastBackupAt).put("lastSeenVersion", s.lastSeenVersion)
         .put("updateChecks", s.updateChecks).put("updateSnoozedUntil", s.updateSnoozedUntil).put("updateSnoozedFor", s.updateSnoozedFor)
         .put("network", s.network.toJson())
+        .put("publicNetworkBeforePrivate", s.publicNetworkBeforePrivate?.toJson())
         .put("servers", MyServer.toJson(s.servers))
 
     private fun load(): AppSettings {
@@ -196,6 +224,9 @@ class SettingsRepository(context: Context) {
                 if (o.has("network")) (o.opt("network") as? String).orEmpty() else null,
                 fallback = AppConfig.defaultNetworkConfig(),
             ),
+            publicNetworkBeforePrivate = (o.opt("publicNetworkBeforePrivate") as? String)
+                ?.let { NetworkConfig.fromJson(it, fallback = AppConfig.defaultNetworkConfig()) }
+                ?.takeUnless { it.transportMode == TransportMode.PRIVATE_NETWORK },
             servers = MyServer.fromJson(o.optJSONArray("servers")),
         )
     }

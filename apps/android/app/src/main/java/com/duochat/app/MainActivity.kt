@@ -142,6 +142,7 @@ private fun RootScreen(viewModel: AppViewModel) {
         if (createdGroup != null) viewModel.createdGroupShown()
     }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var privateNetworksOpen by rememberSaveable { mutableStateOf(false) }
     var manualOpen by rememberSaveable { mutableStateOf(false) }
     var nukeOpen by rememberSaveable { mutableStateOf(false) }
     var panic by remember { mutableStateOf(false) }
@@ -448,11 +449,13 @@ private fun RootScreen(viewModel: AppViewModel) {
             onSubmitLinkCode = viewModel::submitLinkCode,
             onCancelDeviceLink = viewModel::cancelDeviceLink,
             onDeviceLinked = viewModel::onDeviceLinked,
+            onPrivateNetworks = { privateNetworksOpen = true },
         )
 
         shown == "error" -> FatalScreen(
             message = state?.error ?: "The chat engine could not start.",
             onRetry = viewModel::startEngine,
+            onPrivateNetworks = { privateNetworksOpen = true },
         )
 
         // A screen on its way out can outlive its data (a chat removed, the engine restarting): draw nothing for it.
@@ -633,6 +636,9 @@ private fun RootScreen(viewModel: AppViewModel) {
                     insight = viewModel::insight,
                     diagnosticsJson = viewModel::diagnosticsJson,
                     selfTestJson = viewModel::selfTestJson,
+                    privateNetworks = {
+                        com.duochat.app.ui.PrivateNetworksSection(viewModel) { route = HOME }
+                    },
                     phoneTestTools = {
                         com.duochat.app.ui.PhoneTestTools(state.contacts, viewModel::runPhoneDiagnostics)
                     },
@@ -677,6 +683,10 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onAcceptOffer = viewModel::acceptManualOffer,
                 )
             }
+    }
+
+    if (privateNetworksOpen && !locked) {
+        com.duochat.app.ui.PrivateNetworksRecoveryDialog(viewModel) { privateNetworksOpen = false }
     }
 
     val crash by viewModel.crash.collectAsStateWithLifecycle()

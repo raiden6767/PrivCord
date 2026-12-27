@@ -81,7 +81,7 @@ fun LoadingScreen(message: String) {
 }
 
 @Composable
-fun FatalScreen(message: String, onRetry: () -> Unit) {
+fun FatalScreen(message: String, onRetry: () -> Unit, onPrivateNetworks: (() -> Unit)? = null) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -110,6 +110,9 @@ fun FatalScreen(message: String, onRetry: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             androidx.compose.material3.Button(onClick = onRetry, modifier = Modifier.heightIn(min = 52.dp)) {
                 Text("Try again")
+            }
+            if (onPrivateNetworks != null) {
+                androidx.compose.material3.TextButton(onClick = onPrivateNetworks) { Text("Private networks") }
             }
         }
     }

@@ -235,7 +235,8 @@ object TurnShare {
 }
 
 /** Store-and-forward as the engine should run it: Tor mode has no live connection, so it always needs it. */
-val NetworkConfig.relaysMessages: Boolean get() = storeForward || torMode
+val NetworkConfig.relaysMessages: Boolean get() =
+    transportMode != TransportMode.PRIVATE_NETWORK && (storeForward || torMode)
 
 /** Whether a TURN relay is available at all (needed to hide the IP address from friends without Tor). */
 val NetworkConfig.hasTurn: Boolean get() = turn.isNotEmpty() || (builtinTurn && com.duochat.app.p2p.hasBuiltinTurn)

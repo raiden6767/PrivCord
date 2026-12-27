@@ -19,11 +19,15 @@ import com.duochat.app.engine.SearchHit
 import com.duochat.app.notifications.BackgroundCheck
 import com.duochat.app.notifications.DuoBackgroundService
 import com.duochat.app.notifications.DuoNotifications
+import com.duochat.app.rustcore.PrivateProfileCatalog
+import com.duochat.app.rustcore.validPrivateRelayToken
 import com.duochat.app.security.AndroidIdentityManager
 import com.duochat.app.security.LOCAL_ID
 import com.duochat.app.security.LocalCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +38,79 @@ import kotlinx.coroutines.withContext
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(application)
     private val identityManager = AndroidIdentityManager(application)
+    private val privateCatalog = PrivateProfileCatalog(application)
+    private val _privateNetworks = MutableStateFlow(PrivateNetworksState())
+    internal val privateNetworks = _privateNetworks.asStateFlow()
+
+    internal fun refreshPrivateNetworks() = changePrivateNetworks()
+
+    internal fun addPrivateNetwork(address: String, network: String, token: String) {
+        changePrivateNetworks {
+            require(validPrivateRelayToken(token)) { "Enter the membership token from your relay operator." }
+            val tor = settings.value.network.torMode
+            withContext(Dispatchers.IO) {
+                privateCatalog.provision(address.trim(), network.trim(), token, tor)
+            }
+            "Relay saved. Choose Switch next to its name."
+        }
+    }
+
+    internal fun selectPrivateNetwork(namespace: String?) {
+        changePrivateNetworks {
+            EngineHost.switchingProfile = true
+            val previous = settings.value
+            stopEngine()
+            try {
+                withContext(NonCancellable) {
+                    EngineHost.awaitStopped()
+                    withContext(Dispatchers.IO) {
+                        check(privateCatalog.select(namespace)) {
+                            "Could not select that profile. Check the saved membership token and try again."
+                        }
+                        check(settingsRepository.selectProfileMode(namespace != null)) {
+                            "Could not save the connection mode. Select the profile again to retry."
+                        }
+                    }
+                }
+                null
+            } finally {
+                EngineHost.switchingProfile = false
+                val app = getApplication<Application>()
+                DuoNotifications.reconcilePrivacy(app, previous, settings.value)
+                // Android notification routes carry public conversation IDs.
+                DuoNotifications.clearProfileNotices(app)
+                _notificationChat.value = null
+                BackgroundCheck.reconcile(app)
+                startEngine()
+            }
+        }
+    }
+
+    private fun changePrivateNetworks(operation: suspend () -> String? = { null }) {
+        if (_privateNetworks.value.busy) return
+        _privateNetworks.value = _privateNetworks.value.copy(busy = true, message = null, failed = false)
+        viewModelScope.launch {
+            var message: String? = null
+            var failed = false
+            try {
+                message = operation()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = error.message ?: "Could not update private networks."
+                failed = true
+            } finally {
+                val selection = withContext(NonCancellable + Dispatchers.IO) { privateCatalog.read() }
+                _privateNetworks.value = PrivateNetworksState(
+                    selection = selection,
+                    loaded = true,
+                    busy = false,
+                    message = message,
+                    failed = failed,
+                )
+            }
+        }
+    }
 
     // No destructive fallback: a missing migration must fail loudly instead of silently wiping every message.
     private val database by lazy {
@@ -246,15 +323,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val before = settingsRepository.settings.value
         settingsRepository.update {
             val next = patch()
+            if ((network.transportMode == TransportMode.PRIVATE_NETWORK) !=
+                (next.network.transportMode == TransportMode.PRIVATE_NETWORK)) return@update this
             if (next.network.torMode && next.pushDelivery) {
                 next.copy(pushDelivery = false, periodicDelivery = true, pushEndpoint = "", pushSecret = "")
             } else next
         }
         val after = settingsRepository.settings.value
-        val wasPrivate = before.network.transportMode == TransportMode.PRIVATE_NETWORK
-        val isPrivate = after.network.transportMode == TransportMode.PRIVATE_NETWORK
-        if (wasPrivate != isPrivate) startEngine()
-        else if (after.network != before.network || after.servers != before.servers) engine?.reloadNetwork()
+        if (after.network != before.network || after.servers != before.servers) engine?.reloadNetwork()
         if (after.displayName != before.displayName) engine?.onOwnNameChanged()
         if (after.groupOnly != before.groupOnly) engine?.setGroupOnly(after.groupOnly)
         if (after.acceptRequests != before.acceptRequests) engine?.setAcceptRequests(after.acceptRequests)
@@ -370,6 +446,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val notificationChat = _notificationChat.asStateFlow()
 
     internal fun receiveNotification(intent: Intent) {
+        if (EngineHost.switchingProfile || settings.value.network.transportMode == TransportMode.PRIVATE_NETWORK) return
         val uri = intent.data ?: return
         if (uri.scheme != "privcord" || uri.authority != "notification") return
         uri.lastPathSegment?.takeIf { it.startsWith("chat:") }?.let { _notificationChat.value = it.removePrefix("chat:") }
@@ -715,6 +792,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * exposed through [killSwitchReport] until acknowledged.
      */
     fun runNuke() {
+        if (EngineHost.switchingProfile) return
         val application = getApplication<Application>()
         viewModelScope.launch {
             updateSettings { copy(keepRunning = false, periodicDelivery = false, pushDelivery = false, pushEndpoint = "", pushSecret = "") }

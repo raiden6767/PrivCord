@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Wifi
@@ -103,6 +104,7 @@ fun SettingsDialog(
     diagnosticsJson: suspend (String) -> String = { "{}" },
     selfTestJson: suspend () -> String = { "[]" },
     phoneTestTools: @Composable () -> Unit = {},
+    privateNetworks: @Composable () -> Unit = {},
     onSetSecureScreen: (Boolean) -> Unit = {},
     onSetSyncMedia: (Boolean) -> Unit = {},
     storageByChatJson: suspend () -> String = { "[]" },
@@ -151,7 +153,7 @@ fun SettingsDialog(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
             // This page is its own window: it needs the screen-privacy flag too.
-            securePolicy = if (state.prefs.secureScreen) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+            securePolicy = if (state.prefs.secureScreen || page == SettingsPage.PrivateNetworks) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
         ),
     ) {
         // Sizes come from the screen, not from one phone: side room grows with the width (16 to 32 dp), the text column
@@ -616,7 +618,11 @@ fun SettingsDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    SettingsPage.Connection -> {
+                    SettingsPage.PrivateNetworks -> privateNetworks()
+                    SettingsPage.Connection -> if (settings.network.transportMode == com.duochat.app.data.TransportMode.PRIVATE_NETWORK) {
+                        Text("This profile uses its private relay. Manage your selection in Private networks.")
+                        TextButton(onClick = { selectedPage = SettingsPage.PrivateNetworks }) { Text("Private networks") }
+                    } else {
                         Text(
                             "Friends reconnect automatically whenever you are both online. Nothing here needs changing for that to work.",
                             style = MaterialTheme.typography.bodySmall,
@@ -967,6 +973,7 @@ private enum class SettingsPage(
     Backup("Backup", Icons.Filled.Cloud, "Save and restore chats"),
     About("About and updates", Icons.Filled.Info, "Version and update checks"),
     Connection("Connection", Icons.Filled.Wifi, "Networks and servers", advanced = true),
+    PrivateNetworks("Private networks", Icons.Filled.Lock, "Add or switch private relays", advanced = true),
     Diagnostics("Diagnostics and storage", Icons.Filled.Build, "Troubleshooting and files", advanced = true),
 }
 

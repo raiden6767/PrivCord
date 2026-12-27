@@ -84,6 +84,24 @@ class NetworkConfigTest {
     }
 
     @Test
+    fun `profile switching restores the exact public network settings`() {
+        val publicNetwork = NetworkConfig(
+            transportMode = TransportMode.BATTERY_SAVER,
+            signaling = listOf(SignalingConfig.Relay("wss://relay.example")),
+            torMode = true,
+        )
+        val publicSettings = AppSettings(network = publicNetwork)
+        val privateSettings = publicSettings.withProfileMode(true)
+        assertEquals(TransportMode.PRIVATE_NETWORK, privateSettings.network.transportMode)
+        assertTrue(privateSettings.network.torMode)
+        assertTrue(privateSettings.network.signaling.isEmpty())
+        assertEquals(privateSettings, privateSettings.withProfileMode(true))
+        assertEquals(publicSettings, privateSettings.withProfileMode(false))
+        assertEquals(TransportMode.OFFLINE_ONLY,
+            AppSettings(network = privateSettings.network).withProfileMode(false).network.transportMode)
+    }
+
+    @Test
     fun `invalid urls and incomplete turn entries are dropped`() {
         val parsed = NetworkConfig.fromJson(
             """{"stun":["stun:ok:1","http://bad"],"turn":[{"urls":["turn:a:1"],"credential":"x"}]}""",

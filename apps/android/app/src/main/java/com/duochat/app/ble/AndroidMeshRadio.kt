@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import java.security.SecureRandom
 import java.util.UUID
 import uniffi.privcord_ffi.BleScanDto
@@ -71,6 +72,9 @@ class AndroidMeshRadio private constructor(
         private const val MAX_QUEUED_BYTES = 512 * 1024
         private const val SCAN_WINDOW_MS = 12_000L
         private const val SCAN_REST_MS = 48_000L
+        private const val BITCHAT_RECONNECT_MS = 3_000L
+        private const val MAX_RECONNECT_HISTORY = 64
+        private const val MAX_EARLY_CHUNKS = 16
     }
 
     private class Link(val id: String, val device: BluetoothDevice, val viaServer: Boolean) {
@@ -86,6 +90,8 @@ class AndroidMeshRadio private constructor(
         /** Bumped on every chunk sent, so a late "radio is slow" timer for an earlier chunk cannot release a later one. */
         var turn = 0
         var discovering = false
+        var subscribing = false
+        val earlyNotifications = ArrayDeque<ByteArray>()
     }
 
     private val serviceUuid = if (bitChat == null) SERVICE else BITCHAT_SERVICE
@@ -101,6 +107,7 @@ class AndroidMeshRadio private constructor(
     private val links = HashMap<String, Link>()
     /** Outgoing connections still being set up, kept so stopping the mesh can close them too. */
     private val connecting = HashMap<String, Link>()
+    private val reconnectAfter = LinkedHashMap<String, Long>()
     /** Packet size each connected central agreed; it is agreed before the central subscribes and its link exists. */
     private val serverMtu = HashMap<String, Int>()
     private var listener: MeshRadio.Listener? = null
@@ -187,6 +194,7 @@ class AndroidMeshRadio private constructor(
         txChar = null
         links.clear()
         connecting.clear()
+        reconnectAfter.clear()
         serverMtu.clear()
     }
 
@@ -301,7 +309,10 @@ class AndroidMeshRadio private constructor(
             handler.post {
                 if (current() && newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
                     serverMtu.remove(device.address)
-                    links["s:${device.address}"]?.let { drop(it) }
+                    links["s:${device.address}"]?.let {
+                        if (bitChat != null) BleLog.add("BitChat incoming GATT disconnected (status $status)")
+                        drop(it, disconnectServer = false)
+                    }
                 }
             }
         }
@@ -328,7 +339,9 @@ class AndroidMeshRadio private constructor(
                 if (!started || !current()) return@post
                 val id = "s:${device.address}"
                 if (bitChat != null && !value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
-                    links[id]?.let { drop(it) }
+                    // Unsubscribing closes this notification stream. The phone may still
+                    // be connected to us through our outgoing GATT client.
+                    links[id]?.let { drop(it, disconnectServer = false) }
                     return@post
                 }
                 if (links.size + connecting.size >= MAX_LINKS && !links.containsKey(id)) {
@@ -461,13 +474,15 @@ class AndroidMeshRadio private constructor(
     private fun connectTo(device: BluetoothDevice) {
         val id = "c:${device.address}"
         if (!started || !permitted() || links.containsKey(id) || connecting.containsKey(id) || links.size + connecting.size >= MAX_LINKS) return
+        if (bitChat != null && (links["s:${device.address}"]?.ready == true ||
+                (reconnectAfter[id] ?: 0L) > SystemClock.elapsedRealtime())) return
         val l = Link(id, device, viaServer = false)
         connecting[id] = l
         try {
             l.gatt = device.connectLe(context, clientCallback(l))
         } catch (t: Throwable) {
             android.util.Log.w("DuoChat", "Bluetooth mesh connect failed", t)
-            connecting.remove(id)
+            drop(l)
             return
         }
         // An attempt that never calls back (or stalls in setup) would hold one of the few link slots for good.
@@ -495,6 +510,7 @@ class AndroidMeshRadio private constructor(
                     if (!gatt.requestMtu(if (bitChat == null) REQUESTED_MTU else BleConstants.REQUESTED_MTU)) discover(l, gatt)
                     else handler.postDelayed({ discover(l, gatt) }, BleTimeouts.MTU_MS)
                 } else {
+                    if (bitChat != null) BleLog.add("BitChat outgoing GATT disconnected (status $status)")
                     drop(l)
                 }
             }
@@ -518,7 +534,11 @@ class AndroidMeshRadio private constructor(
                     drop(l)
                     return@post
                 }
-                gatt.setCharacteristicNotification(tx, true)
+                if (!gatt.setCharacteristicNotification(tx, true)) {
+                    drop(l)
+                    return@post
+                }
+                l.subscribing = true
                 if (Build.VERSION.SDK_INT >= 33) gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                 else {
                     @Suppress("DEPRECATION")
@@ -536,7 +556,12 @@ class AndroidMeshRadio private constructor(
                 if (status == BluetoothGatt.GATT_SUCCESS && started && permitted() && l.gatt === gatt && connecting.remove(l.id, l)) {
                     links[l.id] = l
                     l.ready = true
+                    l.subscribing = false
                     linkUp(l.id)
+                    while (l.ready) {
+                        val early = l.earlyNotifications.removeFirstOrNull() ?: break
+                        received(l, early)
+                    }
                 } else {
                     drop(l)
                 }
@@ -578,7 +603,15 @@ class AndroidMeshRadio private constructor(
         val copy = bytes.copyOf()
         handler.post {
             try {
-                if (permitted()) link()?.takeIf { it.ready }?.let { received(it, copy) }
+                if (!permitted()) return@post
+                val target = link() ?: return@post
+                if (target.ready) {
+                    received(target, copy)
+                } else if (bitChat != null && target.subscribing) {
+                    // Some peripherals notify immediately after the CCCD write, before Android reports success.
+                    if (target.earlyNotifications.size < MAX_EARLY_CHUNKS) target.earlyNotifications.addLast(copy)
+                    else drop(target)
+                }
             } finally {
                 if (bitChat != null) rawCallbacks.decrementAndGet()
             }
@@ -588,7 +621,10 @@ class AndroidMeshRadio private constructor(
 
     private fun received(l: Link, chunk: ByteArray) {
         if (bitChat != null) {
-            if (!bitChat.onChunk(l.id, chunk)) drop(l)
+            if (!bitChat.onChunk(l.id, chunk)) {
+                BleLog.add("BitChat receive stream reset")
+                drop(l)
+            }
             return
         }
         val bytes = try {
@@ -648,16 +684,23 @@ class AndroidMeshRadio private constructor(
         }
     }
 
-    private fun drop(l: Link) {
+    private fun drop(l: Link, disconnectServer: Boolean = true) {
         val wasReady = l.ready
         l.ready = false
+        l.subscribing = false
+        l.earlyNotifications.clear()
         // Only this link's own entries: a newer link to the same phone keeps its place.
         links.remove(l.id, l)
-        connecting.remove(l.id, l)
+        val wasConnecting = connecting.remove(l.id, l)
+        if (bitChat != null && started && !l.viaServer && (wasReady || wasConnecting)) {
+            reconnectAfter.remove(l.id)
+            reconnectAfter[l.id] = SystemClock.elapsedRealtime() + BITCHAT_RECONNECT_MS
+            if (reconnectAfter.size > MAX_RECONNECT_HISTORY) reconnectAfter.remove(reconnectAfter.keys.first())
+        }
         runCatching { l.gatt?.disconnect() }
         runCatching { l.gatt?.close() }
         l.gatt = null
-        if (l.viaServer) runCatching { server?.cancelConnection(l.device) }
+        if (l.viaServer && disconnectServer) runCatching { server?.cancelConnection(l.device) }
         if (wasReady) {
             listener?.onLinkDown(l.id)
             bitChat?.onLinkDown(l.id)

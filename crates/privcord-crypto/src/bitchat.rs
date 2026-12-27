@@ -16,6 +16,7 @@ pub mod private;
 const ANNOUNCE: u8 = 1;
 const TEXT: u8 = 2;
 const FRAGMENT: u8 = 0x20;
+const FILE_TRANSFER: u8 = 0x22;
 const NOISE_HANDSHAKE: u8 = 0x10;
 const NOISE_TRANSPORT: u8 = 0x11;
 const HAS_RECIPIENT: u8 = 1;
@@ -32,6 +33,9 @@ const UNCOMPRESSED_TEXT_LIMIT: usize = 99;
 /// Largest complete signed wire packet accepted by the public codec.
 pub const MAX_PUBLIC_PACKET_BYTES: usize =
     16 + 8 + 8 + 1 + MAX_ROUTE_HOPS * 8 + MAX_PAYLOAD + 64 + 255;
+// BitChat v2 media may be up to 10 MiB. Drain unsupported frames in place,
+// keeping the smaller text allocation limit and an upper bound on wire length.
+const MAX_SKIPPED_MEDIA_BYTES: usize = 10 * 1024 * 1024 + 16 + 8 + 8 + 1 + MAX_ROUTE_HOPS * 8 + 64;
 const MAX_CLOCK_SKEW_MS: u64 = 10 * 60 * 1_000;
 const MAX_PUBLIC_PEERS: usize = 256;
 const MAX_SEEN_TEXTS: usize = 4_096;
@@ -158,6 +162,7 @@ pub fn gatt_frames(wire: &[u8], limit: usize, now: u64) -> Option<Vec<Vec<u8>>> 
 #[derive(Default)]
 pub struct BlePublicStream {
     pending: Vec<u8>,
+    skip_remaining: usize,
     after_frame: bool,
     failed: bool,
 }
@@ -190,6 +195,13 @@ impl BlePublicStream {
         self.pending.extend_from_slice(chunk);
         let mut offset = 0;
         while let Some(bytes) = self.pending.get(offset..).filter(|bytes| !bytes.is_empty()) {
+            if self.skip_remaining != 0 {
+                let skipped = self.skip_remaining.min(bytes.len());
+                self.skip_remaining -= skipped;
+                offset += skipped;
+                self.after_frame = self.skip_remaining == 0;
+                continue;
+            }
             let Some(&first) = bytes.first() else {
                 break;
             };
@@ -214,7 +226,13 @@ impl BlePublicStream {
                 break;
             };
             if length > MAX_PUBLIC_PACKET_BYTES {
-                return false;
+                if length > MAX_SKIPPED_MEDIA_BYTES
+                    || !matches!(bytes.get(1), Some(&FILE_TRANSFER | &NOISE_TRANSPORT))
+                {
+                    return false;
+                }
+                self.skip_remaining = length;
+                continue;
             }
             let Some(frame) = bytes.get(..length) else {
                 break;
@@ -910,6 +928,37 @@ mod tests {
             .receive(&corrupted, NOW + FRAGMENT_WINDOW_MS)
             .is_none());
         assert!(receiver.fragments.sets.is_empty());
+    }
+
+    #[test]
+    fn oversized_media_is_drained_without_disturbing_the_next_text_frame() {
+        let sender = PublicSender::from_secrets("Alice".into(), &[3; 32], &[4; 32]).unwrap();
+        let text = sender.text("after the file", NOW).unwrap();
+        let payload = [0x31; MAX_PUBLIC_PACKET_BYTES + 120];
+        for kind in [FILE_TRANSFER, NOISE_TRANSPORT] {
+            let mut media = vec![0u8; 24];
+            media[0] = 2;
+            media[1] = kind;
+            media[12..16].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+            media.extend_from_slice(&payload);
+            media.extend_from_slice(&[32; 32]);
+            media.extend_from_slice(&text);
+            let mut stream = BlePublicStream::default();
+            let mut frames = Vec::new();
+            for value in media.chunks(31) {
+                assert!(stream.push(value, |frame| {
+                    frames.push(frame);
+                    true
+                }));
+                assert!(stream.pending.len() <= MAX_BLE_CHUNK_BYTES);
+            }
+            assert_eq!(frames, [text[..frame_length(&text).unwrap()].to_vec()]);
+        }
+        let mut invalid = [0u8; 24];
+        invalid[0] = 2;
+        invalid[1] = FILE_TRANSFER;
+        invalid[12..16].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(!BlePublicStream::default().push(&invalid, |_| panic!("invalid media")));
     }
 
     #[test]
