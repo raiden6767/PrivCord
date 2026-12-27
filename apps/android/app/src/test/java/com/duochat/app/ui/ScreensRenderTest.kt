@@ -254,7 +254,7 @@ open class ScreensRenderTest {
     }
 
     @Test
-    fun nearbyBitChatIsReachableFromTheEmptyAndPopulatedChatList() {
+    fun nearbyBitChatIsReachableOnlyFromTheBitChatTab() {
         val chats = mutableStateOf(state.chats)
         var opens = 0
         snapshot {
@@ -267,18 +267,22 @@ open class ScreensRenderTest {
             }
         }
         compose.mainClock.autoAdvance = true
-        compose.onNodeWithContentDescription("New chat").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.onNodeWithText("Nearby BitChat").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("Open Nearby BitChat").assertDoesNotExist()
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithText("Open Nearby BitChat").performClick()
         compose.runOnIdle {
             org.junit.Assert.assertEquals(1, opens)
             chats.value = emptyList()
         }
-        compose.onNodeWithText("Nearby BitChat").performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("PrivCord").performClick()
+        compose.onNodeWithText("Open Nearby BitChat").assertDoesNotExist()
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithText("Open Nearby BitChat").performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals(2, opens) }
     }
 
     @Test
-    fun savedBitChatPeersOpenDirectlyFromChats() {
+    fun savedBitChatPeersOpenDirectlyFromTheBitChatTab() {
         val id = "0123456789abcdef"
         var opened: String? = null
         snapshot {
@@ -293,6 +297,8 @@ open class ScreensRenderTest {
             }
         }
         compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+        compose.onNodeWithText("BitChat").performClick()
         compose.onNodeWithContentDescription("BitChat contact").assertExists()
         compose.onNodeWithText("BitChat Alex").performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals(id, opened) }
@@ -325,8 +331,10 @@ open class ScreensRenderTest {
         compose.onNodeWithText("Coming soon").assertExists()
         compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
 
-        compose.onNodeWithText("All chats").performClick()
+        compose.onNodeWithText("All chats").assertDoesNotExist()
+        compose.onNodeWithText("PrivCord").performClick()
         compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
     }
 
     @Test

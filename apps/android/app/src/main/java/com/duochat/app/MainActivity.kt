@@ -389,7 +389,7 @@ private fun RootScreen(viewModel: AppViewModel) {
     }
     val back = { route = HOME }
 
-    val chatNetwork = rememberSaveable { mutableStateOf(com.duochat.app.ui.ChatNetwork.ALL) }
+    val chatNetwork = rememberSaveable { mutableStateOf(com.duochat.app.ui.ChatNetwork.PRIVCORD) }
     val chatList: @Composable () -> Unit = {
         if (state != null && !locked) {
             HomeScreen(

@@ -2677,7 +2677,7 @@
     {
       "title": "Find chats by network",
       "areas": ["android", "windows", "linux"],
-      "changed": "Android Chats can show PrivCord chats, BitChat contacts, or both. Desktop has separate network views. The Matrix view shows Coming soon.",
+      "changed": "Android Chats opens on PrivCord. Saved BitChat contacts and Nearby BitChat are in their own tab. Desktop has separate network views. Matrix shows Coming soon.",
       "why": "People can find a conversation without sorting through chats from other networks."
     }
   ],

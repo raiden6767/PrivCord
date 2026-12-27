@@ -12,6 +12,10 @@ use zeroize::Zeroizing;
 use super::{take, PublicSender, MAX_PAYLOAD};
 use crate::rng::{random_array, OsEntropy};
 
+mod state;
+
+pub use state::{GroupIdentity, GroupMember, GroupState, GroupUpdate};
+
 const LEGACY_DOMAIN: &[u8] = b"bitchat-group-msg-v1";
 const DOMAIN: &[u8] = b"bitchat-group-msg-v2";
 const SIGNATURE_V2_FIELD: usize = 13;

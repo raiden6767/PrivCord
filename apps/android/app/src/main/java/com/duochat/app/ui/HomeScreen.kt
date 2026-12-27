@@ -98,12 +98,9 @@ import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 
-private enum class Filter(val label: String) { ALL("All"), UNREAD("Unread"), PEOPLE("People"), GROUPS("Groups") }
+private enum class Filter(val label: String) { ALL("All PrivCord"), UNREAD("Unread"), PEOPLE("People"), GROUPS("Groups") }
 internal enum class ChatNetwork(val label: String) {
-    ALL("All chats"), PRIVCORD("PrivCord"), BITCHAT("BitChat"), MATRIX("Matrix");
-
-    val showsPrivCord: Boolean get() = this == ALL || this == PRIVCORD
-    val showsBitChat: Boolean get() = this == ALL || this == BITCHAT
+    PRIVCORD("PrivCord"), BITCHAT("BitChat"), MATRIX("Matrix")
 }
 
 /** The chat list: a big title, search, an optional All/Unread/People/Groups filter, the chats, and one "New chat" button. */
@@ -138,28 +135,30 @@ internal fun HomeScreen(
     bitChatPeers: Map<String, String> = emptyMap(),
     onOpenBitChatPeer: (String) -> Unit = {},
     bitChatRestriction: String? = null,
-    networkState: androidx.compose.runtime.MutableState<ChatNetwork> = rememberSaveable { mutableStateOf(ChatNetwork.ALL) },
+    networkState: androidx.compose.runtime.MutableState<ChatNetwork> = rememberSaveable { mutableStateOf(ChatNetwork.PRIVCORD) },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var network by networkState
+    val showingPrivCord = network == ChatNetwork.PRIVCORD
+    val showingBitChat = network == ChatNetwork.BITCHAT
     var sheetOpen by remember { mutableStateOf(false) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var menuChat by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf<ChatSummary?>(null) }
     val searching = query.trim().length >= 2
     val hits by produceState(emptyList<com.duochat.app.engine.SearchHit>(), query, network, state.historyRevision) {
-        value = if (searching && network.showsPrivCord) withContext(Dispatchers.IO) { onSearch(query) } else emptyList()
+        value = if (searching && showingPrivCord) withContext(Dispatchers.IO) { onSearch(query) } else emptyList()
     }
     val listState = rememberLazyListState()
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Shown when there is something to filter: people and groups both, or unread chats (or the Unread filter is the one in use,
     // so there is always a way back out of an empty list).
-    val networkChats = if (network.showsPrivCord) state.chats else emptyList()
-    val networkPeers = if (network.showsBitChat && bitChatRestriction == null) bitChatPeers else emptyMap()
-    val showFilters = network.showsPrivCord && (
-        networkChats.any { it.isGroup } && (networkChats.any { !it.isGroup } || networkPeers.isNotEmpty()) ||
+    val networkChats = if (showingPrivCord) state.chats else emptyList()
+    val networkPeers = if (showingBitChat && bitChatRestriction == null) bitChatPeers else emptyMap()
+    val showFilters = showingPrivCord && (
+        networkChats.any { it.isGroup } && networkChats.any { !it.isGroup } ||
             networkChats.any { it.unread > 0 } || filter != Filter.ALL
         )
     // With the chips hidden (only people, or only groups), a filter picked earlier must not hide chats with no way back.
@@ -200,7 +199,7 @@ internal fun HomeScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            if (network.showsPrivCord && (networkChats.isNotEmpty() || networkPeers.isNotEmpty()) && !searching) {
+            if (showingPrivCord && networkChats.isNotEmpty() && !searching) {
                 ExtendedFloatingActionButton(
                     onClick = { sheetOpen = true },
                     expanded = atTop,
@@ -242,16 +241,16 @@ internal fun HomeScreen(
                 }
                 return@Column
             }
-            if (network.showsPrivCord) {
+            if (showingPrivCord) {
                 state.legacyGroups.forEach { g ->
                     OldGroup(g, onRecreate = { onRecreateGroup(g.oldId) }, onDismiss = { onDismissOldGroup(g.oldId) })
                 }
-                if (networkChats.isEmpty() && networkPeers.isEmpty()) {
-                    EmptyHome(onAddFriend, onChannels, onNearbyBitChat.takeIf { network == ChatNetwork.ALL })
+                if (networkChats.isEmpty()) {
+                    EmptyHome(onAddFriend, onChannels)
                     return@Column
                 }
             }
-            if (network == ChatNetwork.BITCHAT) {
+            if (showingBitChat) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
                     if (bitChatRestriction != null) {
                         Text(bitChatRestriction, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -271,14 +270,10 @@ internal fun HomeScreen(
                     return@Column
                 }
             }
-            val searchLabel = when (network) {
-                ChatNetwork.BITCHAT -> "Search BitChat contacts"
-                ChatNetwork.ALL -> "Search chats"
-                else -> "Search messages"
-            }
+            val searchLabel = if (showingBitChat) "Search BitChat contacts" else "Search messages"
             SearchField(query, searchLabel) { query = it }
             if (searching) {
-                val nativeHits = if (network.showsPrivCord) hits else emptyList()
+                val nativeHits = if (showingPrivCord) hits else emptyList()
                 val matchingPeers = networkPeers.entries.filter { (id, name) ->
                     id.contains(query.trim(), ignoreCase = true) || name.contains(query.trim(), ignoreCase = true)
                 }
@@ -323,8 +318,7 @@ internal fun HomeScreen(
                 // Room under the last chat so the floating button (and the navigation bar under it) never covers it.
                 contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 96.dp),
             ) {
-                val showBitChat = !showArchived && active in setOf(Filter.ALL, Filter.PEOPLE)
-                if (chats.isEmpty() && active != Filter.ALL && !showArchived && !(showBitChat && networkPeers.isNotEmpty())) item {
+                if (showingPrivCord && chats.isEmpty() && active != Filter.ALL && !showArchived) item {
                     Text(
                         when (active) {
                             Filter.UNREAD -> "You are all caught up."
@@ -386,12 +380,12 @@ internal fun HomeScreen(
                         }
                     }
                 }
-                if (showBitChat) {
+                if (showingBitChat) {
                     items(networkPeers.entries.toList().asReversed(), key = { "bitchat:${it.key}" }) { (id, name) ->
                         SavedBitChatRow(id, name) { onOpenBitChatPeer(id) }
                     }
                 }
-                if (network.showsPrivCord && (archived.isNotEmpty() || showArchived)) item(key = "archived-toggle") {
+                if (showingPrivCord && (archived.isNotEmpty() || showArchived)) item(key = "archived-toggle") {
                     androidx.compose.material3.TextButton(
                         onClick = { showArchived = !showArchived },
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -422,7 +416,7 @@ internal fun HomeScreen(
         )
     }
 
-    if (sheetOpen) {
+    if (sheetOpen && showingPrivCord) {
         ModalBottomSheet(onDismissRequest = { sheetOpen = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.padding(bottom = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState())) {
                 Text(
@@ -436,12 +430,6 @@ internal fun HomeScreen(
                     enabled = state.contacts.isNotEmpty(),
                 ) { sheetOpen = false; onNewGroup() }
                 SheetAction(Icons.Filled.Podcasts, "Public channels", "Open rooms anyone with the name can read") { sheetOpen = false; onChannels() }
-                onNearbyBitChat.takeIf { network == ChatNetwork.ALL }?.let { open ->
-                    SheetAction(Icons.Filled.Bluetooth, "Nearby BitChat", "Private and public chat over Bluetooth") {
-                        sheetOpen = false
-                        open()
-                    }
-                }
             }
         }
     }
@@ -614,7 +602,7 @@ private fun DuoLink() {
 }
 
 @Composable
-private fun EmptyHome(onAddFriend: () -> Unit, onChannels: () -> Unit, onNearbyBitChat: (() -> Unit)?) {
+private fun EmptyHome(onAddFriend: () -> Unit, onChannels: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.Center,
@@ -642,9 +630,6 @@ private fun EmptyHome(onAddFriend: () -> Unit, onChannels: () -> Unit, onNearbyB
         }
         Spacer(Modifier.height(4.dp))
         TextButton(onClick = onChannels, modifier = Modifier.heightIn(min = 48.dp)) { Text("Browse public channels") }
-        onNearbyBitChat?.let { open ->
-            TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nearby BitChat") }
-        }
     }
 }
 
