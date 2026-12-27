@@ -58,11 +58,17 @@ The reference is the official BitChat source at [18cfe41](https://github.com/per
 | Official BitChat feature | PrivCord status and acceptance |
 | --- | --- |
 | Nearby public chat, private text, and receipts | Android adapter and simulated exchange. Verify discovery, both message directions, delivery receipts, and reconnect with official Android and iOS clients. |
-| Private groups | Implement the official signed roster and epoch updates, private invite and key delivery, and encrypted group messages. Verify membership changes and delivery with at least three clients. [Group protocol](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/bitchat/Services/Groups/GroupProtocol.swift) |
+| Private groups | The Rust codec matches the official encrypted group-text payload and checks both signature fields against the supplied epoch roster. Signed roster and epoch updates, private invites and key delivery, routing, and chat UI remain open. Verify membership changes and delivery with at least three clients. [Group protocol](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/bitchat/Services/Groups/GroupProtocol.swift) |
 | Photos, files and voice notes | Implement authenticated private media over Bluetooth and compatible encrypted remote media. Check file integrity, sizes, cancellation, and capability changes across reconnects. [Media migration](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/docs/PRIVATE-MEDIA-MIGRATION.md) |
 | Bluetooth mesh, Nostr, Tor and courier delivery | The current adapter handles a direct route and recognizes bounded directed packets. Complete mesh forwarding, routed Nostr fallback and courier recovery, and verify Tor egress on compatible deployments. |
 | Location channels and Crew | PrivCord has its own coarse location channels. Verify BitChat’s geohash rooms as a separate Nostr route and test Crew’s opt-in sharing and expiry. |
 | Other official features | Track push-to-talk, device linking and recovery, background delivery, emergency erase, commands, wireless extensions and optional wallet interoperability separately by platform. [Official feature list](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/README.md#features) |
+
+### BitChat group-text payload
+
+The Rust codec reads and writes the payload for packet type `0x25`. It binds the group ID and epoch to the encrypted payload, requires the official v1 and v2 Ed25519 signatures, and checks the message signer against the caller’s authenticated roster. It accepts text within the current 4 KiB BitChat payload limit. Tests compare both directions with an independent Python Ed25519 and ChaCha20-Poly1305 fixture based on the pinned Swift wire format. They reject another group or epoch, a missing roster entry, malformed data, and an altered nickname.
+
+The codec takes group state as an input. The group service still needs to authenticate and persist roster updates, expire and deduplicate messages, and deliver group packets before exposing group chat in PrivCord.
 
 ## Signed BitChat public wire profile
 

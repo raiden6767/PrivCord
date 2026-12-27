@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+pub mod group;
 #[cfg(feature = "external-nostr")]
 pub mod nostr;
 pub mod private;
