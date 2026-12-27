@@ -181,7 +181,7 @@ Use the **Publish test prerelease** workflow to assemble packages from a single 
 
 ## PrivCord2 update channels
 
-The **Publish test prerelease** workflow advances the `Android-Test/android.json` manifest after publishing a verified test release. The two APK entries point to immutable `test-<commit>` release assets for ARM64 and ARMv7. Only APKs with the repository test certificate qualify for this feed. Re-publishing an older source release can add packages without rolling back the feed.
+The **Publish test prerelease** workflow advances the `Android-Test/android.json` manifest after publishing a verified test release. The two APK entries point to immutable `test-<commit>` release assets for ARM64 and ARMv7. Only APKs with the repository test certificate qualify for this feed. Re-publishing an older source release can add packages without rolling back the feed. To publish Android first, select **android_only** and supply the matching main CI and Android Test builds runs. This mode requires the Android unit tests and APK job and the Android emulator launch job to pass. A later full run can add the Windows and Linux packages to the same prerelease.
 
 An Android test build opts into this channel at build time when CI uses the repository test certificate. Install an update-enabled build once to migrate from older test APKs. Later checks run on foreground entry and about every six hours while open. The app verifies the APK checksum and Android confirms the install under its normal package-signature rules. Stable Android binaries use `Android/android.json` and the release certificate.
 

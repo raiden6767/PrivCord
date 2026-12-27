@@ -8,13 +8,18 @@ on:
         required: true
         type: string
       ci_run:
-        description: Successful main CI run with the Windows installer
+        description: Main CI run for the test tag
         required: true
         type: string
       android_run:
         description: Successful Android Test builds run
         required: true
         type: string
+      android_only:
+        description: Publish Android after Android tests and emulator launch both pass
+        required: false
+        type: boolean
+        default: false
       linux_run:
         description: Include packages from this Linux desktop run
         required: false
@@ -48,6 +53,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           CI_RUN: ${{ inputs.ci_run }}
           ANDROID_RUN: ${{ inputs.android_run }}
+          ANDROID_ONLY: ${{ inputs.android_only }}
           LINUX_RUN: ${{ inputs.linux_run }}
           SERVER_RUN: ${{ inputs.server_run }}
         run: |
@@ -73,10 +79,41 @@ jobs:
             fi
             jq -e '.conclusion == "success"' <<< "$run" >/dev/null
           }
-          verify_run "$CI_RUN" ci.yml
-          verify_run "$ANDROID_RUN" test-builds.yml
+          verify_android_checks() {
+            local run jobs
+            run=$(run_for_source "$CI_RUN" ci.yml)
+            jq -e '.head_branch == "main" and .event == "push"' <<< "$run" >/dev/null
+            while true; do
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs?filter=latest&per_page=100")
+              if jq -e '
+                [.jobs[] | select(.name == "Android unit tests and APK" or .name == "Android release APK opens on an emulator")]
+                | length == 2 and ([.[].name] | unique | length == 2)
+                  and all(.[]; .status == "completed" and .conclusion == "success")
+              ' <<< "$jobs" >/dev/null; then
+                return
+              fi
+              if jq -e '
+                any(.jobs[]; (.name == "Android unit tests and APK" or .name == "Android release APK opens on an emulator")
+                    and .status == "completed" and .conclusion != "success")
+              ' <<< "$jobs" >/dev/null || jq -e '.status == "completed"' <<< "$run" >/dev/null; then
+                echo "The source CI run did not pass both Android checks."
+                return 1
+              fi
+              sleep 20
+              run=$(run_for_source "$CI_RUN" ci.yml)
+            done
+          }
 
-          gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name duochat-windows-unsigned --dir windows
+          if [[ "$ANDROID_ONLY" == true ]]; then
+            [[ -z "$LINUX_RUN" && -z "$SERVER_RUN" ]]
+            verify_android_checks
+            windows_note=""
+          else
+            verify_run "$CI_RUN" ci.yml
+            gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name duochat-windows-unsigned --dir windows
+            windows_note="- The Windows x64 installer is unsigned."
+          fi
+          verify_run "$ANDROID_RUN" test-builds.yml
           gh run download "$ANDROID_RUN" --repo "$GITHUB_REPOSITORY" --name duochat-android --dir android
 
           test "$(cat android/SOURCE_COMMIT)" = "$source"
@@ -90,7 +127,9 @@ jobs:
             "$apksigner" verify --verbose --print-certs "$apk" >> release/ANDROID_SIGNING.txt
             printf '\n' >> release/ANDROID_SIGNING.txt
           done
-          cp windows/*-setup.exe release/PrivCord2-Windows-x64-unsigned.exe
+          if [[ "$ANDROID_ONLY" != true ]]; then
+            cp windows/*-setup.exe release/PrivCord2-Windows-x64-unsigned.exe
+          fi
           linux_note="Linux desktop packages are building."
           server_note="Self-hosting server binaries are building."
           if [[ -n "$LINUX_RUN" ]]; then
@@ -130,7 +169,7 @@ jobs:
           Test packages from $source.
 
           - Android APK signatures were verified. See ANDROID_SIGNING.txt for each APK's certificate fingerprint.
-          - The Windows x64 installer is unsigned.
+          $windows_note
           - $linux_note
           - $server_note
           - On Android, open **New chat → Nearby BitChat**, join, and choose **Private messages** to select a peer. Official-client testing on physical phones is still pending.
