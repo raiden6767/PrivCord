@@ -1,6 +1,8 @@
 package com.duochat.app.rustcore
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 internal fun bitChatName(value: String): String {
@@ -19,11 +21,23 @@ internal fun mergeBitChatPeers(saved: Map<String, String>, recent: Map<String, S
     return peers.entries.toList().takeLast(100).associate { it.toPair() }
 }
 
-internal class BitChatSavedPeers(context: Context) {
-    private val store = KeystoreSecureStore(context, SLOT)
+internal class BitChatSavedPeers(
+    private val loadRecord: () -> ByteArray?,
+    private val saveRecord: (ByteArray) -> Boolean,
+) {
+    constructor(context: Context) : this(KeystoreSecureStore(context, SLOT))
+
+    private constructor(store: KeystoreSecureStore) : this(
+        { store.loadIdentity().also { check(it != null || !store.hasSavedIdentity()) } },
+        store::saveIdentity,
+    )
 
     private fun read(): Map<String, String>? {
-        val bytes = store.loadIdentity() ?: return if (store.hasSavedIdentity()) null else emptyMap()
+        val bytes = try {
+            loadRecord() ?: return emptyMap()
+        } catch (_: Exception) {
+            return null
+        }
         return try {
             val json = JSONObject(bytes.toString(Charsets.UTF_8))
             mergeBitChatPeers(emptyMap(), json.keys().asSequence().associateWith { json.getString(it) })
@@ -42,7 +56,12 @@ internal class BitChatSavedPeers(context: Context) {
         if (after.entries.toList() == before.entries.toList()) return@synchronized after
         val bytes = JSONObject(after).toString().toByteArray(Charsets.UTF_8)
         try {
-            after.takeIf { store.saveIdentity(bytes) }
+            after.takeIf {
+                if (saveRecord(bytes)) {
+                    changes.value++
+                    true
+                } else false
+            }
         } finally {
             bytes.fill(0)
         }
@@ -51,9 +70,12 @@ internal class BitChatSavedPeers(context: Context) {
     companion object {
         private const val SLOT = "bitchat_saved_peers_v1"
         private val lock = Any()
+        private val changes = MutableStateFlow(0L)
+        val revision = changes.asStateFlow()
         fun erase(context: Context): Boolean = synchronized(lock) {
             val store = KeystoreSecureStore(context, SLOT)
-            !store.hasSavedIdentity() || store.eraseIdentityKey()
+            if (!store.hasSavedIdentity()) return@synchronized true
+            store.eraseIdentityKey().also { if (it) changes.value++ }
         }
     }
 }

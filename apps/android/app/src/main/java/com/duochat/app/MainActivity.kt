@@ -150,7 +150,8 @@ private fun RootScreen(viewModel: AppViewModel) {
         route == BITCHAT && !viewModel.locked.value && !nukeOpen && viewModel.settings.value.network.allowsPublicBitChat
     }
     val showSavedBitChat = !locked && !nukeOpen && settings.network.allowsPublicBitChat
-    val savedBitChatPeers by androidx.compose.runtime.produceState(emptyMap<String, String>(), route, showSavedBitChat) {
+    val bitChatPeerRevision by com.duochat.app.rustcore.BitChatSavedPeers.revision.collectAsStateWithLifecycle()
+    val savedBitChatPeers by androidx.compose.runtime.produceState(emptyMap<String, String>(), bitChatPeerRevision, showSavedBitChat) {
         value = if (showSavedBitChat) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             com.duochat.app.rustcore.BitChatSavedPeers(context.applicationContext).load()
         } else emptyMap()

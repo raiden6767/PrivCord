@@ -2,6 +2,7 @@ package com.duochat.app.rustcore
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BitChatSavedPeersTest {
@@ -17,6 +18,18 @@ class BitChatSavedPeersTest {
         val saved = mergeBitChatPeers(emptyMap(), mapOf(id to "Alex"))
         assertEquals(saved, mergeBitChatPeers(saved, mapOf(id to "", "bad-id" to "Ignored")))
         assertEquals(mapOf(id to "New name"), mergeBitChatPeers(saved, mapOf(id to "New name")))
+    }
+
+    @Test
+    fun reopeningTheStoreFindsThePeerAndUnreadableDataSurvives() {
+        val id = "0123456789abcdef"
+        var disk: ByteArray? = null
+        fun open() = BitChatSavedPeers({ disk?.copyOf() }) { data -> disk = data.copyOf(); true }
+        assertEquals(mapOf(id to "Alex"), open().remember(mapOf(id to "Alex")))
+        assertEquals(mapOf(id to "Alex"), open().load())
+        disk = "unreadable".toByteArray()
+        assertNull(open().remember(mapOf(id to "New name")))
+        assertEquals("unreadable", disk?.decodeToString())
     }
 
     @Test
