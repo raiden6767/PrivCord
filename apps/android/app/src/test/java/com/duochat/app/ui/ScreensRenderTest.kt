@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.duochat.app.data.AppSettings
@@ -193,6 +194,7 @@ open class ScreensRenderTest {
                 HomeScreen(state = state, onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {}, onOpenSettings = {}, onClearNotice = {})
             }
         }
+        compose.onNodeWithContentDescription("Chat list").performScrollToNode(hasText("Ben Carter"))
         compose.onNodeWithText("Ben Carter").assertExists()
         compose.onNodeWithText("Unread").performClick()
         compose.mainClock.advanceTimeBy(400)

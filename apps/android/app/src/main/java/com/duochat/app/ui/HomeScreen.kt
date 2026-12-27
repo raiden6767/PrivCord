@@ -83,6 +83,7 @@ import androidx.compose.ui.composed
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -163,6 +164,28 @@ internal fun HomeScreen(
         )
     // With the chips hidden (only people, or only groups), a filter picked earlier must not hide chats with no way back.
     val active = if (showFilters) filter else Filter.ALL
+    val compactFilters = LocalConfiguration.current.screenHeightDp < 460
+    val networkChips: @Composable () -> Unit = {
+        ChatNetwork.entries.forEach { candidate ->
+            ChatFilterChip(candidate.label, network == candidate) {
+                if (network != candidate) {
+                    network = candidate
+                    query = ""
+                    filter = Filter.ALL
+                    showArchived = false
+                    listState.requestScrollToItem(0)
+                }
+            }
+        }
+    }
+    val typeChips: @Composable () -> Unit = {
+        Filter.entries.forEach { candidate ->
+            ChatFilterChip(candidate.label, active == candidate) {
+                filter = candidate
+                listState.requestScrollToItem(0)
+            }
+        }
+    }
     val chats = com.duochat.app.data.withPinsFirst(
         when (active) {
             Filter.ALL -> networkChats
@@ -195,19 +218,21 @@ internal fun HomeScreen(
             Header(onOpenSettings = onOpenSettings, onPanic = onPanic)
             state.notice?.let { Notice(it, onClearNotice) }
             whatsNew?.let { n -> Notice("What's new: " + n.lines.joinToString(" \u00B7 "), onDismissWhatsNew) }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-                WrapRow(6.dp) {
-                    ChatNetwork.entries.forEach { candidate ->
-                        ChatFilterChip(candidate.label, network == candidate) {
-                            if (network != candidate) {
-                                network = candidate
-                                query = ""
-                                filter = Filter.ALL
-                                showArchived = false
-                                listState.requestScrollToItem(0)
-                            }
-                        }
+            if (compactFilters) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    networkChips()
+                    if (showFilters && !searching) {
+                        Spacer(Modifier.width(8.dp))
+                        typeChips()
                     }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    WrapRow(6.dp, networkChips)
                 }
             }
             if (network == ChatNetwork.MATRIX) {
@@ -284,21 +309,17 @@ internal fun HomeScreen(
                 }
                 return@Column
             }
-            if (showFilters) {
+            if (showFilters && !compactFilters) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Filter.entries.forEach { f ->
-                        ChatFilterChip(f.label, active == f) { filter = f }
-                    }
-                }
+                ) { typeChips() }
             }
             val introPlaying = remember { !homeIntroPlayed }
             LaunchedEffect(Unit) { homeIntroPlayed = true }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().semantics { contentDescription = "Chat list" },
                 // Room under the last chat so the floating button (and the navigation bar under it) never covers it.
                 contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 96.dp),
             ) {
