@@ -13,12 +13,12 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val GEOHASH_ALPHABET = "0123456789bcdefghjkmnpqrstuvwxyz"
+internal const val GEOHASH_ALPHABET = "0123456789bcdefghjkmnpqrstuvwxyz"
 private const val MAX_LOCATION_AGE_NS = 5 * 60 * 1_000_000_000L
 
 internal fun locationChannelName(raw: String): String? =
-    raw.trim().lowercase().takeIf { code ->
-        code.length in 3..5 && code.all { it in GEOHASH_ALPHABET }
+    raw.trim().removePrefix("#").lowercase().takeIf { code ->
+        code.length in 2..5 && code.all { it in GEOHASH_ALPHABET }
     }?.let { "area-$it" }
 
 internal fun locationAreaCodes(latitude: Double, longitude: Double): List<String> {
@@ -44,7 +44,7 @@ internal fun locationAreaCodes(latitude: Double, longitude: Double): List<String
             }
         }
     }
-    return listOf(hash, hash.take(4), hash.take(3))
+    return listOf(hash, hash.take(4), hash.take(2))
 }
 
 /** Obtain a single network-location fix, then keep only its coarse room codes. */
@@ -59,13 +59,20 @@ internal suspend fun nearbyLocationAreas(context: Context): List<String> {
         }
         return locationAreaCodes(location.latitude, location.longitude)
     }
-    return if (Build.VERSION.SDK_INT >= 30) {
-        withTimeoutOrNull(6_000L) {
+    val providers = if (Build.VERSION.SDK_INT >= 31) {
+        listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
+    } else {
+        listOf(LocationManager.NETWORK_PROVIDER)
+    }
+    val enabled = providers.filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+    val provider = enabled.firstOrNull() ?: return emptyList()
+    if (Build.VERSION.SDK_INT >= 30) {
+        val current = withTimeoutOrNull(6_000L) {
             suspendCancellableCoroutine<List<String>> { continuation ->
                 val signal = CancellationSignal()
                 continuation.invokeOnCancellation { signal.cancel() }
                 try {
-                    manager.getCurrentLocation(LocationManager.NETWORK_PROVIDER, signal, ContextCompat.getMainExecutor(context)) {
+                    manager.getCurrentLocation(provider, signal, ContextCompat.getMainExecutor(context)) {
                         continuation.resume(codes(it))
                     }
                 } catch (_: IllegalArgumentException) {
@@ -75,7 +82,9 @@ internal suspend fun nearbyLocationAreas(context: Context): List<String> {
                 }
             }
         }.orEmpty()
-    } else {
-        runCatching { codes(manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)) }.getOrDefault(emptyList())
+        if (current.isNotEmpty()) return current
     }
+    return enabled.firstNotNullOfOrNull {
+        runCatching { codes(manager.getLastKnownLocation(it)) }.getOrNull()?.takeIf { cached -> cached.isNotEmpty() }
+    }.orEmpty()
 }

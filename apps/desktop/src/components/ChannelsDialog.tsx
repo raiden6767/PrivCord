@@ -22,8 +22,8 @@ export function ChannelsDialog({
 }) {
   const [name, setName] = useState('');
   const [area, setArea] = useState('');
-  const code = area.trim().toLowerCase();
-  const validArea = /^[0-9bcdefghjkmnpqrstuvwxyz]{3,5}$/.test(code);
+  const code = area.trim().toLowerCase().replace(/^#/, '');
+  const validArea = /^[0-9bcdefghjkmnpqrstuvwxyz]{2,5}$/.test(code);
   const locationAllowed = loadNetworkConfig(false).transportMode !== 'PRIVATE_NETWORK';
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,7 +89,7 @@ export function ChannelsDialog({
       {locationAllowed ? (
         <section aria-label="Location channels">
           <h3 className="section-title">Location channels</h3>
-          <p className="muted small">Join a public room using a coarse area code. Enter a 3–5 character geohash.</p>
+          <p className="muted small">Join a public room using a coarse area code. Enter a 2–5 character geohash.</p>
           <label className="field">
             <span>Area code</span>
             <input

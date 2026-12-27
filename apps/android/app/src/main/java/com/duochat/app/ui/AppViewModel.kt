@@ -10,6 +10,9 @@ import com.duochat.app.data.AppSettings
 import com.duochat.app.data.ChatState
 import com.duochat.app.data.MessageStore
 import com.duochat.app.data.SettingsRepository
+import com.duochat.app.data.TransportMode
+import com.duochat.app.data.MAX_SAVED_LOCATION_AREAS
+import com.duochat.app.data.locationChannelName
 import com.duochat.app.data.local.DuoDatabase
 import com.duochat.app.engine.EngineHost
 import com.duochat.app.engine.SearchHit
@@ -548,6 +551,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissRequest(uid: String) {
         engine?.dismissRequest(uid)
+    }
+
+    fun toggleSavedLocationArea(code: String) {
+        val normalized = locationChannelName(code)?.removePrefix("area-") ?: return
+        updateSettings {
+            if (network.transportMode == TransportMode.PRIVATE_NETWORK) return@updateSettings this
+            val saved = if (normalized in savedLocationAreas) savedLocationAreas - normalized
+                else (listOf(normalized) + savedLocationAreas).take(MAX_SAVED_LOCATION_AREAS)
+            copy(savedLocationAreas = saved)
+        }
     }
 
     fun joinChannel(name: String, onResult: (Result<String>) -> Unit) = withEngine(onResult) { it.joinChannel(name) }

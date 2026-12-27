@@ -23,11 +23,17 @@ the same name is in the same room. There is no owner, no member list and no hist
 
 ## Location channels
 
-In **Public channels**, use **Location channels** to join a public room with a 3–5 character geohash.
-The Android app can suggest a local area, district and region after you request an approximate network
-location. It derives the codes on the device and discards the coordinates. Android and desktop both
-support joining by code without requesting location. Room names are stored as `area-<code>`. Other
-participants can infer the room's approximate location and see the signing identity on each post.
+Open **Public channels → Location channels**. On Android, **Find my area** requests approximate
+location and shows City (five characters), Province (four), and Region (two). Once permission is
+granted, the picker can look up the area when you open it. Tap a row to join the room or bookmark it
+for later. City, province, and region names are approximate labels from a bundled
+[Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) public-domain index, generated
+by `apps/android/tools/build_location_index.py`. The app derives the codes locally and discards the
+coordinates. A geographic cell can cross a boundary and has one room regardless of its display label.
+
+Android and desktop both accept a 2–5 character geohash, with an optional leading `#`, without
+requesting location. Room names are stored as `area-<code>`. Other participants can infer the room's
+approximate location and see the signing identity on each post.
 
 Area rooms use the same public channel service and Android Bluetooth mesh as named rooms. Over an
 established, authenticated PrivCord WebRTC connection, the app also sends a post to a contact who has

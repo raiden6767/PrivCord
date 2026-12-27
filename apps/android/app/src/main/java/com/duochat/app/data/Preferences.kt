@@ -43,6 +43,7 @@ data class AppSettings(
     val appLock: Boolean = true,
     /** Old per-phone mutes. They are moved into the shared engine once (muted with no end) and then cleared. */
     val mutedChats: Set<String> = emptySet(),
+    val savedLocationAreas: List<String> = emptyList(),
     /** When a backup was last made (milliseconds), or 0. Only used by the privacy checkup. */
     val lastBackupAt: Long = 0L,
     /** The app version whose "What's new" was last shown (empty before the first run). */
@@ -125,6 +126,7 @@ class SettingsRepository(context: Context) {
         .put("pushEndpoint", s.pushEndpoint).put("pushSecret", s.pushSecret)
         .put("panicWipe", s.panicWipe).put("appLock", s.appLock)
         .put("mutedChats", JSONArray(s.mutedChats.toList()))
+        .put("savedLocationAreas", JSONArray(s.savedLocationAreas))
         .put("lastBackupAt", s.lastBackupAt).put("lastSeenVersion", s.lastSeenVersion)
         .put("updateChecks", s.updateChecks).put("updateSnoozedUntil", s.updateSnoozedUntil).put("updateSnoozedFor", s.updateSnoozedFor)
         .put("network", s.network.toJson())
@@ -180,6 +182,11 @@ class SettingsRepository(context: Context) {
             panicWipe = o.optBoolean("panicWipe", false),
             appLock = o.optBoolean("appLock", true),
             mutedChats = o.optJSONArray("mutedChats")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
+            savedLocationAreas = o.optJSONArray("savedLocationAreas")?.let { areas ->
+                (0 until areas.length()).asSequence()
+                    .mapNotNull { index -> locationChannelName(areas.optString(index))?.removePrefix("area-") }
+                    .distinct().take(MAX_SAVED_LOCATION_AREAS).toList()
+            }.orEmpty(),
             lastBackupAt = o.optLong("lastBackupAt", 0L),
             lastSeenVersion = o.optString("lastSeenVersion", ""),
             updateChecks = o.optBoolean("updateChecks", true),

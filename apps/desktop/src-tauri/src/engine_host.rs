@@ -600,6 +600,7 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
 /// off the UI thread.
 #[tauri::command]
 pub async fn engine_invoke(
+    app: AppHandle,
     state: State<'_, EngineState>,
     command: String,
     args: Value,
@@ -617,7 +618,22 @@ pub async fn engine_invoke(
             _ => {}
         }
     }
-    tauri::async_runtime::spawn_blocking(move || host.invoke(&command, &args))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut response = host.invoke(&command, &args)?;
+        if command == "self_test" {
+            if let Some(tests) = response.as_array_mut() {
+                let outcome = app.path().app_cache_dir()
+                    .map_err(|_| "Could not locate the diagnostics cache.")
+                    .and_then(|path| crate::profile_keyring::run_probe(&path));
+                tests.push(json!({
+                    "name": "Private profile storage",
+                    "ok": outcome.is_ok(),
+                    "detail": outcome.err().unwrap_or("Separate profile identities and queues reopened."),
+                }));
+            }
+        }
+        Ok(response)
+    })
         .await
         .map_err(|e| e.to_string())?
 }

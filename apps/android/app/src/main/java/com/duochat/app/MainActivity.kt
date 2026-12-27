@@ -587,10 +587,8 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onLeave = { id -> viewModel.leaveChannel(id); if (route == "chat:$id") route = HOME },
                     onOpen = { id -> route = "chat:$id" },
                     onDismiss = { channelsOpen = false },
-                    onOpenBitChat = {
-                        channelsOpen = false
-                        route = BITCHAT
-                    },
+                    savedAreas = settings.savedLocationAreas,
+                    onToggleSavedArea = viewModel::toggleSavedLocationArea,
                 )
             }
 

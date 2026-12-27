@@ -4,6 +4,8 @@ mod autobackup;
 mod ble;
 #[cfg(desktop)]
 mod engine_host;
+#[cfg(desktop)]
+mod profile_keyring;
 #[cfg(windows)]
 mod mic_permission;
 #[cfg(desktop)]

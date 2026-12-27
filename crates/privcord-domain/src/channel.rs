@@ -36,10 +36,10 @@ pub fn normalize_channel_name(raw: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// Location rooms use 3–5 geohash characters. The smallest offered cell is several kilometres wide.
+/// Location rooms use 2–5 geohash characters. The smallest offered cell is several kilometres wide.
 pub fn location_channel_code(name: &str) -> Option<&str> {
     let code = name.strip_prefix("area-")?;
-    ((3..=5).contains(&code.len())
+    ((2..=5).contains(&code.len())
         && code
             .bytes()
             .all(|ch| b"0123456789bcdefghjkmnpqrstuvwxyz".contains(&ch)))

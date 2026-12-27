@@ -1,4 +1,15 @@
 {
+  "android-area-picker": [
+    {
+      "title": "Join your area from Public channels",
+      "areas": [
+        "Android",
+        "Desktop"
+      ],
+      "changed": "Android shows nearby City, Province, and Region rooms with offline place names. Tap an area to join or bookmark it. Android and desktop also accept two-character region codes.",
+      "why": "You can find your area's public room without looking up a code or sending your coordinates."
+    }
+  ],
   "private-profile-provisioning": [
     {
       "title": "Private relay provisioning identifies the local profile",

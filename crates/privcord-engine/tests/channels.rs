@@ -367,27 +367,27 @@ fn area_post_uses_an_authenticated_webrtc_link_to_a_recent_room_author() {
         node("carol", &clock),
     );
     for node in [&mut alice, &mut bob] {
-        node.core.join_channel("area-u4pru").unwrap();
+        node.core.join_channel("area-u4").unwrap();
     }
     carol.core.join_channel("area-u4ps").unwrap();
     link(&mut alice, &mut bob);
     link(&mut alice, &mut carol);
     bob.transport.set_signaling(true);
     bob.core
-        .send_channel_message("area-u4pru", "hello area")
+        .send_channel_message("area-u4", "hello area")
         .unwrap();
     for op in bob.transport.drain_signals() {
         if let SignalOp::Put { mailbox, blob, .. } = op {
             alice.core.signal_blob(&mailbox, &blob);
         }
     }
-    assert_eq!(channel_texts(&alice, "area-u4pru"), ["hello area"]);
+    assert_eq!(channel_texts(&alice, "area-u4"), ["hello area"]);
     alice.transport.drain();
     alice.transport.drain_signals();
     clock.advance(1);
     alice
         .core
-        .send_channel_message("area-u4pru", "WebRTC reply")
+        .send_channel_message("area-u4", "WebRTC reply")
         .unwrap();
     let alice_uid = alice.core.own_uid().unwrap().clone();
     let bob_uid = bob.core.own_uid().unwrap().clone();
@@ -399,7 +399,7 @@ fn area_post_uses_an_authenticated_webrtc_link_to_a_recent_room_author() {
         bob.core.frame_received(&alice_uid, &frame);
     }
     assert_eq!(
-        channel_texts(&bob, "area-u4pru"),
+        channel_texts(&bob, "area-u4"),
         ["hello area", "WebRTC reply"]
     );
     assert!(alice.transport.drain_signals().is_empty());
