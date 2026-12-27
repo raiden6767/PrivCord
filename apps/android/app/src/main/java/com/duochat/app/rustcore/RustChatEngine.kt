@@ -1991,8 +1991,8 @@ class RustChatEngine(
         check(withContext(Dispatchers.IO) { BitChatKeyStore.erase(app) }) {
             "Could not erase the BitChat identity. Try again."
         }
-        check(withContext(Dispatchers.IO) { PrivateRelayCredentials.eraseAll(app) }) {
-            "Could not erase the private relay credentials. Try again."
+        check(withContext(Dispatchers.IO) { PrivateProfileCatalog.eraseAll(app) }) {
+            "Could not erase the private-network settings. Try again."
         }
         secure.deleteIdentity()
         // The database (erased in place above) and its Keystore key go too. It must be closed first, so this engine

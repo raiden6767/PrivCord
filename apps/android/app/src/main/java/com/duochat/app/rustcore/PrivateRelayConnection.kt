@@ -1,6 +1,7 @@
 package com.duochat.app.rustcore
 
 import com.duochat.app.data.MyServer
+import com.duochat.app.data.VerifiedPrivateRelay
 import com.duochat.app.signaling.newSignalingClient
 import okhttp3.CacheControl
 import okhttp3.HttpUrl
@@ -27,30 +28,8 @@ internal class PrivateRelayConnection(
             origin.encodedPath == "/" && origin.query == null && origin.fragment == null)
     }
 
-    private fun strictClient(client: OkHttpClient) = client.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
-        .build()
-
     private fun verify(client: OkHttpClient): PrivateProfileProof {
-        val (verified, proof) = try {
-            MyServer.verifyPrivateRelayProof(bootstrap, networkId) { url, _ ->
-                val request = Request.Builder().url(url).cacheControl(CacheControl.FORCE_NETWORK).build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use response.code to ""
-                    val source = response.body?.source() ?: throw IOException("Missing capabilities")
-                    if (source.request(MyServer.MAX_PRIVATE_PROOF_BYTES.toLong() + 1)) {
-                        throw IOException("Oversized capabilities")
-                    }
-                    response.code to Charsets.UTF_8.newDecoder().decode(
-                        java.nio.ByteBuffer.wrap(source.readByteArray()),
-                    ).toString()
-                }
-            }
-        } catch (_: Exception) {
-            throw IOException("Private relay verification failed")
-        }
+        val (verified, proof) = readProof(client, bootstrap, networkId)
         if (verified.profileNamespace != namespace) throw IOException("Private relay profile changed")
         return proof
     }
@@ -64,10 +43,6 @@ internal class PrivateRelayConnection(
             client.connectionPool.evictAll()
         }
     }
-
-    private fun proofClient(client: OkHttpClient, tor: Boolean): OkHttpClient = client.newBuilder()
-        .callTimeout(if (tor) 75 else 20, TimeUnit.SECONDS)
-        .build()
 
     fun client(tor: Boolean, active: () -> Boolean): OkHttpClient {
         val socket = strictClient(newClient(tor))
@@ -93,4 +68,45 @@ internal class PrivateRelayConnection(
                     .build())
             }.build()
     }
+
+    companion object {
+        /** Verify a prospective profile before storing its metadata or credential. */
+        fun probe(bootstrap: String, networkId: String, tor: Boolean): VerifiedPrivateRelay {
+            val client = proofClient(strictClient(newSignalingClient(tor)), tor)
+            return try {
+                readProof(client, bootstrap, networkId).first
+            } finally {
+                client.connectionPool.evictAll()
+            }
+        }
+
+        private fun strictClient(client: OkHttpClient) = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        private fun proofClient(client: OkHttpClient, tor: Boolean): OkHttpClient = client.newBuilder()
+            .callTimeout(if (tor) 75 else 20, TimeUnit.SECONDS)
+            .build()
+
+        private fun readProof(client: OkHttpClient, bootstrap: String, networkId: String) = try {
+            MyServer.verifyPrivateRelayProof(bootstrap, networkId) { url, _ ->
+                val request = Request.Builder().url(url).cacheControl(CacheControl.FORCE_NETWORK).build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use response.code to ""
+                    val source = response.body?.source() ?: throw IOException("Missing capabilities")
+                    if (source.request(MyServer.MAX_PRIVATE_PROOF_BYTES.toLong() + 1)) {
+                        throw IOException("Oversized capabilities")
+                    }
+                    response.code to Charsets.UTF_8.newDecoder().decode(
+                        java.nio.ByteBuffer.wrap(source.readByteArray()),
+                    ).toString()
+                }
+            }
+        } catch (_: Exception) {
+            throw IOException("Private relay verification failed")
+        }
+    }
+
 }
