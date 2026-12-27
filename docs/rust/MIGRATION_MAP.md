@@ -12,9 +12,9 @@ Status meanings: **Ported, tested** = the Rust implementation exists and is chec
 | Partly ported | 0 | 0 |
 | Not yet ported | 0 | 0 |
 | Stays (UI) | 139 | 26118 |
-| Stays (platform adapter) | 101 | 21807 |
+| Stays (platform adapter) | 101 | 21811 |
 | Replaced by a library | 3 | 208 |
-| **All mapped files** | **298** | **56733** |
+| **All mapped files** | **298** | **56737** |
 
 Ported does not mean retired: the TypeScript and Kotlin versions stay in production until the apps call the Rust engine (M7 desktop, M8 Android) and the compatibility gates pass (PRD section 16).
 
@@ -129,7 +129,7 @@ Ported does not mean retired: the TypeScript and Kotlin versions stay in product
 | `apps/desktop/src/lib/clipboard.ts` | 47 | `copyText`, `SENSITIVE_CLEAR_MS`, `copySensitive` | Presentation helpers, UI settings, themes, notifications bridge | UI / adapter (stays) | UI | Stays (UI) | Stays | n/a |
 | `apps/desktop/src/lib/connectionStage.test.ts` | 21 | (none) | Words and steps for how far one friend's connection has got, from facts the engine reports | UI wording (stays); the facts come from the engine | UI | Stays (UI) | Stays | n/a |
 | `apps/desktop/src/lib/connectionStage.ts` | 33 | `ConnectionStage`, `StageFacts`, `connectionStage` | Words and steps for how far one friend's connection has got, from facts the engine reports | UI wording (stays); the facts come from the engine | UI | Stays (UI) | Stays | n/a |
-| `apps/desktop/src/lib/contracts.test.ts` | 225 | (none) | Fails when the engine and the screens drift apart (link stages, command names) | Desktop adapter + engine host | Adapter | Stays (platform adapter) | Stays | n/a |
+| `apps/desktop/src/lib/contracts.test.ts` | 229 | (none) | Fails when the engine and the screens drift apart (link stages, command names) | Desktop adapter + engine host | Adapter | Stays (platform adapter) | Stays | n/a |
 | `apps/desktop/src/lib/deliveryDetails.test.ts` | 11 | (none) | Small pure helpers for the screens: privacy checkup, pinned chats, the hosts the app contacts | Desktop UI | UI | Stays (UI) | Stays | n/a |
 | `apps/desktop/src/lib/deliveryDetails.ts` | 29 | `DeliveryRow`, `stateWords`, `deliveryRows` | Small pure helpers for the screens: privacy checkup, pinned chats, the hosts the app contacts | Desktop UI | UI | Stays (UI) | Stays | n/a |
 | `apps/desktop/src/lib/diag.test.ts` | 46 | (none) | Writes what the screens do to the engine's diagnostic log | Platform seam (stays) | Adapter | Stays (platform adapter) | Stays | n/a |

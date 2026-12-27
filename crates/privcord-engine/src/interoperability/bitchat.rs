@@ -4,7 +4,7 @@ mod direct;
 
 use super::{Adapter, AdapterError, AdapterState};
 use privcord_crypto::bitchat::{
-    private::is_private_packet, PublicEvent, PublicReceiver, PublicSender,
+    group::GroupState, private::is_private_packet, PublicEvent, PublicReceiver, PublicSender,
 };
 use privcord_domain::{
     interoperability::{
@@ -40,6 +40,22 @@ pub trait PublicTransport: Send {
     /// Reports an encrypted acknowledgment for an accepted send to this peer.
     fn delivery_confirmed(&mut self, _peer: [u8; 8], _message_id: String) {}
     fn try_receive(&mut self) -> Result<Option<Vec<u8>>, AdapterError>;
+}
+
+/// Invitation details that can be shown before the host accepts the group.
+pub struct GroupInviteSummary {
+    pub group_id: [u8; 16],
+    pub name: String,
+    pub inviter: ProtocolIdentity,
+    pub member_count: usize,
+}
+
+impl std::fmt::Debug for GroupInviteSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GroupInviteSummary")
+            .field("member_count", &self.member_count)
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct BitChatAdapter {
@@ -88,6 +104,26 @@ impl BitChatAdapter {
             direct::DirectSessions::new(secret, &self.sender).ok_or(AdapterError::Unavailable)?,
         );
         Ok(self)
+    }
+
+    pub fn pending_group_invites(&mut self) -> Vec<GroupInviteSummary> {
+        let Ok(now) = self.now() else {
+            return Vec::new();
+        };
+        let Some(direct) = &mut self.direct else {
+            return Vec::new();
+        };
+        direct.expire_invites(now);
+        direct.group_invites()
+    }
+
+    /// Transfer the exact state to present for user consent. Before activating
+    /// it, the host must check the ID against active groups and recorded removals.
+    pub fn take_group_invite(&mut self, id: [u8; 16]) -> Option<GroupState> {
+        let now = self.now().ok()?;
+        let direct = self.direct.as_mut()?;
+        direct.expire_invites(now);
+        direct.take_group_invite(id)
     }
 
     fn ready(&self) -> Result<(), AdapterError> {
@@ -265,6 +301,7 @@ impl Adapter for BitChatAdapter {
         let _ = self.announce_if_due(now);
         if let Some(direct) = &mut self.direct {
             direct.reap(self.transport.as_ref());
+            direct.expire_invites(now);
         }
         let mut messages = Vec::new();
         for _ in 0..MAX_POLL_PACKETS {

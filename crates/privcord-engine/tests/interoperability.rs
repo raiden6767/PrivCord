@@ -388,6 +388,125 @@ fn bit_chat_private_text_uses_only_peer_addressed_noise_packets() {
 }
 
 #[test]
+fn bit_chat_group_invites_require_current_noise_peer_state_and_explicit_acceptance() {
+    use privcord_crypto::bitchat::{
+        private::{
+            decode_packet, encode_packet, PrivateHandshake, PrivatePacketKind, PrivatePeerState,
+        },
+        PublicReceiver,
+    };
+    use zeroize::Zeroizing;
+
+    let alice_secret = [1; 32];
+    let bob_secret = [2; 32];
+    let alice = PublicSender::from_secrets("Alice".into(), &alice_secret, &[0x42; 32]).unwrap();
+    let bob = PublicSender::from_secrets("Bob".into(), &bob_secret, &[0x43; 32]).unwrap();
+    let alice_id = alice.id();
+    let bob_id = bob.id();
+    let now = 1_700_000_000_000;
+    let clock = FakeClock::at(now as i64);
+    let bob_inbox = WireQueue::default();
+    let alice_inbox = WireQueue::default();
+    let mut alice_peers = PublicReceiver::default();
+    alice_peers
+        .receive(&bob.announce(now).unwrap(), now)
+        .unwrap();
+    let mut bob_adapter = BitChatAdapter::new(
+        Box::new(Radio {
+            inbox: bob_inbox.clone(),
+            remote: alice_inbox.clone(),
+            remote_peer: Some(alice_id),
+            online: false,
+        }),
+        clock.clone(),
+        bob,
+    )
+    .with_private_identity(Zeroizing::new(bob_secret))
+    .unwrap();
+    bob_adapter.start().unwrap();
+    bob_inbox
+        .lock()
+        .unwrap()
+        .push_back(alice.announce(now).unwrap());
+
+    let send = |receiver: &mut BitChatAdapter, kind, cipher: &[u8]| {
+        let packet = encode_packet(kind, alice_id, bob_id, now, cipher).unwrap();
+        bob_inbox.lock().unwrap().push_back(packet);
+        assert!(receiver.receive().unwrap().is_empty());
+    };
+    let (handshake, first) =
+        PrivateHandshake::initiate(&alice_secret, alice_peers.peers().next().unwrap()).unwrap();
+    send(&mut bob_adapter, PrivatePacketKind::Handshake, &first);
+    let response = alice_inbox.lock().unwrap().pop_back().unwrap();
+    let (kind, _, response) = decode_packet(&response, alice_id, now, &alice_peers).unwrap();
+    assert_eq!(kind, PrivatePacketKind::Handshake);
+    let (mut session, third) = handshake.finish(&response).unwrap();
+    send(
+        &mut bob_adapter,
+        PrivatePacketKind::Handshake,
+        &third.unwrap(),
+    );
+
+    // Independent X25519, Ed25519 and SHA-256 fixture using the official group-state encoding.
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+        "../../privcord-crypto/tests/fixtures/bitchat-group-states.json"
+    ))
+    .unwrap();
+    let signed_invite: Vec<u8> = fixtures
+        .get("NOISE_INVITE")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    let transport = PrivatePacketKind::Transport;
+    let invite = session.seal_group_invite(&signed_invite).unwrap();
+    send(&mut bob_adapter, transport, &invite);
+    assert!(bob_adapter.pending_group_invites().is_empty());
+
+    let peer_state = session
+        .seal_peer_state(&PrivatePeerState {
+            capabilities: 0,
+            signing_key: alice.signing_public_key().unwrap(),
+        })
+        .unwrap();
+    send(&mut bob_adapter, transport, &peer_state);
+    let mut damaged = signed_invite.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    let bad_invite = session.seal_group_invite(&damaged).unwrap();
+    send(&mut bob_adapter, transport, &bad_invite);
+    assert!(bob_adapter.pending_group_invites().is_empty());
+
+    let invite = session.seal_group_invite(&signed_invite).unwrap();
+    send(&mut bob_adapter, transport, &invite);
+    send(&mut bob_adapter, transport, &invite);
+    let duplicate = session.seal_group_invite(&signed_invite).unwrap();
+    send(&mut bob_adapter, transport, &duplicate);
+    let mut pending = bob_adapter.pending_group_invites();
+    assert_eq!(pending.len(), 1);
+    let metadata = pending.pop().unwrap();
+    assert_eq!(metadata.name, "Night route");
+    assert_eq!(
+        metadata.inviter,
+        privcord_engine::interoperability::bitchat::peer_identity(alice_id)
+    );
+    assert_eq!(metadata.member_count, 2);
+    assert_eq!(metadata.group_id, [0x10; 16]);
+    let accepted = bob_adapter.take_group_invite(metadata.group_id).unwrap();
+    assert_eq!(accepted.epoch().number, 7);
+    assert!(bob_adapter.take_group_invite(metadata.group_id).is_none());
+
+    let invite = session.seal_group_invite(&signed_invite).unwrap();
+    send(&mut bob_adapter, transport, &invite);
+    clock.advance(120_000);
+    assert!(bob_adapter.pending_group_invites().is_empty());
+}
+
+#[test]
 fn only_matching_protocol_and_protection_can_enter_the_inbox() {
     let mesh = Protocol::BitChatMesh;
     let public = InteroperableMessage {

@@ -151,8 +151,7 @@ impl GroupState {
         timestamp_ms: u64,
         text: &str,
     ) -> Option<Vec<u8>> {
-        let identity =
-            GroupIdentity::from_public_keys(&sender.noise_public_key, sender.signing_public_key()?);
+        let identity = sender.group_identity()?;
         if !self.contains(identity) {
             return None;
         }

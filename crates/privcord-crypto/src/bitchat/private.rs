@@ -11,6 +11,7 @@ use super::{
     HAS_RECIPIENT, MAX_PAYLOAD, NOISE_HANDSHAKE, NOISE_TRANSPORT,
 };
 use snow::{Builder, HandshakeState, StatelessTransportState};
+use zeroize::Zeroizing;
 
 const PROTOCOL: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -255,6 +256,7 @@ impl std::fmt::Debug for PrivateText {
 
 const PRIVATE_TEXT: u8 = 0x01;
 const DELIVERED: u8 = 0x03;
+const GROUP_INVITE: u8 = 0x06;
 const PEER_STATE: u8 = 0x21;
 const PEER_STATE_VERSION: u8 = 1;
 
@@ -355,6 +357,29 @@ pub enum PrivatePayload {
     Text(PrivateText),
     Delivered(String),
     PeerState(PrivatePeerState),
+    GroupInvite(PrivateGroupInvite),
+}
+
+pub struct PrivateGroupInvite(Zeroizing<Vec<u8>>);
+
+impl PrivateGroupInvite {
+    pub fn signed_payload(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl PartialEq for PrivateGroupInvite {
+    fn eq(&self, other: &Self) -> bool {
+        self.signed_payload() == other.signed_payload()
+    }
+}
+
+impl Eq for PrivateGroupInvite {}
+
+impl std::fmt::Debug for PrivateGroupInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PrivateGroupInvite").finish_non_exhaustive()
+    }
 }
 
 /// A peer-authenticated Noise session with bounded, out-of-order receive.
@@ -393,6 +418,16 @@ impl PrivateTransport {
         self.seal(&state.encode())
     }
 
+    /// Carry a signed group invite and its epoch key only inside Noise.
+    pub fn seal_group_invite(&mut self, signed_payload: &[u8]) -> Option<Vec<u8>> {
+        if signed_payload.is_empty() || signed_payload.len() >= MAX_PRIVATE_PLAINTEXT {
+            return None;
+        }
+        let mut plaintext = Zeroizing::new(vec![GROUP_INVITE]);
+        plaintext.extend_from_slice(signed_payload);
+        self.seal(&plaintext)
+    }
+
     pub fn open_payload(&mut self, packet: &[u8]) -> Option<PrivatePayload> {
         let plaintext = self.open(packet)?;
         match plaintext.split_first()? {
@@ -401,6 +436,9 @@ impl PrivateTransport {
                 PrivatePayload::Delivered(std::str::from_utf8(id).ok()?.into()),
             ),
             (&PEER_STATE, state) => PrivatePeerState::decode(state).map(PrivatePayload::PeerState),
+            (&GROUP_INVITE, state) if !state.is_empty() => Some(PrivatePayload::GroupInvite(
+                PrivateGroupInvite(Zeroizing::new(state.to_vec())),
+            )),
             _ => None,
         }
     }
@@ -437,7 +475,7 @@ impl PrivateTransport {
         Some(packet)
     }
 
-    fn open(&mut self, mut packet: &[u8]) -> Option<Vec<u8>> {
+    fn open(&mut self, mut packet: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         if !(NONCE_BYTES + TAG_BYTES + 1..=MAX_PAYLOAD).contains(&packet.len())
             || Instant::now() >= self.deadline
         {
@@ -453,7 +491,7 @@ impl PrivateTransport {
         {
             return None;
         }
-        let mut plaintext = vec![0; packet.len() - TAG_BYTES];
+        let mut plaintext = Zeroizing::new(vec![0; packet.len() - TAG_BYTES]);
         let length = self
             .cipher
             .read_message(u64::from(nonce), packet, &mut plaintext)
@@ -505,14 +543,17 @@ mod tests {
         let mut changed = second.clone();
         changed[4] ^= 1;
         assert!(b.open(&changed).is_none());
-        assert_eq!(b.open(&second).unwrap(), b"second");
-        assert_eq!(b.open(&first).unwrap(), b"first");
+        assert_eq!(b.open(&second).unwrap().as_slice(), b"second");
+        assert_eq!(b.open(&first).unwrap().as_slice(), b"first");
         assert!(b.open(&first).is_none());
-        assert_eq!(a.open(&b.seal(b"reply").unwrap()).unwrap(), b"reply");
+        assert_eq!(
+            a.open(&b.seal(b"reply").unwrap()).unwrap().as_slice(),
+            b"reply"
+        );
         let oldest = a.seal(b"old").unwrap();
         for _ in 0..REPLAY_WINDOW {
             let newest = a.seal(b"new").unwrap();
-            assert_eq!(b.open(&newest).unwrap(), b"new");
+            assert_eq!(b.open(&newest).unwrap().as_slice(), b"new");
         }
         assert!(b.open(&oldest).is_none());
     }
@@ -536,7 +577,7 @@ mod tests {
     fn delivery_acknowledgments_use_the_official_type_and_message_id() {
         let (mut a, mut b) = sessions();
         let wire = a.seal_delivered("msg-1").unwrap();
-        assert_eq!(b.open(&wire).unwrap(), b"\x03msg-1");
+        assert_eq!(b.open(&wire).unwrap().as_slice(), b"\x03msg-1");
         let receipt = b.seal_delivered("msg-2").unwrap();
         assert_eq!(
             a.open_payload(&receipt),

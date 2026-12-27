@@ -70,14 +70,18 @@ describe('engine and screens agree', () => {
     }
   });
 
-  it('the chat list filters and the "start something" choices have the same names on the desktop and on Android', () => {
+  it('the chat list filters and the "start something" choices follow each platform’s chat layout', () => {
     const tsx = text([join(root, 'apps/desktop/src/components/FilterPills.tsx')]);
     const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/HomeScreen.kt')]);
     const desktop = [...tsx.matchAll(/label: '([^']+)'/g)].map((x) => x[1]);
     const android = [...kt.matchAll(/^private enum class Filter\(val label: String\) \{ (.*) \}/gm)]
       .flatMap((x) => [...(x[1] ?? '').matchAll(/\("([^"]+)"\)/g)].map((y) => y[1]));
     expect(desktop).toEqual(['All', 'Unread', 'People', 'Groups']);
-    expect(android).toEqual(desktop);
+    expect(android).toEqual(['All PrivCord', 'Unread', 'People', 'Groups']);
+    const networkTabs = kt.match(/internal enum class ChatNetwork[^{]*\{([^}]+)\}/)?.[1] ?? '';
+    expect([...networkTabs.matchAll(/\("([^"]+)"\)/g)].map((match) => match[1])).toEqual([
+      'PrivCord', 'BitChat', 'Matrix',
+    ]);
     const menu = text([join(root, 'apps/desktop/src/components/ChatLayout.tsx')]);
     for (const label of ['Add a friend', 'New group', 'Public channels']) {
       expect(menu, `desktop is missing "${label}"`).toContain(`<strong>${label}</strong>`);

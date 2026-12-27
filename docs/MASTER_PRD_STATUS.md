@@ -60,6 +60,8 @@ The desktop and Android app settings enable store-and-forward by default and pas
 
 ## Current test candidate
 
+The Android-only [v0.1.22 test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-9e0103a) packages `9e0103a` and is available through the Android test update feed. Android unit tests and emulator launch passed. Both APK signatures, source and feed checksums were verified. The build has separate PrivCord and BitChat chat tabs and a Matrix placeholder. [Android CI](https://github.com/raiden6767/PrivCord2/actions/runs/52137844303)
+
 The [v0.1.10 test prerelease](https://github.com/raiden6767/PrivCord2/releases/tag/test-e8a43ab)
 packages `e8a43ab`. Both Android APK signatures and their published SHA-256 checksums were verified.
 The signed Android builds, unsigned Windows installer, Linux packages and four server binaries

@@ -1,6 +1,7 @@
-use super::{hex, peer_identity, AdapterError, PublicTransport};
+use super::{hex, peer_identity, AdapterError, GroupInviteSummary, PublicTransport};
 use privcord_crypto::{
     bitchat::{
+        group::{GroupIdentity, GroupState},
         private::{
             decode_packet, encode_packet, private_peer_id, PrivateFragments, PrivateHandshake,
             PrivatePacketKind, PrivatePayload, PrivatePeerState, PrivateText, PrivateTransport,
@@ -23,6 +24,8 @@ use zeroize::Zeroizing;
 
 const MAX_PEERS: usize = 8;
 const MAX_AWAITING_ACK: usize = 100;
+const MAX_PENDING_INVITES: usize = 8;
+const INVITE_TIMEOUT_MS: u64 = 120_000;
 
 type Peer = [u8; 8];
 
@@ -36,10 +39,18 @@ struct Session {
     awaiting_ack: VecDeque<String>,
 }
 
+struct PendingInvite {
+    state: GroupState,
+    expires_at_ms: u64,
+    inviter: Peer,
+}
+
 pub(super) struct DirectSessions {
     secret: Zeroizing<[u8; 32]>,
     local: Peer,
     local_state: PrivatePeerState,
+    local_group: GroupIdentity,
+    pending_invites: BTreeMap<[u8; 16], PendingInvite>,
     peers: BTreeMap<Peer, Session>,
     seen: SeenSet,
     fragments: PrivateFragments,
@@ -49,6 +60,7 @@ impl DirectSessions {
     pub(super) fn new(secret: Zeroizing<[u8; 32]>, sender: &PublicSender) -> Option<Self> {
         let local = sender.id();
         let signing_key = sender.signing_public_key()?;
+        let local_group = sender.group_identity()?;
         (private_peer_id(&secret)? == local).then(|| Self {
             secret,
             local,
@@ -57,6 +69,8 @@ impl DirectSessions {
                 capabilities: 0,
                 signing_key,
             },
+            local_group,
+            pending_invites: BTreeMap::new(),
             peers: BTreeMap::new(),
             seen: SeenSet::new(4096),
             fragments: PrivateFragments::default(),
@@ -65,8 +79,30 @@ impl DirectSessions {
 
     pub(super) fn clear(&mut self) {
         self.peers.clear();
+        self.pending_invites.clear();
         self.seen = SeenSet::new(4096);
         self.fragments = PrivateFragments::default();
+    }
+
+    pub(super) fn expire_invites(&mut self, now: u64) {
+        self.pending_invites
+            .retain(|_, invite| now < invite.expires_at_ms);
+    }
+
+    pub(super) fn group_invites(&self) -> Vec<GroupInviteSummary> {
+        self.pending_invites
+            .values()
+            .map(|invite| GroupInviteSummary {
+                group_id: invite.state.epoch().id,
+                name: invite.state.name().into(),
+                inviter: peer_identity(invite.inviter),
+                member_count: invite.state.members().len(),
+            })
+            .collect()
+    }
+
+    pub(super) fn take_group_invite(&mut self, id: [u8; 16]) -> Option<GroupState> {
+        self.pending_invites.remove(&id).map(|invite| invite.state)
     }
 
     pub(super) fn reap(&mut self, radio: &dyn PublicTransport) {
@@ -267,6 +303,24 @@ impl DirectSessions {
                     session.awaiting_ack.clear();
                 } else {
                     session.peer_state = Some(state);
+                }
+                return None;
+            }
+            PrivatePayload::GroupInvite(invite) => {
+                if session.peer_state.is_some() && self.pending_invites.len() < MAX_PENDING_INVITES
+                {
+                    let state = GroupState::verify_invite(
+                        invite.signed_payload(),
+                        known.group_identity(),
+                        self.local_group,
+                    )?;
+                    self.pending_invites
+                        .entry(state.epoch().id)
+                        .or_insert(PendingInvite {
+                            state,
+                            expires_at_ms: now.saturating_add(INVITE_TIMEOUT_MS),
+                            inviter: peer,
+                        });
                 }
                 return None;
             }

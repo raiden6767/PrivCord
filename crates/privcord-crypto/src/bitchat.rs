@@ -60,6 +60,10 @@ impl PublicPeer {
     pub fn signing_public_key(&self) -> [u8; 32] {
         self.signing_key
     }
+
+    pub fn group_identity(&self) -> group::GroupIdentity {
+        group::GroupIdentity::from_public_keys(&self.noise_key, self.signing_key)
+    }
 }
 
 fn peer_id(noise_key: &[u8; 32]) -> [u8; 8] {
@@ -756,6 +760,13 @@ impl PublicSender {
 
     pub fn signing_public_key(&self) -> Option<[u8; 32]> {
         self.signer.public_key().as_ref().try_into().ok()
+    }
+
+    pub fn group_identity(&self) -> Option<group::GroupIdentity> {
+        Some(group::GroupIdentity::from_public_keys(
+            &self.noise_public_key,
+            self.signing_public_key()?,
+        ))
     }
 
     pub fn announce(&self, now_ms: u64) -> Option<Vec<u8>> {
