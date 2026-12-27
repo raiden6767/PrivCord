@@ -722,8 +722,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { com.duochat.app.data.AutoBackup.disable(application) }
             // The Rust build keeps its data in the engine's own database and Keystore slot: erase those first.
             val engineWipe = runCatching { engine?.clearLocalData() }
-            // Stop all networking before anything is erased.
-            engine?.stop()
+            // Stop the process-owned jobs and wait for the native database to close before deleting its files.
+            stopEngine()
+            EngineHost.awaitStopped()
             try {
                 val report = killSwitchExecutor.execute(
                     scope = com.duochat.app.security.KillSwitchScope.APPLICATION,

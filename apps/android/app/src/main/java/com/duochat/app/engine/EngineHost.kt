@@ -278,6 +278,11 @@ object EngineHost {
         }
     }
 
+    /** Wait for the previous engine and any in-flight native startup to release local storage. */
+    suspend fun awaitStopped() {
+        stopJob?.join()
+    }
+
     /** A new network is a reason to retry signaling now instead of waiting out the backoff. Registered once per process. */
     fun watchNetwork(app: Application) {
         if (networkWatching) return

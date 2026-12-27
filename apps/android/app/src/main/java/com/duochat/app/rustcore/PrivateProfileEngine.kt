@@ -1,5 +1,8 @@
 package com.duochat.app.rustcore
 
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import uniffi.privcord_ffi.NotifierCallbacks
 import uniffi.privcord_ffi.PrivcordEngine
 import uniffi.privcord_ffi.PrivateProfileSecureStoreCallbacks
@@ -24,3 +27,16 @@ internal fun AndroidPrivateProfile.openEngine(
     }
     return PrivcordEngine.startPrivateRelayProfile(dataDir, proof, credentials, relay, notifier)
 }
+
+/** Remove profile databases and their sidecars after shutdown, without following links out of the profile directory. */
+internal fun erasePrivateProfileDatabases(dataDir: Path): Boolean = runCatching {
+    val directory = dataDir.resolve("private-profiles")
+    if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return@runCatching true
+    var removed = true
+    Files.walk(directory).use { entries ->
+        entries.sorted(Comparator.reverseOrder()).forEach { path ->
+            if (runCatching { Files.deleteIfExists(path) }.isFailure) removed = false
+        }
+    }
+    removed
+}.getOrDefault(false)
