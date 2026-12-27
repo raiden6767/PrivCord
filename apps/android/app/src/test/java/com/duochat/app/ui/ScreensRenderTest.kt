@@ -7,13 +7,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.duochat.app.data.AppSettings
@@ -194,12 +194,16 @@ open class ScreensRenderTest {
                 HomeScreen(state = state, onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {}, onOpenSettings = {}, onClearNotice = {})
             }
         }
-        compose.onNodeWithContentDescription("Chat list").performScrollToNode(hasText("Ben Carter"))
-        compose.onNodeWithText("Ben Carter").assertExists()
+        fun indexOf(id: String): Int {
+            val indexForKey = compose.onNodeWithContentDescription("Chat list")
+                .fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            return compose.runOnIdle { indexForKey(id) }
+        }
+        org.junit.Assert.assertTrue(indexOf("b") >= 0)
         compose.onNodeWithText("Unread").performClick()
         compose.mainClock.advanceTimeBy(400)
-        compose.onNodeWithText("Ann Lee").assertExists()
-        compose.onNodeWithText("Ben Carter").assertDoesNotExist()
+        org.junit.Assert.assertTrue(indexOf(ann) >= 0)
+        org.junit.Assert.assertEquals(-1, indexOf("b"))
     }
 
     @Test
