@@ -1,0 +1,14 @@
+{
+    "version": 2,
+    "key": "df77aba8183140907fcc9b0beb39b55b65eda03fe809487586a897d61a7a7c4f",
+    "nonce": "294a39cac40c4883a8db269f396b0a1f",
+    "capabilities": {
+        "relay": true,
+        "mailbox": true,
+        "nostr": false,
+        "turn": false,
+        "requires_token": true
+    },
+    "private_network_id": "orchard",
+    "sig": "834819f839ac5e3d9d92e606fc20ba6351ccab1789870ec7ccdf3cda8915b954f0065e8a9730dd8f3a50e3886097b4844f51c68237416454e35f80670481f6de"
+}
