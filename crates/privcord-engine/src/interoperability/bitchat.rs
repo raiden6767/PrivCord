@@ -1,10 +1,13 @@
 //! Opt-in BitChat messaging over a host's separate BLE service.
 
 mod direct;
+mod groups;
+
+pub use groups::{GroupMessage, GroupStorage, GroupSummary};
 
 use super::{Adapter, AdapterError, AdapterState};
 use privcord_crypto::bitchat::{
-    group::GroupState, private::is_private_packet, PublicEvent, PublicReceiver, PublicSender,
+    private::is_private_packet, PublicEvent, PublicReceiver, PublicSender,
 };
 use privcord_domain::{
     interoperability::{
@@ -47,6 +50,7 @@ pub struct GroupInviteSummary {
     pub group_id: [u8; 16],
     pub name: String,
     pub inviter: ProtocolIdentity,
+    pub token: String,
     pub member_count: usize,
 }
 
@@ -67,6 +71,7 @@ pub struct BitChatAdapter {
     announced_at: Option<u64>,
     last_text_at: Option<u64>,
     direct: Option<direct::DirectSessions>,
+    groups: Option<groups::Groups>,
 }
 
 impl std::fmt::Debug for BitChatAdapter {
@@ -92,6 +97,7 @@ impl BitChatAdapter {
             announced_at: None,
             last_text_at: None,
             direct: None,
+            groups: None,
         }
     }
 
@@ -106,6 +112,67 @@ impl BitChatAdapter {
         Ok(self)
     }
 
+    pub fn with_group_storage(
+        mut self,
+        storage: Arc<dyn GroupStorage>,
+    ) -> Result<Self, AdapterError> {
+        if self.direct.is_none() {
+            return Err(AdapterError::ProtectionUnavailable);
+        }
+        let owner = self
+            .sender
+            .group_identity()
+            .ok_or(AdapterError::Unavailable)?;
+        self.groups = Some(groups::Groups::open(owner, storage)?);
+        Ok(self)
+    }
+
+    pub fn list_groups(&self) -> Vec<GroupSummary> {
+        self.groups
+            .as_ref()
+            .map_or_else(Vec::new, groups::Groups::summaries)
+    }
+
+    pub fn accept_group(&mut self, id: [u8; 16], token: &str) -> Result<(), AdapterError> {
+        self.ready()?;
+        let now = self.now()?;
+        let groups = self
+            .groups
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?;
+        let direct = self
+            .direct
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?;
+        direct.expire_invites(now);
+        direct.accept_invite(id, token, groups)
+    }
+
+    pub fn send_group_text(&mut self, id: [u8; 16], text: &str) -> Result<String, AdapterError> {
+        self.ready()?;
+        let now = self.now()?;
+        let groups = self
+            .groups
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?;
+        groups.flush()?;
+        let (message_id, wire) = groups
+            .send(id, &self.sender, text, now)
+            .ok_or(AdapterError::Unsupported)?;
+        self.transport.broadcast(&wire)?;
+        Ok(message_id)
+    }
+
+    pub fn group_storage_pending(&self) -> bool {
+        self.groups.as_ref().is_some_and(groups::Groups::needs_save)
+    }
+
+    pub fn drain_group_messages(&mut self) -> Vec<GroupMessage> {
+        self.groups
+            .as_mut()
+            .map_or_else(Vec::new, groups::Groups::drain)
+    }
+
     pub fn pending_group_invites(&mut self) -> Vec<GroupInviteSummary> {
         let Ok(now) = self.now() else {
             return Vec::new();
@@ -115,15 +182,6 @@ impl BitChatAdapter {
         };
         direct.expire_invites(now);
         direct.group_invites()
-    }
-
-    /// Transfer the exact state to present for user consent. Before activating
-    /// it, the host must check the ID against active groups and recorded removals.
-    pub fn take_group_invite(&mut self, id: [u8; 16]) -> Option<GroupState> {
-        let now = self.now().ok()?;
-        let direct = self.direct.as_mut()?;
-        direct.expire_invites(now);
-        direct.take_group_invite(id)
     }
 
     fn ready(&self) -> Result<(), AdapterError> {
@@ -194,6 +252,10 @@ impl Adapter for BitChatAdapter {
             self.receiver = PublicReceiver::default();
             if let Some(direct) = &mut self.direct {
                 direct.clear();
+            }
+            if let Some(groups) = &mut self.groups {
+                let _ = groups.flush();
+                groups.clear_messages();
             }
         }
     }
@@ -314,9 +376,21 @@ impl Adapter for BitChatAdapter {
             };
             if is_private_packet(&wire) {
                 if let Some(message) = self.direct.as_mut().and_then(|direct| {
-                    direct.receive(self.transport.as_mut(), &self.receiver, &wire, now)
+                    direct.receive(
+                        self.transport.as_mut(),
+                        &self.receiver,
+                        &wire,
+                        now,
+                        self.groups.as_mut(),
+                    )
                 }) {
                     messages.push(message);
+                }
+                continue;
+            }
+            if privcord_crypto::bitchat::group::is_group_packet(&wire) {
+                if let Some(groups) = &mut self.groups {
+                    groups.receive(&wire, now);
                 }
                 continue;
             }
@@ -355,6 +429,9 @@ impl Adapter for BitChatAdapter {
                 expires_at_ms: None,
                 metadata: None,
             });
+        }
+        if let Some(groups) = &mut self.groups {
+            let _ = groups.flush();
         }
         Ok(messages)
     }

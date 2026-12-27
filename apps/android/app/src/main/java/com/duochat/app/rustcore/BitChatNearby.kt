@@ -5,6 +5,9 @@ import com.duochat.app.ble.AndroidMeshRadio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.privcord_ffi.BitChatDeliveryReceipt
+import uniffi.privcord_ffi.BitChatGroup
+import uniffi.privcord_ffi.BitChatGroupInvite
+import uniffi.privcord_ffi.BitChatGroupMessage
 import uniffi.privcord_ffi.BitChatNearbyMessage
 import uniffi.privcord_ffi.BitChatNearbyPeer
 import uniffi.privcord_ffi.BitChatSession
@@ -47,7 +50,11 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         radio.stop()
         links.clear()
         announcement = null
-        session.close()
+        try {
+            session.setEnabled(false)
+        } finally {
+            session.close()
+        }
     }
 
     data class Update(
@@ -55,6 +62,10 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         val peers: List<BitChatNearbyPeer> = emptyList(),
         val receipts: List<BitChatDeliveryReceipt> = emptyList(),
         val privateWriteFailed: Boolean = false,
+        val groups: List<BitChatGroup> = emptyList(),
+        val invites: List<BitChatGroupInvite> = emptyList(),
+        val groupMessages: List<BitChatGroupMessage> = emptyList(),
+        val groupStoragePending: Boolean = false,
     )
 
     suspend fun poll(): Update {
@@ -62,7 +73,15 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         check(radio.bitChatRunning())
         val update = withContext(Dispatchers.Default) {
             val messages = session.pollNearbyMessages()
-            Update(messages, session.listPeerDetails(), session.drainDeliveryReceipts())
+            Update(
+                messages = messages,
+                peers = session.listPeerDetails(),
+                receipts = session.drainDeliveryReceipts(),
+                groups = session.listGroups(),
+                invites = session.listGroupInvites(),
+                groupMessages = session.drainGroupMessages(),
+                groupStoragePending = session.groupStoragePending(),
+            )
         }
         if (!active()) return Update()
         broadcast()
@@ -79,6 +98,22 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         if (!active() || links.isEmpty()) return null
         val messageId = session.sendPrivateTextTracked(peer, text)
         return messageId.takeIf { sendDirected() }
+    }
+
+    fun canSendGroup(): Boolean = active() && links.isNotEmpty()
+
+    suspend fun acceptGroup(invite: BitChatGroupInvite): Boolean {
+        if (!active()) return false
+        return withContext(Dispatchers.IO) {
+            session.acceptGroup(invite.group.id, invite.token)
+            true
+        }
+    }
+
+    fun sendGroup(group: String, text: String): String? {
+        if (!canSendGroup()) return null
+        val id = session.sendGroupText(group, text)
+        return id.takeIf { broadcast() }
     }
 
     private fun sendDirected(): Boolean {

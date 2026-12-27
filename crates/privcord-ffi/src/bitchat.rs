@@ -6,11 +6,11 @@ use privcord_crypto::bitchat::{
     PublicSender, MAX_BLE_CHUNK_BYTES, MAX_PUBLIC_PACKET_BYTES,
 };
 use privcord_domain::interoperability::{
-    Content, Destination, Encryption, InteroperableMessage, Protocol, ProtocolIdentity,
+    Capability, Content, Destination, Encryption, InteroperableMessage, Protocol, ProtocolIdentity,
 };
 use privcord_engine::interoperability::{
-    bitchat::{peer_identity, BitChatAdapter, PublicTransport, PUBLIC_ROOM},
-    AdapterError, ProtocolManager,
+    bitchat::{peer_identity, BitChatAdapter, GroupStorage, PublicTransport, PUBLIC_ROOM},
+    Adapter, AdapterError, AdapterState,
 };
 use privcord_ports::Clock;
 use std::{
@@ -37,6 +37,84 @@ pub fn bitchat_gatt_frames(packet: Vec<u8>, limit: u16) -> Vec<Vec<u8>> {
 pub trait BitChatKeyCallbacks: Send + Sync {
     /// Returns 64 bytes: the 32-byte X25519 private key followed by the 32-byte Ed25519 seed.
     fn load_bitchat_identity(&self) -> Option<Vec<u8>>;
+}
+
+/// The host stores a device-bound group snapshot in its BitChat Keystore slot.
+#[uniffi::export(with_foreign)]
+pub trait BitChatGroupCallbacks: Send + Sync {
+    /// None means no saved groups. An empty record indicates unreadable storage.
+    fn load_bitchat_groups(&self) -> Option<Vec<u8>>;
+    fn save_bitchat_groups(&self, snapshot: Vec<u8>) -> bool;
+}
+
+struct GroupStore(Arc<dyn BitChatGroupCallbacks>);
+
+impl GroupStorage for GroupStore {
+    fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, AdapterError> {
+        Ok(self.0.load_bitchat_groups().map(Zeroizing::new))
+    }
+
+    fn save(&self, snapshot: &[u8]) -> Result<(), AdapterError> {
+        self.0
+            .save_bitchat_groups(snapshot.to_vec())
+            .then_some(())
+            .ok_or(AdapterError::GroupStorage)
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct BitChatGroup {
+    pub id: String,
+    pub name: String,
+    pub member_count: u32,
+}
+
+impl std::fmt::Debug for BitChatGroup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BitChatGroup").finish_non_exhaustive()
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct BitChatGroupInvite {
+    pub group: BitChatGroup,
+    pub inviter: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for BitChatGroupInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BitChatGroupInvite").finish_non_exhaustive()
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct BitChatGroupMessage {
+    pub group_id: String,
+    pub id: String,
+    pub nickname: String,
+    pub text: String,
+    pub sent_at_ms: u64,
+}
+
+impl std::fmt::Debug for BitChatGroupMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BitChatGroupMessage")
+            .finish_non_exhaustive()
+    }
+}
+
+fn group_id(value: &str) -> Result<[u8; 16], FfiError> {
+    let mut id = [0; 16];
+    let (pairs, tail) = value.as_bytes().as_chunks::<2>();
+    if !tail.is_empty() || pairs.len() != id.len() {
+        return Err(FfiError::InvalidArgument);
+    }
+    for (byte, pair) in id.iter_mut().zip(pairs) {
+        let value = std::str::from_utf8(pair).map_err(|_| FfiError::InvalidArgument)?;
+        *byte = u8::from_str_radix(value, 16).map_err(|_| FfiError::InvalidArgument)?;
+    }
+    Ok(id)
 }
 
 #[derive(Debug, uniffi::Record)]
@@ -189,6 +267,7 @@ fn ffi_error(error: AdapterError) -> FfiError {
         AdapterError::Unsupported | AdapterError::ProtectionUnavailable => {
             FfiError::InvalidArgument
         }
+        AdapterError::GroupStorage => FfiError::SecureStorage,
         _ => FfiError::Busy,
     }
 }
@@ -196,9 +275,17 @@ fn ffi_error(error: AdapterError) -> FfiError {
 /// A separate BitChat session. A host transports the bounded packet batches over its own GATT service.
 #[derive(uniffi::Object)]
 pub struct BitChatSession {
-    manager: Mutex<ProtocolManager>,
+    adapter: Mutex<BitChatAdapter>,
     packets: Arc<Mutex<Packets>>,
     private_enabled: bool,
+}
+
+impl Drop for BitChatSession {
+    fn drop(&mut self) {
+        if let Ok(adapter) = self.adapter.get_mut() {
+            adapter.stop();
+        }
+    }
 }
 
 impl std::fmt::Debug for BitChatSession {
@@ -212,6 +299,7 @@ impl BitChatSession {
         nickname: String,
         keys: Arc<dyn BitChatKeyCallbacks>,
         private_enabled: bool,
+        groups: Option<Arc<dyn BitChatGroupCallbacks>>,
     ) -> Result<Arc<Self>, FfiError> {
         let material = Zeroizing::new(
             keys.load_bitchat_identity()
@@ -237,20 +325,23 @@ impl BitChatSession {
                 .with_private_identity(Zeroizing::new(*noise))
                 .map_err(ffi_error)?;
         }
-        let mut manager = ProtocolManager::default();
-        manager.register(Box::new(adapter)).map_err(ffi_error)?;
+        if let Some(groups) = groups {
+            adapter = adapter
+                .with_group_storage(Arc::new(GroupStore(groups)))
+                .map_err(ffi_error)?;
+        }
         Ok(Arc::new(Self {
-            manager: Mutex::new(manager),
+            adapter: Mutex::new(adapter),
             packets,
             private_enabled,
         }))
     }
 
     fn poll(&self) -> Result<Vec<InteroperableMessage>, FfiError> {
-        self.manager
+        self.adapter
             .lock()
             .map_err(|_| FfiError::Busy)?
-            .receive(Protocol::BitChatMesh)
+            .receive()
             .map_err(ffi_error)
     }
 }
@@ -262,7 +353,7 @@ impl BitChatSession {
         nickname: String,
         keys: Arc<dyn BitChatKeyCallbacks>,
     ) -> Result<Arc<Self>, FfiError> {
-        Self::open_mode(nickname, keys, false)
+        Self::open_mode(nickname, keys, false, None)
     }
 
     /// Opens a session with private messaging over attributed BLE links.
@@ -271,16 +362,96 @@ impl BitChatSession {
         nickname: String,
         keys: Arc<dyn BitChatKeyCallbacks>,
     ) -> Result<Arc<Self>, FfiError> {
-        Self::open_mode(nickname, keys, true)
+        Self::open_mode(nickname, keys, true, None)
+    }
+
+    #[uniffi::constructor]
+    pub fn open_with_groups(
+        nickname: String,
+        keys: Arc<dyn BitChatKeyCallbacks>,
+        groups: Arc<dyn BitChatGroupCallbacks>,
+    ) -> Result<Arc<Self>, FfiError> {
+        Self::open_mode(nickname, keys, true, Some(groups))
+    }
+
+    pub fn list_groups(&self) -> Result<Vec<BitChatGroup>, FfiError> {
+        let adapter = self.adapter.lock().map_err(|_| FfiError::Busy)?;
+        Ok(adapter
+            .list_groups()
+            .into_iter()
+            .map(|group| BitChatGroup {
+                id: privcord_domain::codec::hex(&group.id),
+                name: group.name,
+                member_count: group.member_count as u32,
+            })
+            .collect())
+    }
+
+    pub fn list_group_invites(&self) -> Result<Vec<BitChatGroupInvite>, FfiError> {
+        let mut adapter = self.adapter.lock().map_err(|_| FfiError::Busy)?;
+        Ok(adapter
+            .pending_group_invites()
+            .into_iter()
+            .map(|invite| BitChatGroupInvite {
+                group: BitChatGroup {
+                    id: privcord_domain::codec::hex(&invite.group_id),
+                    name: invite.name,
+                    member_count: invite.member_count as u32,
+                },
+                inviter: invite.inviter.address,
+                token: invite.token,
+            })
+            .collect())
+    }
+
+    pub fn accept_group(&self, id: String, token: String) -> Result<(), FfiError> {
+        self.adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .accept_group(group_id(&id)?, &token)
+            .map_err(ffi_error)
+    }
+
+    pub fn send_group_text(&self, id: String, text: String) -> Result<String, FfiError> {
+        self.adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .send_group_text(group_id(&id)?, &text)
+            .map_err(ffi_error)
+    }
+
+    pub fn group_storage_pending(&self) -> Result<bool, FfiError> {
+        Ok(self
+            .adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .group_storage_pending())
+    }
+
+    pub fn drain_group_messages(&self) -> Result<Vec<BitChatGroupMessage>, FfiError> {
+        let mut adapter = self.adapter.lock().map_err(|_| FfiError::Busy)?;
+        Ok(adapter
+            .drain_group_messages()
+            .into_iter()
+            .map(|message| BitChatGroupMessage {
+                group_id: privcord_domain::codec::hex(&message.group_id),
+                id: message.id,
+                nickname: message.nickname,
+                text: message.text,
+                sent_at_ms: message.timestamp_ms,
+            })
+            .collect())
     }
 
     /// A new session is disabled. Disabling it clears all undelivered packets and receive state.
     pub fn set_enabled(&self, enabled: bool) -> Result<(), FfiError> {
-        self.manager
-            .lock()
-            .map_err(|_| FfiError::Busy)?
-            .set_enabled(Protocol::BitChatMesh, enabled)
-            .map_err(ffi_error)
+        let mut adapter = self.adapter.lock().map_err(|_| FfiError::Busy)?;
+        if enabled {
+            adapter.start().map_err(ffi_error)
+        } else {
+            adapter.stop();
+            Ok(())
+        }
     }
 
     pub fn push_packet(&self, packet: Vec<u8>) -> bool {
@@ -415,10 +586,10 @@ impl BitChatSession {
     /// The nickname comes from the signed announcement. Routing uses the address.
     pub fn list_peer_details(&self) -> Result<Vec<BitChatNearbyPeer>, FfiError> {
         let peers = self
-            .manager
+            .adapter
             .lock()
             .map_err(|_| FfiError::Busy)?
-            .discover(Protocol::BitChatMesh)
+            .discover()
             .map_err(ffi_error)?;
         let packets = self.packets.lock().map_err(|_| FfiError::Busy)?;
         Ok(packets
@@ -449,9 +620,15 @@ impl BitChatSession {
             protocol: Protocol::BitChatMesh,
             address: peer,
         });
-        self.manager
-            .lock()
-            .map_err(|_| FfiError::Busy)?
+        let mut adapter = self.adapter.lock().map_err(|_| FfiError::Busy)?;
+        if adapter.state() == AdapterState::Ready
+            && !adapter
+                .capabilities(&destination)
+                .contains(&Capability::PrivateText)
+        {
+            return Err(FfiError::InvalidArgument);
+        }
+        adapter
             .send_text_tracked(&destination, &text, Encryption::EndToEnd)
             .map_err(ffi_error)?
             .ok_or(FfiError::InvalidArgument)
@@ -477,7 +654,7 @@ impl BitChatSession {
             protocol: Protocol::BitChatMesh,
             address: PUBLIC_ROOM.into(),
         };
-        self.manager
+        self.adapter
             .lock()
             .map_err(|_| FfiError::Busy)?
             .send_text(&room, &text, Encryption::Public)

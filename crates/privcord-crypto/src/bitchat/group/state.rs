@@ -21,6 +21,21 @@ pub struct GroupIdentity {
 impl GroupIdentity {
     /// Use the remote static Noise key and the Ed25519 key authenticated by the
     /// session. For the local identity, use the matching local public keys.
+    pub fn from_fingerprint(fingerprint: [u8; 32], signing_key: [u8; 32]) -> Self {
+        Self {
+            fingerprint,
+            signing_key,
+        }
+    }
+
+    pub fn fingerprint(&self) -> [u8; 32] {
+        self.fingerprint
+    }
+
+    pub fn signing_key(&self) -> [u8; 32] {
+        self.signing_key
+    }
+
     pub fn from_public_keys(noise_key: &[u8; 32], signing_key: [u8; 32]) -> Self {
         Self {
             fingerprint: sha256(noise_key),
@@ -125,6 +140,13 @@ impl GroupState {
             Some(_) => None,
             None => Some(GroupUpdate::Removed(next.epoch)),
         }
+    }
+
+    pub fn state_group_id(payload: &[u8]) -> Option<[u8; 16]> {
+        if payload.len() > MAX_STATE_BYTES {
+            return None;
+        }
+        fields::<13>(payload)?[1]?.try_into().ok()
     }
 
     pub fn epoch(&self) -> GroupEpoch {

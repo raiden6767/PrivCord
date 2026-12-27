@@ -190,7 +190,7 @@ impl PublicTransport for Radio {
 
     fn broadcast(&mut self, wire: &[u8]) -> Result<(), AdapterError> {
         assert!(self.online);
-        assert!(matches!(wire.get(1), Some(1 | 2)));
+        assert!(matches!(wire.get(1), Some(1 | 2 | 0x25)));
         let mut remote = self.remote.lock().unwrap();
         remote.push_back(wire.to_vec());
         // A relayed copy can change the hop limit without changing the signed packet.
@@ -387,13 +387,35 @@ fn bit_chat_private_text_uses_only_peer_addressed_noise_packets() {
     );
 }
 
+#[derive(Default)]
+struct GroupStore {
+    record: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
+    fail_write: std::sync::atomic::AtomicBool,
+}
+
+impl privcord_engine::interoperability::bitchat::GroupStorage for GroupStore {
+    fn load(&self) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, AdapterError> {
+        Ok(self.record.lock().unwrap().clone())
+    }
+
+    fn save(&self, snapshot: &[u8]) -> Result<(), AdapterError> {
+        if self.fail_write.load(Relaxed) {
+            return Err(AdapterError::GroupStorage);
+        }
+        *self.record.lock().unwrap() = Some(zeroize::Zeroizing::new(snapshot.into()));
+        Ok(())
+    }
+}
+
 #[test]
-fn bit_chat_group_invites_require_current_noise_peer_state_and_explicit_acceptance() {
+fn bit_chat_group_invites_persist_after_consent_and_route_only_current_epoch_text() {
     use privcord_crypto::bitchat::{
+        gatt_frames,
+        group::{self, GroupState},
         private::{
             decode_packet, encode_packet, PrivateHandshake, PrivatePacketKind, PrivatePeerState,
         },
-        PublicReceiver,
+        PublicFragments, PublicReceiver,
     };
     use zeroize::Zeroizing;
 
@@ -411,18 +433,25 @@ fn bit_chat_group_invites_require_current_noise_peer_state_and_explicit_acceptan
     alice_peers
         .receive(&bob.announce(now).unwrap(), now)
         .unwrap();
-    let mut bob_adapter = BitChatAdapter::new(
-        Box::new(Radio {
-            inbox: bob_inbox.clone(),
-            remote: alice_inbox.clone(),
-            remote_peer: Some(alice_id),
-            online: false,
-        }),
-        clock.clone(),
-        bob,
-    )
-    .with_private_identity(Zeroizing::new(bob_secret))
-    .unwrap();
+    let store = Arc::new(GroupStore::default());
+    let open_bob = || {
+        let bob = PublicSender::from_secrets("Bob".into(), &bob_secret, &[0x43; 32]).unwrap();
+        BitChatAdapter::new(
+            Box::new(Radio {
+                inbox: bob_inbox.clone(),
+                remote: alice_inbox.clone(),
+                remote_peer: Some(alice_id),
+                online: false,
+            }),
+            clock.clone(),
+            bob,
+        )
+        .with_private_identity(Zeroizing::new(bob_secret))
+        .unwrap()
+        .with_group_storage(store.clone())
+        .unwrap()
+    };
+    let mut bob_adapter = open_bob();
     bob_adapter.start().unwrap();
     bob_inbox
         .lock()
@@ -452,17 +481,48 @@ fn bit_chat_group_invites_require_current_noise_peer_state_and_explicit_acceptan
         "../../privcord-crypto/tests/fixtures/bitchat-group-states.json"
     ))
     .unwrap();
-    let signed_invite: Vec<u8> = fixtures
-        .get("NOISE_INVITE")
+    let signed_state = |name: &str| -> Vec<u8> {
+        fixtures
+            .get(name)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    };
+    let signed_invite = signed_state("NOISE_INVITE");
+    let alice_group = |signed: &[u8]| {
+        GroupState::verify_invite(
+            signed,
+            alice.group_identity().unwrap(),
+            alice.group_identity().unwrap(),
+        )
         .unwrap()
-        .as_str()
-        .unwrap()
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-        .collect();
+    };
+    let epoch_seven = alice_group(&signed_invite);
+    let id = epoch_seven.epoch().id;
+    let incoming = |state: &GroupState, id, text| {
+        let envelope = state.seal_text(&alice, id, now, text).unwrap();
+        group::encode_packet(&alice, now, &envelope).unwrap()
+    };
+    let push_group = |target: &mut BitChatAdapter, wire: &[u8]| {
+        let mut fragments = PublicFragments::default();
+        let parts = gatt_frames(wire, 72, now).unwrap();
+        assert!(parts.len() > 1);
+        for part in parts {
+            if let Some(wire) = fragments.reassemble(part, now, 1) {
+                bob_inbox.lock().unwrap().push_back(wire);
+            }
+        }
+        assert!(target.receive().unwrap().is_empty());
+    };
+    let early = incoming(&epoch_seven, "before-consent", "Discard until accepted");
+    push_group(&mut bob_adapter, &early);
+    assert!(bob_adapter.drain_group_messages().is_empty());
     let transport = PrivatePacketKind::Transport;
     let invite = session.seal_group_invite(&signed_invite).unwrap();
     send(&mut bob_adapter, transport, &invite);
@@ -496,13 +556,80 @@ fn bit_chat_group_invites_require_current_noise_peer_state_and_explicit_acceptan
     );
     assert_eq!(metadata.member_count, 2);
     assert_eq!(metadata.group_id, [0x10; 16]);
-    let accepted = bob_adapter.take_group_invite(metadata.group_id).unwrap();
-    assert_eq!(accepted.epoch().number, 7);
-    assert!(bob_adapter.take_group_invite(metadata.group_id).is_none());
+    assert_eq!(
+        bob_adapter.accept_group(id, "stale token"),
+        Err(AdapterError::Unavailable)
+    );
+    assert!(bob_adapter.list_groups().is_empty());
+    store.fail_write.store(true, Relaxed);
+    assert_eq!(
+        bob_adapter.accept_group(id, &metadata.token),
+        Err(AdapterError::GroupStorage)
+    );
+    assert!(bob_adapter.list_groups().is_empty());
+    assert_eq!(bob_adapter.pending_group_invites().len(), 1);
+    store.fail_write.store(false, Relaxed);
+    bob_adapter.accept_group(id, &metadata.token).unwrap();
+    assert!(bob_adapter.pending_group_invites().is_empty());
 
-    let invite = session.seal_group_invite(&signed_invite).unwrap();
-    send(&mut bob_adapter, transport, &invite);
-    clock.advance(120_000);
+    let mut reopened = open_bob();
+    reopened.start().unwrap();
+    assert_eq!(reopened.list_groups().first().unwrap().name, "Night route");
+    let received = incoming(&epoch_seven, "alice-message", "Only the group sees this");
+    push_group(&mut bob_adapter, &received);
+    push_group(&mut bob_adapter, &received);
+    let messages = bob_adapter.drain_group_messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages.first().unwrap().text, "Only the group sees this");
+    let mut reopened_after_message = open_bob();
+    reopened_after_message.start().unwrap();
+    push_group(&mut reopened_after_message, &received);
+    assert!(reopened_after_message.drain_group_messages().is_empty());
+
+    let sent_id = reopened
+        .send_group_text(id, "Bob replies after restarting")
+        .unwrap();
+    let packet = alice_inbox.lock().unwrap().pop_back().unwrap();
+    let body = group::decode_packet(&packet, now).unwrap();
+    let message = epoch_seven.open_text(&body).unwrap();
+    assert_eq!(message.id, sent_id);
+    assert_eq!(message.text, "Bob replies after restarting");
+
+    let rotation = signed_state("NOISE_ROTATION");
+    let epoch_eight = alice_group(&rotation);
+    let rotated = session.seal_group_update(&rotation).unwrap();
+    send(&mut bob_adapter, transport, &rotated);
+    let previous = incoming(&epoch_seven, "previous-epoch", "Old key");
+    push_group(&mut bob_adapter, &previous);
+    assert!(bob_adapter.drain_group_messages().is_empty());
+    let current = incoming(&epoch_eight, "current-epoch", "New key");
+    push_group(&mut bob_adapter, &current);
+    assert_eq!(bob_adapter.drain_group_messages().len(), 1);
+
+    let removal = session
+        .seal_group_update(&signed_state("NOISE_REMOVAL"))
+        .unwrap();
+    store.fail_write.store(true, Relaxed);
+    send(&mut bob_adapter, transport, &removal);
+    assert!(bob_adapter.group_storage_pending());
+    assert!(bob_adapter.list_groups().is_empty());
+    assert_eq!(
+        bob_adapter.send_group_text(id, "Blocked"),
+        Err(AdapterError::GroupStorage)
+    );
+    store.fail_write.store(false, Relaxed);
+    assert!(bob_adapter.receive().unwrap().is_empty());
+    assert!(!bob_adapter.group_storage_pending());
+    assert!(open_bob().list_groups().is_empty());
+    let snapshot = store.record.lock().unwrap();
+    assert!(!snapshot
+        .as_ref()
+        .unwrap()
+        .windows(32)
+        .any(|bytes| bytes == [0x22; 32]));
+    drop(snapshot);
+    let retry = session.seal_group_invite(&signed_invite).unwrap();
+    send(&mut bob_adapter, transport, &retry);
     assert!(bob_adapter.pending_group_invites().is_empty());
 }
 

@@ -36,6 +36,8 @@ pub enum AdapterError {
     Unsupported,
     #[error("requested protection is unavailable for this destination")]
     ProtectionUnavailable,
+    #[error("BitChat group storage is unavailable")]
+    GroupStorage,
 }
 
 /// Adapter-local state includes credentials and sessions. Hosts must provide protocol-specific

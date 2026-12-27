@@ -18,6 +18,7 @@ const ANNOUNCE: u8 = 1;
 const TEXT: u8 = 2;
 const FRAGMENT: u8 = 0x20;
 const FILE_TRANSFER: u8 = 0x22;
+const GROUP_TEXT: u8 = 0x25;
 const NOISE_HANDSHAKE: u8 = 0x10;
 const NOISE_TRANSPORT: u8 = 0x11;
 const HAS_RECIPIENT: u8 = 1;
@@ -244,7 +245,14 @@ impl BlePublicStream {
             };
             if matches!(
                 frame.get(1),
-                Some(&ANNOUNCE | &TEXT | &FRAGMENT | &NOISE_HANDSHAKE | &NOISE_TRANSPORT)
+                Some(
+                    &ANNOUNCE
+                        | &TEXT
+                        | &FRAGMENT
+                        | &NOISE_HANDSHAKE
+                        | &NOISE_TRANSPORT
+                        | &GROUP_TEXT
+                )
             ) && !offer(frame.to_vec())
             {
                 return false;
@@ -290,7 +298,7 @@ impl<'a> Packet<'a> {
         }
         let &[version, kind, _ttl] = take(&mut input)?;
         let directed = matches!(kind, NOISE_HANDSHAKE | NOISE_TRANSPORT);
-        if !directed && !matches!(kind, ANNOUNCE | TEXT | FRAGMENT) {
+        if !directed && !matches!(kind, ANNOUNCE | TEXT | FRAGMENT | GROUP_TEXT) {
             return None;
         }
         let timestamp = u64::from_be_bytes(*take(&mut input)?);
@@ -536,7 +544,7 @@ impl FragmentAssembler {
         let supported_type = if directed {
             matches!(kind, NOISE_HANDSHAKE | NOISE_TRANSPORT)
         } else {
-            matches!(kind, ANNOUNCE | TEXT)
+            matches!(kind, ANNOUNCE | TEXT | GROUP_TEXT)
         };
         if !supported_type
             || !(2..=MAX_FRAGMENTS).contains(&total)

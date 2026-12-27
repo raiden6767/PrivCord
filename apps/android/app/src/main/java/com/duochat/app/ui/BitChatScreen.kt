@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -65,12 +67,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import uniffi.privcord_ffi.BitChatGroup
+import uniffi.privcord_ffi.BitChatGroupInvite
 
 private const val HISTORY_LIMIT = 100
 
 private sealed interface NearbyThread {
     data object Public : NearbyThread
     data class Private(val address: String) : NearbyThread
+    data class Group(val id: String) : NearbyThread
 }
 
 private data class NearbyLine(
@@ -80,6 +85,8 @@ private data class NearbyLine(
     val time: Long,
     val own: Boolean = false,
     val delivered: Boolean = false,
+    val senderName: String? = null,
+    val sentToBluetooth: Boolean = false,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,6 +106,12 @@ internal fun BitChatScreen(
     val scope = rememberCoroutineScope()
     val store = remember(context) { BitChatSavedPeers(context.applicationContext) }
     val nickname = bitChatName(displayName).ifBlank { "Anonymous" }
+    var groups by remember { mutableStateOf(emptyList<BitChatGroup>()) }
+    var invites by remember { mutableStateOf(emptyList<BitChatGroupInvite>()) }
+    var groupMessages by remember { mutableStateOf(emptyList<NearbyLine>()) }
+    var groupLink by remember { mutableStateOf(false) }
+    var invitePrompt by remember { mutableStateOf<BitChatGroupInvite?>(null) }
+    var acceptingInvite by remember { mutableStateOf(false) }
     var savedPeers by remember { mutableStateOf(emptyMap<String, String>()) }
     var join by remember { mutableStateOf(false) }
     var room by remember { mutableStateOf<BitChatNearby?>(null) }
@@ -148,10 +161,24 @@ internal fun BitChatScreen(
     LaunchedEffect(visible, permitted) {
         if (!visible || !permitted) {
             join = false
-            if (!permitted) savedPeers = emptyMap()
+            if (!permitted) {
+                savedPeers = emptyMap()
+                groups = emptyList()
+            }
             return@LaunchedEffect
         }
         savedPeers = withContext(Dispatchers.IO) { store.load() }
+        val savedGroups = withContext(Dispatchers.IO) {
+            try {
+                BitChatKeyStore.savedGroups(context.applicationContext, nickname)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (!currentAllowed()) return@LaunchedEffect
+        if (room == null) groups = savedGroups.orEmpty()
+        if (savedGroups == null) error = "Saved BitChat groups could not be read."
+
         if (currentAllowed() && savedPeers.isNotEmpty() &&
             AndroidBleEnvironment(context).availability() == BleAvailability.READY
         ) join = true
@@ -194,6 +221,25 @@ internal fun BitChatScreen(
                     }).distinctBy { it.id }.takeLast(HISTORY_LIMIT)
                     unreadPeers = unreadPeers.intersect(privateMessages.mapNotNull { it.address }.toSet())
                 }
+                invites = update.invites
+                val oldGroup = (thread as? NearbyThread.Group)?.id
+                groups = update.groups
+                groupLink = nearby.canSendGroup() && !update.groupStoragePending
+                if (update.groupStoragePending && thread is NearbyThread.Group) {
+                    error = "BitChat group storage is unavailable. Retrying…"
+                } else if (error == "BitChat group storage is unavailable. Retrying…") {
+                    error = null
+                }
+                val activeGroupIds = groups.mapTo(mutableSetOf()) { it.id }
+                groupMessages = (groupMessages.filter { it.address?.let(activeGroupIds::contains) == true } +
+                    update.groupMessages.map {
+                        NearbyLine(it.id, it.groupId, it.text, it.sentAtMs.toLong(),
+                            senderName = bitChatName(it.nickname).ifBlank { "Group member" })
+                    }).distinctBy { it.id }.takeLast(HISTORY_LIMIT)
+                if (oldGroup != null && oldGroup !in activeGroupIds) {
+                    openThread(null)
+                    error = "Your access to this BitChat group ended."
+                }
                 if (update.receipts.isNotEmpty()) {
                     val delivered = update.receipts.mapTo(mutableSetOf()) { it.peer to it.messageId }
                     privateMessages = privateMessages.map { line ->
@@ -216,6 +262,10 @@ internal fun BitChatScreen(
             opened?.stop()
             publicMessages = emptyList()
             privateMessages = emptyList()
+            groupMessages = emptyList()
+            groupLink = false
+            invites = emptyList()
+            invitePrompt = null
             onlinePeers = emptySet()
             peerNames = emptyMap()
             unreadPeers = emptySet()
@@ -223,18 +273,58 @@ internal fun BitChatScreen(
         }
     }
 
-    val current = thread.takeIf { permitted && (room != null || it is NearbyThread.Private) }
+    val current = thread.takeIf { permitted && (room != null || it is NearbyThread.Private || it is NearbyThread.Group) }
+    val group = (current as? NearbyThread.Group)?.let { selected -> groups.firstOrNull { it.id == selected.id } }
     val peer = (current as? NearbyThread.Private)?.address
-    val online = if (peer != null) peer in onlinePeers else onlinePeers.isNotEmpty()
+    val online = when (current) {
+        is NearbyThread.Group -> groupLink && group != null
+        is NearbyThread.Private -> current.address in onlinePeers
+        else -> onlinePeers.isNotEmpty()
+    }
     val title = when (current) {
         null -> "Nearby BitChat"
         NearbyThread.Public -> "Public room"
+        is NearbyThread.Group -> group?.let { bitChatName(it.name) }?.ifBlank { "BitChat group" } ?: "BitChat group"
         is NearbyThread.Private -> peerNames[current.address] ?: savedPeers[current.address]?.takeIf { it.isNotBlank() } ?: current.address
     }
     val subtitle = when (current) {
         null -> null
         NearbyThread.Public -> "Public · Bluetooth"
+        is NearbyThread.Group -> if (online) "Encrypted group · Bluetooth" else "Encrypted group · Offline"
         is NearbyThread.Private -> if (online) "Private · Bluetooth" else "Private · Peer offline"
+    }
+    if (permitted) invitePrompt?.let { invite ->
+        val inviter = peerNames[invite.inviter]?.takeIf(String::isNotBlank) ?: invite.inviter
+        BitChatInviteDialog(
+            invite = invite,
+            inviter = inviter,
+            accepting = acceptingInvite,
+            current = invites.any { it.token == invite.token },
+            onDismiss = { invitePrompt = null },
+            onAccept = accept@{
+                val nearby = room ?: return@accept
+                acceptingInvite = true
+                scope.launch {
+                    try {
+                        if (nearby.acceptGroup(invite)) {
+                            groups = (groups + invite.group).distinctBy { it.id }
+                            invitePrompt = null
+                            openThread(NearbyThread.Group(invite.group.id))
+                        } else {
+                            invitePrompt = null
+                            error = "This BitChat invitation is no longer available."
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        invitePrompt = null
+                        error = "Could not accept the BitChat invitation. Check Bluetooth and storage."
+                    } finally {
+                        acceptingInvite = false
+                    }
+                }
+            },
+        )
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -308,19 +398,49 @@ internal fun BitChatScreen(
                             openThread(NearbyThread.Private(address))
                         }
                     }
+                    if (invites.isNotEmpty() || groups.isNotEmpty()) {
+                        item {
+                            HorizontalDivider()
+                            Text("Private groups", style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp))
+                        }
+                        items(invites, key = { "invite-${it.group.id}" }) { invite ->
+                            NearbyRow(bitChatName(invite.group.name).ifBlank { "BitChat group" },
+                                "Group invitation", true, group = true) { invitePrompt = invite }
+                        }
+                        items(groups, key = { "group-${it.id}" }) { saved ->
+                            NearbyRow(bitChatName(saved.name).ifBlank { "BitChat group" },
+                                "${saved.memberCount} members · Encrypted", groupLink, group = true) {
+                                openThread(NearbyThread.Group(saved.id))
+                            }
+                        }
+                    }
                 }
             }
             else -> {
-                val messages = if (peer == null) publicMessages else privateMessages.filter { it.address == peer }
-                val limit = if (peer == null) 99 else 80
+                val groupId = (current as? NearbyThread.Group)?.id
+                val messages = when {
+                    groupId != null -> groupMessages.filter { it.address == groupId }
+                    peer != null -> privateMessages.filter { it.address == peer }
+                    else -> publicMessages
+                }
+                val limit = when {
+                    groupId != null -> 512
+                    peer != null -> 80
+                    else -> 99
+                }
                 Column(body) {
                     Text(
-                        if (peer == null) "Anyone nearby can read messages here." else "Peer ID  $peer",
+                        when {
+                            groupId != null -> "${group?.memberCount ?: 0u} members"
+                            peer != null -> "Peer ID  $peer"
+                            else -> "Anyone nearby can read messages here."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
-                    if (peer != null && room == null) {
+                    if ((peer != null || groupId != null) && room == null) {
                         Button(enabled = !join && visible, onClick = ::joinRoom, modifier = Modifier.padding(horizontal = 20.dp)) {
                             Text(if (join) "Starting Bluetooth…" else "Join nearby room")
                         }
@@ -332,7 +452,11 @@ internal fun BitChatScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(messages.asReversed(), key = { it.id }) { line ->
-                            NearbyBubble(line, if (peer == null) line.address?.let { peerNames[it] ?: it } else null)
+                            NearbyBubble(line, when {
+                                groupId != null -> line.senderName
+                                peer == null -> line.address?.let { peerNames[it] ?: it }
+                                else -> null
+                            })
                         }
                     }
                     error?.let {
@@ -356,25 +480,31 @@ internal fun BitChatScreen(
                                     error = "This message is limited to $limit bytes."
                                 }
                             },
-                            label = { Text(if (peer == null) "Public message" else "Private message") },
+                            label = { Text(if (groupId != null) "Group message" else if (peer == null) "Public message" else "Private message") },
                             modifier = Modifier.weight(1f),
                             maxLines = 3,
                         )
                         RoundAction(
                             enabled = online && draft.isNotBlank(),
-                            description = if (peer == null) "Send publicly" else "Send privately",
+                            description = if (groupId != null) "Send group message" else if (peer == null) "Send publicly" else "Send privately",
                             onClick = {
                                 val text = draft
                                 val acceptedId = runCatching {
-                                    if (peer != null) {
+                                    if (groupId != null) {
+                                        room?.sendGroup(groupId, text)
+                                    } else if (peer != null) {
                                         room?.sendPrivate(peer, text)
                                     } else {
                                         UUID.randomUUID().toString().takeIf { room?.sendPublic(text) == true }
                                     }
                                 }.getOrNull()
                                 if (acceptedId != null) {
-                                    val line = NearbyLine(acceptedId, peer, text, System.currentTimeMillis(), own = true)
-                                    if (peer == null) publicMessages = (publicMessages + line).takeLast(HISTORY_LIMIT)
+                                    val line = NearbyLine(
+                                        acceptedId, groupId ?: peer, text, System.currentTimeMillis(),
+                                        own = true, sentToBluetooth = groupId != null,
+                                    )
+                                    if (groupId != null) groupMessages = (groupMessages + line).takeLast(HISTORY_LIMIT)
+                                    else if (peer == null) publicMessages = (publicMessages + line).takeLast(HISTORY_LIMIT)
                                     else {
                                         privateMessages = (privateMessages + line).takeLast(HISTORY_LIMIT)
                                         if (peer != null) {
@@ -394,6 +524,31 @@ internal fun BitChatScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun BitChatInviteDialog(
+    invite: BitChatGroupInvite,
+    inviter: String,
+    accepting: Boolean,
+    current: Boolean,
+    onDismiss: () -> Unit,
+    onAccept: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!accepting) onDismiss() },
+        title = { Text("Join ${bitChatName(invite.group.name).ifBlank { "BitChat group" }}?") },
+        text = {
+            Text(if (current) "Invited by $inviter · ${invite.group.memberCount} members"
+                else "This invitation changed or expired. Close it to see current invitations.")
+        },
+        confirmButton = {
+            TextButton(enabled = current && !accepting, onClick = onAccept) { Text("Accept invite") }
+        },
+        dismissButton = {
+            TextButton(enabled = !accepting, onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
@@ -451,6 +606,7 @@ private fun NearbyBubble(line: NearbyLine, sender: String?) {
                 val delivery = when {
                     !line.own -> null
                     line.delivered -> "Delivered"
+                    line.sentToBluetooth -> "Queued for Bluetooth"
                     else -> "Queued"
                 }
                 Text(

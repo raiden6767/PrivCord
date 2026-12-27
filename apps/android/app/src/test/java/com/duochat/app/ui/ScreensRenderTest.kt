@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -339,6 +340,32 @@ open class ScreensRenderTest {
         compose.onNodeWithText("PrivCord").performClick()
         compose.onNodeWithText("Ann Lee").assertExists()
         compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+    }
+
+    @Test
+    fun bitChatGroupInviteNeedsExplicitConfirmationAndRejectsStaleSelection() {
+        val invite = uniffi.privcord_ffi.BitChatGroupInvite(
+            uniffi.privcord_ffi.BitChatGroup("0123456789abcdef0123456789abcdef", "Night route", 3u),
+            "0123456789abcdef",
+            "invite-token",
+        )
+        val current = androidx.compose.runtime.mutableStateOf(true)
+        var accepted = 0
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                BitChatInviteDialog(invite, "Alice", false, current.value, {}, { accepted++ })
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Join Night route?").assertExists()
+        compose.onNodeWithText("Invited by Alice · 3 members").assertExists()
+        compose.runOnIdle { org.junit.Assert.assertEquals(0, accepted) }
+        compose.onNodeWithText("Accept invite").performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(1, accepted)
+            current.value = false
+        }
+        compose.onNodeWithText("Accept invite").assertIsNotEnabled()
     }
 
     @Test

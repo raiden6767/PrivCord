@@ -257,6 +257,7 @@ impl std::fmt::Debug for PrivateText {
 const PRIVATE_TEXT: u8 = 0x01;
 const DELIVERED: u8 = 0x03;
 const GROUP_INVITE: u8 = 0x06;
+const GROUP_UPDATE: u8 = 0x07;
 const PEER_STATE: u8 = 0x21;
 const PEER_STATE_VERSION: u8 = 1;
 
@@ -358,6 +359,7 @@ pub enum PrivatePayload {
     Delivered(String),
     PeerState(PrivatePeerState),
     GroupInvite(PrivateGroupInvite),
+    GroupUpdate(PrivateGroupInvite),
 }
 
 pub struct PrivateGroupInvite(Zeroizing<Vec<u8>>);
@@ -420,10 +422,18 @@ impl PrivateTransport {
 
     /// Carry a signed group invite and its epoch key only inside Noise.
     pub fn seal_group_invite(&mut self, signed_payload: &[u8]) -> Option<Vec<u8>> {
+        self.seal_group_state(GROUP_INVITE, signed_payload)
+    }
+
+    pub fn seal_group_update(&mut self, signed_payload: &[u8]) -> Option<Vec<u8>> {
+        self.seal_group_state(GROUP_UPDATE, signed_payload)
+    }
+
+    fn seal_group_state(&mut self, kind: u8, signed_payload: &[u8]) -> Option<Vec<u8>> {
         if signed_payload.is_empty() || signed_payload.len() >= MAX_PRIVATE_PLAINTEXT {
             return None;
         }
-        let mut plaintext = Zeroizing::new(vec![GROUP_INVITE]);
+        let mut plaintext = Zeroizing::new(vec![kind]);
         plaintext.extend_from_slice(signed_payload);
         self.seal(&plaintext)
     }
@@ -437,6 +447,9 @@ impl PrivateTransport {
             ),
             (&PEER_STATE, state) => PrivatePeerState::decode(state).map(PrivatePayload::PeerState),
             (&GROUP_INVITE, state) if !state.is_empty() => Some(PrivatePayload::GroupInvite(
+                PrivateGroupInvite(Zeroizing::new(state.to_vec())),
+            )),
+            (&GROUP_UPDATE, state) if !state.is_empty() => Some(PrivatePayload::GroupUpdate(
                 PrivateGroupInvite(Zeroizing::new(state.to_vec())),
             )),
             _ => None,

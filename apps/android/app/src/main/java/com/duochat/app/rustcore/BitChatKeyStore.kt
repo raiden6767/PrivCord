@@ -2,6 +2,8 @@ package com.duochat.app.rustcore
 
 import android.content.Context
 import java.security.SecureRandom
+import uniffi.privcord_ffi.BitChatGroup
+import uniffi.privcord_ffi.BitChatGroupCallbacks
 import uniffi.privcord_ffi.BitChatKeyCallbacks
 import uniffi.privcord_ffi.BitChatSession
 
@@ -33,13 +35,54 @@ internal class BitChatKeyStore(context: Context) : BitChatKeyCallbacks {
 
         /** Open a disabled session with the device's sealed BitChat identity. Call off the UI thread. */
         fun open(context: Context, nickname: String): BitChatSession =
-            BitChatSession.openWithPrivate(nickname, BitChatKeyStore(context))
+            BitChatSession.openWithGroups(nickname, BitChatKeyStore(context), BitChatGroupStore(context))
+
+        fun savedGroups(context: Context, nickname: String): List<BitChatGroup> {
+            if (!BitChatGroupStore(context).hasSavedGroups()) return emptyList()
+            val session = open(context, nickname)
+            return try {
+                session.listGroups()
+            } finally {
+                session.close()
+            }
+        }
 
         fun erase(context: Context): Boolean = synchronized(lock) {
             val store = KeystoreSecureStore(context, SLOT)
             val identityErased = !store.hasSavedIdentity() || store.eraseIdentityKey()
             val peersErased = BitChatSavedPeers.erase(context)
-            identityErased && peersErased
+            val groupsErased = BitChatGroupStore(context).erase()
+            identityErased && peersErased && groupsErased
         }
+    }
+}
+
+/** One sealed snapshot includes active group keys and recorded removals. */
+private class BitChatGroupStore(context: Context) : BitChatGroupCallbacks {
+    private val store = KeystoreSecureStore(context, "bitchat_groups_v1")
+    private val openedGeneration = synchronized(lock) { generation }
+
+    fun hasSavedGroups(): Boolean = synchronized(lock) { store.hasSavedIdentity() }
+
+    override fun loadBitchatGroups(): ByteArray? = synchronized(lock) {
+        store.loadIdentity() ?: if (store.hasSavedIdentity()) ByteArray(0) else null
+    }
+
+    override fun saveBitchatGroups(snapshot: ByteArray): Boolean = synchronized(lock) {
+        try {
+            openedGeneration == generation && snapshot.size <= 450 * 1024 && store.saveIdentity(snapshot)
+        } finally {
+            snapshot.fill(0)
+        }
+    }
+
+    fun erase(): Boolean = synchronized(lock) {
+        generation++
+        !store.hasSavedIdentity() || store.eraseIdentityKey()
+    }
+
+    companion object {
+        private val lock = Any()
+        private var generation = 0L
     }
 }

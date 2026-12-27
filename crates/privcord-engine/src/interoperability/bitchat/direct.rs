@@ -1,7 +1,10 @@
-use super::{hex, peer_identity, AdapterError, GroupInviteSummary, PublicTransport};
+use super::{
+    groups::{Groups, VerifiedGroup},
+    hex, peer_identity, AdapterError, GroupInviteSummary, PublicTransport,
+};
 use privcord_crypto::{
     bitchat::{
-        group::{GroupIdentity, GroupState},
+        group::{GroupIdentity, GroupState, GroupUpdate},
         private::{
             decode_packet, encode_packet, private_peer_id, PrivateFragments, PrivateHandshake,
             PrivatePacketKind, PrivatePayload, PrivatePeerState, PrivateText, PrivateTransport,
@@ -40,7 +43,7 @@ struct Session {
 }
 
 struct PendingInvite {
-    state: GroupState,
+    group: VerifiedGroup,
     expires_at_ms: u64,
     inviter: Peer,
 }
@@ -93,16 +96,51 @@ impl DirectSessions {
         self.pending_invites
             .values()
             .map(|invite| GroupInviteSummary {
-                group_id: invite.state.epoch().id,
-                name: invite.state.name().into(),
+                group_id: invite.group.state.epoch().id,
+                name: invite.group.state.name().into(),
                 inviter: peer_identity(invite.inviter),
-                member_count: invite.state.members().len(),
+                token: invite.group.token(),
+                member_count: invite.group.state.members().len(),
             })
             .collect()
     }
 
-    pub(super) fn take_group_invite(&mut self, id: [u8; 16]) -> Option<GroupState> {
-        self.pending_invites.remove(&id).map(|invite| invite.state)
+    pub(super) fn accept_invite(
+        &mut self,
+        id: [u8; 16],
+        token: &str,
+        groups: &mut Groups,
+    ) -> Result<(), AdapterError> {
+        let invite = self
+            .pending_invites
+            .get(&id)
+            .ok_or(AdapterError::Unavailable)?;
+        if invite.group.token() != token {
+            return Err(AdapterError::Unavailable);
+        }
+        groups.accept(&invite.group)?;
+        self.pending_invites.remove(&id);
+        Ok(())
+    }
+
+    fn update_pending_invite(
+        &mut self,
+        id: [u8; 16],
+        signer: GroupIdentity,
+        signed: &[u8],
+    ) -> Option<()> {
+        let pending = self.pending_invites.get_mut(&id)?;
+        match pending
+            .group
+            .state
+            .verify_update(signed, signer, self.local_group)?
+        {
+            GroupUpdate::Active(state) => pending.group = VerifiedGroup::new(state, signed, signer),
+            GroupUpdate::Removed(_) => {
+                self.pending_invites.remove(&id);
+            }
+        }
+        Some(())
     }
 
     pub(super) fn reap(&mut self, radio: &dyn PublicTransport) {
@@ -209,6 +247,7 @@ impl DirectSessions {
         public: &PublicReceiver,
         wire: &[u8],
         now: u64,
+        groups: Option<&mut Groups>,
     ) -> Option<InteroperableMessage> {
         let wire = self
             .fragments
@@ -307,20 +346,36 @@ impl DirectSessions {
                 return None;
             }
             PrivatePayload::GroupInvite(invite) => {
-                if session.peer_state.is_some() && self.pending_invites.len() < MAX_PENDING_INVITES
-                {
-                    let state = GroupState::verify_invite(
-                        invite.signed_payload(),
-                        known.group_identity(),
-                        self.local_group,
-                    )?;
-                    self.pending_invites
-                        .entry(state.epoch().id)
-                        .or_insert(PendingInvite {
-                            state,
+                session.peer_state.as_ref()?;
+                let signed = invite.signed_payload();
+                let id = GroupState::state_group_id(signed)?;
+                let signer = known.group_identity();
+                if let Some(groups) = groups.filter(|groups| groups.knows(id)) {
+                    groups.apply_update(signer, signed)?;
+                } else if self.pending_invites.contains_key(&id) {
+                    self.update_pending_invite(id, signer, signed)?;
+                } else if self.pending_invites.len() < MAX_PENDING_INVITES {
+                    let state = GroupState::verify_invite(signed, signer, self.local_group)?;
+                    self.pending_invites.insert(
+                        id,
+                        PendingInvite {
+                            group: VerifiedGroup::new(state, signed, signer),
                             expires_at_ms: now.saturating_add(INVITE_TIMEOUT_MS),
                             inviter: peer,
-                        });
+                        },
+                    );
+                }
+                return None;
+            }
+            PrivatePayload::GroupUpdate(update) => {
+                session.peer_state.as_ref()?;
+                let signed = update.signed_payload();
+                let signer = known.group_identity();
+                let id = GroupState::state_group_id(signed)?;
+                if self.pending_invites.contains_key(&id) {
+                    self.update_pending_invite(id, signer, signed)?;
+                } else {
+                    groups?.apply_update(signer, signed)?;
                 }
                 return None;
             }

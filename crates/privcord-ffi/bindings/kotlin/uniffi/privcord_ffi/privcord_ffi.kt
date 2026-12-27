@@ -756,6 +756,12 @@ internal interface UniffiCallbackInterfaceTransportCallbacksMethod5 : com.sun.jn
 internal interface UniffiCallbackInterfaceTransportCallbacksMethod6 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`mailbox`: RustBuffer.ByValue,`blob`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`ttlSec`: Int,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceBitChatGroupCallbacksMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceBitChatGroupCallbacksMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`snapshot`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceBitChatKeyCallbacksMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -927,6 +933,28 @@ internal open class UniffiVTableCallbackInterfaceTransportCallbacks(
         `signalSubscribe` = other.`signalSubscribe`
         `signalUnsubscribe` = other.`signalUnsubscribe`
         `signalPut` = other.`signalPut`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "loadBitchatGroups", "saveBitchatGroups")
+internal open class UniffiVTableCallbackInterfaceBitChatGroupCallbacks(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `loadBitchatGroups`: UniffiCallbackInterfaceBitChatGroupCallbacksMethod0? = null,
+    @JvmField internal var `saveBitchatGroups`: UniffiCallbackInterfaceBitChatGroupCallbacksMethod1? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `loadBitchatGroups`: UniffiCallbackInterfaceBitChatGroupCallbacksMethod0? = null,
+        `saveBitchatGroups`: UniffiCallbackInterfaceBitChatGroupCallbacksMethod1? = null,
+    ): UniffiVTableCallbackInterfaceBitChatGroupCallbacks(`uniffiFree`,`uniffiClone`,`loadBitchatGroups`,`saveBitchatGroups`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceBitChatGroupCallbacks) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `loadBitchatGroups` = other.`loadBitchatGroups`
+        `saveBitchatGroups` = other.`saveBitchatGroups`
     }
 
 }
@@ -1355,7 +1383,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_transportcallbacks_signal_put(
     ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatgroupcallbacks_load_bitchat_groups(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatgroupcallbacks_save_bitchat_groups(
+    ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatkeycallbacks_load_bitchat_identity(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_accept_group(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_close_ble_link(
     ): Int
@@ -1363,7 +1397,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_drain_directed_packets(
     ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_drain_group_messages(
+    ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_drain_packets(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_group_storage_pending(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_list_group_invites(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_list_groups(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_list_peer_details(
     ): Int
@@ -1376,6 +1418,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_push_ble_chunk(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_push_packet(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_send_group_text(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_send_private_text(
     ): Int
@@ -1413,6 +1457,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_privcord_ffi_checksum_constructor_bitchatsession_open(
     ): Int
+    external fun uniffi_privcord_ffi_checksum_constructor_bitchatsession_open_with_groups(
+    ): Int
     external fun uniffi_privcord_ffi_checksum_constructor_bitchatsession_open_with_private(
     ): Int
     external fun ffi_privcord_ffi_uniffi_contract_version(
@@ -1432,6 +1478,7 @@ internal object UniffiLib {
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "privcord_ffi"))
         uniffiEnsureInitialized()
+        uniffiCallbackInterfaceBitChatGroupCallbacks.register(this)
         uniffiCallbackInterfaceBitChatKeyCallbacks.register(this)
         uniffiCallbackInterfaceGameTransportCallbacks.register(this)
         uniffiCallbackInterfaceLegacyDecryptor.register(this)
@@ -1797,6 +1844,16 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_privcord_ffi_fn_method_transportcallbacks_signal_put(`ptr`: Long,`mailbox`: RustBuffer.ByValue,`blob`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`ttlSec`: Int,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_privcord_ffi_fn_clone_bitchatgroupcallbacks(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_privcord_ffi_fn_free_bitchatgroupcallbacks(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_privcord_ffi_fn_init_callback_vtable_bitchatgroupcallbacks(`vtable`: UniffiVTableCallbackInterfaceBitChatGroupCallbacks,
+    ): Unit
+    external fun uniffi_privcord_ffi_fn_method_bitchatgroupcallbacks_load_bitchat_groups(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_privcord_ffi_fn_method_bitchatgroupcallbacks_save_bitchat_groups(`ptr`: Long,`snapshot`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_privcord_ffi_fn_clone_bitchatkeycallbacks(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_privcord_ffi_fn_free_bitchatkeycallbacks(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1811,15 +1868,27 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_privcord_ffi_fn_constructor_bitchatsession_open(`nickname`: RustBuffer.ByValue,`keys`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_privcord_ffi_fn_constructor_bitchatsession_open_with_groups(`nickname`: RustBuffer.ByValue,`keys`: Long,`groups`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_privcord_ffi_fn_constructor_bitchatsession_open_with_private(`nickname`: RustBuffer.ByValue,`keys`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_accept_group(`ptr`: Long,`id`: RustBuffer.ByValue,`token`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_close_ble_link(`ptr`: Long,`linkId`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_drain_delivery_receipts(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_drain_directed_packets(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_drain_group_messages(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_drain_packets(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_group_storage_pending(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_list_group_invites(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_list_groups(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_list_peer_details(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1833,6 +1902,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_push_packet(`ptr`: Long,`packet`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_send_group_text(`ptr`: Long,`id`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_send_private_text(`ptr`: Long,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_send_private_text_tracked(`ptr`: Long,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -2495,7 +2566,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_privcord_ffi_checksum_method_transportcallbacks_signal_put() and 0xFFFF) != 37387) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatgroupcallbacks_load_bitchat_groups() and 0xFFFF) != 9807) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatgroupcallbacks_save_bitchat_groups() and 0xFFFF) != 42713) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatkeycallbacks_load_bitchat_identity() and 0xFFFF) != 44135) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_accept_group() and 0xFFFF) != 23119) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_close_ble_link() and 0xFFFF) != 45668) {
@@ -2507,7 +2587,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_drain_directed_packets() and 0xFFFF) != 59255) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_drain_group_messages() and 0xFFFF) != 9079) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_drain_packets() and 0xFFFF) != 54663) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_group_storage_pending() and 0xFFFF) != 43170) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_list_group_invites() and 0xFFFF) != 18092) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_list_groups() and 0xFFFF) != 55851) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_list_peer_details() and 0xFFFF) != 36595) {
@@ -2526,6 +2618,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_push_packet() and 0xFFFF) != 3730) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_send_group_text() and 0xFFFF) != 57230) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_send_private_text() and 0xFFFF) != 15072) {
@@ -2580,6 +2675,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_constructor_bitchatsession_open() and 0xFFFF) != 31472) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_constructor_bitchatsession_open_with_groups() and 0xFFFF) != 33600) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_constructor_bitchatsession_open_with_private() and 0xFFFF) != 56872) {
@@ -3115,6 +3213,362 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 
 /**
+ * The host stores a device-bound group snapshot in its BitChat Keystore slot.
+ */
+public interface BitChatGroupCallbacks {
+    
+    /**
+     * None means no saved groups. An empty record indicates unreadable storage.
+     */
+    fun `loadBitchatGroups`(): kotlin.ByteArray?
+    
+    fun `saveBitchatGroups`(`snapshot`: kotlin.ByteArray): kotlin.Boolean
+    
+    companion object
+}
+
+/**
+ * The host stores a device-bound group snapshot in its BitChat Keystore slot.
+ */
+open class BitChatGroupCallbacksImpl: Disposable, AutoCloseable, BitChatGroupCallbacks
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_privcord_ffi_fn_free_bitchatgroupcallbacks(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_privcord_ffi_fn_clone_bitchatgroupcallbacks(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * None means no saved groups. An empty record indicates unreadable storage.
+     */override fun `loadBitchatGroups`(): kotlin.ByteArray? {
+            return FfiConverterOptionalByteArray.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatgroupcallbacks_load_bitchat_groups(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `saveBitchatGroups`(`snapshot`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatgroupcallbacks_save_bitchat_groups(
+        it,
+        
+        FfiConverterByteArray.lower(`snapshot`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceBitChatGroupCallbacks {
+    internal object `loadBitchatGroups`: UniffiCallbackInterfaceBitChatGroupCallbacksMethod0 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBitChatGroupCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`loadBitchatGroups`(
+                )
+            }
+            val writeReturn = { value: kotlin.ByteArray? -> uniffiOutReturn.setValue(FfiConverterOptionalByteArray.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `saveBitchatGroups`: UniffiCallbackInterfaceBitChatGroupCallbacksMethod1 {
+        override fun callback(`uniffiHandle`: Long,`snapshot`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBitChatGroupCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`saveBitchatGroups`(
+                    FfiConverterByteArray.lift(`snapshot`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeBitChatGroupCallbacks.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeBitChatGroupCallbacks.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceBitChatGroupCallbacks.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `loadBitchatGroups`,
+        `saveBitchatGroups`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_privcord_ffi_fn_init_callback_vtable_bitchatgroupcallbacks(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBitChatGroupCallbacks: FfiConverter<BitChatGroupCallbacks, Long> {
+    internal val handleMap = UniffiHandleMap<BitChatGroupCallbacks>()
+
+    override fun lower(value: BitChatGroupCallbacks): Long {
+        if (value is BitChatGroupCallbacksImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): BitChatGroupCallbacks {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return BitChatGroupCallbacksImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): BitChatGroupCallbacks {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: BitChatGroupCallbacks) = 8UL
+
+    override fun write(value: BitChatGroupCallbacks, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
  * Supplies an identity from the host's separate BitChat key store.
  */
 public interface BitChatKeyCallbacks {
@@ -3446,6 +3900,8 @@ public object FfiConverterTypeBitChatKeyCallbacks: FfiConverter<BitChatKeyCallba
  */
 public interface BitChatSessionInterface {
     
+    fun `acceptGroup`(`id`: kotlin.String, `token`: kotlin.String)
+    
     /**
      * Discards an unfinished frame. Late callbacks for a closed link must be
      * ignored by the host, before it supplies the next connection.
@@ -3459,7 +3915,15 @@ public interface BitChatSessionInterface {
      */
     fun `drainDirectedPackets`(): List<BitChatDirectedPacket>
     
+    fun `drainGroupMessages`(): List<BitChatGroupMessage>
+    
     fun `drainPackets`(): List<kotlin.ByteArray>
+    
+    fun `groupStoragePending`(): kotlin.Boolean
+    
+    fun `listGroupInvites`(): List<BitChatGroupInvite>
+    
+    fun `listGroups`(): List<BitChatGroup>
     
     /**
      * The nickname comes from the signed announcement. Routing uses the address.
@@ -3485,6 +3949,8 @@ public interface BitChatSessionInterface {
     fun `pushBleChunk`(`linkId`: kotlin.ULong, `chunk`: kotlin.ByteArray): kotlin.Boolean
     
     fun `pushPacket`(`packet`: kotlin.ByteArray): kotlin.Boolean
+    
+    fun `sendGroupText`(`id`: kotlin.String, `text`: kotlin.String): kotlin.String
     
     /**
      * Queues a private send. The handshake and Bluetooth delivery are asynchronous.
@@ -3616,6 +4082,21 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
     }
 
     
+    @Throws(FfiException::class)override fun `acceptGroup`(`id`: kotlin.String, `token`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_accept_group(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`token`),_status)
+}
+    }
+    
+    
+
+    
     /**
      * Discards an unfinished frame. Late callbacks for a closed link must be
      * ignored by the host, before it supplies the next connection.
@@ -3661,11 +4142,67 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
     }
     
 
+    
+    @Throws(FfiException::class)override fun `drainGroupMessages`(): List<BitChatGroupMessage> {
+            return FfiConverterSequenceTypeBitChatGroupMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_drain_group_messages(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `drainPackets`(): List<kotlin.ByteArray> {
             return FfiConverterSequenceByteArray.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_drain_packets(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `groupStoragePending`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_group_storage_pending(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `listGroupInvites`(): List<BitChatGroupInvite> {
+            return FfiConverterSequenceTypeBitChatGroupInvite.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_list_group_invites(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `listGroups`(): List<BitChatGroup> {
+            return FfiConverterSequenceTypeBitChatGroup.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_list_groups(
         it,
         _status)
 }
@@ -3773,6 +4310,22 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
     
 
     
+    @Throws(FfiException::class)override fun `sendGroupText`(`id`: kotlin.String, `text`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_send_group_text(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     /**
      * Queues a private send. The handshake and Bluetooth delivery are asynchronous.
      */
@@ -3856,6 +4409,21 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
         
         FfiConverterString.lower(`nickname`),
         FfiConverterTypeBitChatKeyCallbacks.lower(`keys`),_status)
+}
+    )
+    }
+    
+
+        
+    @Throws(FfiException::class) fun `openWithGroups`(`nickname`: kotlin.String, `keys`: BitChatKeyCallbacks, `groups`: BitChatGroupCallbacks): BitChatSession {
+            return FfiConverterTypeBitChatSession.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_constructor_bitchatsession_open_with_groups(
+    
+        
+        FfiConverterString.lower(`nickname`),
+        FfiConverterTypeBitChatKeyCallbacks.lower(`keys`),
+        FfiConverterTypeBitChatGroupCallbacks.lower(`groups`),_status)
 }
     )
     }
@@ -10746,6 +11314,145 @@ public object FfiConverterTypeBitChatDirectedPacket: FfiConverterRustBuffer<BitC
 
 
 
+data class BitChatGroup (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `memberCount`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBitChatGroup: FfiConverterRustBuffer<BitChatGroup> {
+    override fun read(buf: ByteBuffer): BitChatGroup {
+        return BitChatGroup(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BitChatGroup) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterUInt.allocationSize(value.`memberCount`)
+    )
+
+    override fun write(value: BitChatGroup, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterUInt.write(value.`memberCount`, buf)
+    }
+}
+
+
+
+data class BitChatGroupInvite (
+    var `group`: BitChatGroup
+    , 
+    var `inviter`: kotlin.String
+    , 
+    var `token`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBitChatGroupInvite: FfiConverterRustBuffer<BitChatGroupInvite> {
+    override fun read(buf: ByteBuffer): BitChatGroupInvite {
+        return BitChatGroupInvite(
+            FfiConverterTypeBitChatGroup.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BitChatGroupInvite) = (
+            FfiConverterTypeBitChatGroup.allocationSize(value.`group`) +
+            FfiConverterString.allocationSize(value.`inviter`) +
+            FfiConverterString.allocationSize(value.`token`)
+    )
+
+    override fun write(value: BitChatGroupInvite, buf: ByteBuffer) {
+            FfiConverterTypeBitChatGroup.write(value.`group`, buf)
+            FfiConverterString.write(value.`inviter`, buf)
+            FfiConverterString.write(value.`token`, buf)
+    }
+}
+
+
+
+data class BitChatGroupMessage (
+    var `groupId`: kotlin.String
+    , 
+    var `id`: kotlin.String
+    , 
+    var `nickname`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    , 
+    var `sentAtMs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBitChatGroupMessage: FfiConverterRustBuffer<BitChatGroupMessage> {
+    override fun read(buf: ByteBuffer): BitChatGroupMessage {
+        return BitChatGroupMessage(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BitChatGroupMessage) = (
+            FfiConverterString.allocationSize(value.`groupId`) +
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`nickname`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterULong.allocationSize(value.`sentAtMs`)
+    )
+
+    override fun write(value: BitChatGroupMessage, buf: ByteBuffer) {
+            FfiConverterString.write(value.`groupId`, buf)
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`nickname`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterULong.write(value.`sentAtMs`, buf)
+    }
+}
+
+
+
 data class BitChatNearbyMessage (
     var `id`: kotlin.String
     , 
@@ -15719,6 +16426,90 @@ public object FfiConverterSequenceTypeBitChatDirectedPacket: FfiConverterRustBuf
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeBitChatDirectedPacket.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBitChatGroup: FfiConverterRustBuffer<List<BitChatGroup>> {
+    override fun read(buf: ByteBuffer): List<BitChatGroup> {
+        val len = buf.getInt()
+        return List<BitChatGroup>(len) {
+            FfiConverterTypeBitChatGroup.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BitChatGroup>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBitChatGroup.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BitChatGroup>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBitChatGroup.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBitChatGroupInvite: FfiConverterRustBuffer<List<BitChatGroupInvite>> {
+    override fun read(buf: ByteBuffer): List<BitChatGroupInvite> {
+        val len = buf.getInt()
+        return List<BitChatGroupInvite>(len) {
+            FfiConverterTypeBitChatGroupInvite.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BitChatGroupInvite>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBitChatGroupInvite.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BitChatGroupInvite>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBitChatGroupInvite.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBitChatGroupMessage: FfiConverterRustBuffer<List<BitChatGroupMessage>> {
+    override fun read(buf: ByteBuffer): List<BitChatGroupMessage> {
+        val len = buf.getInt()
+        return List<BitChatGroupMessage>(len) {
+            FfiConverterTypeBitChatGroupMessage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BitChatGroupMessage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBitChatGroupMessage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BitChatGroupMessage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBitChatGroupMessage.write(it, buf)
         }
     }
 }

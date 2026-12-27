@@ -1,4 +1,12 @@
 {
+  "bitchat-private-groups": [
+    {
+      "title": "Accept BitChat group invites on Android",
+      "areas": ["android"],
+      "changed": "Open Nearby BitChat to review an invitation, save the group, and exchange encrypted group text over Bluetooth with a compatible BitChat client.",
+      "why": "An accepted group stays available after you reopen PrivCord."
+    }
+  ],
   "bitchat-saved-peers": [
     {
       "title": "Nearby BitChat remembers private peers",

@@ -9,12 +9,49 @@ use ring::{
 use std::fmt;
 use zeroize::Zeroizing;
 
-use super::{take, PublicSender, MAX_PAYLOAD};
+use super::{take, Packet, PublicSender, GROUP_TEXT, MAX_PAYLOAD};
 use crate::rng::{random_array, OsEntropy};
+use std::borrow::Cow;
 
 mod state;
 
 pub use state::{GroupIdentity, GroupMember, GroupState, GroupUpdate};
+
+/// Group packets are unsigned on the outside. The envelope authenticates
+/// its author and content against the group’s current epoch and roster.
+pub fn encode_packet(sender: &PublicSender, timestamp_ms: u64, envelope: &[u8]) -> Option<Vec<u8>> {
+    if envelope.is_empty() || envelope.len() > MAX_PAYLOAD {
+        return None;
+    }
+    Some(
+        Packet {
+            version: 1,
+            kind: GROUP_TEXT,
+            timestamp: timestamp_ms,
+            sender: sender.id(),
+            recipient: None,
+            route: None,
+            wire_payload: envelope,
+            compressed: false,
+        }
+        .encode(7, None),
+    )
+}
+
+pub fn is_group_packet(wire: &[u8]) -> bool {
+    wire.get(1) == Some(&GROUP_TEXT)
+}
+
+pub fn decode_packet(wire: &[u8], now_ms: u64) -> Option<Cow<'_, [u8]>> {
+    let (packet, _) = Packet::decode_wire(wire, now_ms)?;
+    (packet.kind == GROUP_TEXT)
+        .then(|| packet.payload())
+        .flatten()
+}
+
+pub fn envelope_group_id(payload: &[u8]) -> Option<[u8; 16]> {
+    fields::<6>(payload)?[1]?.try_into().ok()
+}
 
 const LEGACY_DOMAIN: &[u8] = b"bitchat-group-msg-v1";
 const DOMAIN: &[u8] = b"bitchat-group-msg-v2";
