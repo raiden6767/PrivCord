@@ -45,7 +45,7 @@ data class NetworkConfig(
 
     fun toJson(): String {
         if (transportMode == TransportMode.PRIVATE_NETWORK) {
-            return unprovisionedPrivateNetwork()
+            return privateNetwork(torMode)
                 .copy(transportMode = TransportMode.BLUETOOTH_ONLY)
                 .legacyJson()
                 .put("transportPolicy", JSONObject().put("version", 1).put("mode", transportMode.name))
@@ -139,13 +139,14 @@ data class NetworkConfig(
             else (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.trim() }
                 .filter { it.isNotEmpty() && it.length <= 512 }
 
-        private fun unprovisionedPrivateNetwork() = NetworkConfig(
+        internal fun privateNetwork(torMode: Boolean) = NetworkConfig(
             stun = emptyList(),
             signaling = emptyList(),
             storeForward = false,
             bluetooth = false,
             transportMode = TransportMode.PRIVATE_NETWORK,
             builtinTurn = false,
+            torMode = torMode,
         )
 
         fun fromJson(raw: String?, fallback: NetworkConfig = NetworkConfig()): NetworkConfig {
@@ -158,7 +159,9 @@ data class NetworkConfig(
                 } else if (json.has("transportMode")) json.opt("transportMode") else fallback.transportMode.name
                 val mode = TransportMode.entries.firstOrNull { it.name == setting }
 
-                if (mode == TransportMode.PRIVATE_NETWORK) return unprovisionedPrivateNetwork()
+                if (mode == TransportMode.PRIVATE_NETWORK) {
+                    return privateNetwork(json.optBoolean("torMode", fallback.torMode))
+                }
                 val stun = if (json.optJSONArray("stun") != null) {
                     strings(json.optJSONArray("stun")).filter(::isStunUrl)
                 } else fallback.stun

@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.duochat.app.data.VerifiedPrivateRelay
+import com.duochat.app.data.TransportMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,6 +49,25 @@ class PrivateProfileCatalogTest {
     private fun catalog(probe: (String, String, Boolean) -> Pair<VerifiedPrivateRelay, PrivateProfileProof>) = PrivateProfileCatalog(
         context, files.root, { catalogKey }, { catalogKey ?: key().also { catalogKey = it } }, ::tokensFor, probe,
     )
+
+    @Test
+    fun startupRequiresAgreementBetweenSavedSelectionAndTransportMode() {
+        val store = catalog { _, _, _ -> proof(first) }
+        val profile = store.provision(first.base, "orchard", token, tor = false)
+        val publicSelection = store.read()
+        assertNull(resolvePrivateProfile(publicSelection, TransportMode.AUTOMATIC))
+        assertThrows(IllegalStateException::class.java) {
+            resolvePrivateProfile(publicSelection, TransportMode.PRIVATE_NETWORK)
+        }
+        assertTrue(store.select(profile.namespace))
+        val privateSelection = store.read()
+        assertEquals(profile, resolvePrivateProfile(privateSelection, TransportMode.PRIVATE_NETWORK))
+        assertThrows(IllegalStateException::class.java) {
+            resolvePrivateProfile(privateSelection, TransportMode.AUTOMATIC)
+        }
+        assertThrows(IllegalStateException::class.java) { resolvePrivateProfile(null, TransportMode.AUTOMATIC) }
+        assertThrows(IllegalStateException::class.java) { resolvePrivateProfile(null, TransportMode.PRIVATE_NETWORK) }
+    }
 
     @Test
     fun verifiedSetupAndSelectionStaySeparateAcrossReopen() {

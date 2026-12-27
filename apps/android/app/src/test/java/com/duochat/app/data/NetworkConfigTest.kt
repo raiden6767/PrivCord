@@ -79,7 +79,7 @@ class NetworkConfigTest {
         val wire = org.json.JSONObject(mixed.copy(transportMode = config.transportMode).toJson())
         assertEquals("BLUETOOTH_ONLY", wire.getString("transportMode"))
         assertFalse(wire.getBoolean("bluetooth"))
-        assertFalse(wire.has("torMode"))
+        assertTrue(wire.getBoolean("torMode"))
         assertEquals(config, NetworkConfig.fromJson(wire.toString()))
     }
 

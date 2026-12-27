@@ -1,5 +1,6 @@
 package com.duochat.app.rustcore
 
+import com.duochat.app.data.TransportMode
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -8,6 +9,16 @@ import uniffi.privcord_ffi.PrivcordEngine
 import uniffi.privcord_ffi.PrivateProfileSecureStoreCallbacks
 import uniffi.privcord_ffi.PrivateRelayCallbacks
 import uniffi.privcord_ffi.serverVerifyPrivateProfile
+
+/** A null result means public startup was explicitly allowed. */
+internal fun resolvePrivateProfile(selection: PrivateProfileSelection?, mode: TransportMode): AndroidPrivateProfile? {
+    val saved = checkNotNull(selection) { "Private profiles could not be opened. Try again." }.active
+    if (mode == TransportMode.PRIVATE_NETWORK) {
+        return checkNotNull(saved) { "Select a private profile before starting Private Network." }
+    }
+    check(saved == null) { "The selected private profile requires Private Network mode." }
+    return null
+}
 
 /**
  * Open only the chosen profile's database. The saved proof identifies the local namespace.

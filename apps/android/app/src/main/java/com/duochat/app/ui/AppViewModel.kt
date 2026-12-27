@@ -251,7 +251,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else next
         }
         val after = settingsRepository.settings.value
-        if (after.network != before.network || after.servers != before.servers) engine?.reloadNetwork()
+        val wasPrivate = before.network.transportMode == TransportMode.PRIVATE_NETWORK
+        val isPrivate = after.network.transportMode == TransportMode.PRIVATE_NETWORK
+        if (wasPrivate != isPrivate) startEngine()
+        else if (after.network != before.network || after.servers != before.servers) engine?.reloadNetwork()
         if (after.displayName != before.displayName) engine?.onOwnNameChanged()
         if (after.groupOnly != before.groupOnly) engine?.setGroupOnly(after.groupOnly)
         if (after.acceptRequests != before.acceptRequests) engine?.setAcceptRequests(after.acceptRequests)

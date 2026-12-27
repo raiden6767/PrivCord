@@ -5,11 +5,15 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import com.duochat.app.data.SettingsRepository
+import com.duochat.app.data.TransportMode
+import com.duochat.app.rustcore.PrivateProfileCatalog
+import com.duochat.app.rustcore.resolvePrivateProfile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -103,6 +107,9 @@ object EngineHost {
     }
 
     suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
+        if (SettingsRepository(app).settings.value.network.transportMode == TransportMode.PRIVATE_NETWORK) {
+            return@withContext Result.failure<Unit>(IllegalStateException("Open PrivCord to reply in a private profile."))
+        }
         replies++
         var allowSendWindow = false
         try {
@@ -158,25 +165,35 @@ object EngineHost {
         val settings = com.duochat.app.data.SettingsRepository(app)
         val s = settings.settings.value
         val newScope = newScope()
+        val closing = stopJob
+        val profile = newScope.async(Dispatchers.IO) {
+            closing?.join()
+            runCatching {
+                resolvePrivateProfile(PrivateProfileCatalog(app).read(), settings.settings.value.network.transportMode)
+            }
+        }
         val rust = com.duochat.app.rustcore.RustChatEngine(
             app = app,
             scope = newScope,
             conversationId = com.duochat.app.AppConfig.conversationId,
-            networkConfig = {
+            loadPrivateProfile = { profile.await().getOrThrow() },
+            currentNetworkConfig = {
                 val now = settings.settings.value
                 com.duochat.app.data.MyServer.overlay(
                     now.network,
                     now.servers.map { it to com.duochat.app.data.MyServerState.get(it.base) },
                 )
             },
-            ownName = { settings.settings.value.displayName },
+            publicDisplayName = { settings.settings.value.displayName },
             legacyMuted = { settings.settings.value.mutedChats },
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
                 // Also while it runs only for a reply from a notification: a message taken in then is delivered and gone from
                 // the relay, so without a notification nobody would know it came.
-                if (screenStarted || idleStop?.isActive == true || replies > 0 || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
+                if (now.network.transportMode != TransportMode.PRIVATE_NETWORK &&
+                    (screenStarted || idleStop?.isActive == true || replies > 0 || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app))
+                ) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },
@@ -187,7 +204,6 @@ object EngineHost {
         // The Rust crypto checks who a server is (its key is pinned when it is added).
         com.duochat.app.data.MyServer.checker = com.duochat.app.data.RustIdentityChecker
         engine = created
-        val closing = stopJob
         startJob = newScope.launch {
             closing?.join()
             if (settings.settings.value.mesh) created.setMeshEnabled(true)
@@ -195,6 +211,8 @@ object EngineHost {
         }
         // The servers added with "Use my server": asked again when a login is about to run out.
         newScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val selection = profile.await()
+            if (selection.isFailure || selection.getOrNull() != null) return@launch
             var retryFailures = false
             while (true) {
                 // Tor mode: this phone makes no direct request to anyone (the relay sockets go through Tor; this HTTP call
@@ -251,9 +269,13 @@ object EngineHost {
         // Weekly automatic backups (when turned on): checked a minute after start and then every few hours, with the
         // screen open or only the background service running.
         newScope.launch(Dispatchers.IO) {
+            val selection = profile.await()
+            if (selection.isFailure || selection.getOrNull() != null) return@launch
             kotlinx.coroutines.delay(60_000)
             while (true) {
-                runCatching { com.duochat.app.data.AutoBackup.runIfDue(app, { p -> created.exportBackup(p) }) }
+                if (settings.settings.value.network.transportMode != TransportMode.PRIVATE_NETWORK) {
+                    runCatching { com.duochat.app.data.AutoBackup.runIfDue(app, { p -> created.exportBackup(p) }) }
+                }
                 kotlinx.coroutines.delay(6L * 3600 * 1000)
             }
         }
