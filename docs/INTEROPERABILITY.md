@@ -51,6 +51,19 @@ The BitChat public adapter registers with this manager and receives an external 
 
 BitChat connections in PrivCord currently support text and receipts. Files sent from the official app are not imported. The BLE reader can drain oversized media frames up to the official size limit without allocating a media buffer or closing the text stream. Android also buffers notifications that arrive before the GATT subscription callback and slows retries after a failed outgoing link. Verify those changes with official clients on physical phones.
 
+## Official BitChat compatibility
+
+The reference is the official BitChat source at [18cfe41](https://github.com/permissionlesstech/bitchat/tree/18cfe41e06418dd5aec1818c29a17c765a8dd5de). Android **Chats** offers **All chats**, **PrivCord**, **BitChat**, and **Matrix**. The BitChat view shows saved contacts and opens Nearby BitChat. Search keeps results within the selected network. Desktop has separate views and points to Android for BitChat. Matrix shows **Coming soon**.
+
+| Official BitChat feature | PrivCord status and acceptance |
+| --- | --- |
+| Nearby public chat, private text, and receipts | Android adapter and simulated exchange. Verify discovery, both message directions, delivery receipts, and reconnect with official Android and iOS clients. |
+| Private groups | Implement the official signed roster and epoch updates, private invite and key delivery, and encrypted group messages. Verify membership changes and delivery with at least three clients. [Group protocol](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/bitchat/Services/Groups/GroupProtocol.swift) |
+| Photos, files and voice notes | Implement authenticated private media over Bluetooth and compatible encrypted remote media. Check file integrity, sizes, cancellation, and capability changes across reconnects. [Media migration](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/docs/PRIVATE-MEDIA-MIGRATION.md) |
+| Bluetooth mesh, Nostr, Tor and courier delivery | The current adapter handles a direct route and recognizes bounded directed packets. Complete mesh forwarding, routed Nostr fallback and courier recovery, and verify Tor egress on compatible deployments. |
+| Location channels and Crew | PrivCord has its own coarse location channels. Verify BitChat’s geohash rooms as a separate Nostr route and test Crew’s opt-in sharing and expiry. |
+| Other official features | Track push-to-talk, device linking and recovery, background delivery, emergency erase, commands, wireless extensions and optional wallet interoperability separately by platform. [Official feature list](https://github.com/permissionlesstech/bitchat/blob/18cfe41e06418dd5aec1818c29a17c765a8dd5de/README.md#features) |
+
 ## Signed BitChat public wire profile
 
 The Rust implementation reads signed BitChat v1 and v2 public announcement and text packets. It accepts raw DEFLATE and zlib-wrapped receive payloads with a 4,096-byte decoded limit and checks the original wire bytes when verifying signatures. It independently implements the wire behavior documented by Android v2.2.0 and uses the existing `ring` library for Ed25519. It emits v1 public packets with a caller-supplied external signing key. Outgoing text is capped at 99 UTF-8 bytes for this profile. The tests use synthetic signed packets and check the v2 layout against the format described by the release. The compression fixtures cover both formats, incomplete streams, incorrect lengths, trailing bytes and changed signatures. No upstream source or app assets are bundled.

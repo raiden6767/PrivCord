@@ -389,6 +389,7 @@ private fun RootScreen(viewModel: AppViewModel) {
     }
     val back = { route = HOME }
 
+    val chatNetwork = rememberSaveable { mutableStateOf(com.duochat.app.ui.ChatNetwork.ALL) }
     val chatList: @Composable () -> Unit = {
         if (state != null && !locked) {
             HomeScreen(
@@ -409,6 +410,8 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onChannels = { channelsOpen = true },
                 onNearbyBitChat = { bitChatPeer = null; route = BITCHAT },
                 bitChatPeers = if (showSavedBitChat) savedBitChatPeers else emptyMap(),
+                bitChatRestriction = bitChatRestriction,
+                networkState = chatNetwork,
                 onOpenBitChatPeer = { bitChatPeer = it; route = BITCHAT },
                 onOpenSettings = { settingsOpen = true },
                 onClearNotice = viewModel::clearNotice,

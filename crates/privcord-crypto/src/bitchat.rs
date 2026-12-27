@@ -958,7 +958,12 @@ mod tests {
         invalid[0] = 2;
         invalid[1] = FILE_TRANSFER;
         invalid[12..16].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert!(!BlePublicStream::default().push(&invalid, |_| panic!("invalid media")));
+        let mut offered = false;
+        assert!(!BlePublicStream::default().push(&invalid, |_| {
+            offered = true;
+            true
+        }));
+        assert!(!offered);
     }
 
     #[test]

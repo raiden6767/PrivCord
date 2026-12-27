@@ -297,6 +297,37 @@ open class ScreensRenderTest {
     }
 
     @Test
+    fun mainChatsCanShowEachNetworkSeparately() {
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state,
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {},
+                    bitChatPeers = mapOf("0123456789abcdef" to "BitChat Alex"),
+                    onNearbyBitChat = {},
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("PrivCord").performClick()
+        compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithText("Ann Lee").assertDoesNotExist()
+        compose.onNodeWithText("BitChat Alex").assertExists()
+        compose.onNodeWithText("Open Nearby BitChat").assertExists()
+
+        compose.onNodeWithText("Matrix").performClick()
+        compose.onNodeWithText("Coming soon").assertExists()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+
+        compose.onNodeWithText("All chats").performClick()
+        compose.onNodeWithText("Ann Lee").assertExists()
+    }
+
+    @Test
     fun nearbyBitChatExplainsRestrictedModeAndLinksToSettings() {
         var opens = 0
         snapshot {
