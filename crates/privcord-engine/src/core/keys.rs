@@ -87,6 +87,9 @@ pub(super) struct KeyState {
     /// Addresses that hold our keys (a link exchanged them, or a v2 blob came from them): a v1 blob from these is
     /// refused, so nobody can force the old protocol on them. Keys that came through a relay say nothing about this.
     confirmed: std::collections::BTreeSet<UserId>,
+    /// Addresses we have received hybrid prekeys from, or completed a live hybrid session with. Receiving a hybrid
+    /// envelope alone proves the sender knows our public prekeys and says nothing about their offline receive policy.
+    outbound_hybrid: std::collections::BTreeSet<UserId>,
     /// Which private inbox we are on (it changes when a contact is removed, so they can no longer watch it), and the
     /// one each contact address was last told. An address with no entry was told generation 0.
     inbox_gen: u32,
@@ -124,6 +127,7 @@ impl KeyState {
             "issued": issued,
             "theirs": theirs,
             "confirmed": self.confirmed.iter().map(UserId::as_str).collect::<Vec<_>>(),
+            "outboundHybrid": self.outbound_hybrid.iter().map(UserId::as_str).collect::<Vec<_>>(),
             "inboxGen": self.inbox_gen,
             "toldGen": self.told_gen.iter().map(|(u, g)| (u.to_string(), json!(g))).collect::<Map<String, Value>>(),
         })
@@ -217,6 +221,15 @@ impl KeyState {
             // Saved before this was kept: every key we held then came over a link, which exchanged ours too.
             None => state.theirs.keys().cloned().collect(),
         };
+        state.outbound_hybrid = state.theirs.keys().cloned().collect();
+        if let Some(addresses) = v.get("outboundHybrid").and_then(Value::as_array) {
+            state.outbound_hybrid.extend(
+                addresses
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|u| UserId::new(u).ok()),
+            );
+        }
         state
     }
 }
@@ -297,7 +310,11 @@ impl Core {
 
     /// A post-quantum link to `peer` is up: hand them our standing key and fresh one-time keys over it.
     pub(super) fn keys_on_link(&mut self, peer: &UserId) {
-        self.confirm(peer);
+        let outbound_changed = self.keys.outbound_hybrid.insert(peer.clone());
+        let inbound_changed = self.keys.confirmed.insert(peer.clone());
+        if inbound_changed || outbound_changed {
+            self.save_keys();
+        }
         let Some(mut frame) = self.fresh_keys_for(peer, ONETIME_PER_LINK) else {
             return;
         };
@@ -311,7 +328,7 @@ impl Core {
     }
 
     pub(super) fn keys_recovery_requested(&mut self, peer: &UserId) {
-        if self.keys.confirmed.contains(peer) {
+        if self.keys.confirmed.contains(peer) || self.keys.outbound_hybrid.contains(peer) {
             self.keys.recovery_due.insert(peer.clone());
         }
     }
@@ -446,6 +463,7 @@ impl Core {
             .unwrap_or_default();
         let mut unique = std::collections::BTreeSet::new();
         onetime.retain(|key| !spent.contains(&key.id) && unique.insert(key.id.clone()));
+        self.keys.outbound_hybrid.insert(address.clone());
         self.keys.theirs.insert(
             address,
             TheirKeys {
@@ -582,6 +600,7 @@ impl Core {
             .keys()
             .chain(self.keys.issued.keys())
             .chain(self.keys.confirmed.iter())
+            .chain(self.keys.outbound_hybrid.iter())
             .filter(|a| &Self::person_of(a) == person)
             .cloned()
             .collect();
@@ -599,6 +618,7 @@ impl Core {
             changed |= self.keys.theirs.remove(a).is_some();
             changed |= self.keys.issued.remove(a).is_some();
             changed |= forget_confirmation && self.keys.confirmed.remove(a);
+            changed |= forget_confirmation && self.keys.outbound_hybrid.remove(a);
             changed |= self.keys.told_gen.remove(a).is_some();
             self.keys.topup_at.remove(a);
             self.keys.recovery_due.remove(a);
@@ -644,13 +664,16 @@ impl Core {
         if self.keys.confirmed.contains(from) {
             moved |= self.keys.confirmed.insert(to.clone());
         }
+        if self.keys.outbound_hybrid.contains(from) {
+            moved |= self.keys.outbound_hybrid.insert(to.clone());
+        }
         if moved {
             self.save_keys();
         }
     }
 
     pub(super) fn can_seal_content(&self, peer: &UserId) -> bool {
-        !self.keys.confirmed.contains(peer) || self.keys.theirs.contains_key(peer)
+        !self.keys.outbound_hybrid.contains(peer) || self.keys.theirs.contains_key(peer)
     }
 
     /// Seal with a hybrid key when available. A previously confirmed address without a key can only use v1 bootstrap.
