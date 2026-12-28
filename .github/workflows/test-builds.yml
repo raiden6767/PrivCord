@@ -269,7 +269,7 @@ jobs:
           path: out/duochat-windows-unsigned
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run }}
-      - name: Verify Android release identity
+      - name: Verify and prepare Android release artifact
         if: ${{ !inputs.windows_only }}
         env:
           SOURCE_VERSION: ${{ steps.source.outputs.version }}
