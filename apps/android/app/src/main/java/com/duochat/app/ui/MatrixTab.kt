@@ -1,6 +1,5 @@
 package com.duochat.app.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,7 +29,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.duochat.app.data.MatrixClient
-import com.duochat.app.data.MatrixHistory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -55,8 +53,6 @@ private fun MatrixRooms() {
     var client by remember { mutableStateOf<MatrixClient?>(null) }
     var account by remember { mutableStateOf("") }
     var rooms by remember { mutableStateOf(emptyList<String>()) }
-    var selected by remember { mutableStateOf<String?>(null) }
-    var history by remember { mutableStateOf<MatrixHistory?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -77,7 +73,6 @@ private fun MatrixRooms() {
     }
 
     val connected = client
-    val room = selected
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
@@ -89,7 +84,7 @@ private fun MatrixRooms() {
         }
         if (connected == null) {
             item {
-                Text("Connect to a homeserver to read joined rooms. Your session closes when you leave this tab.")
+                Text("Connect to list your joined rooms. Matrix messaging will require end-to-end encryption.")
             }
             item {
                 DuoTextField(
@@ -127,7 +122,7 @@ private fun MatrixRooms() {
                     }
                 }) { Text(if (busy) "Connecting…" else "Connect") }
             }
-        } else if (room == null) {
+        } else {
             item {
                 Row {
                     TextButton(enabled = !busy, onClick = { load { rooms = connected.joinedRooms() } }) {
@@ -137,7 +132,6 @@ private fun MatrixRooms() {
                         client = null
                         account = ""
                         rooms = emptyList()
-                        history = null
                         error = null
                     }) { Text("Disconnect") }
                 }
@@ -145,43 +139,12 @@ private fun MatrixRooms() {
                 if (rooms.isEmpty() && !busy) Text("No joined rooms.")
             }
             items(rooms, key = { it }) { id ->
-                Column(
-                    Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                        selected = id
-                        history = null
-                        load { history = connected.history(id) }
-                    }.padding(vertical = 10.dp),
-                ) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                     Text(id, style = MaterialTheme.typography.bodyLarge)
                     HorizontalDivider(Modifier.padding(top = 10.dp))
                 }
             }
-        } else {
-            item {
-                Row {
-                    TextButton(enabled = !busy, onClick = {
-                        selected = null
-                        history = null
-                        error = null
-                    }) { Text("Back to rooms") }
-                    TextButton(enabled = !busy, onClick = { load { history = connected.history(room) } }) {
-                        Text("Refresh messages")
-                    }
-                }
-                Text(room, style = MaterialTheme.typography.titleSmall)
-                val current = history
-                if (current != null && current.encryptedCount > 0) {
-                    Text("Encrypted events in this page require a Matrix encryption client.")
-                } else if (current != null && current.lines.isEmpty()) {
-                    Text("No recent text messages.")
-                }
-            }
-            items(history?.lines.orEmpty(), key = { it.id }) { line ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text(line.sender, style = MaterialTheme.typography.labelMedium)
-                    Text(line.body, style = MaterialTheme.typography.bodyLarge)
-                }
-            }
+            item { Text("End-to-end encrypted messaging is coming next.") }
         }
         if (connected != null && busy) item { Text("Loading…") }
         error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }

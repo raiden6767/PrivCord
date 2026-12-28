@@ -13,7 +13,7 @@ import org.junit.Test
 
 class MatrixClientTest {
     @Test
-    fun readsJoinedRoomsAndTextWithoutExposingEncryptedEvents() = runBlocking<Unit> {
+    fun onlyRequestsAccountAndJoinedRoomMetadata() = runBlocking<Unit> {
         val requests = mutableListOf<List<String>>()
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -26,22 +26,6 @@ class MatrixClientTest {
             val body = when (request.url.pathSegments.last()) {
                 "whoami" -> """{"user_id":"@alex:example.test"}"""
                 "joined_rooms" -> """{"joined_rooms":["!room:example.test","!room:example.test","invalid"]}"""
-                "messages" -> {
-                    assertEquals("!room:example.test", request.url.pathSegments.dropLast(1).last())
-                    assertEquals("b", request.url.queryParameter("dir"))
-                    assertEquals("30", request.url.queryParameter("limit"))
-                    """
-                        {"chunk":[
-                          {"type":"m.room.encrypted","content":{"body":"do not show"}},
-                          {"type":"m.room.message","event_id":"${'$'}latest","sender":"@alex:example.test",
-                           "content":{"msgtype":"m.text","body":"Second"}},
-                          {"type":"m.room.message","event_id":"${'$'}first","sender":"@sam:example.test",
-                           "content":{"msgtype":"m.text","body":"First","formatted_body":"<b>Ignored</b>"}},
-                          {"type":"m.room.message","event_id":"${'$'}file","sender":"@sam:example.test",
-                           "content":{"msgtype":"m.file","body":"attachment"}}
-                        ]}
-                    """.trimIndent()
-                }
                 else -> error("Unexpected Matrix endpoint: ${request.url}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
@@ -51,10 +35,11 @@ class MatrixClientTest {
 
         assertEquals("@alex:example.test", client.account())
         assertEquals(listOf("!room:example.test"), client.joinedRooms())
-        val history = client.history("!room:example.test")
-        assertEquals(listOf("First", "Second"), history.lines.map { it.body })
-        assertEquals(1, history.encryptedCount)
-        assertEquals(3, requests.size)
+        assertEquals(
+            listOf(listOf("proxy", "_matrix", "client", "v3", "account", "whoami"),
+                listOf("proxy", "_matrix", "client", "v3", "joined_rooms")),
+            requests,
+        )
     }
 
     @Test

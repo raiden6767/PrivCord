@@ -1,9 +1,9 @@
 {
   "matrix-android-reader": [
     {
-      "title": "Read joined Matrix rooms on Android",
+      "title": "Connect a Matrix account on Android",
       "areas": ["android"],
-      "changed": "The Matrix tab accepts a homeserver URL and access token to list joined rooms and show recent plaintext messages.",
+      "changed": "The Matrix tab accepts a homeserver URL and access token to list joined rooms. Matrix messaging will require end-to-end encryption.",
       "why": "A Matrix account can be opened in its own tab for the first interoperability tests."
     },
     {

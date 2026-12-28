@@ -17,18 +17,10 @@ import kotlin.coroutines.resumeWithException
 internal fun NetworkConfig.allowsMatrixConnection(): Boolean =
     transportMode.allowsInternet && !forceRelay && !torMode
 
-internal data class MatrixLine(
-    val id: String,
-    val sender: String,
-    val body: String,
-)
-
-internal data class MatrixHistory(
-    val lines: List<MatrixLine>,
-    val encryptedCount: Int,
-)
-
-/** An explicit, foreground Matrix Client-Server API session. Credentials stay in memory. */
+/**
+ * Foreground account and room discovery only. Message bodies belong to a
+ * Matrix E2EE client rather than this metadata session.
+ */
 internal class MatrixClient private constructor(
     private val origin: HttpUrl,
     private val token: String,
@@ -46,37 +38,6 @@ internal class MatrixClient private constructor(
         return (0 until rooms.length()).mapNotNull { index ->
             (rooms.opt(index) as? String)?.takeIf { validId(it, '!') }
         }.distinct().sorted().take(500)
-    }
-
-    suspend fun history(roomId: String): MatrixHistory {
-        require(validId(roomId, '!')) { "Invalid Matrix room ID." }
-        val url = endpoint("rooms", roomId, "messages").newBuilder()
-            .addQueryParameter("dir", "b")
-            .addQueryParameter("limit", "30")
-            .build()
-        val chunk = get(url).optJSONArray("chunk") ?: throw IOException("The homeserver did not return a timeline.")
-        var encrypted = 0
-        val lines = (0 until minOf(chunk.length(), 30)).mapNotNull { index ->
-            val event = chunk.optJSONObject(index) ?: return@mapNotNull null
-            when (event.optString("type")) {
-                "m.room.encrypted" -> {
-                    encrypted++
-                    null
-                }
-                "m.room.message" -> {
-                    val content = event.optJSONObject("content") ?: return@mapNotNull null
-                    val id = event.opt("event_id") as? String ?: return@mapNotNull null
-                    val sender = event.opt("sender") as? String ?: return@mapNotNull null
-                    val text = content.opt("body") as? String ?: return@mapNotNull null
-                    if (content.optString("msgtype") != "m.text" || !validId(id, '$') || !validId(sender, '@')) {
-                        return@mapNotNull null
-                    }
-                    MatrixLine(id, sender, text.take(4096))
-                }
-                else -> null
-            }
-        }.distinctBy { it.id }.asReversed()
-        return MatrixHistory(lines, encrypted)
     }
 
     private fun endpoint(vararg segments: String): HttpUrl =

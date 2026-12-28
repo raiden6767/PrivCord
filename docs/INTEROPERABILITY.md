@@ -53,7 +53,7 @@ BitChat connections in PrivCord currently support text and receipts. Files sent 
 
 ## Official BitChat compatibility
 
-The reference is the official BitChat source at [18cfe41](https://github.com/permissionlesstech/bitchat/tree/18cfe41e06418dd5aec1818c29a17c765a8dd5de). Android **Chats** opens on **PrivCord**. Saved BitChat contacts and Nearby BitChat are in the **BitChat** tab. **Matrix** has its own tab. Search keeps results within the selected network. Desktop has separate views and points to Android for BitChat. Android offers an initial read-only Matrix client. Desktop Matrix shows **Coming soon**.
+The reference is the official BitChat source at [18cfe41](https://github.com/permissionlesstech/bitchat/tree/18cfe41e06418dd5aec1818c29a17c765a8dd5de). Android **Chats** opens on **PrivCord**. Saved BitChat contacts and Nearby BitChat are in the **BitChat** tab. **Matrix** has its own tab. Search keeps results within the selected network. Desktop has separate views and points to Android for BitChat. Android offers an initial Matrix account and room connection. Desktop Matrix shows **Coming soon**.
 
 | Official BitChat feature | PrivCord status and acceptance |
 | --- | --- |
@@ -66,9 +66,11 @@ The reference is the official BitChat source at [18cfe41](https://github.com/per
 
 ### Android Matrix
 
-Open **Chats → Matrix**, enter an HTTPS Matrix homeserver URL and an access token, and tap **Connect**. The homeserver reports the signed-in account and joined room IDs. Open a room to read its recent plaintext text events. Encrypted events are counted separately. The session and access token live in memory while the tab is open. Leaving the tab, locking the app, or switching to an incompatible connection mode discards the session. The transport rejects credential-bearing URLs and redirects. It pauses while Offline Only, Bluetooth Only, Private Network, Tor, or Hide my IP is active.
+Open **Chats → Matrix**, enter an HTTPS Matrix homeserver URL and an access token, and tap **Connect**. The homeserver reports the signed-in account and joined room IDs. The session and access token live in memory while the tab is open. Leaving the tab, locking the app, or switching to an incompatible connection mode discards the session. The transport rejects credential-bearing URLs and redirects. It pauses while Offline Only, Bluetooth Only, Private Network, Tor, or Hide my IP is active.
 
-This first Android client is read-only. Sending, encrypted timelines, room names, room management, login discovery, and desktop support remain open. Local tests use a fake homeserver transport to check authentication, room and event parsing, plaintext/media separation, and connection policy.
+This first Android client requests account and room metadata. Matrix message access will use Matrix end-to-end encryption for both reading and sending. Room names, room management, login discovery, and desktop support remain open. Local tests use a fake homeserver transport to check authentication, joined room parsing, and connection policy.
+
+Official BitChat direct messages use Noise and group messages use BitChat's signed encrypted envelopes. That compatibility profile uses classical key agreement. PrivCord's native one-to-one sessions use the existing ML-KEM-768 and P-256 hybrid handshake. Public BitChat broadcasts are separately labeled as public.
 
 ### BitChat group-text payload
 
