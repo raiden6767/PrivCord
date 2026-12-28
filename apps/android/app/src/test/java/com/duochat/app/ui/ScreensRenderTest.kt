@@ -51,8 +51,12 @@ open class ScreensRenderTest {
     open val fontScale = 1.0f
 
     /** Shows [content] and lets a few frames run (without waiting for idle: some screens animate forever). */
-    private fun snapshot(scale: Float = fontScale, content: @Composable () -> Unit) {
-        compose.mainClock.autoAdvance = false
+    private fun snapshot(
+        scale: Float = fontScale,
+        autoAdvance: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
+        compose.mainClock.autoAdvance = autoAdvance
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) { content() }
@@ -348,14 +352,14 @@ open class ScreensRenderTest {
     fun bitChatGroupCreationConfirmsANameAndSelectedPeer() {
         val peer = "0123456789abcdef"
         var created: Pair<String, List<String>>? = null
-        snapshot {
+        // The dialog opens its own window and measures a lazy list on the first frame.
+        snapshot(autoAdvance = true) {
             DuoChatTheme(AppSettings(theme = "dark")) {
                 BitChatCreateGroupDialog(mapOf(peer to "Alice"), false, {}, { name, peers ->
                     created = name to peers
                 })
             }
         }
-        compose.mainClock.autoAdvance = true
         compose.onNodeWithText("Create group").assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performTextInput("Night route")
         compose.onNodeWithText("Create group").assertIsNotEnabled()
