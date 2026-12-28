@@ -47,6 +47,10 @@ jobs:
       - name: Reject incompatible options
         run: |
           set -euo pipefail
+          if [[ "$PUBLISH" == true && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Stable downloads can only be published from main."
+            exit 1
+          fi
           if [[ "$ANDROID_ONLY" = true && "$WINDOWS_ONLY" = true ]]; then
             echo "Choose one platform or neither to build both."
             exit 1

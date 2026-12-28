@@ -1,4 +1,18 @@
 {
+  "5656006": [
+    {
+      "title": "Add Android chat network settings",
+      "areas": ["android", "feature"],
+      "changed": "Choose which chat networks appear in Chats, configure a Donny provider, and browse public location channels by approximate area. Experimental BitChat includes nearby private chats and groups. Matrix can list joined rooms and show their reported encryption setting.",
+      "why": "Each network has its own settings and uses the connection and security features it supports."
+    },
+    {
+      "title": "Add private relay profiles and adaptive delivery",
+      "areas": ["android", "windows", "linux", "feature"],
+      "changed": "The app adds offline and battery-saving modes, more controls for queued transfers, and scoped Android accounts for pinned private relays.",
+      "why": "Devices can carry on with queued work after a route changes and keep private relay accounts separate from the public network."
+    }
+  ],
   "466ea9f": [
     {
       "title": "Recover from interrupted connections",
