@@ -94,8 +94,9 @@ internal class BatteryTest(private val context: Context) {
 
         fun mode(settings: AppSettings): String = when {
             settings.keepRunning -> "Always connected"
-            settings.pushDelivery -> "Push wake"
+            settings.pushWakeEnabled -> "Push wake"
             settings.periodicDelivery -> "Periodic checks"
+            settings.pushDelivery -> "Push wake paused"
             else -> "While app is open"
         }
 

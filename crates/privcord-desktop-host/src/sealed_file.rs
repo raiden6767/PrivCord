@@ -86,10 +86,23 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
     Ok(())
 }
 
-/// What was saved for `name`, or `None` if nothing was or it cannot be opened with `key`.
-pub fn read_blob(dir: &std::path::Path, key: &[u8; 32], name: &str) -> Option<String> {
-    let bytes = std::fs::read(blob_path(dir, name)?).ok()?;
-    String::from_utf8(open(key, &bytes)?).ok()
+/// Distinguish a missing setting from an unreadable one so callers can suspend network startup.
+pub fn read_blob(
+    dir: &std::path::Path,
+    key: Option<&[u8; 32]>,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let path = blob_path(dir, name).ok_or("unknown settings name")?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.to_string()),
+    };
+    let key = key.ok_or("the credential store is not available")?;
+    let bytes = open(key, &bytes).ok_or("could not open saved settings")?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -106,17 +119,28 @@ mod tests {
         let on_disk = std::fs::read(dir.path().join("settings.sealed")).unwrap();
         assert!(!on_disk.windows(5).any(|w| w == b"Asha "));
         assert!(!on_disk.windows(7).any(|w| w == b"hunter2"));
-        assert_eq!(read_blob(dir.path(), &key, "settings").unwrap(), text);
-        assert!(read_blob(dir.path(), &new_key().unwrap(), "settings").is_none());
+        assert_eq!(
+            read_blob(dir.path(), Some(&key), "settings")
+                .unwrap()
+                .as_deref(),
+            Some(text)
+        );
+        assert!(read_blob(dir.path(), Some(&new_key().unwrap()), "settings").is_err());
+        assert!(read_blob(dir.path(), None, "settings").is_err());
         assert!(
-            read_blob(dir.path(), &key, "network").is_none(),
+            read_blob(dir.path(), None, "network").unwrap().is_none(),
             "nothing saved yet"
         );
         assert!(write_blob(dir.path(), &key, "../escape", "x").is_err());
-        assert!(read_blob(dir.path(), &key, "../settings").is_none());
+        assert!(read_blob(dir.path(), Some(&key), "../settings").is_err());
         // Saved again: replaced whole, and no temporary file left beside it.
         write_blob(dir.path(), &key, "settings", "{}").unwrap();
-        assert_eq!(read_blob(dir.path(), &key, "settings").unwrap(), "{}");
+        assert_eq!(
+            read_blob(dir.path(), Some(&key), "settings")
+                .unwrap()
+                .as_deref(),
+            Some("{}")
+        );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 

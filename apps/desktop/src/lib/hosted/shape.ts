@@ -37,7 +37,7 @@ export type LinkStateJson =
   | { Reconnecting: { attempt: number } }
   | { Failed: { authentication: boolean } };
 export type PathKindJson = 'DirectLan' | 'DirectNat' | 'Relayed' | 'Bluetooth' | 'Unknown';
-export type DeliveryJson = 'Queued' | 'Sent' | 'Delivered' | 'Read' | 'Failed';
+export type DeliveryJson = 'Queued' | 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Expired' | 'Cancelled';
 
 export interface ContactJson {
   uid: string;
@@ -221,6 +221,8 @@ const DELIVERY: Record<DeliveryJson, DeliveryState> = {
   Delivered: 'DELIVERED',
   Read: 'READ',
   Failed: 'FAILED',
+  Expired: 'EXPIRED',
+  Cancelled: 'CANCELLED',
 };
 
 const short = (uid: string) => uid.slice(0, 6);

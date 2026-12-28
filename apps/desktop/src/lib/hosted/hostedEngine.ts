@@ -7,6 +7,8 @@ import { localScheduleTimes } from '../localScheduleTimes';
  * Same job as `RustChatEngine` on Android.
  */
 import {
+  allowsBluetoothTransport,
+  allowsInternetTransport,
   MAX_DIRECT_FILE_BYTES,
   MAX_FILE_BYTES,
   UPLOAD_SLICE_BYTES,
@@ -83,6 +85,7 @@ export function friendly(error: unknown): string {
     ['NotAdmin', 'Only the person who made the group can do that.'],
     ['BadFile', 'That file could not be sent.'],
     ['DiskFull', 'There is not enough free space on this device for a file this big.'],
+    ['OutboxFull', 'The outgoing queue is full. Let pending messages deliver, or cancel some before sending.'],
     ['WeakPassphrase', 'Use a longer passphrase (at least 12 characters).'],
     ['BackupUnreadable', 'That backup could not be opened. Check the passphrase and the file.'],
     ['BackupNotYours', 'That backup belongs to a different identity.'],
@@ -329,8 +332,9 @@ export class HostedChatEngine implements ChatEngineApi {
         this.offFocus = () => window.removeEventListener('focus', zone);
       }
       const network = this.deps.network();
+      await this.chatTool('battery_idle', '', String(network.transportMode === 'BATTERY_SAVER')).catch(() => undefined);
       await this.engine.call('set_store_forward', {
-        value: network.transportMode !== 'BLUETOOTH_ONLY' && (network.storeForward || network.torMode === true),
+        value: allowsInternetTransport(network.transportMode) && (network.storeForward || network.torMode === true),
       }).catch(() => undefined);
       // Private mode: files between your devices do not go over Tor (they wait for a direct local path).
       await this.engine.call('set_bulk_allowed', { allowed: this.deps.network().torMode !== true }).catch(() => undefined);
@@ -582,6 +586,14 @@ export class HostedChatEngine implements ChatEngineApi {
 
   async serverVerifyProof(key: string, nonce: string, sig: string): Promise<boolean> {
     return this.engine.call<boolean>('server_verify_proof', { key, nonce, sig }).catch(() => false);
+  }
+
+  async serverVerifyCapabilities(key: string, nonce: string, proof: string): Promise<boolean> {
+    return this.engine.call<boolean>('server_verify_capabilities', { key, nonce, proof }).catch(() => false);
+  }
+
+  async serverVerifyPrivateProfile(key: string, nonce: string, network: string, proof: string): Promise<string | null> {
+    return this.engine.call<string | null>('server_verify_private_profile', { key, nonce, network, proof }).catch(() => null);
   }
 
   async serverFingerprint(key: string): Promise<string> {
@@ -1056,14 +1068,15 @@ export class HostedChatEngine implements ChatEngineApi {
   reloadNetwork(): void {
     this.runtime?.reloadNetwork();
     const network = this.deps.network();
+    void this.chatTool('battery_idle', '', String(network.transportMode === 'BATTERY_SAVER')).catch(() => undefined);
     void this.engine.call('set_store_forward', {
-      value: network.transportMode !== 'BLUETOOTH_ONLY' && (network.storeForward || network.torMode === true),
+      value: allowsInternetTransport(network.transportMode) && (network.storeForward || network.torMode === true),
     }).catch(() => undefined);
   }
 
   enableStoreForward(): void {
-    if (this.deps.network().transportMode === 'BLUETOOTH_ONLY') {
-      this.say('Store-and-forward is unavailable in Bluetooth-only mode.');
+    if (!allowsInternetTransport(this.deps.network().transportMode)) {
+      this.say('Store-and-forward is unavailable in the current connection mode.');
       return;
     }
     this.deps.persistStoreForward();
@@ -1075,14 +1088,14 @@ export class HostedChatEngine implements ChatEngineApi {
 
   async bluetoothAvailable(): Promise<boolean> {
     const network = this.deps.network();
-    if (network.transportMode === 'INTERNET_ONLY') return false;
+    if (!allowsBluetoothTransport(network.transportMode)) return false;
     return (await this.runtime?.bluetoothAvailable()) ?? false;
   }
 
   async connectBluetooth(uid: string): Promise<void> {
     const network = this.deps.network();
-    if (network.transportMode === 'INTERNET_ONLY') {
-      throw new Error('Connection mode is set to Internet only.');
+    if (!allowsBluetoothTransport(network.transportMode)) {
+      throw new Error('Bluetooth is disabled by the current connection settings.');
     }
     if (!this.runtime) throw new Error('The engine is not ready yet.');
     if (!this.state.contacts.some((c) => c.uid === uid)) throw new Error('Add your friend first.');

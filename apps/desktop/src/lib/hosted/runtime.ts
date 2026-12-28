@@ -10,6 +10,9 @@
  *    repeated the moment the relays come online.
  */
 import {
+  allowsAutomaticBluetooth,
+  allowsBluetoothTransport,
+  allowsInternetTransport,
   classifyPath,
   decodeBlob,
   encodeBlob,
@@ -145,6 +148,7 @@ const PATH_NAMES: Record<string, PathName> = {
 export class HostedRuntime {
   private readonly links = new Map<string, Link>();
   private readonly hubs = new Map<string, RelayHub>();
+  private readonly mailboxes = new Set<string>();
   /** With the shell's relay sockets: whether they are online. */
   private nativeOnline = false;
   private readonly attempts = new Map<string, number>();
@@ -152,6 +156,7 @@ export class HostedRuntime {
   private readonly ble = new Map<string, BleLike>();
   private readonly manualBle = new WeakSet<BleLike>();
   private bleBusy = false;
+  private automaticBle?: { peer: string; link: BleLike };
   private readonly bleNext = new Map<string, { at: number; attempt: number }>();
   private readonly unsubscribe: (() => void)[] = [];
   private ownUid = '';
@@ -189,7 +194,7 @@ export class HostedRuntime {
    */
   private async listenOnOwnMailbox(uid: string): Promise<void> {
     const mailbox = await mailboxFor(uid);
-    if (!this.stopped && !this.hubs.has(mailbox)) this.subscribe(mailbox);
+    if (!this.stopped && uid === this.ownUid && !this.mailboxes.has(mailbox)) this.subscribe(mailbox);
   }
 
   private now(): number {
@@ -228,7 +233,7 @@ export class HostedRuntime {
     // Idempotent: the engine subscribes again whenever signaling comes back, and reopening a socket that is already open
     // would take it offline and start that over.
     await on('signal-subscribe', (p: { mailbox: string }) => {
-      if (!this.hubs.has(p.mailbox)) this.subscribe(p.mailbox);
+      if (!this.mailboxes.has(p.mailbox)) this.subscribe(p.mailbox);
     });
     await on('signal-unsubscribe', (p: { mailbox: string }) => this.unsubscribeMailbox(p.mailbox));
     await on('signal-put', (p: { mailbox: string; blob: string; kind: string; ttlSec: number }) => void this.put(p));
@@ -277,11 +282,13 @@ export class HostedRuntime {
     this.ble.clear();
     for (const hub of this.hubs.values()) hub.stop();
     this.hubs.clear();
+    this.mailboxes.clear();
   }
 
   /* ------------------------------------------------------------------ what the screens ask about */
 
   signalingStatus(): SignalingStatus {
+    if (!allowsInternetTransport(this.o.network().transportMode)) return 'idle';
     if (this.o.nativeSignaling) return this.nativeOnline ? 'online' : 'connecting';
     const states = [...this.hubs.values()].map((h) => h.status());
     if (states.includes('online')) return 'online';
@@ -306,7 +313,7 @@ export class HostedRuntime {
     const network = this.o.network();
     const rtcKey = JSON.stringify(this.o.rtcConfig());
     for (const [peer, link] of this.links) {
-      if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode ||
+      if (!allowsInternetTransport(network.transportMode) || network.torMode ||
           (network.forceRelay && !link.relayOnly)) {
         this.closeLink(peer, true);
       } else if (!link.transport.isOpen && !link.manual && link.rtcKey !== rtcKey) {
@@ -315,9 +322,16 @@ export class HostedRuntime {
         void this.o.engine.call('reset_dial_backoff', { peer }).catch(() => undefined);
       }
     }
-    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth) {
+    const search = this.automaticBle;
+    if (!allowsAutomaticBluetooth(network.transportMode) && search &&
+        !search.link.isOpen && this.ble.get(search.peer) === search.link) {
+      this.automaticBle = undefined;
+      this.ble.delete(search.peer);
+      search.link.close();
+    }
+    if (!allowsBluetoothTransport(network.transportMode) || !network.bluetooth) {
       for (const [peer, link] of [...this.ble]) {
-        if (network.transportMode !== 'INTERNET_ONLY' && this.manualBle.has(link)) continue;
+        if (allowsBluetoothTransport(network.transportMode) && this.manualBle.has(link)) continue;
         const wasOpen = link.isOpen;
         this.ble.delete(peer);
         link.close();
@@ -330,7 +344,7 @@ export class HostedRuntime {
     }
     // With the shell's sockets, saving the settings already handed them over (network.ts).
     if (this.o.nativeSignaling) return;
-    for (const mailbox of [...this.hubs.keys()]) this.subscribe(mailbox);
+    for (const mailbox of this.mailboxes) this.subscribe(mailbox);
   }
 
   isOpen(uid: string): boolean {
@@ -348,7 +362,7 @@ export class HostedRuntime {
   async connectBluetooth(peer: string, manual = true): Promise<void> {
     const network = this.o.network();
     if (this.stopped) throw new Error('The engine is not ready yet.');
-    if (network.transportMode === 'INTERNET_ONLY' || (!manual && !network.bluetooth)) {
+    if (!allowsBluetoothTransport(network.transportMode) || (!manual && (!network.bluetooth || !allowsAutomaticBluetooth(network.transportMode)))) {
       throw new Error('Bluetooth is disabled by the current connection settings.');
     }
     if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
@@ -361,12 +375,13 @@ export class HostedRuntime {
     let inbound = Promise.resolve();
     const eligible = () => {
       const current = this.o.network();
-      return !this.stopped && current.transportMode !== 'INTERNET_ONLY' &&
-        (manual || current.bluetooth) && !this.isOpen(peer) && !this.links.get(peer)?.manual;
+      return !this.stopped && allowsBluetoothTransport(current.transportMode) &&
+        (manual || (current.bluetooth && allowsAutomaticBluetooth(current.transportMode))) && !this.isOpen(peer) && !this.links.get(peer)?.manual;
     };
     const handlers: BleHandlers = {
       onOpen: () => {
         if (!link) return;
+        if (this.automaticBle?.link === link) this.automaticBle = undefined;
         if (this.ble.get(peer) !== link || !eligible()) {
           if (this.ble.get(peer) === link) this.ble.delete(peer);
           link.close();
@@ -388,6 +403,7 @@ export class HostedRuntime {
         this.o.changed();
       },
       onClose: () => {
+        if (this.automaticBle?.link === link) this.automaticBle = undefined;
         if (this.ble.get(peer) !== link) return;
         this.ble.delete(peer);
         diag('ble', 'nearby link closed');
@@ -419,9 +435,11 @@ export class HostedRuntime {
       if (!eligible()) throw new Error('Bluetooth search was cancelled.');
       if (manual) this.manualBle.add(link);
       this.ble.set(peer, link);
+      if (!manual) this.automaticBle = { peer, link };
       await link.connect(Uint8Array.from(secretHex.match(/../g) ?? [], (h) => Number.parseInt(h, 16)));
     } catch (error) {
       diag('ble', 'nearby search ended without a link', `manual=${manual}`);
+      if (this.automaticBle?.link === link) this.automaticBle = undefined;
       if (this.ble.get(peer) === link) this.ble.delete(peer);
       link?.close();
       throw error;
@@ -433,7 +451,7 @@ export class HostedRuntime {
   /** The engine asked for a dial: try Bluetooth too (one search at a time, backing off), as the old engine did. */
   private maybeBluetooth(peer: string): void {
     const network = this.o.network();
-    if (network.transportMode === 'INTERNET_ONLY' || !network.bluetooth || this.bleBusy || this.ble.get(peer)?.isOpen || this.isOpen(peer)) return;
+    if (!allowsAutomaticBluetooth(network.transportMode) || !network.bluetooth || this.bleBusy || this.ble.get(peer)?.isOpen || this.isOpen(peer)) return;
     const now = this.now();
     if (this.ble.size || this.links.get(peer)?.manual) return;
     const next = this.bleNext.get(peer) ?? { at: 0, attempt: 0 };
@@ -672,8 +690,8 @@ export class HostedRuntime {
   private async dial(peer: string, initiator: boolean): Promise<void> {
     if (this.stopped) return;
     const network = this.o.network();
-    if (network.transportMode !== 'INTERNET_ONLY') this.maybeBluetooth(peer);
-    if (network.transportMode === 'BLUETOOTH_ONLY' || network.torMode) return; // radio-only or private mode: never start WebRTC
+    if (allowsBluetoothTransport(network.transportMode)) this.maybeBluetooth(peer);
+    if (!allowsInternetTransport(network.transportMode) || network.torMode) return; // local-only or private mode: never start WebRTC
     if (this.isOpen(peer) || this.ble.get(peer)?.isOpen) return;
     const waiting = this.links.get(peer);
     if (waiting?.manual && !waiting.transport.isOpen) return; // a code is out: leave it alone
@@ -700,8 +718,8 @@ export class HostedRuntime {
     // Private mode: a WebRTC connection would go around Tor and show our address, so there are none.
     if (this.ble.get(peer)?.isOpen) throw new Error('This friend is already connected over Bluetooth.');
     if (this.o.network().torMode) throw new Error('Direct connections are off in private mode (Tor).');
-    if (this.o.network().transportMode === 'BLUETOOTH_ONLY') {
-      throw new Error('WebRTC is off in Bluetooth-only mode. Connect over Bluetooth while nearby.');
+    if (!allowsInternetTransport(this.o.network().transportMode)) {
+      throw new Error('WebRTC is disabled by the current connection mode.');
     }
     // An open link being replaced (the friend dialled again after their side dropped) is reported down: otherwise the
     // engine kept sending its session's frames into the new, still-negotiating link, which then failed, and was never
@@ -757,7 +775,7 @@ export class HostedRuntime {
   private async onSignal(peer: string, kind: string, sdp: string | null): Promise<void> {
     this.heard.add(peer);
     const network = this.o.network();
-    if (network.torMode || network.transportMode === 'BLUETOOTH_ONLY') return; // direct connections are disabled by this policy
+    if (network.torMode || !allowsInternetTransport(network.transportMode)) return; // direct connections are disabled by this policy
     if (this.ble.get(peer)?.isOpen) return;
     const manual = this.links.get(peer);
     if (manual?.manual) return;
@@ -980,17 +998,26 @@ export class HostedRuntime {
   /* ------------------------------------------------------------------ relay sockets (one hub per mailbox) */
 
   private subscribe(mailbox: string): void {
+    if (this.o.nativeSignaling) return;
+    this.mailboxes.add(mailbox);
     this.hubs.get(mailbox)?.stop();
+    this.hubs.delete(mailbox);
     const net = this.o.network();
+    if (!allowsInternetTransport(net.transportMode)) return;
     const hub = this.o.createHub?.(net);
     // In the app the relay sockets are the native Rust worker's; there is no page-side fallback any more.
     if (!hub) return;
     this.hubs.set(mailbox, hub);
-    hub.start(mailbox, (blob) => void this.o.engine.signalBlob(mailbox, encodeBlob(blob as never)).catch(() => undefined));
+    hub.start(mailbox, (blob) => {
+      if (this.hubs.get(mailbox) === hub && allowsInternetTransport(this.o.network().transportMode)) {
+        void this.o.engine.signalBlob(mailbox, encodeBlob(blob as never)).catch(() => undefined);
+      }
+    });
     this.o.changed();
   }
 
   private unsubscribeMailbox(mailbox: string): void {
+    this.mailboxes.delete(mailbox);
     this.hubs.get(mailbox)?.stop();
     this.hubs.delete(mailbox);
   }
@@ -1001,12 +1028,12 @@ export class HostedRuntime {
     if (!blob) return;
     const deadline = this.now() + PUT_WAIT_MS;
     const opts = { kind: p.kind === 'stored' ? ('msg' as const) : ('sig' as const), ttlSec: p.ttlSec };
-    while (!this.stopped && this.now() < deadline) {
+    while (!this.stopped && allowsInternetTransport(this.o.network().transportMode) && this.now() < deadline) {
       const preferred = this.hubs.get(p.mailbox);
       // A publish is addressed to the requested mailbox regardless of which configured relay hub carries it.
       const hubs = [...new Set([preferred, ...this.hubs.values()])];
       for (const hub of hubs) {
-        if (this.stopped || this.now() >= deadline) return;
+        if (this.stopped || !allowsInternetTransport(this.o.network().transportMode) || this.now() >= deadline) return;
         if (!hub || hub.status() !== 'online') continue;
         try {
           await hub.put(p.mailbox, blob as never, opts);

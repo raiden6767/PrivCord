@@ -145,17 +145,21 @@ fn saved_network_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 }
 
 fn apply_network(app: &AppHandle, saved: &Value) {
-    let network = saved.get("network").and_then(Value::as_str).unwrap_or("{}");
+    let network = saved.get("network").and_then(Value::as_str).unwrap_or("");
     let config = NetworkConfig::parse(Some(network));
-    let lan_enabled = !crate::tor_active() && config.transport_mode != TransportMode::BluetoothOnly;
+    crate::updater::apply_network_policy(&config);
+    let tor = crate::tor_active();
+    native(app).configure(network, tor.then(|| crate::TOR_PROXY.to_owned()));
     if let Some(host) = host_of(app) {
-        let _ = host.set_lan_enabled(lan_enabled);
-    }
-    let socks = crate::tor_active().then(|| crate::TOR_PROXY.to_owned());
-    if config.transport_mode == TransportMode::BluetoothOnly {
-        native(app).configure(r#"{"signaling":[]}"#, socks);
-    } else {
-        native(app).configure(network, socks);
+        let _ = host.set_lan_enabled(!tor && config.transport_mode.allows_lan());
+        let _ = host.invoke(
+            "chat_tool",
+            &json!({
+                "action": "battery_idle",
+                "id": "",
+                "value": (config.transport_mode == TransportMode::BatterySaver).to_string(),
+            }),
+        );
     }
 }
 
@@ -218,10 +222,8 @@ fn network_file_key(create: bool) -> Option<[u8; 32]> {
 /// What the page keeps as settings ("settings", "network"), saved encrypted so nothing of them sits on disk as plain text.
 #[tauri::command]
 pub fn settings_get(app: AppHandle, name: String) -> Result<Option<String>, String> {
-    let (Some(dir), Some(key)) = (app.path().app_data_dir().ok(), network_file_key(false)) else {
-        return Ok(None);
-    };
-    Ok(sealed_file::read_blob(&dir, &key, &name))
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    sealed_file::read_blob(&dir, network_file_key(false).as_ref(), &name)
 }
 
 #[tauri::command]
@@ -575,9 +577,21 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
     if let Some(saved) = saved_network(&app_for_network)
         .filter(|s| s.get("base_only").and_then(Value::as_bool) == Some(true))
     {
-        apply_network(&app_for_network, &saved);
-    } else if let Some(host) = host_of(&app_for_network) {
-        let _ = host.set_lan_enabled(!crate::tor_active());
+        let cached_mode =
+            NetworkConfig::parse(saved.get("network").and_then(Value::as_str)).transport_mode;
+        let settings = settings_get(app_for_network.clone(), "network".to_owned());
+        let matches_settings = match settings {
+            Ok(Some(raw)) => NetworkConfig::parse(Some(&raw)).transport_mode == cached_mode,
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        if matches_settings {
+            apply_network(&app_for_network, &saved);
+        } else {
+            apply_network(&app_for_network, &json!({ "network": "" }));
+        }
+    } else {
+        apply_network(&app_for_network, &json!({ "network": "" }));
     }
     Ok(())
 }
@@ -586,6 +600,7 @@ pub async fn engine_start(app: AppHandle, state: State<'_, EngineState>) -> Resu
 /// off the UI thread.
 #[tauri::command]
 pub async fn engine_invoke(
+    app: AppHandle,
     state: State<'_, EngineState>,
     command: String,
     args: Value,
@@ -603,7 +618,22 @@ pub async fn engine_invoke(
             _ => {}
         }
     }
-    tauri::async_runtime::spawn_blocking(move || host.invoke(&command, &args))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut response = host.invoke(&command, &args)?;
+        if command == "self_test" {
+            if let Some(tests) = response.as_array_mut() {
+                let outcome = app.path().app_cache_dir()
+                    .map_err(|_| "Could not locate the diagnostics cache.")
+                    .and_then(|path| crate::profile_keyring::run_probe(&path));
+                tests.push(json!({
+                    "name": "Private profile storage",
+                    "ok": outcome.is_ok(),
+                    "detail": outcome.err().unwrap_or("Separate profile identities and queues reopened."),
+                }));
+            }
+        }
+        Ok(response)
+    })
         .await
         .map_err(|e| e.to_string())?
 }

@@ -212,6 +212,7 @@ fun ChatScreen(
     val isSelf = conversationId == state.uid
     val title = if (isSelf) "Saved messages" else friend?.name ?: group?.name ?: channel?.let { "# ${it.name}" } ?: "Chat"
     val messages = state.messages[conversationId].orEmpty()
+    val context = LocalContext.current
     val canWrite = state.phase == EnginePhase.READY && (isSelf || friend != null || group?.iAmMember == true || channel != null)
     var menuOpen by remember { mutableStateOf(false) }
     var clearConfirm by remember { mutableStateOf(false) }
@@ -549,6 +550,16 @@ fun ChatScreen(
                 onRetry = onRetry,
                 onReply = { replyingTo = it },
                 onDelete = onDeleteMessage,
+                onCancelQueued = if (queueChatTool != null && !isSelf && channel == null) { id, file ->
+                    queueChatTool(if (file) "stop_file_send" else "cancel_queued_send", id, "") { result ->
+                        val message = when {
+                            result.isFailure -> "Could not cancel the send. Try again."
+                            result.getOrNull() != "true" -> "That send can no longer be cancelled."
+                            else -> null
+                        }
+                        if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                } else null,
                 earlier = state.earlier[conversationId] ?: 0,
                 onLoadEarlier = onLoadEarlier,
                 onDetails = { detailsId = it.messageId },
@@ -628,6 +639,7 @@ private fun MessageList(
     onRetry: (String) -> Unit,
     onReply: (ChatMessage) -> Unit,
     onDelete: (String, Boolean) -> Unit,
+    onCancelQueued: ((String, Boolean) -> Unit)?,
     onDetails: (ChatMessage) -> Unit = {},
     onReact: (String, String) -> Unit,
     loadFile: suspend (String) -> Pair<FileMeta, ByteArray>?,
@@ -765,6 +777,7 @@ private fun MessageList(
                         onRetry = onRetry,
                         onReply = onReply,
                         onDelete = onDelete,
+                        onCancelQueued = onCancelQueued,
                         onDetails = onDetails,
                         onReact = onReact,
                         selfUid = selfUid,
@@ -844,6 +857,7 @@ private fun MessageBubble(
     onRetry: (String) -> Unit,
     onReply: (ChatMessage) -> Unit,
     onDelete: (String, Boolean) -> Unit,
+    onCancelQueued: ((String, Boolean) -> Unit)?,
     onDetails: (ChatMessage) -> Unit = {},
     onReact: (String, String) -> Unit,
     selfUid: String,
@@ -990,7 +1004,7 @@ private fun MessageBubble(
         Box(Modifier.weight(1f, fill = false).padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp)) {
             // Incoming bubbles must stand out from the background: on a light theme the background is grey, so they are white.
             val incoming = MaterialTheme.colorScheme.surfaceContainerHigh
-            val failed = message.deliveryState == DeliveryState.FAILED
+            val failed = message.deliveryState.offersManualRetry
             // A message of one to three emoji and nothing else is drawn large with no bubble; only its time stays in a small pill.
             val emojis = if (message.type == MessageType.TEXT && !message.deleted && !failed && message.replyTo == null && !message.mentionsMe) emojiOnlyCount(message.text) else 0
             // A message that failed is not "yours yet": it drops the plum for the error tone, with words saying so.
@@ -1104,13 +1118,18 @@ private fun MessageBubble(
                             DeliveryIndicator(message.deliveryState, pillColor) { onRetry(message.messageId) }
                         }
                     }
-                    if (own && message.deliveryState == DeliveryState.FAILED) {
+                    if (own && failed) {
+                        val retryLabel = when (message.deliveryState) {
+                            DeliveryState.EXPIRED -> "Expired · Retry"
+                            DeliveryState.CANCELLED -> "Stopped · Retry"
+                            else -> "Not delivered · Retry"
+                        }
                         // A full-size target: the small status icon alone is too small to tap reliably.
                         TextButton(
                             onClick = { onRetry(message.messageId) },
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = bodyColor),
                             modifier = Modifier.align(Alignment.End),
-                        ) { Text("Not delivered · Retry", style = MaterialTheme.typography.labelLarge) }
+                        ) { Text(retryLabel, style = MaterialTheme.typography.labelLarge) }
                     }
                     if (own && message.deliveryState == DeliveryState.FAILED && (message.file?.size ?: 0) > MAX_FILE_BYTES) {
                         Text(
@@ -1144,6 +1163,14 @@ private fun MessageBubble(
                 if (own && showDelivery && !message.deleted) DropdownMenuItem(
                     text = { Text("Delivery details") },
                     onClick = { menuOpen = false; onDetails(message) },
+                )
+                if (onCancelQueued != null && own && !message.deleted &&
+                    ((message.type == MessageType.TEXT && message.deliveryState == DeliveryState.QUEUED) ||
+                        (message.type == MessageType.FILE &&
+                            (message.deliveryState == DeliveryState.QUEUED || message.deliveryState == DeliveryState.SENT)))
+                ) DropdownMenuItem(
+                    text = { Text(if (message.type == MessageType.FILE) "Stop sending file" else "Cancel and remove queued send") },
+                    onClick = { menuOpen = false; onCancelQueued(message.messageId, message.type == MessageType.FILE) },
                 )
                 if (!message.deleted) DropdownMenuItem(
                     text = { Text("Delete for me") },
@@ -1489,17 +1516,19 @@ private fun DeliveryIndicator(state: DeliveryState, ink: Color, onRetry: () -> U
         DeliveryState.DELIVERED -> "Delivered to at least one of their devices"
         DeliveryState.READ -> "Read on at least one of their devices"
         DeliveryState.FAILED -> "Not delivered. Tap to retry."
+        DeliveryState.EXPIRED -> "Delivery window expired. Tap to retry."
+        DeliveryState.CANCELLED -> "Sending stopped. Tap to retry."
     }
     val icon = when (state) {
         DeliveryState.QUEUED -> Icons.Filled.Schedule
-        DeliveryState.FAILED -> Icons.Filled.ErrorOutline
+        DeliveryState.FAILED, DeliveryState.EXPIRED, DeliveryState.CANCELLED -> Icons.Filled.ErrorOutline
         DeliveryState.READ -> Icons.Filled.DoneAll
         else -> Icons.Filled.Check
     }
     Icon(
         icon, contentDescription = label, tint = ink,
         modifier = Modifier.clickable {
-            if (state == DeliveryState.FAILED) onRetry()
+            if (state.offersManualRetry) onRetry()
             else Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
         }.padding(5.dp).size(16.dp),
     )
@@ -2119,7 +2148,7 @@ private fun Composer(
 
 /** The round primary button at the end of the composer (send, record). */
 @Composable
-private fun RoundAction(onClick: () -> Unit, enabled: Boolean, description: String, content: @Composable () -> Unit) {
+internal fun RoundAction(onClick: () -> Unit, enabled: Boolean, description: String, content: @Composable () -> Unit) {
     val container by androidx.compose.animation.animateColorAsState(
         if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, label = "action",
     )

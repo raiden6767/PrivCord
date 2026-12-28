@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_NETWORK_CONFIG, deriveIdentityFromPhrase, uidFromKeys, type SealedBlob } from '@duochat/protocol';
+import { DEFAULT_NETWORK_CONFIG, deriveIdentityFromPhrase, uidFromKeys, type NetworkConfig, type SealedBlob } from '@duochat/protocol';
 import { legacySecretsHex } from './legacyIdentity';
 import type { EngineBridge } from '../engineBridge';
 import type { PeerTransportHandlers } from '../p2p';
@@ -93,6 +93,7 @@ class Wire {
 }
 class FakeLink implements LinkTransport {
   isOpen = false;
+  private closed = false;
   candidates = { host: 1, srflx: 0, relay: 0 };
   iceState: string | null = 'connected';
   private remote: FakeLink | null = null;
@@ -109,16 +110,18 @@ class FakeLink implements LinkTransport {
     if (!offerer) throw new Error('unknown offer');
     this.remote = offerer;
     offerer.remote = this;
-    setTimeout(() => {
-      this.isOpen = true;
-      offerer.isOpen = true;
-      this.handlers.onOpen();
-      offerer.handlers.onOpen();
-    }, 5);
     return `v=0\r\no=- 3 4 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=fake-answer\r\n`;
   }
   async applyAnswer() {
-    // The link opens when the answerer accepted.
+    const answerer = this.remote;
+    if (!answerer || this.closed || answerer.closed) return;
+    setTimeout(() => {
+      if (this.closed || answerer.closed) return;
+      this.isOpen = true;
+      answerer.isOpen = true;
+      answerer.handlers.onOpen();
+      this.handlers.onOpen();
+    }, 5);
   }
   sendText(text: string) {
     if (!this.isOpen || !this.remote) return false;
@@ -133,6 +136,7 @@ class FakeLink implements LinkTransport {
     return null;
   }
   close() {
+    this.closed = true;
     this.isOpen = false;
   }
 }
@@ -193,6 +197,7 @@ interface Options {
   relay: boolean;
   /** Give each side a real identity (from a recovery phrase), so manual connection codes can be made. */
   withIdentity?: boolean;
+  network?: NetworkConfig;
 }
 
 async function makeSides(opts: Options) {
@@ -218,7 +223,7 @@ async function makeSides(opts: Options) {
     const notifications: string[] = [];
     const engine = new HostedChatEngine({
       bridge,
-      network: () => DEFAULT_NETWORK_CONFIG,
+      network: () => opts.network ?? DEFAULT_NETWORK_CONFIG,
       rtcConfig: () => ({}),
       ownName: () => name,
       onNotify: (message) => notifications.push(message.text),
@@ -336,6 +341,36 @@ describe.skipIf(!present)('hosted engine end to end (real Rust engine, in-memory
         ann.engine.getState().contacts[0]?.conn === 'connected' && bob.engine.getState().contacts[0]?.conn === 'connected');
       expect((await ann.engine.send(bobUid, 'by hand')).ok).toBe(true);
       await until('bob has it', () => bob.engine.getState().messages[annUid]?.some((m) => m.text === 'by hand'));
+    } finally {
+      stop();
+    }
+  }, 60_000);
+
+  it('delivers a queued message once over Bluetooth after pausing an internet link', async () => {
+    const network: NetworkConfig = { ...DEFAULT_NETWORK_CONFIG, bluetooth: false };
+    const { sides, stop } = await makeSides({ relay: true, network });
+    const [ann, bob] = sides as [(typeof sides)[number], (typeof sides)[number]];
+    try {
+      const { annUid, bobUid } = await befriend(ann.engine, bob.engine);
+      await until('internet session connected', () =>
+        ann.engine.getState().contacts[0]?.conn === 'connected' &&
+        bob.engine.getState().contacts[0]?.conn === 'connected');
+
+      network.transportMode = 'OFFLINE_ONLY';
+      ann.engine.reloadNetwork();
+      bob.engine.reloadNetwork();
+      await until('internet session ended', () =>
+        ann.engine.getState().contacts[0]?.conn !== 'connected' &&
+        bob.engine.getState().contacts[0]?.conn !== 'connected');
+      expect((await ann.engine.send(bobUid, 'queued during the switch')).ok).toBe(true);
+      expect(bob.engine.getState().messages[annUid] ?? []).toHaveLength(0);
+
+      await Promise.all([ann.engine.connectBluetooth(bobUid), bob.engine.connectBluetooth(annUid)]);
+      await until('queued message acknowledged on BLE', () =>
+        ann.engine.getState().contacts[0]?.path?.kind === 'bluetooth' &&
+        (ann.engine.getState().messages[bobUid] ?? []).some((m) =>
+          m.text === 'queued during the switch' && ['DELIVERED', 'READ'].includes(m.tick ?? '')));
+      expect(bob.engine.getState().messages[annUid]?.map((m) => m.text)).toEqual(['queued during the switch']);
     } finally {
       stop();
     }

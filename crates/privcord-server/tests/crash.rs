@@ -129,6 +129,30 @@ impl Proc {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn service_stop_signal_allows_the_server_to_exit_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut proc = Proc::start(dir.path());
+    let sent = Command::new("kill")
+        .args(["-TERM", &proc.child.id().to_string()])
+        .status();
+    if !sent.is_ok_and(|status| status.success()) {
+        proc.kill();
+        panic!("could not send SIGTERM to the server");
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = proc.child.try_wait().unwrap() {
+            assert!(status.success(), "server exited with {status}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    proc.kill();
+    panic!("server did not exit after SIGTERM");
+}
+
 async fn present(url: &str, ids: &[String]) -> std::collections::HashSet<String> {
     let mut c = C::open(url).await;
     let mut found = std::collections::HashSet::new();

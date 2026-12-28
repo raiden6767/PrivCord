@@ -1437,6 +1437,18 @@ fn after_a_link_offline_messages_are_sealed_post_quantum_to_one_time_keys_and_v1
     let alice = privcord_crypto::identity::Identity::from_stored(&stored).unwrap();
     let bob_card =
         privcord_crypto::card::ContactCard::decode(&b.core.own_card(None).unwrap()).unwrap();
+    let mailbox = privcord_crypto::seal::mailbox_for(b.uid.as_str());
+    let recovery = privcord_crypto::seal::seal(
+        &alice,
+        &b.uid,
+        &bob_card.card.dh,
+        &serde_json::json!({ "t": "hello" }),
+        &mut SeededEntropy::new("legacy bootstrap"),
+    )
+    .unwrap();
+    b.core.signal_blob(&mailbox, &recovery.encode());
+    b = restart(b, "bob restarted after bootstrap");
+
     let old = privcord_crypto::seal::seal(
         &alice,
         &b.uid,
@@ -1445,10 +1457,7 @@ fn after_a_link_offline_messages_are_sealed_post_quantum_to_one_time_keys_and_v1
         &mut privcord_crypto::rng::SeededEntropy::new("v1"),
     )
     .unwrap();
-    b.core.signal_blob(
-        &privcord_crypto::seal::mailbox_for(b.uid.as_str()),
-        &old.encode(),
-    );
+    b.core.signal_blob(&mailbox, &old.encode());
     assert!(
         b.core
             .snapshot()
@@ -1458,6 +1467,40 @@ fn after_a_link_offline_messages_are_sealed_post_quantum_to_one_time_keys_and_v1
             .all(|m| m.text != "v1 attempt"),
         "the downgrade is refused"
     );
+
+    b.core.repair_contact(&a.uid).unwrap();
+    b.core.set_store_forward(true).unwrap();
+    b.core
+        .send_message(&a.uid, "wait for hybrid keys", None)
+        .unwrap();
+    b.core.tick();
+    let bob = privcord_crypto::devices::AccountKeys::new(
+        b.uid.clone(),
+        bob_card.card.sign,
+        bob_card.card.dh,
+        None,
+    );
+    let bootstrap: Vec<_> = put_blobs(&b)
+        .iter()
+        .filter_map(|(_, blob, _)| SealedBlob::decode(blob))
+        .filter_map(|blob| privcord_crypto::seal::open(&blob, &a.uid, &alice, &bob))
+        .collect();
+    assert!(bootstrap
+        .iter()
+        .any(|control| control.payload["t"] == "keys"));
+    assert!(bootstrap
+        .iter()
+        .all(|control| control.payload["t"] != "msg"));
+
+    a.transport.drain_signals();
+    connect(&mut a, &mut b);
+    assert!(a
+        .core
+        .snapshot()
+        .messages
+        .into_iter()
+        .flat_map(|(_, messages)| messages)
+        .any(|m| m.text == "wait for hybrid keys"));
 }
 
 #[test]

@@ -181,8 +181,10 @@ pub struct PqChannel {
     own_uid: String,
     peer_uid: String,
     peer_sign: PublicJwk,
-    ephemeral: SecretKey,
-    kem: KemKeyPair,
+    /// Private handshake keys are dropped as soon as the directional keys are derived.
+    ephemeral: Option<(SecretKey, KemKeyPair)>,
+    own_epk: PublicJwk,
+    own_kem: String,
     nonce: String,
     own_payload: Vec<u8>,
     /// Their signed hello, once checked: (signed payload, P-256 key, ML-KEM key).
@@ -218,19 +220,16 @@ impl PqChannel {
         let ephemeral = random_secret_key(entropy)?;
         let kem = KemKeyPair::generate(entropy)?;
         let nonce = codec::encode(&random_array::<16>(entropy)?);
-        let own_payload = hello_payload(
-            own_uid,
-            peer_uid,
-            &jwk_of(&ephemeral.public_key()),
-            kem.public(),
-            &nonce,
-        )?;
+        let own_epk = jwk_of(&ephemeral.public_key());
+        let own_payload = hello_payload(own_uid, peer_uid, &own_epk, kem.public(), &nonce)?;
+        let own_kem = codec::encode(kem.public());
         Ok(Self {
             own_uid: own_uid.to_owned(),
             peer_uid: peer_uid.to_owned(),
             peer_sign,
-            ephemeral,
-            kem,
+            ephemeral: Some((ephemeral, kem)),
+            own_epk,
+            own_kem,
             nonce,
             own_payload,
             peer: None,
@@ -257,8 +256,8 @@ impl PqChannel {
     /// Our signed hello.
     pub fn hello(&self, identity: &Identity) -> PqHello {
         PqHello {
-            epk: jwk_of(&self.ephemeral.public_key()),
-            kem: codec::encode(self.kem.public()),
+            epk: self.own_epk.clone(),
+            kem: self.own_kem.clone(),
             nonce: self.nonce.clone(),
             sig: codec::encode(&identity.sign_message(&self.own_payload)),
         }
@@ -307,7 +306,8 @@ impl PqChannel {
         let ct = codec::decode(&frame.ct)
             .filter(|c| c.len() == KEM_CIPHERTEXT_BYTES)
             .ok_or(ChannelError::BadHandshake)?;
-        let ss = self.kem.decapsulate(&ct)?;
+        let (_, kem) = self.ephemeral.as_ref().ok_or(ChannelError::BadHandshake)?;
+        let ss = kem.decapsulate(&ct)?;
         self.got = Some((ct, ss));
         self.finish()
     }
@@ -320,7 +320,8 @@ impl PqChannel {
             return Ok(());
         };
         let peer_key = public_key_from_jwk(peer_epk).map_err(|_| ChannelError::BadHandshake)?;
-        let shared = diffie_hellman(self.ephemeral.to_nonzero_scalar(), peer_key.as_affine());
+        let (ephemeral, _) = self.ephemeral.as_ref().ok_or(ChannelError::BadHandshake)?;
+        let shared = diffie_hellman(ephemeral.to_nonzero_scalar(), peer_key.as_affine());
         let low_is_me = cmp_utf16(&self.own_uid, &self.peer_uid).is_lt();
         // Everything in an order both sides agree on: the lower uid's parts first.
         let (pay_low, pay_high) = if low_is_me {
@@ -386,7 +387,8 @@ impl PqChannel {
             key: recv,
             index: 0,
         });
-        // The ML-KEM secrets and ciphertexts are no longer needed.
+        // The ephemeral private keys and ML-KEM shared secrets are no longer needed.
+        self.ephemeral = None;
         self.sent = None;
         self.got = None;
         self.done = true;
@@ -477,6 +479,7 @@ mod tests {
         cb.on_kem(&PqKem::from_value(&ka.to_value()).unwrap())
             .unwrap();
         assert!(ca.ready() && cb.ready());
+        assert!(ca.ephemeral.is_none() && cb.ephemeral.is_none());
     }
 
     #[test]
@@ -494,6 +497,27 @@ mod tests {
             let back = cb.encrypt(&m).unwrap();
             assert_eq!(ca.decrypt(&back).unwrap(), m);
         }
+    }
+
+    #[test]
+    fn a_fresh_hybrid_session_uses_different_frame_keys_for_the_same_identities() {
+        let (mut ca, mut cb, a, b) = pair();
+        connect(&mut ca, &mut cb, &a, &b);
+        let plain = json!({ "kind": "message", "text": "same payload" });
+        let previous = ca.encrypt(&plain).unwrap();
+
+        let mut entropy = SeededEntropy::new("new session");
+        let (au, bu) = (a.uid().unwrap(), b.uid().unwrap());
+        let mut ca =
+            PqChannel::new(au.as_str(), bu.as_str(), b.sign_public(), &mut entropy).unwrap();
+        let mut cb =
+            PqChannel::new(bu.as_str(), au.as_str(), a.sign_public(), &mut entropy).unwrap();
+        connect(&mut ca, &mut cb, &a, &b);
+        let current = ca.encrypt(&plain).unwrap();
+        assert_eq!(previous.n, current.n);
+        assert_ne!(previous.ct, current.ct);
+        assert!(cb.decrypt(&previous).is_err());
+        assert_eq!(cb.decrypt(&current).unwrap(), plain);
     }
 
     #[test]

@@ -42,7 +42,69 @@ fn outbox(id: &str) -> OutboxEntry {
         recipient: uid("bob"),
         attempts: 0,
         next_try_ms: 5,
+        expires_at_ms: Some(100),
+        can_cancel_group_send: true,
     }
+}
+
+#[test]
+fn staged_and_committed_attachments_share_one_durable_capacity() {
+    use privcord_domain::limits::{MAX_FILE_BYTES, MAX_STORED_FILE_BYTES};
+    use privcord_ports::StoredFile;
+    use std::sync::{Arc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("files.db");
+    let db = Arc::new(SqliteStorage::open(&path).unwrap());
+    let other = Arc::new(SqliteStorage::open(&path).unwrap());
+    let file_size = MAX_FILE_BYTES as u64;
+    for n in 0..4 {
+        db.part_write(&mid(&format!("existing-{n}")), file_size, 0, b"x")
+            .unwrap();
+    }
+    let room = MAX_STORED_FILE_BYTES - 4 * file_size;
+    let barrier = Arc::new(Barrier::new(2));
+    let contender = |store: Arc<SqliteStorage>, name| {
+        let barrier = Arc::clone(&barrier);
+        std::thread::spawn(move || {
+            let id = mid(name);
+            barrier.wait();
+            store.part_write(&id, room, 0, b"y")
+        })
+    };
+    let a = contender(Arc::clone(&db), "a");
+    let b = contender(Arc::clone(&other), "b");
+    let (winner, loser) = match (a.join().unwrap(), b.join().unwrap()) {
+        (Ok(()), Err(StorageError::Full)) => (mid("a"), mid("b")),
+        (Err(StorageError::Full), Ok(())) => (mid("b"), mid("a")),
+        results => panic!("expected one reservation to fit, got {results:?}"),
+    };
+    drop(other);
+    drop(db);
+
+    let db = SqliteStorage::open(&path).unwrap();
+    assert_eq!(db.part_read(&winner, 0, 1).unwrap(), Some(b"y".to_vec()));
+    assert_eq!(db.part_read(&loser, 0, 1).unwrap(), None);
+    db.part_write(&winner, room, 1, b"z").unwrap();
+    let file = StoredFile {
+        message_id: mid("inline"),
+        name: "note.txt".into(),
+        mime: "text/plain".into(),
+        bytes: vec![1],
+    };
+    let insert = [
+        StorageOp::InsertMessage(msg("inline", 10, "note.txt")),
+        StorageOp::PutFile(file),
+    ];
+    assert_eq!(db.apply(&insert), Err(StorageError::Full));
+    assert!(db.messages().unwrap().is_empty());
+    db.part_drop(&winner).unwrap();
+    db.apply(&insert).unwrap();
+    assert_eq!(
+        db.part_write(&loser, room, 0, b"y"),
+        Err(StorageError::Full)
+    );
+    db.part_write(&loser, room - 1, 0, b"y").unwrap();
 }
 
 #[test]
@@ -331,6 +393,7 @@ fn a_version_1_database_with_real_content_upgrades_to_the_current_schema_losing_
         assert_eq!((version, rows), (1, 2));
     }
     // Everything is still there.
+    assert!(!db.outbox().unwrap()[0].can_cancel_group_send);
     let messages = db.messages().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].message.text, "hello \u{1F600} from v1");
@@ -339,6 +402,7 @@ fn a_version_1_database_with_real_content_upgrades_to_the_current_schema_losing_
         "quoted"
     );
     assert_eq!(db.outbox().unwrap()[0].attempts, 3);
+    assert_eq!(db.outbox().unwrap()[0].expires_at_ms, None);
     assert_eq!(db.kv("device_id").unwrap().unwrap(), b"ab");
     assert_eq!(db.contacts().unwrap()[0].name.as_deref(), Some("Bob"));
     // And the new table works: a file can be attached to an old message and goes when the message does.

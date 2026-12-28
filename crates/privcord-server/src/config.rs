@@ -129,6 +129,8 @@ pub struct ServerConfig {
     /// Who may use this server. Empty: anyone. Otherwise a visitor must present one of these (as `?token=...` on the relay
     /// address, or as `Authorization: Bearer ...`).
     pub access_tokens: Vec<String>,
+    /// Explicit isolated relay scope. Each scope has its own data directory and static membership tokens.
+    pub private_network_id: Option<String>,
     /// The words shown to people who add this server: who runs it and how to reach them.
     pub admin_contact: String,
     /// A client has this long to send the whole request head (and, between requests, to start the next one) before the
@@ -221,6 +223,7 @@ impl Default for ServerConfig {
             trusted_proxies: Vec::new(),
             metrics: false,
             access_tokens: Vec::new(),
+            private_network_id: None,
             admin_contact: String::new(),
             header_timeout_secs: 10,
             request_timeout_secs: 30,
@@ -290,6 +293,45 @@ impl Config {
     /// What would stop this from working, in words (empty: fine).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(id) = &self.server.private_network_id {
+            if !privcord_domain::network::valid_private_network_id(id) {
+                out.push("server.private_network_id must be a lowercase identifier of at most 64 characters".into());
+            }
+            if self.server.access_tokens.is_empty()
+                || self.server.access_tokens.iter().any(|token| {
+                    !(32..=512).contains(&token.len())
+                        || !token.bytes().all(|b| b.is_ascii_graphic())
+                })
+            {
+                out.push("private relays require static membership tokens of 32 to 512 visible ASCII characters".into());
+            }
+            if !self.relay.enabled
+                || self.nostr.enabled
+                || self.turn.enabled
+                || self.admin.enabled
+                || self.edge.enabled
+                || !self.tunnel.edge.is_empty()
+                || self.abuse.join != "off"
+                || self.server.port_mapping
+                || self.relay.push_wake_file.is_some()
+            {
+                out.push(
+                    "private relay mode requires only the native relay with managed membership"
+                        .into(),
+                );
+            }
+            if !self
+                .server
+                .listen
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|addr| addr.ip().is_loopback())
+            {
+                out.push(
+                    "private relay plaintext must listen on loopback; use HTTPS for remote clients"
+                        .into(),
+                );
+            }
+        }
         // A typo here used to be dropped silently, and with it the trust in the proxy (every visitor then looked like the
         // proxy). Refuse to start instead.
         for p in &self.server.trusted_proxies {
@@ -475,6 +517,29 @@ impl Config {
             }
         }
         out
+    }
+}
+
+/// Called under the data directory lock before opening any relay state.
+pub(crate) fn bind_private_scope(server: &ServerConfig) -> Result<(), String> {
+    let marker = server.data_dir.join("private-network-id");
+    match std::fs::read_to_string(&marker) {
+        Ok(saved) if Some(saved.as_str()) == server.private_network_id.as_deref() => Ok(()),
+        Ok(_) => Err("relay data directory belongs to a different private network".into()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let Some(id) = &server.private_network_id else {
+                return Ok(());
+            };
+            for entry in std::fs::read_dir(&server.data_dir).map_err(|e| e.to_string())? {
+                if entry.map_err(|e| e.to_string())?.file_name() != crate::fsutil::DATA_LOCK {
+                    return Err("start a private relay in a new data directory".into());
+                }
+            }
+            crate::fsutil::write_private_atomic(&marker, id.as_bytes())
+        }
+        Err(err) => Err(format!(
+            "could not read the relay's private network identifier: {err}"
+        )),
     }
 }
 

@@ -6,8 +6,8 @@
 //!   offline message has forward secrecy and is post-quantum.
 //! * A standing key, replaced every 7 days (the previous ones are kept 30 days for late blobs): for signals, receipts,
 //!   file pieces and when the one-time keys have run out.
-//! * Sealing classically (protocol v1) is only for someone we have never had a link with (first contact). Once keys
-//!   have been exchanged, a v1 blob from that person is refused, so nobody can force the old protocol.
+//! * Classical envelopes (protocol v1) carry first-contact traffic and recovery controls. Once an address confirms
+//!   hybrid support, subsequent content envelopes for it must use hybrid keys.
 
 use super::{Core, StorageOp};
 use crate::error::ErrorCode;
@@ -44,12 +44,21 @@ const LOW_WATER: usize = 3;
 /// At most one top-up per contact address in this long: a contact who never opens what they hold must not make us post a
 /// batch (about 35 KB) over and over.
 const TOPUP_COOLDOWN_MS: i64 = 6 * 3600 * 1000;
+const RECOVERY_COOLDOWN_MS: i64 = 60 * 1000;
 
 /// A mailbox name as we make them: 64 lowercase hex characters.
 fn is_mailbox_name(m: &str) -> bool {
     m.len() == 64
         && m.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Legacy bootstrap can recover connectivity after lost prekeys. It cannot carry chat, files, or receipts.
+fn is_bootstrap(payload: &Value) -> bool {
+    matches!(
+        payload.get("t").and_then(Value::as_str),
+        Some("keys" | "hello" | "ready" | "offer" | "answer" | "devices")
+    )
 }
 
 pub(super) struct TheirKeys {
@@ -78,12 +87,17 @@ pub(super) struct KeyState {
     /// Addresses that hold our keys (a link exchanged them, or a v2 blob came from them): a v1 blob from these is
     /// refused, so nobody can force the old protocol on them. Keys that came through a relay say nothing about this.
     confirmed: std::collections::BTreeSet<UserId>,
+    /// Addresses we have received hybrid prekeys from, or completed a live hybrid session with. Receiving a hybrid
+    /// envelope alone proves the sender knows our public prekeys and says nothing about their offline receive policy.
+    outbound_hybrid: std::collections::BTreeSet<UserId>,
     /// Which private inbox we are on (it changes when a contact is removed, so they can no longer watch it), and the
     /// one each contact address was last told. An address with no entry was told generation 0.
     inbox_gen: u32,
     told_gen: BTreeMap<UserId, u32>,
     /// When each address was last sent a top-up (kept in memory only: after a restart the wait starts again).
     topup_at: BTreeMap<UserId, i64>,
+    /// A known hybrid peer asked to bootstrap after losing its prekeys.
+    recovery_due: std::collections::BTreeSet<UserId>,
 }
 
 impl KeyState {
@@ -113,6 +127,7 @@ impl KeyState {
             "issued": issued,
             "theirs": theirs,
             "confirmed": self.confirmed.iter().map(UserId::as_str).collect::<Vec<_>>(),
+            "outboundHybrid": self.outbound_hybrid.iter().map(UserId::as_str).collect::<Vec<_>>(),
             "inboxGen": self.inbox_gen,
             "toldGen": self.told_gen.iter().map(|(u, g)| (u.to_string(), json!(g))).collect::<Map<String, Value>>(),
         })
@@ -206,6 +221,15 @@ impl KeyState {
             // Saved before this was kept: every key we held then came over a link, which exchanged ours too.
             None => state.theirs.keys().cloned().collect(),
         };
+        state.outbound_hybrid = state.theirs.keys().cloned().collect();
+        if let Some(addresses) = v.get("outboundHybrid").and_then(Value::as_array) {
+            state.outbound_hybrid.extend(
+                addresses
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|u| UserId::new(u).ok()),
+            );
+        }
         state
     }
 }
@@ -286,6 +310,11 @@ impl Core {
 
     /// A post-quantum link to `peer` is up: hand them our standing key and fresh one-time keys over it.
     pub(super) fn keys_on_link(&mut self, peer: &UserId) {
+        let outbound_changed = self.keys.outbound_hybrid.insert(peer.clone());
+        let inbound_changed = self.keys.confirmed.insert(peer.clone());
+        if inbound_changed || outbound_changed {
+            self.save_keys();
+        }
         let Some(mut frame) = self.fresh_keys_for(peer, ONETIME_PER_LINK) else {
             return;
         };
@@ -293,11 +322,18 @@ impl Core {
             o.insert("v".into(), json!(privcord_domain::limits::PROTOCOL_VERSION));
             o.insert("kind".into(), json!("keys"));
         }
-        self.send_secure(peer, &frame);
+        if self.send_secure(peer, &frame) {
+            self.keys.recovery_due.remove(peer);
+        }
     }
 
-    /// Addresses of friends we have never given keys to (a friend just added, or a device of theirs just linked) get
-    /// them sealed through the relay, so even their first message to us while we are offline is sealed post-quantum.
+    pub(super) fn keys_recovery_requested(&mut self, peer: &UserId) {
+        if self.keys.confirmed.contains(peer) || self.keys.outbound_hybrid.contains(peer) {
+            self.keys.recovery_due.insert(peer.clone());
+        }
+    }
+
+    /// Deliver initial bundles, future top-ups and recovery bundles over the relay.
     pub(super) fn tick_key_handover(&mut self) {
         // Kept on the relays for days: only when the person lets the relays keep things for them.
         if !self.ports.transport.signal_available() || !self.store_forward() {
@@ -311,6 +347,12 @@ impl Core {
             .filter(|a| {
                 !self.keys.issued.contains_key(a)
                     || self.keys.told_gen.get(a).copied().unwrap_or(0) != self.keys.inbox_gen
+                    || (self.keys.recovery_due.contains(a)
+                        && self
+                            .keys
+                            .topup_at
+                            .get(a)
+                            .is_none_or(|t| now - t >= RECOVERY_COOLDOWN_MS))
                     || (self
                         .keys
                         .issued
@@ -362,14 +404,10 @@ impl Core {
                     None => self.keys.told_gen.remove(&addr),
                 };
                 self.save_keys();
+            } else {
+                self.keys.recovery_due.remove(&addr);
             }
         }
-    }
-
-    /// Their keys arrived over the link: they replace what we had, and the link gave them ours too.
-    pub(super) fn on_keys_frame(&mut self, peer: &UserId, frame: &Value) {
-        self.keys.confirmed.insert(peer.clone());
-        self.take_keys(peer, frame);
     }
 
     /// Their keys (over a link, or sealed through a relay): they replace what we had (unused old ones of theirs may
@@ -425,6 +463,7 @@ impl Core {
             .unwrap_or_default();
         let mut unique = std::collections::BTreeSet::new();
         onetime.retain(|key| !spent.contains(&key.id) && unique.insert(key.id.clone()));
+        self.keys.outbound_hybrid.insert(address.clone());
         self.keys.theirs.insert(
             address,
             TheirKeys {
@@ -546,26 +585,43 @@ impl Core {
     /// removed as a friend). Keys left from the old friendship would seal the next request (a hello after scanning their
     /// code again) in a form a stranger's phone refuses, so the second time never connected.
     pub(super) fn forget_keys_of_person(&mut self, person: &UserId) {
+        self.clear_contact_keys(person, true);
+    }
+
+    /// Repairs replace prekeys for an existing identity while retaining its hybrid requirement.
+    pub(super) fn repair_contact_keys(&mut self, person: &UserId) {
+        self.clear_contact_keys(person, false);
+    }
+
+    fn clear_contact_keys(&mut self, person: &UserId, forget_confirmation: bool) {
         let addrs: Vec<UserId> = self
             .keys
             .theirs
             .keys()
             .chain(self.keys.issued.keys())
             .chain(self.keys.confirmed.iter())
+            .chain(self.keys.outbound_hybrid.iter())
             .filter(|a| &Self::person_of(a) == person)
             .cloned()
             .collect();
-        self.forget_keys_of(&addrs);
+        self.clear_keys_of(&addrs, forget_confirmation);
     }
 
     /// Forget every key exchanged with these addresses (devices their account removed).
     pub(super) fn forget_keys_of(&mut self, addrs: &[UserId]) {
+        self.clear_keys_of(addrs, true);
+    }
+
+    fn clear_keys_of(&mut self, addrs: &[UserId], forget_confirmation: bool) {
         let mut changed = false;
         for a in addrs {
             changed |= self.keys.theirs.remove(a).is_some();
             changed |= self.keys.issued.remove(a).is_some();
-            changed |= self.keys.confirmed.remove(a);
+            changed |= forget_confirmation && self.keys.confirmed.remove(a);
+            changed |= forget_confirmation && self.keys.outbound_hybrid.remove(a);
             changed |= self.keys.told_gen.remove(a).is_some();
+            self.keys.topup_at.remove(a);
+            self.keys.recovery_due.remove(a);
         }
         if changed {
             self.save_keys();
@@ -604,23 +660,32 @@ impl Core {
                 moved = true;
             }
         }
-        if self.keys.confirmed.remove(from) {
-            self.keys.confirmed.insert(to.clone());
-            moved = true;
+        // Routing can change while the old address still receives bootstrap traffic.
+        if self.keys.confirmed.contains(from) {
+            moved |= self.keys.confirmed.insert(to.clone());
+        }
+        if self.keys.outbound_hybrid.contains(from) {
+            moved |= self.keys.outbound_hybrid.insert(to.clone());
         }
         if moved {
             self.save_keys();
         }
     }
 
-    /// Seal for a contact: v2 to one of their keys when we have them (a one-time key for a text message), else v1
-    /// (only before the first link with them).
+    pub(super) fn can_seal_content(&self, peer: &UserId) -> bool {
+        !self.keys.outbound_hybrid.contains(peer) || self.keys.theirs.contains_key(peer)
+    }
+
+    /// Seal with a hybrid key when available. A previously confirmed address without a key can only use v1 bootstrap.
     pub(super) fn seal_for(
         &mut self,
         peer: &UserId,
         payload: &Value,
         dh: &PublicJwk,
     ) -> Result<SealedBlob, ErrorCode> {
+        if !self.can_seal_content(peer) && !is_bootstrap(payload) {
+            return Err(ErrorCode::NoRoute);
+        }
         let one_time = payload.get("t").and_then(Value::as_str) == Some("msg");
         let key = match self.keys.theirs.get_mut(peer) {
             Some(t) if one_time && !t.onetime.is_empty() => {
@@ -744,26 +809,8 @@ impl Core {
         let identity = self.key_for_address(&own)?;
         let opened = privcord_crypto::seal::open(blob, &own, identity, keys)?;
         let from = Self::sender_address(person, &opened.signer)?;
-        // Once that address has shown it holds our keys, the old protocol is refused ...
-        if self.keys.confirmed.contains(&from) {
-            // ... except for a friend starting the key exchange over (they reset the connection, or lost their keys): their
-            // signed "keys" or "hello" carries nothing secret, and refusing it would leave the two of them stuck for good.
-            // The exchange starts over on this side too: we give them keys again and accept the old protocol until they
-            // hold them.
-            match opened.payload.get("t").and_then(Value::as_str) {
-                Some("keys" | "hello") => {
-                    self.keys.confirmed.remove(&from);
-                    self.keys.told_gen.remove(&from);
-                    self.save_keys();
-                }
-                // Connection setup is let through too. A friend who holds our keys per device (a phone and a laptop of one
-                // account each gave theirs) has none for the account's own address, and speaks to that address in the old
-                // protocol: refusing those left the two phones unable to set up any link again until the connection was
-                // reset by hand. Setup carries no message text; what it does carry (a session description) was already
-                // visible to the relay's operator in the old protocol, and every message stays refused in it.
-                Some("ready" | "offer" | "answer" | "devices") => {}
-                _ => return None,
-            }
+        if self.keys.confirmed.contains(&from) && !is_bootstrap(&opened.payload) {
+            return None;
         }
         Some((opened, from))
     }

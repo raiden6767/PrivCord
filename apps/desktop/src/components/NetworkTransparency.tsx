@@ -42,7 +42,7 @@ export function NetworkTransparency({ engine, updateChecks = false }: { engine: 
       {!rows ? current?.rows === null ? (
         <><p role="alert">Could not refresh connection details.</p><button type="button" className="button secondary small" onClick={() => { setResult(null); setAttempt(n => n + 1); }}>Retry</button></>
       ) : <p className="muted small" role="status">Loading connection details…</p> : rows.length === 0 ? (
-        <p className="muted small">Nothing. In this mode PrivCord only uses Bluetooth and the local network.</p>
+        <p className="muted small">No relay, connection setup, or update hosts are enabled.</p>
       ) : (
         <ul className="host-list">
           {rows.map((r) => (
@@ -53,11 +53,9 @@ export function NetworkTransparency({ engine, updateChecks = false }: { engine: 
           ))}
         </ul>
       )}
-      {rows ? <p className="muted small">
-        That is the whole list: no analytics, no ads, no account server. The one other host is github.com, only to look for a new
-        version at start (Settings, About: you can turn that off, and it never runs with Hide my IP or Tor on). Your messages go
-        device to device; the hosts above only help two devices find each other, and see sealed data they cannot read.
-      </p> : null}
+      {rows && <p className="muted small">
+        Connection hosts help devices find each other or relay sealed messages. Update checks follow your current connection settings.
+      </p>}
     </div>
   );
 }

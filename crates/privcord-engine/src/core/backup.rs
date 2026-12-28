@@ -40,6 +40,8 @@ fn delivery_str(d: DeliveryState) -> &'static str {
         DeliveryState::Delivered => "DELIVERED",
         DeliveryState::Read => "READ",
         DeliveryState::Failed => "FAILED",
+        DeliveryState::Expired => "EXPIRED",
+        DeliveryState::Cancelled => "CANCELLED",
     }
 }
 
@@ -170,6 +172,14 @@ impl Core {
             .collect();
         if !file_unavailable && !pending.is_empty() {
             o.insert("recipients".into(), Value::Object(pending));
+        }
+        if let Some(deadline) = self
+            .outbox
+            .iter()
+            .find(|entry| &entry.message_id == id && !file_unavailable)
+            .and_then(|entry| entry.expires_at_ms)
+        {
+            o.insert("deliveryExpiresAt".into(), json!(deadline));
         }
         Ok(Value::Object(o))
     }

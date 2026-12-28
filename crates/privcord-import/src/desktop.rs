@@ -207,6 +207,7 @@ pub fn read_bundle(db_path: &Path, dec: &dyn Decryptor) -> Result<LegacyBundle, 
                 .unwrap_or(false),
             reactions: reactions_from(extra.get("reactions")),
             pending,
+            delivery_expires_at_ms: None,
         });
     }
     Ok(bundle)

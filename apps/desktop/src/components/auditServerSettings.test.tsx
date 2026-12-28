@@ -17,6 +17,8 @@ vi.mock('../lib/network', () => ({
   saveMyServers: (s: typeof mock.servers) => { mock.servers = s; },
   serverInfo: () => null,
   setServerInfo: vi.fn(),
+  serverDiscoveryAllowed: () => true,
+  fetchSavedServer: vi.fn(),
 }));
 vi.mock('../lib/myServerLoop', () => ({refreshMyServers: mock.refresh}));
 import { MyServerSettings } from './MyServerSettings';

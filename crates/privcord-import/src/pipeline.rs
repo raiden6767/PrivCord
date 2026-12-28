@@ -210,7 +210,7 @@ pub fn import(
         .map(|row| row.message.message_id)
         .collect();
     for m in &bundle.messages {
-        let Some((conversation, message)) = convert_message(
+        let Some((conversation, mut message)) = convert_message(
             m,
             own_uid,
             &known,
@@ -229,10 +229,7 @@ pub fn import(
             }
             continue;
         }
-        ops.push(StorageOp::InsertMessage(StoredMessage {
-            conversation,
-            message: message.clone(),
-        }));
+        let mut attachment = None;
         if let (Some(meta), false) = (&m.file, m.deleted) {
             match files.file(&m.id) {
                 None => report.skip("file_bytes_missing"),
@@ -244,15 +241,32 @@ pub fn import(
                     report.skip("file_failed_its_hash_check");
                 }
                 Some(bytes) => {
-                    ops.push(StorageOp::PutFile(StoredFile {
+                    attachment = Some(StoredFile {
                         message_id: id.clone(),
                         name: privcord_domain::files::sanitize_file_name(&meta.name),
                         mime: privcord_domain::files::sanitize_mime(&meta.mime),
                         bytes,
-                    }));
+                    });
                     report.files += 1;
                 }
             }
+        }
+        let attachment_unavailable = m.file.is_some() && !m.deleted && attachment.is_none();
+        if attachment_unavailable {
+            // Keep the history entry without advertising an attachment the import could not recover.
+            message.kind = MessageKind::Text;
+            message.text = format!("Attachment unavailable: {}", message.text);
+        }
+        let expires_at_ms = match &conversation {
+            ConversationId::Direct(_) | ConversationId::Group(_) => m.delivery_expires_at_ms,
+            _ => None,
+        };
+        ops.push(StorageOp::InsertMessage(StoredMessage {
+            conversation,
+            message: message.clone(),
+        }));
+        if let Some(file) = attachment {
+            ops.push(StorageOp::PutFile(file));
         }
         if m.deleted {
             ops.push(StorageOp::Tombstone(id.clone()));
@@ -272,6 +286,7 @@ pub fn import(
             }
         }
         if !m.deleted
+            && !attachment_unavailable
             && !to_self
             && matches!(
                 message.delivery_state,
@@ -286,6 +301,8 @@ pub fn import(
                         recipient,
                         attempts: *attempts,
                         next_try_ms: now_ms,
+                        expires_at_ms,
+                        can_cancel_group_send: false,
                     }));
                     report.outbox += 1;
                 }

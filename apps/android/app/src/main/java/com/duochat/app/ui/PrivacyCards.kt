@@ -88,7 +88,7 @@ fun NetworkHostsCard(rows: List<HostRow>) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("What this app connects to", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (rows.isEmpty()) {
-                Text("Nothing. In this mode PrivCord only uses Bluetooth and the local network.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("No relay, connection setup, or update hosts are enabled.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 rows.forEach { r ->
                     Column {
@@ -97,13 +97,6 @@ fun NetworkHostsCard(rows: List<HostRow>) {
                     }
                 }
             }
-            Text(
-                "That is the whole list: no analytics, no ads, no account server. The one other host is github.com, only to look for a " +
-                    "new version at start (Settings: you can turn that off, and it never runs with Hide my IP or Tor on). Your messages " +
-                    "go phone to phone; the hosts above only help two phones find each other, and see sealed data they cannot read.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

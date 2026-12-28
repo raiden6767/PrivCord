@@ -14,6 +14,7 @@ pub mod identity;
 pub mod limits;
 pub mod nat;
 pub mod net;
+pub mod node;
 pub mod nostr;
 pub mod peers;
 pub mod portmap;
@@ -134,7 +135,11 @@ impl Running {
 
 /// Starts what `cfg` asks for. The returned address is the one the web side listens on.
 pub async fn start(mut cfg: Config) -> Result<Running, String> {
-    if cfg.turn.enabled && !cfg.turn.stun_only && matches!(cfg.turn.public_ip.trim(), "" | "auto") {
+    if cfg.server.private_network_id.is_none()
+        && cfg.turn.enabled
+        && !cfg.turn.stun_only
+        && matches!(cfg.turn.public_ip.trim(), "" | "auto")
+    {
         cfg.turn.public_ip = nat::public_ip().await?.to_string();
     }
     let problems = cfg.problems();
@@ -155,6 +160,7 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
             restoring.display()
         ));
     }
+    config::bind_private_scope(&cfg.server)?;
     limits::apply_disk_budget(&mut cfg);
     if let Some(cap) =
         health::memory_available_kb().and_then(|kb| limits::apply_memory_budget(&mut cfg, kb))
@@ -355,8 +361,10 @@ pub async fn start(mut cfg: Config) -> Result<Running, String> {
     } else {
         None
     };
-    peers::keep_fresh(app.clone(), stopped.clone());
-    tunnel::keep_up(app.clone(), stopped.clone());
+    if app.cfg.server.private_network_id.is_none() {
+        peers::keep_fresh(app.clone(), stopped.clone());
+        tunnel::keep_up(app.clone(), stopped.clone());
+    }
     backups::keep_backing_up(app.clone(), stopped.clone());
     // HTTPS: the same web side, over TLS, on its own port.
     let (tls_addr, tls_server) = match tls_ready {

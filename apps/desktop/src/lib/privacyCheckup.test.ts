@@ -35,6 +35,12 @@ describe('network hosts', () => {
     expect(hosts.length).toBeGreaterThan(3);
     expect(networkHosts({ ...DEFAULT_NETWORK_CONFIG, transportMode: 'BLUETOOTH_ONLY' })).toEqual([]);
   });
+  it('lists GitHub only when the active transport permits updates', () => {
+    expect(networkHosts(DEFAULT_NETWORK_CONFIG, true).map((r) => r.host)).toContain('github.com');
+    for (const transportMode of ['BLUETOOTH_ONLY', 'OFFLINE_ONLY', 'PRIVATE_NETWORK'] as const) {
+      expect(networkHosts({ ...DEFAULT_NETWORK_CONFIG, transportMode }, true).map((r) => r.host)).not.toContain('github.com');
+    }
+  });
   it('drops STUN when everything goes through a relay', () => {
     const rows = networkHosts({ ...DEFAULT_NETWORK_CONFIG, forceRelay: true, turn: [{ urls: ['turn:turn.example.org:3478'], username: 'u', credential: 'c' }] });
     expect(rows.some((r) => r.why.includes('STUN'))).toBe(false);

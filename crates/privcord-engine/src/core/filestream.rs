@@ -268,10 +268,14 @@ impl Core {
 
     fn file_recipient_allowed(&self, peer: &UserId, id: &MessageId) -> bool {
         let who = Self::person_of(peer);
+        self.owes_file(peer, id, self.now()) && self.outbox_recipient_allowed(id, &who)
+    }
+
+    fn owes_file(&self, peer: &UserId, id: &MessageId, now: i64) -> bool {
+        let who = Self::person_of(peer);
         self.outbox
             .iter()
-            .any(|o| &o.message_id == id && o.recipient == who)
-            && self.outbox_recipient_allowed(id, &who)
+            .any(|entry| &entry.message_id == id && entry.recipient == who && !entry.expired(now))
     }
 
     /// Sends the next window of chunks to one recipient: up to `FILE_WINDOW_CHUNKS` past what they have.
@@ -471,7 +475,7 @@ impl Core {
             let recipient = Self::person_of(peer);
             if !outbox
                 .iter()
-                .any(|o| &o.message_id == id && o.recipient == recipient)
+                .any(|o| &o.message_id == id && o.recipient == recipient && !o.expired(now))
             {
                 ended.push(id.clone());
                 return false;

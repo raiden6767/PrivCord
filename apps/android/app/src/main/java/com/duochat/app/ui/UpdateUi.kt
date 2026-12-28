@@ -156,17 +156,18 @@ fun UpdateDialog(info: UpdateInfo, onLater: () -> Unit) {
 /** Settings: "Check now", with the result and an Install button. Blocked while Hide my IP or Tor is on. */
 @Composable
 fun UpdateCheckRow(network: NetworkConfig) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableStateOf<UpdateInfo?>(null) }
     Column {
-        if (!AppUpdate.supportsPublicApk(android.os.Build.SUPPORTED_ABIS)) {
+        if (AppUpdate.compatibleAbi(android.os.Build.SUPPORTED_ABIS.toList(), com.duochat.app.BuildConfig.PRIVCORD_TEST_UPDATES) == null) {
             Text("The published Android APK requires ARM64. In-app updates are unavailable on this device.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (!AppUpdate.mayCheck(network)) {
             Text(
-                "Turn off Hide my IP and Tor mode to check for updates: a check contacts GitHub directly.",
+                "Update checks are paused by your connection settings. A check contacts GitHub directly.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -179,7 +180,7 @@ fun UpdateCheckRow(network: NetworkConfig) {
                     status = null
                     found = null
                     scope.launch {
-                        AppUpdater.latest()
+                        AppUpdater.latest(context)
                             .onSuccess { info -> found = info; status = if (info == null) "You are up to date." else "Version ${info.versionName} is available." }
                             .onFailure { status = "Could not check for updates. Try again later." }
                         checking = false
@@ -195,7 +196,7 @@ fun UpdateCheckRow(network: NetworkConfig) {
             Spacer(Modifier.height(6.dp))
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
-        found?.let {
+        found?.takeIf { AppUpdate.mayCheck(network) }?.let {
             Spacer(Modifier.height(8.dp))
             UpdateInstallButton(it)
         }

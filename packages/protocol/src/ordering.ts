@@ -50,5 +50,5 @@ function mergeOne(current: ChatMessage, incoming: ChatMessage): ChatMessage {
 
 /** True when a state is terminal for retry purposes. */
 export function isRetryable(state: DeliveryState): boolean {
-  return state === 'FAILED' || state === 'QUEUED';
+  return state === 'FAILED' || state === 'EXPIRED' || state === 'CANCELLED' || state === 'QUEUED';
 }

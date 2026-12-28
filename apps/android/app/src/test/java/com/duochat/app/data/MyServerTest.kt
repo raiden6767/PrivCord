@@ -23,6 +23,50 @@ class MyServerTest {
     }
 
     @Test
+    fun `private relay probe sends only a fresh challenge to the pinned HTTPS origin`() {
+        val key = "ab".repeat(32)
+        val profileNamespace = "private-v1-" + "cd".repeat(32)
+        val base = "https://private.example.org"
+        val link = "$base/#privcord-node=$key"
+        val nonces = mutableSetOf<String>()
+        val fetchProof: Fetch = { url, token ->
+            assertTrue(url.startsWith("$base/identity/capabilities?nonce="))
+            assertTrue(token.isEmpty())
+            val nonce = url.substringAfter("nonce=")
+            assertTrue(Regex("[a-f0-9]{32}").matches(nonce))
+            nonces.add(nonce)
+            200 to nonce
+        }
+        MyServer.checker = object : IdentityChecker {
+            override fun verify(key: String, nonce: String, sig: String) = false
+            override fun fingerprint(key: String) = ""
+            override fun verifyPrivateProfile(key: String, nonce: String, network: String, proof: String) =
+                profileNamespace.takeIf { key == "ab".repeat(32) && network == "orchard" && nonce == proof }
+        }
+        try {
+            assertEquals(
+                VerifiedPrivateRelay(base, key, "orchard", profileNamespace),
+                MyServer.verifyPrivateRelay(link, "orchard", fetchProof),
+            )
+            try {
+                MyServer.verifyPrivateRelay(link, "harbor", fetchProof)
+                fail("expected the wrong scope to fail")
+            } catch (e: MyServerException) {
+                assertEquals(MyServerException.Kind.IDENTITY_CHANGED, e.kind)
+            }
+            try {
+                MyServer.verifyPrivateRelay(link, "orchard") { _, _ -> 200 to "x".repeat(4097) }
+                fail("expected an oversized proof to fail")
+            } catch (e: MyServerException) {
+                assertEquals(MyServerException.Kind.IDENTITY_CHANGED, e.kind)
+            }
+            assertEquals(2, nonces.size)
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
+    @Test
     fun `candidates try https then http for a bare address`() {
         assertEquals(listOf("https://r.example.com", "http://r.example.com"), MyServer.candidates("r.example.com"))
         assertEquals(listOf("http://10.0.0.5:8787"), MyServer.candidates("http://10.0.0.5:8787/x"))
@@ -59,6 +103,22 @@ class MyServerTest {
         assertEquals("1795810950:48e2296c", info.turn?.username)
         assertEquals(1000 + 3_600_000L, info.turn?.expiresAt)
         assertEquals(listOf("stun:203.0.113.7:13578"), info.stun)
+    }
+
+    @Test
+    fun `a scoped private relay is refused before asking for credentials`() {
+        val base = "https://private.example.org"
+        val credentials = mutableListOf<String>()
+        val fetch: Fetch = { _, token ->
+            credentials.add(token)
+            200 to """{"name":"privcord-server","private_network_id":"orchard","requires_token":true}"""
+        }
+        val saved = SavedServer(base, "fixture-only", "Former relay")
+        val info = MyServer.refresh(saved, null, fetch)
+        assertEquals(ServerIdentity.State.CHANGED, info.identity?.state)
+        assertEquals(listOf(""), credentials)
+        val defaults = NetworkConfig()
+        assertEquals(defaults.signaling, MyServer.overlay(defaults, listOf(saved to info)).signaling)
     }
 
     @Test
@@ -249,4 +309,67 @@ class MyServerTest {
         val junk = org.json.JSONArray("""[{"base":"https://b.example","token":"","name":"b","key":"not a key"}]""")
         assertEquals("", MyServer.fromJson(junk).first().key)
     }
+    @Test
+    fun `verified capabilities gate the relay and persist across refreshes`() {
+        MyServer.checker = object : IdentityChecker by checker {
+            override fun verifyCapabilities(key: String, nonce: String, proof: String): Boolean {
+                val reply = org.json.JSONObject(proof)
+                return reply.getString("key") == key && reply.getString("nonce") == nonce &&
+                    reply.getString("sig") == "signed:$nonce"
+            }
+        }
+        try {
+            val legacy = identified(keyA)
+            val log = mutableListOf<Pair<String, String>>()
+            val signedNode: Fetch = { url, given ->
+                log.add(url to given)
+                when {
+                    url.endsWith("/.well-known/privcord-server") ->
+                        200 to org.json.JSONObject(about).put("capability_proof_version", 1).toString()
+                    url.contains("/identity/capabilities?") -> {
+                        val nonce = url.substringAfter("nonce=")
+                        200 to """{"key":"$keyA","nonce":"$nonce","sig":"signed:$nonce",
+                            "capabilities":{"relay":false,"turn":false,"requires_token":true}}"""
+                    }
+                    else -> legacy.fetch(url, given)
+                }
+            }
+            val (saved, info) = MyServer.discover("r.example.com", "tok", signedNode)
+            assertTrue(saved.capabilitiesRequired)
+            assertEquals(listOf(saved), MyServer.fromJson(MyServer.toJson(listOf(saved))))
+            assertFalse(info.relay)
+            assertTrue(log.all { it.second.isEmpty() })
+            val defaults = NetworkConfig()
+            assertEquals(defaults.signaling, MyServer.overlay(defaults, listOf(saved to info)).signaling)
+
+            val link = "https://r.example.com/#privcord-node=${keyA.uppercase()}"
+            val (provisioned, provisionedInfo) = MyServer.discover(link, "tok", signedNode)
+            assertEquals(saved, provisioned)
+            assertEquals(ServerIdentity.State.VERIFIED, provisionedInfo.identity?.state)
+            assertTrue(log.all { '#' !in it.first })
+
+            val count = log.size
+            assertEquals(
+                MyServerException.Kind.IDENTITY_CHANGED,
+                (runCatching { MyServer.discover(link, "tok", signedNode, pinned = keyB) }.exceptionOrNull() as? MyServerException)?.kind,
+            )
+            assertEquals(
+                MyServerException.Kind.INVALID,
+                (runCatching { MyServer.discover(link.replace("https:", "http:"), "tok", signedNode) }.exceptionOrNull() as? MyServerException)?.kind,
+            )
+            assertEquals(count, log.size)
+
+            val older = identified(keyA)
+            assertEquals(
+                MyServerException.Kind.IDENTITY_CHANGED,
+                (runCatching { MyServer.discover(link, "tok", older.fetch) }.exceptionOrNull() as? MyServerException)?.kind,
+            )
+            val after = MyServer.refresh(saved, null, older.fetch)
+            assertEquals(ServerIdentity.State.CHANGED, after.identity?.state)
+            assertTrue(older.log.all { it.second.isEmpty() })
+        } finally {
+            MyServer.checker = null
+        }
+    }
+
 }

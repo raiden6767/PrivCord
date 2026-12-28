@@ -1,11 +1,23 @@
 package com.duochat.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkConfigTest {
+    @Test
+    fun publicBitChatFollowsBluetoothAndRestrictiveTransportSettings() {
+        val config = NetworkConfig()
+        val allowed = setOf(TransportMode.AUTOMATIC, TransportMode.OFFLINE_ONLY, TransportMode.BLUETOOTH_ONLY)
+        TransportMode.entries.forEach { mode ->
+            assertEquals(mode in allowed, config.copy(transportMode = mode).allowsPublicBitChat)
+        }
+        assertEquals(false, config.copy(bluetooth = false).allowsPublicBitChat)
+        assertEquals(false, config.copy(torMode = true).allowsPublicBitChat)
+    }
+
     @Test
     fun `tor mode survives a round trip, always relays messages, and is not written when off`() {
         val on = NetworkConfig(torMode = true, storeForward = false)
@@ -27,10 +39,66 @@ class NetworkConfigTest {
     }
 
     @Test
-    fun `malformed or missing storage falls back`() {
+    fun `absent settings use defaults and unreadable settings block network routes`() {
         val fallback = NetworkConfig(stun = listOf("stun:x:1"))
         assertEquals(fallback, NetworkConfig.fromJson(null, fallback))
-        assertEquals(fallback, NetworkConfig.fromJson("{not json", fallback))
+        val restricted = fallback.copy(transportMode = TransportMode.BLUETOOTH_ONLY, bluetooth = false)
+        for (raw in listOf("", "{not json", "null", "[]", """{"transportMode":"PRIVATE_FUTURE"}""", """{"transportMode":null}""")) {
+            assertEquals(restricted, NetworkConfig.fromJson(raw, fallback))
+        }
+    }
+
+    @Test
+    fun `offline policy round trips with a restrictive legacy mode`() {
+        val offline = NetworkConfig(transportMode = TransportMode.OFFLINE_ONLY)
+        val wire = org.json.JSONObject(offline.toJson())
+        assertEquals("BLUETOOTH_ONLY", wire.getString("transportMode"))
+        assertEquals(offline, NetworkConfig.fromJson(wire.toString()))
+        wire.getJSONObject("transportPolicy").put("version", 2)
+        val unsupported = NetworkConfig.fromJson(wire.toString())
+        assertFalse(unsupported.transportMode.allowsInternet)
+        assertFalse(unsupported.bluetooth)
+    }
+
+    @Test
+    fun `private network drops inherited transport settings and blocks routes`() {
+        val mixed = NetworkConfig(
+            turn = listOf(TurnServer(listOf("turn:public.example"), "u", "p")),
+            torMode = true,
+        )
+        val input = org.json.JSONObject(mixed.toJson())
+            .put("transportPolicy", org.json.JSONObject().put("version", 1).put("mode", "PRIVATE_NETWORK"))
+        val config = NetworkConfig.fromJson(input.toString())
+        assertEquals(TransportMode.PRIVATE_NETWORK, config.transportMode)
+        assertFalse(config.transportMode.allowsInternet)
+        assertFalse(config.transportMode.allowsLan)
+        assertFalse(config.transportMode.allowsBluetooth)
+        assertFalse(config.relaysMessages)
+        assertTrue(config.stun.isEmpty() && config.turn.isEmpty() && config.signaling.isEmpty())
+
+        val wire = org.json.JSONObject(mixed.copy(transportMode = config.transportMode).toJson())
+        assertEquals("BLUETOOTH_ONLY", wire.getString("transportMode"))
+        assertFalse(wire.getBoolean("bluetooth"))
+        assertTrue(wire.getBoolean("torMode"))
+        assertEquals(config, NetworkConfig.fromJson(wire.toString()))
+    }
+
+    @Test
+    fun `profile switching restores the exact public network settings`() {
+        val publicNetwork = NetworkConfig(
+            transportMode = TransportMode.BATTERY_SAVER,
+            signaling = listOf(SignalingConfig.Relay("wss://relay.example")),
+            torMode = true,
+        )
+        val publicSettings = AppSettings(network = publicNetwork)
+        val privateSettings = publicSettings.withProfileMode(true)
+        assertEquals(TransportMode.PRIVATE_NETWORK, privateSettings.network.transportMode)
+        assertTrue(privateSettings.network.torMode)
+        assertTrue(privateSettings.network.signaling.isEmpty())
+        assertEquals(privateSettings, privateSettings.withProfileMode(true))
+        assertEquals(publicSettings, privateSettings.withProfileMode(false))
+        assertEquals(TransportMode.OFFLINE_ONLY,
+            AppSettings(network = privateSettings.network).withProfileMode(false).network.transportMode)
     }
 
     @Test

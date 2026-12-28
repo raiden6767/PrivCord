@@ -117,8 +117,8 @@ proptest! {
     }
 
     #[test]
-    fn delivery_state_never_moves_backwards(a in prop::sample::select(vec![DeliveryState::Queued, DeliveryState::Sent, DeliveryState::Delivered, DeliveryState::Read, DeliveryState::Failed]),
-                                            b in prop::sample::select(vec![DeliveryState::Queued, DeliveryState::Sent, DeliveryState::Delivered, DeliveryState::Read, DeliveryState::Failed])) {
+    fn delivery_state_never_moves_backwards(a in prop::sample::select(vec![DeliveryState::Queued, DeliveryState::Sent, DeliveryState::Delivered, DeliveryState::Read, DeliveryState::Failed, DeliveryState::Expired, DeliveryState::Cancelled]),
+                                            b in prop::sample::select(vec![DeliveryState::Queued, DeliveryState::Sent, DeliveryState::Delivered, DeliveryState::Read, DeliveryState::Failed, DeliveryState::Expired, DeliveryState::Cancelled])) {
         let h = DeliveryState::highest(a, b);
         prop_assert_eq!(h, DeliveryState::highest(b, a));
         if a == DeliveryState::Read || b == DeliveryState::Read { prop_assert_eq!(h, DeliveryState::Read); }

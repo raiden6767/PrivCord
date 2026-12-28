@@ -1,4 +1,18 @@
 {
+  "5656006": [
+    {
+      "title": "Add Android chat network settings",
+      "areas": ["android", "feature"],
+      "changed": "Choose which chat networks appear in Chats, configure a Donny provider, and browse public location channels by approximate area. Experimental BitChat includes nearby private chats and groups. Matrix can list joined rooms and show their reported encryption setting.",
+      "why": "Each network has its own settings and uses the connection and security features it supports."
+    },
+    {
+      "title": "Add private relay profiles and adaptive delivery",
+      "areas": ["android", "windows", "linux", "feature"],
+      "changed": "The app adds offline and battery-saving modes, more controls for queued transfers, and scoped Android accounts for pinned private relays.",
+      "why": "Devices can carry on with queued work after a route changes and keep private relay accounts separate from the public network."
+    }
+  ],
   "466ea9f": [
     {
       "title": "Recover from interrupted connections",
@@ -3005,6 +3019,434 @@
       "areas": ["android", "windows", "linux", "fix"],
       "changed": "Backup export now fails with a clear explanation when required attachment bytes are unavailable on this device.",
       "why": "A backup should not silently omit an attachment and appear complete."
+    }
+  ],
+  "android-integration-settings": [
+    {
+      "title": "Choose which chat networks to show",
+      "areas": [
+        "Android"
+      ],
+      "changed": "Settings lets you turn off BitChat or Matrix. Turning off a network removes its tab and pauses its connections.",
+      "why": "Keep the Chats screen focused on the networks you use."
+    },
+    {
+      "title": "Save your Donny connection setup",
+      "areas": [
+        "Android"
+      ],
+      "changed": "The Donny settings page stores an API endpoint, model and optional key in the encrypted settings store.",
+      "why": "You can set up a provider or a local endpoint ahead of AI chat support."
+    }
+  ],
+  "hybrid-recovery-matrix-room-state": [
+    {
+      "title": "Keep hybrid encryption through connection repair",
+      "areas": [
+        "Android",
+        "Desktop"
+      ],
+      "changed": "PrivCord remembers a contact's hybrid support when repairing a connection and waits for fresh keys before delivering queued content. Live sessions discard ephemeral private keys after setup.",
+      "why": "A repaired connection keeps the encryption level already established with that contact."
+    },
+    {
+      "title": "Check Matrix room encryption",
+      "areas": [
+        "Android"
+      ],
+      "changed": "The Matrix tab can show the homeserver's reported encryption setting for a joined room.",
+      "why": "You can identify rooms configured for encryption before Matrix messaging becomes available in PrivCord."
+    }
+  ],
+  "matrix-android-reader": [
+    {
+      "title": "Connect a Matrix account on Android",
+      "areas": [
+        "android"
+      ],
+      "changed": "The Matrix tab accepts a homeserver URL and access token to list joined rooms. Matrix messaging will require end-to-end encryption.",
+      "why": "A Matrix account can be opened in its own tab for the first interoperability tests."
+    },
+    {
+      "title": "Accept a fresh invitation after BitChat removal",
+      "areas": [
+        "android"
+      ],
+      "changed": "A founder can invite a previously removed member again. The returning member must approve the new invitation from the saved founder identity.",
+      "why": "A late copy of an old invitation cannot restore removed access."
+    }
+  ],
+  "bitchat-group-membership": [
+    {
+      "title": "Manage private BitChat group members",
+      "areas": [
+        "android"
+      ],
+      "changed": "Founders can add nearby peers or remove existing members. Membership changes save a fresh group key before PrivCord sends the roster over authenticated Bluetooth.",
+      "why": "Removed members lose access to messages sent with the new key."
+    }
+  ],
+  "bitchat-group-founder": [
+    {
+      "title": "Create private BitChat groups on Android",
+      "areas": [
+        "android"
+      ],
+      "changed": "Choose nearby peers in PrivCord to create an encrypted BitChat group. The group is saved before invitations are queued over authenticated Bluetooth sessions.",
+      "why": "A group conversation can start from PrivCord."
+    }
+  ],
+  "bitchat-private-groups": [
+    {
+      "title": "Accept BitChat group invites on Android",
+      "areas": [
+        "android"
+      ],
+      "changed": "Open Nearby BitChat to review an invitation, save the group, and exchange encrypted group text over Bluetooth with a compatible BitChat client.",
+      "why": "An accepted group stays available after you reopen PrivCord."
+    }
+  ],
+  "bitchat-saved-peers": [
+    {
+      "title": "Nearby BitChat remembers private peers",
+      "areas": [
+        "Android"
+      ],
+      "changed": "Nearby BitChat uses your PrivCord display name and saves the IDs of people you make private contact with. Saved BitChat contacts appear alongside other chats with a Bluetooth icon. Tap one to open the private conversation directly.",
+      "why": "You can return to a private BitChat conversation from the main chat list."
+    }
+  ],
+  "android-area-picker": [
+    {
+      "title": "Join your area from Public channels",
+      "areas": [
+        "Android",
+        "Desktop"
+      ],
+      "changed": "Android shows nearby City, Province, and Region rooms with offline place names. Tap an area to join or bookmark it. Android and desktop also accept two-character region codes.",
+      "why": "You can find your area's public room without looking up a code or sending your coordinates."
+    }
+  ],
+  "private-profile-provisioning": [
+    {
+      "title": "Private relay provisioning identifies the local profile",
+      "areas": [
+        "Android",
+        "Desktop",
+        "Self-hosting"
+      ],
+      "changed": "Verified private relay provisioning returns a stable local profile identifier on Android and desktop. Android caps the proof body while downloading it.",
+      "why": "Private networks with the same name and different operators can have independent profiles."
+    }
+  ],
+  "92b0ff9": [
+    {
+      "title": "Nearby BitChat works with smaller Bluetooth writes",
+      "areas": [
+        "Android"
+      ],
+      "changed": "Nearby BitChat divides oversized Bluetooth packets into complete BitChat fragments and reassembles incoming public fragments per connection.",
+      "why": "Discovery and private messaging can work on links with smaller negotiated Bluetooth write limits."
+    }
+  ],
+  "location-channels": [
+    {
+      "title": "Location channels",
+      "areas": [
+        "Android",
+        "Desktop"
+      ],
+      "changed": "Join public chat rooms by coarse area code. Android can suggest nearby areas on request. Established WebRTC contact connections can carry posts between recent participants.",
+      "why": "People can meet in public area rooms while keeping their coordinates on their device."
+    }
+  ],
+  "privcord2-update-feeds": [
+    {
+      "title": "PrivCord2 update feeds",
+      "areas": [
+        "Android",
+        "Windows"
+      ],
+      "changed": "Android test APKs check their own verified test releases while open, and the Windows updater checks PrivCord2’s signed release feed.",
+      "why": "Each app can offer newer builds from the channel and repository it was built to trust."
+    }
+  ],
+  "bitchat-private-delivery": [
+    {
+      "title": "Delivery confirmation for private BitChat messages",
+      "areas": [
+        "Android"
+      ],
+      "changed": "Private BitChat messages show Delivered after the selected peer returns an encrypted acknowledgment. PrivCord also sends acknowledgments for private messages it receives.",
+      "why": "The conversation shows when a message was accepted by the other device."
+    }
+  ],
+  "bitchat-native-chat-ui": [
+    {
+      "title": "Nearby BitChat matches the Android chat experience",
+      "areas": [
+        "Android"
+      ],
+      "changed": "Nearby BitChat opens a full screen with peer names and IDs, unread indicators, and separate public and private conversations. Its messages use the app’s chat bubbles and send controls.",
+      "why": "People can recognize the peer they are messaging and read or send messages in a familiar layout."
+    }
+  ],
+  "bitchat-private-inbox": [
+    {
+      "title": "Nearby BitChat private messages",
+      "areas": [
+        "Android"
+      ],
+      "changed": "The experimental Nearby BitChat screen has a private inbox. Choose a nearby peer ID to queue an encrypted one-to-one message over Bluetooth.",
+      "why": "The private inbox keeps one-to-one conversations separate from the public room while interoperability is tested on physical devices."
+    }
+  ],
+  "bitchat-room-discovery": [
+    {
+      "title": "Find Nearby BitChat from the chat list",
+      "areas": [
+        "android"
+      ],
+      "changed": "Nearby BitChat is a direct action in New chat and on the empty chat list.",
+      "why": "You can find the room even when connection settings prevent joining, and see which setting is in the way."
+    }
+  ],
+  "bitchat-public-fragment-receive": [
+    {
+      "title": "Receive longer public BitChat messages",
+      "areas": [
+        "android"
+      ],
+      "changed": "Nearby BitChat can assemble incoming public messages that were split across mesh packets.",
+      "why": "Some nearby clients split larger messages before sending them over Bluetooth."
+    }
+  ],
+  "bitchat-nearby-android": [
+    {
+      "title": "Try Nearby BitChat on Android",
+      "areas": [
+        "android"
+      ],
+      "changed": "Public channels includes an experimental Nearby BitChat room you can opt into over Bluetooth.",
+      "why": "Nearby public chat has its own identity and closes when you leave the room."
+    }
+  ],
+  "bitchat-compressed-receive": [
+    {
+      "title": "Support compressed BitChat public packets",
+      "areas": [
+        "android"
+      ],
+      "changed": "The experimental packet adapter can read signed public messages compressed by BitChat.",
+      "why": "Official clients can compress longer messages before sending them."
+    }
+  ],
+  "delivery-end-states": [
+    {
+      "title": "See when a send expired or was stopped",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "An expired message shows Expired, and a file you stop shows Stopped. Either status has a Retry action.",
+      "why": "You can tell when the delivery window ends or when you stopped a transfer."
+    }
+  ],
+  "shared-attachment-quota": [
+    {
+      "title": "Concurrent files share one storage budget",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "Files being transferred reserve space from the same 8 GiB budget as saved attachments.",
+      "why": "Several simultaneous transfers can fill storage even when each file fits on its own."
+    }
+  ],
+  "stop-file-send": [
+    {
+      "title": "Stop sending a file",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "An outgoing file can be stopped from its message menu while queued or sending. The attachment stays available if you want to retry.",
+      "why": "You can stop a transfer without deleting your copy of the file."
+    }
+  ],
+  "queued-file-expiry": [
+    {
+      "title": "Queued files stop retrying after seven days",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "A file that remains unacknowledged stops transferring when its delivery window ends. The sender keeps the file and can retry.",
+      "why": "Old sends release their queue entries without removing the sender’s attachment."
+    }
+  ],
+  "queued-group-text-cancel": [
+    {
+      "title": "Cancel a queued group text",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "The message menu can remove a new group text and all its queued deliveries before dispatch begins.",
+      "why": "You can take back a queued group text while it is still on your device."
+    }
+  ],
+  "group-text-expiry": [
+    {
+      "title": "Group texts stop retrying after seven days",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "A newly queued group text stops retrying any unacknowledged recipient after seven days. Its text and existing receipts stay in chat history.",
+      "why": "The outbox releases undelivered entries while you decide whether to send again."
+    }
+  ],
+  "push-wake-transport-policy": [
+    {
+      "title": "Android pauses push wake in offline modes",
+      "areas": [
+        "android"
+      ],
+      "changed": "The app pauses UnifiedPush registration, wake handling and relay configuration export when the current transport policy disables public routes.",
+      "why": "A saved push preference should not start a background relay check while the app is offline."
+    }
+  ],
+  "update-transport-policy": [
+    {
+      "title": "Offline modes pause in-app updates",
+      "areas": [
+        "android",
+        "windows"
+      ],
+      "changed": "PrivCord checks the current connection settings before looking for or downloading an update.",
+      "why": "Update checks contact GitHub directly. Bluetooth Only and Offline Only now pause those requests."
+    }
+  ],
+  "cancel-queued-send": [
+    {
+      "title": "Cancel a queued direct text",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "The message menu can cancel a still-queued direct text and remove it from your chat.",
+      "why": "A text waiting for a connection can be removed before PrivCord retries it."
+    }
+  ],
+  "direct-text-expiry": [
+    {
+      "title": "Direct texts stop retrying after seven days",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "A newly queued direct text that goes unacknowledged for seven days stops retrying and stays in chat history with a failed-delivery status.",
+      "why": "The outbox can free its slot while you decide whether to retry the message."
+    }
+  ],
+  "outgoing-attachment-quota": [
+    {
+      "title": "Outgoing attachments respect local storage limits",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "Uploads and direct file sends check the device's retained attachment limit before queuing a file.",
+      "why": "Sending a file when storage is full should leave already queued messages and attachments intact."
+    }
+  ],
+  "4c82f71": [
+    {
+      "title": "Queued messages recover after a route drops",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "PrivCord keeps unacknowledged texts available for delivery on the next authenticated route.",
+      "why": "A connection change should not leave sent messages waiting indefinitely."
+    }
+  ],
+  "1592a37": [
+    {
+      "title": "Distributed nodes sign their capabilities",
+      "areas": [
+        "server"
+      ],
+      "changed": "PrivCord servers sign their advertised relay, mailbox and TURN roles in response to a fresh challenge.",
+      "why": "Operators can verify those claims against a previously pinned server key."
+    }
+  ],
+  "7318341": [
+    {
+      "title": "Adaptive transport and distributed discovery arrive in PrivCord2",
+      "areas": [
+        "android",
+        "windows",
+        "linux",
+        "server"
+      ],
+      "changed": "The integrated code adds restrictive transport modes, pinned server discovery, and private relay admission. It also includes a BitChat public-packet codec.",
+      "why": "The apps can apply connectivity preferences and check configured infrastructure. Private relay and BitChat support are still being integrated into the apps."
+    }
+  ],
+  "private-node-capability-proof": [
+    {
+      "title": "Private relay proofs include the network ID",
+      "areas": [
+        "server"
+      ],
+      "changed": "Operators can inspect a node using its pinned key and the private network ID they expect.",
+      "why": "Verification can confirm a relay belongs to the intended network before members receive credentials."
+    }
+  ],
+  "chat-network-filters": [
+    {
+      "title": "Find chats by network",
+      "areas": [
+        "android",
+        "windows",
+        "linux"
+      ],
+      "changed": "Android Chats opens on PrivCord. Saved BitChat contacts and Nearby BitChat are in their own tab. Desktop has separate network views. Matrix shows Coming soon.",
+      "why": "People can find a conversation without sorting through chats from other networks."
+    }
+  ],
+  "android-private-profiles": [
+    {
+      "title": "Switch private networks on Android",
+      "areas": [
+        "android",
+        "privacy"
+      ],
+      "changed": "Verify a private relay and switch profiles in Settings. Returning to your public account restores its previous connection settings.",
+      "why": "Each private network keeps its own identity, chats, relay credentials and message queue."
+    }
+  ],
+  "bitchat-link-stability": [
+    {
+      "title": "Keep BitChat text connected during media traffic",
+      "areas": [
+        "android",
+        "fix"
+      ],
+      "changed": "PrivCord skips unsupported large media frames, keeps early Bluetooth notifications and waits briefly before retrying a dropped connection.",
+      "why": "A file offer or rapid reconnect could interrupt Nearby BitChat. File exchange is still in development."
     }
   ]
 }

@@ -8,11 +8,16 @@
 
 use privcord_crypto::rng::SeededEntropy;
 use privcord_domain::{
-    message::DeliveryState, privacy::ContactTrust, state::ConnectionPath, UserId,
+    message::DeliveryState, privacy::ContactTrust, signaling::PutKind, state::ConnectionPath,
+    UserId,
 };
-use privcord_engine::{Core, Ports};
-use privcord_ports::testing::{
-    FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport,
+use privcord_engine::{core::TEXT_DELIVERY_WINDOW_MS, Core, Ports};
+use privcord_ports::{
+    testing::{
+        FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport,
+        SignalOp,
+    },
+    Storage,
 };
 use std::sync::Arc;
 
@@ -154,6 +159,161 @@ fn a_group_reaches_members_who_never_met_and_introduces_them() {
         .iter()
         .any(|(u, admin)| *u == a.uid.as_str() && *admin));
     assert_eq!(a.core.snapshot().groups[0].group_id, gid);
+}
+
+#[test]
+fn queued_group_text_cancellation_is_atomic_and_survives_restart() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    let id = a.core.send_group_message(&gid, "cancel me", None).unwrap();
+    let mut a = start("alice-restarted", a.storage, a.secure, clock.clone(), false);
+    assert_eq!(a.storage.outbox().unwrap().len(), 2);
+    a.storage.fail_next_applies(1);
+    assert!(a.core.cancel_queued_send(&id).is_err());
+    assert_eq!(a.storage.outbox().unwrap().len(), 2);
+    assert_eq!(group_texts(&a, &gid), ["cancel me"]);
+    assert!(a.core.cancel_queued_send(&id).unwrap());
+    assert!(!a.core.cancel_queued_send(&id).unwrap());
+    assert!(a.storage.outbox().unwrap().is_empty());
+
+    let mut a = start("alice-restarted-again", a.storage, a.secure, clock, false);
+    link(&mut [&mut a, &mut b, &mut c], 0, 1);
+    link(&mut [&mut a, &mut b, &mut c], 0, 2);
+    assert!(group_texts(&a, &gid).is_empty());
+    assert!(group_texts(&b, &gid).is_empty());
+    assert!(group_texts(&c, &gid).is_empty());
+}
+
+#[test]
+fn relay_dispatch_closes_group_cancellation_before_a_receipt() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    let gid = a
+        .core
+        .create_group("Trip", std::slice::from_ref(&b.uid))
+        .unwrap();
+    let id = a
+        .core
+        .send_group_message(&gid, "send by relay", None)
+        .unwrap();
+    a.core.set_store_forward(true).unwrap();
+    a.transport.set_signaling(true);
+    a.core.tick();
+    assert!(a.transport.drain_signals().iter().any(|op| {
+        matches!(
+            op,
+            SignalOp::Put {
+                kind: PutKind::Msg,
+                ..
+            }
+        )
+    }));
+
+    let mut a = start("alice-restarted", a.storage, a.secure, clock, false);
+    let entries = a.storage.outbox().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].can_cancel_group_send);
+    assert!(!a.core.cancel_queued_send(&id).unwrap());
+}
+
+#[test]
+fn group_text_waiting_for_replacement_hybrid_keys_is_still_cancelable() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    link(&mut [&mut a, &mut b], 0, 1);
+    let gid = a
+        .core
+        .create_group("Trip", std::slice::from_ref(&b.uid))
+        .unwrap();
+    pump(&mut [&mut a, &mut b]);
+    a.core.repair_contact(&b.uid).unwrap();
+    a.transport.set_connected(&b.uid, false);
+    a.transport.set_signaling(true);
+    a.core.set_store_forward(true).unwrap();
+
+    let id = a
+        .core
+        .send_group_message(&gid, "cancel while waiting", None)
+        .unwrap();
+    a.core.tick();
+    assert!(a.core.cancel_queued_send(&id).unwrap());
+    assert!(group_texts(&b, &gid).is_empty());
+}
+
+#[test]
+fn group_text_expiry_preserves_partial_receipts_across_restart() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b, mut c) = (
+        node("alice", &clock),
+        node("bob", &clock),
+        node("carol", &clock),
+    );
+    befriend(&mut a, &mut b);
+    befriend(&mut a, &mut c);
+    let gid = a
+        .core
+        .create_group("Trip", &[b.uid.clone(), c.uid.clone()])
+        .unwrap();
+    link(&mut [&mut a, &mut b, &mut c], 0, 1);
+    let id = a.core.send_group_message(&gid, "meet at 9", None).unwrap();
+    let deadline = 1_700_000_000_000 + TEXT_DELIVERY_WINDOW_MS;
+    let entries = |node: &Node| {
+        node.storage
+            .outbox()
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.message_id == id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(entries(&a).len(), 2);
+    assert!(entries(&a)
+        .iter()
+        .all(|row| row.expires_at_ms == Some(deadline)));
+    pump(&mut [&mut a, &mut b, &mut c]);
+    assert_eq!(group_texts(&b, &gid), ["meet at 9"]);
+    assert_eq!(entries(&a).len(), 1);
+    assert_eq!(entries(&a)[0].recipient, c.uid);
+    assert!(!entries(&a)[0].can_cancel_group_send);
+    assert!(!a.core.cancel_queued_send(&id).unwrap());
+
+    clock.advance(TEXT_DELIVERY_WINDOW_MS);
+    let mut a = start("alice-restarted", a.storage, a.secure, clock, false);
+    assert!(!a.core.cancel_queued_send(&id).unwrap());
+    link(&mut [&mut a, &mut b, &mut c], 0, 2);
+    assert!(group_texts(&c, &gid).is_empty());
+    a.core.tick();
+    assert!(entries(&a).is_empty());
+    assert_eq!(a.core.message_receipts(&id).len(), 1);
+    let row = a
+        .core
+        .snapshot()
+        .messages
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .find(|row| row.message_id == id)
+        .unwrap();
+    assert_eq!(row.delivery_state, DeliveryState::Expired);
+    assert_eq!(row.text, "meet at 9");
+
+    a.core.retry_message(&id).unwrap();
+    assert_eq!(entries(&a).len(), 2);
+    assert!(entries(&a)
+        .iter()
+        .all(|row| { row.expires_at_ms == Some(deadline + TEXT_DELIVERY_WINDOW_MS) }));
+    pump(&mut [&mut a, &mut b, &mut c]);
+    assert_eq!(group_texts(&c, &gid), ["meet at 9"]);
 }
 
 #[test]

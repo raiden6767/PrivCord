@@ -5,8 +5,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -193,11 +195,16 @@ open class ScreensRenderTest {
                 HomeScreen(state = state, onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {}, onOpenSettings = {}, onClearNotice = {})
             }
         }
-        compose.onNodeWithText("Ben Carter").assertExists()
+        fun indexOf(id: String): Int {
+            val indexForKey = compose.onNodeWithContentDescription("Chat list")
+                .fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            return compose.runOnIdle { indexForKey(id) }
+        }
+        org.junit.Assert.assertTrue(indexOf("b") >= 0)
         compose.onNodeWithText("Unread").performClick()
         compose.mainClock.advanceTimeBy(400)
-        compose.onNodeWithText("Ann Lee").assertExists()
-        compose.onNodeWithText("Ben Carter").assertDoesNotExist()
+        org.junit.Assert.assertTrue(indexOf(ann) >= 0)
+        org.junit.Assert.assertEquals(-1, indexOf("b"))
     }
 
     @Test
@@ -249,6 +256,208 @@ open class ScreensRenderTest {
         DuoChatTheme(AppSettings(theme = "light")) {
             HomeScreen(state = state.copy(chats = emptyList()), onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {}, onOpenSettings = {}, onClearNotice = {})
         }
+    }
+
+    @Test
+    fun nearbyBitChatIsReachableOnlyFromTheBitChatTab() {
+        val chats = mutableStateOf(state.chats)
+        var opens = 0
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state.copy(chats = chats.value),
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {}, onNearbyBitChat = { opens++ },
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Open Nearby BitChat").assertDoesNotExist()
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithText("Open Nearby BitChat").performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(1, opens)
+            chats.value = emptyList()
+        }
+        compose.onNodeWithText("PrivCord").performClick()
+        compose.onNodeWithText("Open Nearby BitChat").assertDoesNotExist()
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithText("Open Nearby BitChat").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(2, opens) }
+    }
+
+    @Test
+    fun savedBitChatPeersOpenDirectlyFromTheBitChatTab() {
+        val id = "0123456789abcdef"
+        var opened: String? = null
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state.copy(chats = emptyList()),
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {},
+                    bitChatPeers = mapOf(id to "BitChat Alex"),
+                    onOpenBitChatPeer = { opened = it },
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithContentDescription("BitChat contact").assertExists()
+        compose.onNodeWithText("BitChat Alex").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(id, opened) }
+    }
+
+    @Test
+    fun mainChatsCanShowEachNetworkSeparately() {
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state,
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {},
+                    bitChatPeers = mapOf("0123456789abcdef" to "BitChat Alex"),
+                    onNearbyBitChat = {},
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("PrivCord").performClick()
+        compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+
+        compose.onNodeWithText("BitChat").performClick()
+        compose.onNodeWithText("Ann Lee").assertDoesNotExist()
+        compose.onNodeWithText("BitChat Alex").assertExists()
+        compose.onNodeWithText("Open Nearby BitChat").assertExists()
+
+        compose.onNodeWithText("Matrix").performClick()
+        compose.onNodeWithText("Your current connection or privacy settings pause Matrix.").assertExists()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+
+        compose.onNodeWithText("All chats").assertDoesNotExist()
+        compose.onNodeWithText("PrivCord").performClick()
+        compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+    }
+
+    @Test
+    fun disablingTheSelectedNetworkReturnsToPrivCord() {
+        val selected = mutableStateOf(ChatNetwork.BITCHAT)
+        val enabled = mutableStateOf(ChatNetwork.entries.toList())
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state,
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {}, onNearbyBitChat = {},
+                    bitChatPeers = mapOf("0123456789abcdef" to "BitChat Alex"),
+                    enabledNetworks = enabled.value, networkState = selected,
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("BitChat Alex").assertExists()
+        compose.runOnIdle { enabled.value = listOf(ChatNetwork.PRIVCORD) }
+        compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("BitChat").assertDoesNotExist()
+        compose.onNodeWithText("Matrix").assertDoesNotExist()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+        compose.runOnIdle { org.junit.Assert.assertEquals(ChatNetwork.PRIVCORD, selected.value) }
+    }
+
+    @Test
+    fun chatNetworkSwitchesUpdateSettingsIndependently() {
+        val settings = mutableStateOf(AppSettings())
+        snapshot {
+            DuoChatTheme(settings.value) {
+                settingsDialog(settings.value) { change -> settings.value = settings.value.change() }
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Chat networks").performScrollTo().performClick()
+        compose.onNodeWithText("BitChat", substring = true).performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertFalse(settings.value.bitChatEnabled)
+            org.junit.Assert.assertTrue(settings.value.matrixEnabled)
+        }
+        compose.onNodeWithText("Matrix", substring = true).performClick()
+        compose.runOnIdle { org.junit.Assert.assertFalse(settings.value.matrixEnabled) }
+    }
+
+    @Test
+    fun bitChatGroupCreationConfirmsANameAndSelectedPeer() {
+        val peer = "0123456789abcdef"
+        var created: Pair<String, List<String>>? = null
+        val peers = mapOf(peer to "Alice")
+        val draft = BitChatGroupDraft()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                DuoChatTheme(AppSettings(theme = "dark")) {
+                    androidx.compose.foundation.layout.Column {
+                        BitChatCreateGroupFields(draft, peers, false)
+                        BitChatCreateGroupAction(draft, peers, false) { name, selected ->
+                            created = name to selected
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Create group").assertIsNotEnabled()
+        compose.runOnIdle { draft.name = "Night route" }
+        compose.onNodeWithText("Create group").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Invite peer $peer").performClick()
+        compose.onNodeWithText("Create group").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals("Night route" to listOf(peer), created) }
+    }
+
+    @Test
+    fun bitChatGroupInviteNeedsExplicitConfirmationAndRejectsStaleSelection() {
+        val invite = uniffi.privcord_ffi.BitChatGroupInvite(
+            uniffi.privcord_ffi.BitChatGroup("0123456789abcdef0123456789abcdef", "Night route", 3u),
+            "0123456789abcdef",
+            "invite-token",
+        )
+        val current = androidx.compose.runtime.mutableStateOf(true)
+        var accepted = 0
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                BitChatInviteDialog(invite, "Alice", false, current.value, {}, { accepted++ })
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Join Night route?").assertExists()
+        compose.onNodeWithText("Invited by Alice · 3 members").assertExists()
+        compose.runOnIdle { org.junit.Assert.assertEquals(0, accepted) }
+        compose.onNodeWithText("Accept invite").performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(1, accepted)
+            current.value = false
+        }
+        compose.onNodeWithText("Accept invite").assertIsNotEnabled()
+    }
+
+    @Test
+    fun nearbyBitChatExplainsRestrictedModeAndLinksToSettings() {
+        var opens = 0
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "dark")) {
+                BitChatScreen(
+                    allowed = { false },
+                    displayName = "Alex",
+                    restriction = "This connection mode disables Nearby BitChat.",
+                    onOpenSettings = { opens++ },
+                    onBack = {},
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("This connection mode disables Nearby BitChat.").assertExists()
+        compose.onNodeWithText("Join nearby room").assertDoesNotExist()
+        compose.onNodeWithText("Open settings").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, opens) }
     }
 
     @Test

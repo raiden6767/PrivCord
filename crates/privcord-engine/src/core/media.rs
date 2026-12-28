@@ -1193,11 +1193,9 @@ impl Core {
         let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
             return;
         };
-        let w = wanted.remove(id.as_str()).unwrap_or_else(|| Wanted {
-            reference: asm.reference().clone(),
-            name: String::new(),
-            mime: String::new(),
-        });
+        let Some(w) = wanted.remove(id.as_str()) else {
+            return;
+        };
         let Some(bytes) = asm.finish() else {
             return;
         };
@@ -1206,23 +1204,13 @@ impl Core {
             if !self.snapshot_arrived(&sh, bytes) {
                 return;
             }
-            let Ok(value) = serde_json::to_vec(&wanted) else {
+            // Applying the snapshot can add attachments to the same queue. Remove only
+            // the completed snapshot from the updated queue so those downloads survive.
+            let Some(mut current): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
                 return;
             };
-            if self
-                .ports
-                .storage
-                .apply(&[StorageOp::SetKv {
-                    key: KV_IN.into(),
-                    value,
-                }])
-                .is_err()
-            {
-                self.diag(
-                    "error",
-                    "media state could not be saved",
-                    "storage write failed",
-                );
+            current.remove(id.as_str());
+            if !self.save_json(KV_IN, &current) {
                 return;
             }
             self.clear_partial_media(mailbox, w.reference.chunks);

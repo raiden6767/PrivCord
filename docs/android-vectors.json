@@ -302,7 +302,8 @@
         ],
         "storeForward": true,
         "forceRelay": false,
-        "bluetooth": true
+        "bluetooth": false,
+        "transportMode": "BLUETOOTH_ONLY"
       }
     },
     {
@@ -329,7 +330,8 @@
         ],
         "storeForward": true,
         "forceRelay": false,
-        "bluetooth": true
+        "bluetooth": false,
+        "transportMode": "BLUETOOTH_ONLY"
       }
     },
     {
