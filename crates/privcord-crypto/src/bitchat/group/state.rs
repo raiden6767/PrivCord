@@ -269,8 +269,8 @@ impl GroupState {
     }
 
     /// Verify an invite from an authenticated peer for this local identity.
-    /// The group service must still obtain user consent and reject any
-    /// previously known group ID, including recorded removals.
+    /// The group service must still obtain user consent and check any
+    /// previously known state or removal for this group ID.
     pub fn verify_invite(
         payload: &[u8],
         authenticated_sender: GroupIdentity,
@@ -314,6 +314,21 @@ impl GroupState {
         }
     }
 
+    /// Check a later removal notice against the creator pinned at removal time.
+    pub fn verify_creator_removal(
+        payload: &[u8],
+        creator: GroupIdentity,
+        removed: GroupIdentity,
+    ) -> Option<GroupEpoch> {
+        let state = Self::verify(payload, creator)?;
+        (state.is_creator(creator)
+            && !state
+                .members
+                .iter()
+                .any(|member| member.identity.fingerprint == removed.fingerprint))
+        .then_some(state.epoch)
+    }
+
     pub fn state_group_id(payload: &[u8]) -> Option<[u8; 16]> {
         if payload.len() > MAX_STATE_BYTES {
             return None;
@@ -327,6 +342,10 @@ impl GroupState {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn creator(&self) -> GroupIdentity {
+        self.creator
     }
 
     pub fn is_creator(&self, identity: GroupIdentity) -> bool {

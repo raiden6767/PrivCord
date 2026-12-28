@@ -1,4 +1,18 @@
 {
+  "matrix-android-reader": [
+    {
+      "title": "Read joined Matrix rooms on Android",
+      "areas": ["android"],
+      "changed": "The Matrix tab accepts a homeserver URL and access token to list joined rooms and show recent plaintext messages.",
+      "why": "A Matrix account can be opened in its own tab for the first interoperability tests."
+    },
+    {
+      "title": "Accept a fresh invitation after BitChat removal",
+      "areas": ["android"],
+      "changed": "A founder can invite a previously removed member again. The returning member must approve the new invitation from the saved founder identity.",
+      "why": "A late copy of an old invitation cannot restore removed access."
+    }
+  ],
   "bitchat-group-membership": [
     {
       "title": "Manage private BitChat group members",

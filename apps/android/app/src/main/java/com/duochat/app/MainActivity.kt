@@ -46,6 +46,7 @@ import com.duochat.app.ble.BleAvailability
 import com.duochat.app.ble.BlePermissions
 import com.duochat.app.data.EnginePhase
 import com.duochat.app.data.TransportMode
+import com.duochat.app.data.allowsMatrixConnection
 import com.duochat.app.ui.AddFriendScreen
 import com.duochat.app.ui.AppViewModel
 import com.duochat.app.ui.ChatScreen
@@ -411,6 +412,8 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onNearbyBitChat = { bitChatPeer = null; route = BITCHAT },
                 bitChatPeers = if (showSavedBitChat) savedBitChatPeers else emptyMap(),
                 bitChatRestriction = bitChatRestriction,
+                matrixAllowed = route == HOME && !settingsOpen && !privateNetworksOpen &&
+                    !nukeOpen && settings.network.allowsMatrixConnection(),
                 networkState = chatNetwork,
                 onOpenBitChatPeer = { bitChatPeer = it; route = BITCHAT },
                 onOpenSettings = { settingsOpen = true },

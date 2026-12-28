@@ -333,7 +333,7 @@ open class ScreensRenderTest {
         compose.onNodeWithText("Open Nearby BitChat").assertExists()
 
         compose.onNodeWithText("Matrix").performClick()
-        compose.onNodeWithText("Coming soon").assertExists()
+        compose.onNodeWithText("Your current connection or privacy settings pause Matrix.").assertExists()
         compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
 
         compose.onNodeWithText("All chats").assertDoesNotExist()

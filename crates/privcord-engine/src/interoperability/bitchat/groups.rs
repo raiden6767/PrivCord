@@ -52,7 +52,10 @@ impl VerifiedGroup {
 
 enum SavedGroup {
     Active(Box<VerifiedGroup>),
-    Removed(u32),
+    Removed {
+        epoch: u32,
+        creator: Option<GroupIdentity>,
+    },
 }
 
 #[derive(Debug)]
@@ -153,7 +156,21 @@ impl Groups {
             let (length, rest) = rest.split_first_chunk::<2>()?;
             let (data, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes(*length)))?;
             let entry = match kind {
-                0 => SavedGroup::Removed(u32::from_be_bytes(data.try_into().ok()?)),
+                0 => SavedGroup::Removed {
+                    epoch: u32::from_be_bytes(data.try_into().ok()?),
+                    creator: None,
+                },
+                3 => {
+                    let (epoch, identity) = data.split_first_chunk::<4>()?;
+                    let (fp, signing) = identity.split_first_chunk::<32>()?;
+                    SavedGroup::Removed {
+                        epoch: u32::from_be_bytes(*epoch),
+                        creator: Some(GroupIdentity::from_fingerprint(
+                            *fp,
+                            signing.try_into().ok()?,
+                        )),
+                    }
+                }
                 1 | 2 => {
                     let (fingerprint, rest) = data.split_first_chunk::<32>()?;
                     let (signing_key, data) = rest.split_first_chunk::<32>()?;
@@ -279,11 +296,20 @@ impl Groups {
                         snapshot.extend_from_slice(&notice.signed);
                     }
                 }
-                SavedGroup::Removed(epoch) => {
-                    snapshot.push(0);
-                    snapshot.extend_from_slice(&4u16.to_be_bytes());
-                    snapshot.extend_from_slice(&epoch.to_be_bytes());
-                }
+                SavedGroup::Removed { epoch, creator } => match creator {
+                    Some(creator) => {
+                        snapshot.push(3);
+                        snapshot.extend_from_slice(&68u16.to_be_bytes());
+                        snapshot.extend_from_slice(&epoch.to_be_bytes());
+                        snapshot.extend_from_slice(&creator.fingerprint());
+                        snapshot.extend_from_slice(&creator.signing_key());
+                    }
+                    None => {
+                        snapshot.push(0);
+                        snapshot.extend_from_slice(&4u16.to_be_bytes());
+                        snapshot.extend_from_slice(&epoch.to_be_bytes());
+                    }
+                },
             }
         }
         if snapshot.len() > MAX_SNAPSHOT {
@@ -295,8 +321,20 @@ impl Groups {
         Ok(())
     }
 
-    pub(super) fn knows(&self, id: [u8; 16]) -> bool {
-        self.saved.contains_key(&id)
+    pub(super) fn is_active(&self, id: [u8; 16]) -> bool {
+        matches!(self.saved.get(&id), Some(SavedGroup::Active(_)))
+    }
+
+    pub(super) fn permits_invite(&self, state: &GroupState, signer: GroupIdentity) -> bool {
+        let epoch = state.epoch();
+        match self.saved.get(&epoch.id) {
+            None => self.saved.len() < MAX_RECORDS,
+            Some(SavedGroup::Removed {
+                epoch: previous,
+                creator: Some(creator),
+            }) => signer == *creator && state.is_creator(*creator) && epoch.number > *previous,
+            _ => false,
+        }
     }
 
     pub(super) fn summaries(&self) -> Vec<GroupSummary> {
@@ -318,12 +356,12 @@ impl Groups {
     pub(super) fn accept(&mut self, group: &VerifiedGroup) -> Result<(), AdapterError> {
         self.flush()?;
         let id = group.state.epoch().id;
-        if self.saved.len() >= MAX_RECORDS || self.knows(id) {
+        if !self.permits_invite(&group.state, group.signer) {
             return Err(AdapterError::Unsupported);
         }
         let state = GroupState::verify_invite(&group.signed, group.signer, self.owner)
             .ok_or(AdapterError::Unavailable)?;
-        self.saved.insert(
+        let previous = self.saved.insert(
             id,
             SavedGroup::Active(Box::new(VerifiedGroup::new(
                 state,
@@ -333,7 +371,11 @@ impl Groups {
         );
         self.dirty = true;
         if let Err(error) = self.flush() {
-            self.saved.remove(&id);
+            if let Some(previous) = previous {
+                self.saved.insert(id, previous);
+            } else {
+                self.saved.remove(&id);
+            }
             self.dirty = false;
             return Err(error);
         }
@@ -380,10 +422,10 @@ impl Groups {
                     .members()
                     .iter()
                     .any(|member| member.identity().fingerprint() == identity.fingerprint())
-                    && !group
-                        .removals
-                        .iter()
-                        .any(|notice| notice.recipient.fingerprint() == identity.fingerprint()))
+                    && !group.removals.iter().any(|notice| {
+                        notice.recipient.fingerprint() == identity.fingerprint()
+                            && notice.recipient != identity
+                    }))
                 .then_some(address)
             })
             .collect();
@@ -423,6 +465,7 @@ impl Groups {
             GroupMembershipChange::Add(peer) => {
                 if prior.removals.iter().any(|notice| {
                     notice.recipient.fingerprint() == peer.group_identity().fingerprint()
+                        && notice.recipient != peer.group_identity()
                 }) {
                     return Err(AdapterError::Unsupported);
                 }
@@ -448,6 +491,9 @@ impl Groups {
         };
         let mut updated = VerifiedGroup::new(state, &rotation.signed_state, self.owner);
         updated.removals.clone_from(&prior.removals);
+        updated
+            .removals
+            .retain(|notice| !updated.state.has_member(notice.recipient));
         if let (Some(recipient), Some(signed)) = (removal_target, rotation.removal_notice) {
             updated.removals.push(RemovalNotice { recipient, signed });
         }
@@ -496,8 +542,27 @@ impl Groups {
 
     pub(super) fn apply_update(&mut self, signer: GroupIdentity, signed: &[u8]) -> Option<()> {
         let id = GroupState::state_group_id(signed)?;
-        let SavedGroup::Active(previous) = self.saved.get(&id)? else {
-            return None;
+        let previous = match self.saved.get(&id)? {
+            SavedGroup::Active(previous) => previous,
+            SavedGroup::Removed {
+                epoch,
+                creator: Some(creator),
+            } if signer == *creator => {
+                let notice = GroupState::verify_creator_removal(signed, *creator, self.owner)?;
+                if notice.number <= *epoch {
+                    return None;
+                }
+                self.saved.insert(
+                    id,
+                    SavedGroup::Removed {
+                        epoch: notice.number,
+                        creator: Some(signer),
+                    },
+                );
+                self.dirty = true;
+                return Some(());
+            }
+            SavedGroup::Removed { .. } => return None,
         };
         let record = match previous.state.verify_update(signed, signer, self.owner)? {
             GroupUpdate::Active(next) => {
@@ -505,7 +570,10 @@ impl Groups {
             }
             GroupUpdate::Removed(epoch) => {
                 self.messages.retain(|message| message.group_id != id);
-                SavedGroup::Removed(epoch.number)
+                SavedGroup::Removed {
+                    epoch: epoch.number,
+                    creator: Some(previous.state.creator()),
+                }
             }
         };
         self.saved.insert(id, record);

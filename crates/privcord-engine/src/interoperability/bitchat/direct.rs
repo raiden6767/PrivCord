@@ -130,19 +130,22 @@ impl DirectSessions {
         id: [u8; 16],
         signer: GroupIdentity,
         signed: &[u8],
-    ) -> Option<()> {
+    ) -> Option<bool> {
         let pending = self.pending_invites.get_mut(&id)?;
         match pending
             .group
             .state
             .verify_update(signed, signer, self.local_group)?
         {
-            GroupUpdate::Active(state) => pending.group = VerifiedGroup::new(state, signed, signer),
+            GroupUpdate::Active(state) => {
+                pending.group = VerifiedGroup::new(state, signed, signer);
+                Some(false)
+            }
             GroupUpdate::Removed(_) => {
                 self.pending_invites.remove(&id);
+                Some(true)
             }
         }
-        Some(())
     }
 
     pub(super) fn reap(&mut self, radio: &dyn PublicTransport) {
@@ -529,12 +532,20 @@ impl DirectSessions {
                 let signed = invite.signed_payload();
                 let id = GroupState::state_group_id(signed)?;
                 let signer = known.group_identity();
-                if let Some(groups) = groups.filter(|groups| groups.knows(id)) {
-                    groups.apply_update(signer, signed)?;
+                if groups.as_ref().is_some_and(|groups| groups.is_active(id)) {
+                    groups?.apply_update(signer, signed)?;
                 } else if self.pending_invites.contains_key(&id) {
-                    self.update_pending_invite(id, signer, signed)?;
+                    if self.update_pending_invite(id, signer, signed)? {
+                        let _ = groups.and_then(|groups| groups.apply_update(signer, signed));
+                    }
                 } else if self.pending_invites.len() < MAX_PENDING_INVITES {
                     let state = GroupState::verify_invite(signed, signer, self.local_group)?;
+                    if groups
+                        .as_ref()
+                        .is_some_and(|groups| !groups.permits_invite(&state, signer))
+                    {
+                        return None;
+                    }
                     self.pending_invites.insert(
                         id,
                         PendingInvite {
@@ -552,7 +563,9 @@ impl DirectSessions {
                 let signer = known.group_identity();
                 let id = GroupState::state_group_id(signed)?;
                 if self.pending_invites.contains_key(&id) {
-                    self.update_pending_invite(id, signer, signed)?;
+                    if self.update_pending_invite(id, signer, signed)? {
+                        let _ = groups.and_then(|groups| groups.apply_update(signer, signed));
+                    }
                 } else {
                     groups?.apply_update(signer, signed)?;
                 }

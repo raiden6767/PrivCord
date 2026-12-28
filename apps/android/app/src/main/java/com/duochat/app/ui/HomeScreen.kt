@@ -135,6 +135,7 @@ internal fun HomeScreen(
     bitChatPeers: Map<String, String> = emptyMap(),
     onOpenBitChatPeer: (String) -> Unit = {},
     bitChatRestriction: String? = null,
+    matrixAllowed: Boolean = false,
     networkState: androidx.compose.runtime.MutableState<ChatNetwork> = rememberSaveable { mutableStateOf(ChatNetwork.PRIVCORD) },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -235,10 +236,7 @@ internal fun HomeScreen(
                 }
             }
             if (network == ChatNetwork.MATRIX) {
-                Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
-                    Text("Matrix", style = MaterialTheme.typography.titleLarge)
-                    Text("Coming soon", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                MatrixTab(matrixAllowed)
                 return@Column
             }
             if (showingPrivCord) {

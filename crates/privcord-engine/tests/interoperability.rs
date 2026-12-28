@@ -802,7 +802,7 @@ fn a_new_member_and_an_existing_member_receive_the_same_saved_rotation() {
 }
 
 #[test]
-fn founder_removal_survives_restart_before_the_notice_is_sent() {
+fn founder_removal_survives_restart_and_rejoining_requires_fresh_consent() {
     use privcord_domain::codec::hex;
     use zeroize::Zeroizing;
 
@@ -897,12 +897,37 @@ fn founder_removal_survives_restart_before_the_notice_is_sent() {
     exchange(&mut alice, &mut bob);
     assert!(bob.list_groups().is_empty());
     assert!(alice.group_invite_targets(group).is_empty());
-    assert!(alice.add_group_member(group, &address).is_err());
     alice.send_group_text(group, "After removal").unwrap();
     exchange(&mut alice, &mut bob);
     assert!(bob.drain_group_messages().is_empty());
+    alice.stop();
     bob.stop();
+
+    let mut alice = open_alice();
+    let mut bob = open_bob();
+    assert!(bob.list_groups().is_empty());
+    exchange(&mut alice, &mut bob);
+    assert!(bob.pending_group_invites().is_empty());
+    alice.add_group_member(group, &address).unwrap();
+    exchange(&mut alice, &mut bob);
+    let renewed = bob.pending_group_invites().pop().unwrap();
+    assert!(bob.list_groups().is_empty());
+    assert_ne!(renewed.token, invite.token);
+    assert!(bob.accept_group(group, &invite.token).is_err());
+    bob_store.fail_write.store(true, Relaxed);
+    assert_eq!(
+        bob.accept_group(group, &renewed.token),
+        Err(AdapterError::GroupStorage)
+    );
+    bob_store.fail_write.store(false, Relaxed);
     assert!(open_bob().list_groups().is_empty());
+    bob.accept_group(group, &renewed.token).unwrap();
+    alice.send_group_text(group, "After rejoining").unwrap();
+    exchange(&mut alice, &mut bob);
+    assert_eq!(
+        bob.drain_group_messages().pop().unwrap().text,
+        "After rejoining"
+    );
 }
 
 #[test]
