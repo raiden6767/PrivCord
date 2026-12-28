@@ -203,7 +203,7 @@ dependencies {
     // Plays received video and voice notes straight from memory, with the usual player controls.
     implementation("androidx.media3:media3-datasource:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // The QR scanner: CameraX for the camera, ZXing core (above) for decoding.
     implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("androidx.camera:camera-lifecycle:1.7.0")

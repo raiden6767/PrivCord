@@ -738,7 +738,7 @@ fn the_engine_opens_what_was_imported_and_carries_on() {
             .find(|message| message.message_id == id)
             .unwrap();
         assert_eq!(restored.kind, MessageKind::Text);
-                assert_eq!(restored.text, original.text);
+        assert_eq!(restored.text, original.text);
         assert!(elsewhere.file(&id).unwrap().is_none());
         assert!(restored_snapshot
             .deliveries
