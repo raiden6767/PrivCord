@@ -245,23 +245,6 @@ jobs:
           fi
           # A manual rebuild/rerun is subject to the same monotonic version guard as an artifact republish.
           tags=()
-          if [ "$WINDOWS_ONLY" != true ]; then
-            cp out/duochat-android/app-arm64-v8a-release.apk PrivCord.apk
-            # An in-place upgrade must use the same certificate as the existing production APK.
-            apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)
-            test -x "$apksigner"
-            certs=$("$apksigner" verify --print-certs PrivCord.apk)
-            signer=$(awk -F': ' '/certificate SHA-256 digest:/ {print $2}' <<< "$certs")
-            if [[ "$signer" != f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8 ]]; then
-              echo "The APK signer does not match the production Android certificate."
-              exit 1
-            fi
-            badging=$("${apksigner%/*}/aapt2" dump badging PrivCord.apk)
-            if [[ "$badging" != "package: name='com.duochat.app' versionCode='$n' versionName='0.1.$n'"* ]]; then
-              echo "The APK package or version does not match the production update."
-              exit 1
-            fi
-          fi
           if [ "$WINDOWS_ONLY" != true ]; then tags+=(Android); fi
           if [ "$ANDROID_ONLY" != true ]; then tags+=(Windows); fi
           for tag in "${tags[@]}"; do
@@ -286,6 +269,28 @@ jobs:
           path: out/duochat-windows-unsigned
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run }}
+      - name: Verify and prepare Android release artifact
+        if: ${{ !inputs.windows_only }}
+        env:
+          SOURCE_VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          n=$SOURCE_VERSION
+          cp out/duochat-android/app-arm64-v8a-release.apk PrivCord.apk
+          # An in-place upgrade must use the same certificate as the existing production APK.
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)
+          test -x "$apksigner"
+          certs=$("$apksigner" verify --print-certs PrivCord.apk)
+          signer=$(awk -F': ' '/certificate SHA-256 digest:/ {print $2}' <<< "$certs")
+          if [[ "$signer" != f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8 ]]; then
+            echo "The APK signer does not match the production Android certificate."
+            exit 1
+          fi
+          badging=$("${apksigner%/*}/aapt2" dump badging PrivCord.apk)
+          if [[ "$badging" != "package: name='com.duochat.app' versionCode='$n' versionName='0.1.$n'"* ]]; then
+            echo "The APK package or version does not match the production update."
+            exit 1
+          fi
       - name: Upload (the site and the apps' update checks use these exact names)
         env:
           GH_TOKEN: ${{ github.token }}
