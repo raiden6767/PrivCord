@@ -27,6 +27,12 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 - Start with PrivCord2 code at the audited source revision. Native first-contact hybrid work is a separate candidate in the PrivCord2 checkout. Evaluate it against the same gates before including it in the consolidated PR.
 - Record each original-only item as already incorporated with evidence, ported and tested, or obsolete with evidence before requesting the final review.
 
+## Local verification so far
+
+- Both audited source revisions are ancestors of the integration merge. The original licence, citation and Tauri application configuration match the original tip byte for byte.
+- TypeScript type checking, desktop production build, 173 protocol tests, 444 desktop tests, and the production npm advisory scan passed. Three test files were skipped. The real-engine desktop suite runs separately.
+- The Rust FFI library built and its Kotlin bindings were regenerated from that build. Android APK, production-signed upgrade and cross-platform native verification are separate gates.
+
 ## Original-side commits since the baseline
 
 | Commit | Change | Reconciliation |
@@ -36,11 +42,11 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 | [`5704bac1`](https://github.com/raiden6767/PrivCord/commit/5704bac1257b6dd13da9f57cbddc9addb73989df) | fix(ui): distinguish history and media sync status | Port reference `03f284f0`. Verify the merged behavior. |
 | [`31dfc11e`](https://github.com/raiden6767/PrivCord/commit/31dfc11e2e24ae154c847c05585aade1b45706ec) | fix(ui): explain sent versus delivered | Port reference `84423865`. Verify the merged behavior. |
 | [`e45e725b`](https://github.com/raiden6767/PrivCord/commit/e45e725b223237c8a321f8e47fc02b8085ee548b) | fix(ui): explain signaling and data route states | Port reference `73fa3811`. Verify the merged behavior. |
-| [`216dce64`](https://github.com/raiden6767/PrivCord/commit/216dce64958745e1514ee695113b2b970d4c1821) | docs: add real-device release verification matrix | Port reference `570b1cd4`. Verify the merged behavior. |
-| [`c8f82916`](https://github.com/raiden6767/PrivCord/commit/c8f829169d23ba8d7f2941baa536f629a5b95547) | docs(security): refresh independent audit scope | Port reference `04686074`. Verify the merged behavior. |
+| [`216dce64`](https://github.com/raiden6767/PrivCord/commit/216dce64958745e1514ee695113b2b970d4c1821) | docs: add real-device release verification matrix | Already incorporated. All affected paths match the original tip byte for byte. |
+| [`c8f82916`](https://github.com/raiden6767/PrivCord/commit/c8f829169d23ba8d7f2941baa536f629a5b95547) | docs(security): refresh independent audit scope | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`64348189`](https://github.com/raiden6767/PrivCord/commit/64348189f4d3cf162c310db5624df304c15b4a17) | fix(backup): fail when file data is unavailable | Port reference `8b0244e9`. Verify the merged behavior. |
 | [`605fa00d`](https://github.com/raiden6767/PrivCord/commit/605fa00d04e91a4cd6b8ad4f019e605c512bba37) | fix(sync): report per-device media readiness | Port reference `13daae43`. Verify the merged behavior. |
-| [`6f0da17a`](https://github.com/raiden6767/PrivCord/commit/6f0da17a3e66c96e5f278c5e4608cf4142453c4f) | ci(release): cache Windows Rust dependencies | Review original behavior and regression coverage. |
+| [`6f0da17a`](https://github.com/raiden6767/PrivCord/commit/6f0da17a3e66c96e5f278c5e4608cf4142453c4f) | ci(release): cache Windows Rust dependencies | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`21f02c89`](https://github.com/raiden6767/PrivCord/commit/21f02c894ad2555a7dd989155932f206db8ca643) | fix(backup): allow deleted attachment tombstones | Port reference `954094bf`. Verify the merged behavior. |
 | [`518c004a`](https://github.com/raiden6767/PrivCord/commit/518c004a9901c77c1e789886dd5915a298d5ba9f) | fix(media): keep staged pieces until completion commits | Port reference `aa60a74d`. Verify the merged behavior. |
 | [`4a24b2ab`](https://github.com/raiden6767/PrivCord/commit/4a24b2ab8290bc64136238a1655d75ecc8ed66de) | fix(backup): explain missing attachment data | Port reference `069c5398`. Verify the merged behavior. |
@@ -66,11 +72,11 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 | [`d0444dc4`](https://github.com/raiden6767/PrivCord/commit/d0444dc4675d1a612414d7cff8acc293efdbb41c) | fix(keys): fail startup on unreadable prekey state | Port reference `5b85b466`. Verify the merged behavior. |
 | [`13a0a679`](https://github.com/raiden6767/PrivCord/commit/13a0a679059966e009d917aa12fb5b5713eb0804) | fix(media): pause when download queue is unreadable | Port reference `d77b77ff`. Verify the merged behavior. |
 | [`99cb3588`](https://github.com/raiden6767/PrivCord/commit/99cb358811ea28a66aff6920bd34bf094644a904) | docs: credit PrivCord as a co-developed project | Review original behavior and regression coverage. |
-| [`12aea52e`](https://github.com/raiden6767/PrivCord/commit/12aea52e2786715a462496db114a2b6045766265) | docs: record both PrivCord maintainers in metadata | Review original behavior and regression coverage. |
-| [`096e3280`](https://github.com/raiden6767/PrivCord/commit/096e3280328c2798f844aa85b5f0721844b1b62e) | docs: align protocol package co-author metadata | Review original behavior and regression coverage. |
-| [`69dbf63a`](https://github.com/raiden6767/PrivCord/commit/69dbf63a790e74193ccb3febbaa4c7cde032a4de) | docs: align license with joint project maintainers | Review original behavior and regression coverage. |
-| [`24c3144e`](https://github.com/raiden6767/PrivCord/commit/24c3144eea0b12d14c0fba3edb8aba28c122bc49) | ui: credit both maintainers in app about section | Review original behavior and regression coverage. |
-| [`3a78b0ac`](https://github.com/raiden6767/PrivCord/commit/3a78b0aca88721dfb8e12ce8ab119d089a8e01af) | ui: align desktop about creator label | Review original behavior and regression coverage. |
+| [`12aea52e`](https://github.com/raiden6767/PrivCord/commit/12aea52e2786715a462496db114a2b6045766265) | docs: record both PrivCord maintainers in metadata | Already incorporated. All affected paths match the original tip byte for byte. |
+| [`096e3280`](https://github.com/raiden6767/PrivCord/commit/096e3280328c2798f844aa85b5f0721844b1b62e) | docs: align protocol package co-author metadata | Already incorporated. All affected paths match the original tip byte for byte. |
+| [`69dbf63a`](https://github.com/raiden6767/PrivCord/commit/69dbf63a790e74193ccb3febbaa4c7cde032a4de) | docs: align license with joint project maintainers | Already incorporated. All affected paths match the original tip byte for byte. |
+| [`24c3144e`](https://github.com/raiden6767/PrivCord/commit/24c3144eea0b12d14c0fba3edb8aba28c122bc49) | ui: credit both maintainers in app about section | Already incorporated. All affected paths match the original tip byte for byte. |
+| [`3a78b0ac`](https://github.com/raiden6767/PrivCord/commit/3a78b0aca88721dfb8e12ce8ab119d089a8e01af) | ui: align desktop about creator label | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`41e4fc3f`](https://github.com/raiden6767/PrivCord/commit/41e4fc3f8badb1f4f899bc5af44d6c02e36a63ad) | docs: add public notes for sync reliability release | Review original behavior and regression coverage. |
 | [`b42ee501`](https://github.com/raiden6767/PrivCord/commit/b42ee501cd18954344a2af04d6ab0c47f97dadc0) | fix(sync): handle row_json error and format core files | Review original behavior and regression coverage. |
 | [`9126f590`](https://github.com/raiden6767/PrivCord/commit/9126f590de20c9f046db79f3bcf042d7d5da11be) | Merge branch 'codex/sync-reliability-fixes' into main | Review merge resolution and reconcile its component commits. |
@@ -81,16 +87,16 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 | [`25bf397c`](https://github.com/raiden6767/PrivCord/commit/25bf397c53d722173a6cfdd7eff6dcc7f6f97e5a) | Fix PrivCord desktop interaction and Android diagnostics (#300) | Review original behavior and regression coverage. |
 | [`ae2a1e25`](https://github.com/raiden6767/PrivCord/commit/ae2a1e25c9a65d2cd36bdd10ac8299cf4783da42) | Update AndroidX Core KTX to 1.20.0 (#289) | Review original behavior and regression coverage. |
 | [`3711af21`](https://github.com/raiden6767/PrivCord/commit/3711af21aee9079fdeff0d4d68c552d279bacd32) | Prevent path traversal in Android camera attachment handling (#288) | Review original behavior and regression coverage. |
-| [`c900117d`](https://github.com/raiden6767/PrivCord/commit/c900117df65137b0c119180c42b96ff41b30987e) | build(deps): bump com.google.devtools.ksp from 2.3.15 to 2.3.16 in /apps/android (#296) | Review original behavior and regression coverage. |
+| [`c900117d`](https://github.com/raiden6767/PrivCord/commit/c900117df65137b0c119180c42b96ff41b30987e) | build(deps): bump com.google.devtools.ksp from 2.3.15 to 2.3.16 in /apps/android (#296) | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`1f797a29`](https://github.com/raiden6767/PrivCord/commit/1f797a29c705dbc6bfe0b13f81f9587c532198d6) | build(deps): bump the rust-minor-and-patch group with 6 updates (#295) | Review original behavior and regression coverage. |
-| [`f146edfb`](https://github.com/raiden6767/PrivCord/commit/f146edfbd44929c2a147e306d3c3ff0dfddeef5d) | build(deps): bump the npm-minor-and-patch group with 5 updates (#297) | Review original behavior and regression coverage. |
+| [`f146edfb`](https://github.com/raiden6767/PrivCord/commit/f146edfbd44929c2a147e306d3c3ff0dfddeef5d) | build(deps): bump the npm-minor-and-patch group with 5 updates (#297) | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`a08b5548`](https://github.com/raiden6767/PrivCord/commit/a08b5548b3891211eedab43baaa7fec02f8b6697) | build(deps): bump btleplug from 0.13.5 to 0.13.6 in /apps/desktop/src-tauri (#291) | Review original behavior and regression coverage. |
-| [`9d1b2698`](https://github.com/raiden6767/PrivCord/commit/9d1b2698bb2dd83316bbb12304e67637f3a68a52) | build(deps): bump gradle/actions/setup-gradle from 6.4.1 to 6.5.0 (#294) | Review original behavior and regression coverage. |
+| [`9d1b2698`](https://github.com/raiden6767/PrivCord/commit/9d1b2698bb2dd83316bbb12304e67637f3a68a52) | build(deps): bump gradle/actions/setup-gradle from 6.4.1 to 6.5.0 (#294) | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`2b030b62`](https://github.com/raiden6767/PrivCord/commit/2b030b627ff4b5af333627c566249caf04db59bf) | build(deps): bump androidx.fragment:fragment-ktx from 1.9.1 to 1.9.2 in /apps/android (#290) | Review original behavior and regression coverage. |
 | [`d8eec25f`](https://github.com/raiden6767/PrivCord/commit/d8eec25fd2b28d5c0eab33081a671e05a656cd93) | build(deps): bump tokio from 1.54.1 to 1.54.2 in /apps/desktop/src-tauri (#292) | Review original behavior and regression coverage. |
 | [`fcf32834`](https://github.com/raiden6767/PrivCord/commit/fcf32834a08ae2ae3dda8cd3347e9c8602190b1d) | build(deps): bump serde from 1.0.229 to 1.0.230 in /apps/desktop/src-tauri (#293) | Review original behavior and regression coverage. |
-| [`761b96be`](https://github.com/raiden6767/PrivCord/commit/761b96bec6d8029cf4241dfa6b9b9920c060ea18) | Add prospective Anthropic exclusion to the PrivCord license | Review original behavior and regression coverage. |
-| [`a786704e`](https://github.com/raiden6767/PrivCord/commit/a786704e35db91844ad5128dd52c9fba26b9ae7d) | Expand Anthropic exclusion with MITNC-inspired safeguards | Review original behavior and regression coverage. |
+| [`761b96be`](https://github.com/raiden6767/PrivCord/commit/761b96bec6d8029cf4241dfa6b9b9920c060ea18) | Add prospective Anthropic exclusion to the PrivCord license | Already incorporated. All affected paths match the original tip byte for byte. |
+| [`a786704e`](https://github.com/raiden6767/PrivCord/commit/a786704e35db91844ad5128dd52c9fba26b9ae7d) | Expand Anthropic exclusion with MITNC-inspired safeguards | Already incorporated. All affected paths match the original tip byte for byte. |
 | [`e47dcf36`](https://github.com/raiden6767/PrivCord/commit/e47dcf3611c1d718b3ca9331fc9e9c8995027f0a) | Improve project reliability and website wording | Review original behavior and regression coverage. |
 | [`71a0f3c3`](https://github.com/raiden6767/PrivCord/commit/71a0f3c33e4b7c164becd316ee8c069acc842fab) | Improve connection reliability and project wording | Review original behavior and regression coverage. |
 | [`466ea9f4`](https://github.com/raiden6767/PrivCord/commit/466ea9f45b71591af8c240960e393bce51eb63cb) | Improve connection reliability, recovery, and website interactions | Review original behavior and regression coverage. |
