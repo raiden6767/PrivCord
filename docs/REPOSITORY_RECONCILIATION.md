@@ -8,6 +8,15 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 - The integration uses a lineage commit whose parents are the original fork baseline and the audited PrivCord2 revision. Its tree equals the PrivCord2 revision's tree. The integration merge uses the original fork baseline for its three-way comparison and keeps the original repository as the first parent.
 - The explicit-base comparison identified 33 conflicts. Keep the original [reliability audit](AUDIT_2026-12-26.md) alongside this inventory. Its numbered regressions specify the behavior to check when changes come from a bulk fix commit.
 
+## PrivCord2 work brought into the candidate
+
+- Protocol boundaries and Android network visibility, BitChat Bluetooth and Noise messaging, groups and saved peers, and Matrix homeserver and encryption metadata. See the [compatibility matrix](PROTOCOL_COMPATIBILITY.md) for capabilities and external-client evidence.
+- Adaptive transports, bounded delivery queues and file recovery, offline location channels, and pinned private-network enrollment and transport.
+- Native hybrid session and relay protection from the audited donor revision, with the original release and storage behavior reconciled separately.
+- Donny Android provider configuration. The settings support HTTPS providers and on-device loopback endpoints. Sending prompts and attachments is still pending.
+
+The donor history contains 203 commits including its import. Compare its changes from the imported root with `git log --stat c71c2997..6c4a2161` and its final source diff with `git diff c71c2997 6c4a2161`. The original-side history and resulting treatment are listed below.
+
 ## Reconciled behavior awaiting release verification
 
 | Area | Candidate behavior | Verification |
@@ -24,13 +33,15 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 - Preserve the original Android application ID `com.duochat.app`, desktop app ID `com.duochat.desktop`, original updater feeds, signing configuration, maintainer attribution, website and licence. Validate the APK signer and increasing version code against a previously released original PrivCord APK.
 - Test an in-place upgrade with an existing account, linked devices, queued messages and files, encrypted credentials, local history and settings. Exercise existing backup restore and storage migrations. The PrivCord2 app uses a separate Android app ID. Verify its export and import path independently.
 - For PrivCord2 installs, verify an encrypted backup export and restore in the canonical app. The Android sandbox and Keystore are tied to the source app. Check which adapter data the backup includes before offering that migration.
-- Start with PrivCord2 code at the audited source revision. Native first-contact hybrid work is a separate candidate in the PrivCord2 checkout. Evaluate it against the same gates before including it in the consolidated PR.
+- Start with PrivCord2 code at the audited source revision. The separate native first-contact hybrid candidate `b36283d` passed 928 workspace Rust tests with seven ignored. Check cross-version recovery and in-place upgrades before adding it to the consolidation.
 - Record each original-only item as already incorporated with evidence, ported and tested, or obsolete with evidence before requesting the final review.
 
 ## Local verification so far
 
 - Both audited source revisions are ancestors of the integration merge. The original licence, citation and Tauri application configuration match the original tip byte for byte.
 - TypeScript type checking, desktop production build, 173 protocol tests, 444 desktop tests, and the production npm advisory scan passed. Three test files were skipped. The real-engine desktop suite runs separately.
+- The website and all ten generated Pages routes built with the original first-parent changelog.
+- Android build tooling confirmed the published production package is `com.duochat.app` with version code 143 and certificate SHA-256 `f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8`. The publication workflow checks the candidate's signer, package, and version before replacing public assets.
 - The Rust FFI library built and its Kotlin bindings were regenerated from that build. Android APK, production-signed upgrade and cross-platform native verification are separate gates.
 
 ## Original-side commits since the baseline
