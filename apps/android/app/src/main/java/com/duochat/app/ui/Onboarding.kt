@@ -63,6 +63,7 @@ fun OnboardingScreen(
     onSubmitLinkCode: (digits: String, onResult: (Result<Boolean>) -> Unit) -> Unit = { _, r -> r(Result.failure(IllegalStateException("Not available."))) },
     onCancelDeviceLink: () -> Unit = {},
     onDeviceLinked: () -> Unit = {},
+    onPrivateNetworks: (() -> Unit)? = null,
 ) {
     // Kept when the phone rotates (the activity is rebuilt): a link in progress must still reach onDeviceLinked. The
     // phrase is never put in saved state, so a rebuilt phrase step starts over instead of showing an empty phrase.
@@ -142,6 +143,11 @@ fun OnboardingScreen(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         onClick = { step = Step.LINK },
                     ) { Text("Link to a device you already use", color = MaterialTheme.colorScheme.onSurface) }
+                    if (onPrivateNetworks != null) {
+                        TextButton(onClick = onPrivateNetworks, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Private networks")
+                        }
+                    }
                 }
 
                 Step.LINK -> LinkJoinContent(

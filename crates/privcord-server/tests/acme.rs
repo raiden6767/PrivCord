@@ -25,7 +25,8 @@ use privcord_server::{
     tls::{Tls, TlsListener},
 };
 use rcgen::{
-    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType, IsCa, KeyPair,
+    BasicConstraints, CertificateParams, CertificateSigningRequestParams, CertifiedIssuer, DnType,
+    IsCa, KeyPair,
 };
 use rustls::pki_types::{CertificateSigningRequestDer, ServerName};
 use serde_json::{json, Value};
@@ -43,8 +44,7 @@ fn b64() -> base64::engine::GeneralPurpose {
 
 struct Mock {
     base: String,
-    ca: rcgen::Certificate,
-    ca_key: KeyPair,
+    ca: CertifiedIssuer<'static, KeyPair>,
     /// The server under test (its HTTPS port), once it is known.
     target: Mutex<Option<SocketAddr>>,
     orders: AtomicUsize,
@@ -293,7 +293,7 @@ async fn finalize(State(m): State<Arc<Mock>>, Json(body): Json<Value>) -> Respon
     csr.params.not_before = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
     csr.params.not_after = time::OffsetDateTime::now_utc()
         + time::Duration::days(m.validity_days.load(Ordering::SeqCst));
-    let leaf = csr.signed_by(&m.ca, &m.ca_key).unwrap();
+    let leaf = csr.signed_by(&m.ca).unwrap();
     *m.issued_leaf.lock().unwrap() = leaf.der().to_vec();
     *m.finalized.lock().unwrap() = true;
     // The next poll of the order says "valid".
@@ -354,12 +354,10 @@ async fn mock_authority(
     params
         .distinguished_name
         .push(DnType::CommonName, "Mock CA");
-    let ca_key = KeyPair::generate().unwrap();
-    let ca = params.self_signed(&ca_key).unwrap();
+    let ca = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
     let mock = Arc::new(Mock {
         base: format!("https://localhost:{port}"),
         ca,
-        ca_key,
         target: Mutex::new(None),
         orders: AtomicUsize::new(0),
         challenges_checked: AtomicUsize::new(0),

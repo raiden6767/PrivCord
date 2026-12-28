@@ -21,6 +21,27 @@ the same name is in the same room. There is no owner, no member list and no hist
   new identities. Keep this in mind before treating a public channel as safe.
 * Up to 8 channels at a time on one device (each keeps its own relay connection).
 
+## Location channels
+
+Open **Public channels → Location channels**. On Android, **Find my area** requests approximate
+location and shows City (five characters), Province (four), and Region (two). Once permission is
+granted, the picker can look up the area when you open it. Tap a row to join the room or bookmark it
+for later. City, province, and region names are approximate labels from a bundled
+[Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) public-domain index, generated
+by `apps/android/tools/build_location_index.py`. The app derives the codes locally and discards the
+coordinates. A geographic cell can cross a boundary and has one room regardless of its display label.
+
+Android and desktop both accept a 2–5 character geohash, with an optional leading `#`, without
+requesting location. Room names are stored as `area-<code>`. Other participants can infer the room's
+approximate location and see the signing identity on each post.
+
+Area rooms use the same public channel service and Android Bluetooth mesh as named rooms. Over an
+established, authenticated PrivCord WebRTC connection, the app also sends a post to a contact who has
+posted in that room within the past 30 minutes and the last 64 locally stored messages. The same
+signed post can arrive over multiple routes and appears once. Joining an area doesn't open WebRTC
+connections to strangers. PrivCord area rooms have their own address space. BitChat geohash rooms
+use separate relays and wire formats. The location picker is hidden in Private Network mode.
+
 ## Bluetooth mesh (Android)
 
 With the mesh on (Settings > Connection), a phone advertises and scans for other phones running the mesh and keeps up
@@ -52,5 +73,5 @@ to 5 Bluetooth links to strangers. Messages are passed along:
   simulation: chains, rings with loops, a random 30-phone network, hop limit, carry and expiry, flooding limits.
 * The radio (`AndroidMeshRadio.kt`) is **compiled but never run on a real phone**. Expect to find bugs when two
   phones first connect (GATT quirks differ across devices). It only runs if you turn the mesh on.
-* Windows cannot take part in the Bluetooth mesh (the desktop app can only scan), so on Windows channels use the
-  internet relays only.
+* Windows cannot take part in the Bluetooth mesh (the desktop app can only scan), so Windows channels use the
+  internet relays. Area rooms can also use established WebRTC contact links.

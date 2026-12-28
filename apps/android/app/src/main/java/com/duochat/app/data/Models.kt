@@ -8,7 +8,12 @@ const val MAX_CLIENT_MESSAGE_ID_LENGTH = 64
 const val AUTH_TIMEOUT_MS = 15_000L
 const val MANUAL_SIGNAL_PREFIX = "DUO1:"
 
-enum class DeliveryState { QUEUED, SENT, DELIVERED, READ, FAILED }
+enum class DeliveryState {
+    QUEUED, SENT, DELIVERED, READ, FAILED, EXPIRED, CANCELLED;
+
+    val offersManualRetry: Boolean
+        get() = this == FAILED || this == EXPIRED || this == CANCELLED
+}
 
 /** `p2p`: direct data channel. `relay`: sealed blob held by a store-and-forward relay. */
 enum class TransportKind(val wire: String) {
@@ -22,7 +27,7 @@ enum class TransportKind(val wire: String) {
 
 /** Own messages the peer has not acknowledged yet; resent whenever the direct channel opens. */
 fun needsDelivery(state: DeliveryState): Boolean =
-    state != DeliveryState.DELIVERED && state != DeliveryState.READ
+    state == DeliveryState.QUEUED || state == DeliveryState.SENT || state == DeliveryState.FAILED
 
 data class ChatMessage(
     val messageId: String,

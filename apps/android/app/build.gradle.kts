@@ -50,6 +50,8 @@ android {
         // The automatic builds pass their run number, so every build is newer than the last (updates need that).
         versionCode = (project.findProperty("duochat.versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("duochat.versionName") as String?) ?: "0.1.0"
+        val testUpdates = releaseKeystore == null && project.findProperty("duochat.ciSign") == "true"
+        buildConfigField("boolean", "PRIVCORD_TEST_UPDATES", testUpdates.toString())
 
 
         buildConfigString("CONVERSATION_ID", setting("duochat.conversationId", "duo"))
@@ -209,5 +211,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (the android.jar one is a stub); reads docs/ble-vectors.json.
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
 }

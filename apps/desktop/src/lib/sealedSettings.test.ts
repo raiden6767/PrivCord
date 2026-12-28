@@ -78,6 +78,19 @@ describe('settings kept encrypted by the shell', () => {
     expect(s.getSealed('network')).toBeNull();
   });
 
+  it('does not replace an unreadable network policy with legacy online defaults', async () => {
+    page(true);
+    localStorage.setItem('duochat.network.v1', '{"transportMode":"AUTOMATIC"}');
+    invoke.mockImplementation(async (_cmd: string, args: { name: string }) => {
+      if (args.name === 'network') throw new Error('credential store unavailable');
+      return null;
+    });
+    const s = await fresh();
+    await s.loadSealedSettings();
+    expect(s.getSealed('network')).toBe('');
+    expect(invoke.mock.calls.every(([cmd]) => cmd !== 'settings_set')).toBe(true);
+  });
+
   it('after everything is erased, forgets the copy and writes nothing back until the page reloads', async () => {
     page(true);
     invoke.mockImplementation(async (cmd: string) => (cmd === 'settings_get' ? '{"turn":"hunter2"}' : undefined));

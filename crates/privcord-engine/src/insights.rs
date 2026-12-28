@@ -65,7 +65,7 @@ fn privacy_checkup(i: &CheckupInput) -> Vec<CheckupItem> {
 
 #[derive(Debug, Deserialize)]
 struct HostsInput {
-    /// "AUTOMATIC", "BLUETOOTH_ONLY" or "INTERNET_ONLY".
+    /// The persisted transport mode name.
     mode: String,
     force_relay: bool,
     nostr: Vec<String>,
@@ -103,7 +103,8 @@ fn network_hosts(i: &HostsInput) -> Vec<Value> {
             rows.push((host, why));
         }
     };
-    if i.mode != "BLUETOOTH_ONLY" {
+    let online = privcord_domain::network::TransportMode::from_setting(&i.mode).allows_internet();
+    if online {
         for r in &i.nostr {
             add(
                 host_of(r),
@@ -142,9 +143,7 @@ fn network_hosts(i: &HostsInput) -> Vec<Value> {
             }
         }
     }
-    // Whatever the connection mode: a check for a new version goes to GitHub directly (and to the download servers
-    // it points to), unless a relay or Tor hides this address, when the check is not made at all.
-    if i.updates && !i.force_relay && !i.tor {
+    if i.updates && online && !i.force_relay && !i.tor {
         add(
             "github.com".to_owned(),
             "Looks for a new version and downloads it, while update checks are on. GitHub can see your IP address",
@@ -539,10 +538,13 @@ mod tests {
                 "github.com"
             ]
         );
-        // Update checks are listed even when no other host is, and not when they are off or behind a relay.
+        // Local-only and private transport policies suppress GitHub alongside the relay and ICE hosts.
         let mut bt = open.clone();
         bt["mode"] = json!("BLUETOOTH_ONLY");
-        assert_eq!(hosts(bt), ["github.com"]);
+        assert!(hosts(bt).is_empty());
+        let mut private = open.clone();
+        private["mode"] = json!("PRIVATE_NETWORK");
+        assert!(hosts(private).is_empty());
         let mut off = open.clone();
         off["updates"] = json!(false);
         assert!(!hosts(off).contains(&"github.com".to_owned()));

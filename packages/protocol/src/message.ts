@@ -5,7 +5,7 @@ import {
   PROTOCOL_VERSION,
 } from './constants';
 
-export type DeliveryState = 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+export type DeliveryState = 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'EXPIRED' | 'CANCELLED';
 /** `p2p`: direct data channel. `relay`: sealed blob held by a store-and-forward relay. */
 export type TransportKind = 'p2p' | 'relay';
 export type MessageType = 'text' | 'file';
@@ -147,20 +147,19 @@ export function createOutgoingMessage(input: {
 }
 
 const DELIVERY_RANK: Record<DeliveryState, number> = {
-  QUEUED: 0,
-  SENT: 1,
-  DELIVERED: 2,
-  READ: 3,
   FAILED: 0,
+  QUEUED: 1,
+  SENT: 2,
+  EXPIRED: 3,
+  CANCELLED: 4,
+  DELIVERED: 5,
+  READ: 6,
 };
 
 export function highestDeliveryState(
   a: DeliveryState,
   b: DeliveryState,
 ): DeliveryState {
-  if (a === 'FAILED' && b === 'FAILED') return 'FAILED';
-  if (a === 'FAILED') return b;
-  if (b === 'FAILED') return a;
   return DELIVERY_RANK[a] >= DELIVERY_RANK[b] ? a : b;
 }
 

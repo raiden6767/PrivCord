@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -47,6 +48,7 @@ internal fun BatteryAndDelivery(
     var picker by remember { mutableStateOf<List<String>?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val service = PrivCordPushService
+    val latestSettings by rememberUpdatedState(settings)
 
     fun setMode(connected: Boolean = false, periodic: Boolean = false) {
         update { copy(keepRunning = connected, periodicDelivery = periodic, pushDelivery = false, pushEndpoint = "", pushSecret = "") }
@@ -77,7 +79,7 @@ internal fun BatteryAndDelivery(
                     DeliveryOption("Always connected", "Keep a connection open for faster alerts. Shows an ongoing notification.") {
                         setMode(connected = true)
                     }
-                    if (!settings.network.torMode) {
+                    if (settings.allowsPushWake) {
                         DeliveryOption("Push wake", "Use a self-hosted relay and a UnifiedPush distributor. Periodic checks are the fallback.") {
                             chooseMode = false
                             val found = runCatching { service.distributors(context) }.getOrDefault(emptyList())
@@ -90,14 +92,17 @@ internal fun BatteryAndDelivery(
             confirmButton = { TextButton(onClick = { chooseMode = false }) { Text("Close") } },
         )
     }
-    if (settings.pushDelivery) {
+    if (settings.pushDelivery && !settings.allowsPushWake) {
+        Text("Push wake is paused by your connection settings.", style = MaterialTheme.typography.bodySmall)
+    }
+    if (settings.pushWakeEnabled) {
         Text(if (settings.pushEndpoint.isEmpty()) "Waiting for the distributor. Periodic checks are active."
             else "Distributor connected. Add the copied configuration to your relay.")
         OutlinedButton(enabled = settings.pushEndpoint.isNotEmpty(), onClick = {
             scope.launch {
                 val configuration = runCatching {
                     val mailboxes = JSONArray(wakeMailboxes())
-                    require(mailboxes.length() > 0)
+                    require(mailboxes.length() > 0 && latestSettings.pushWakeEnabled)
                     JSONArray().put(JSONObject().put("endpoint", settings.pushEndpoint)
                         .put("secret", settings.pushSecret).put("mailboxes", mailboxes)).toString(2)
                 }.getOrNull()
@@ -118,7 +123,7 @@ internal fun BatteryAndDelivery(
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
     if (battery) BatteryTestDialog(settings) { battery = false }
-    picker?.let { packages ->
+    picker?.takeIf { settings.allowsPushWake }?.let { packages ->
         AlertDialog(
             onDismissRequest = { picker = null },
             title = { Text("Choose a push distributor") },
@@ -132,10 +137,16 @@ internal fun BatteryAndDelivery(
                             }.getOrDefault(name)
                         }
                         TextButton(onClick = {
-                            val secret = settings.pushSecret.ifEmpty { service.newSecret() }
+                            if (!latestSettings.allowsPushWake) {
+                                picker = null
+                                return@TextButton
+                            }
+                            val secret = latestSettings.pushSecret.ifEmpty { service.newSecret() }
                             update {
-                                copy(keepRunning = false, periodicDelivery = false, pushDelivery = true,
-                                    pushEndpoint = "", pushSecret = secret)
+                                if (allowsPushWake) {
+                                    copy(keepRunning = false, periodicDelivery = false, pushDelivery = true,
+                                        pushEndpoint = "", pushSecret = secret)
+                                } else this
                             }
                             status = if (runCatching { service.register(context, name) }.isSuccess) null
                                 else "Could not register with the distributor. Periodic checks are active."

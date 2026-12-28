@@ -36,6 +36,332 @@ impl SecureStoreCallbacks for FakeKeystore {
 }
 
 #[derive(Default)]
+struct ProfileKeystore(Mutex<std::collections::BTreeMap<String, Arc<FakeKeystore>>>);
+
+impl ProfileKeystore {
+    fn slot(&self, namespace: String) -> Arc<FakeKeystore> {
+        self.0.lock().unwrap().entry(namespace).or_default().clone()
+    }
+}
+
+impl PrivateProfileSecureStoreCallbacks for ProfileKeystore {
+    fn load_identity(&self, namespace: String) -> Option<Vec<u8>> {
+        self.slot(namespace).load_identity()
+    }
+
+    fn save_identity(&self, namespace: String, secrets: Vec<u8>) -> bool {
+        self.slot(namespace).save_identity(secrets)
+    }
+
+    fn delete_identity(&self, namespace: String) {
+        self.slot(namespace).delete_identity();
+    }
+
+    fn load_database_key(&self, namespace: String) -> DatabaseKeyRead {
+        self.slot(namespace).load_database_key()
+    }
+
+    fn save_database_key(&self, namespace: String, key: Vec<u8>) -> bool {
+        self.slot(namespace).save_database_key(key)
+    }
+}
+
+#[test]
+fn private_profile_restart_keeps_identity_and_outbox_in_their_own_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let keys = Arc::new(ProfileKeystore::default());
+    let first = format!("private-v1-{}", "a1".repeat(32));
+    let second = format!("private-v1-{}", "b2".repeat(32));
+    let open = |namespace: &str| {
+        PrivcordEngine::start_offline_private_profile(root.clone(), namespace.into(), keys.clone())
+    };
+    assert!(matches!(open("../invalid"), Err(FfiError::InvalidArgument)));
+    assert!(keys.0.lock().unwrap().is_empty());
+
+    let public = PrivcordEngine::start(
+        dir.path().join("engine.db").to_string_lossy().into_owned(),
+        "duo".into(),
+        Arc::new(FakeKeystore::default()),
+        Arc::new(Wire::default()),
+        Arc::new(Bell::default()),
+    )
+    .unwrap();
+    public.create_identity().unwrap();
+    let card = public.own_card(Some("Peer".into())).unwrap();
+    let profile = open(&first).unwrap();
+    assert!(matches!(open(&first), Err(FfiError::Busy)));
+    profile.create_identity().unwrap();
+    let peer = profile.add_contact(card, true).unwrap();
+    profile
+        .send_message(peer, "only the first profile can see this".into(), None)
+        .unwrap();
+    let before = profile.snapshot().unwrap();
+    assert_eq!(before.queued, 1);
+    assert_eq!(public.snapshot().unwrap().queued, 0);
+
+    let other = open(&second).unwrap();
+    other.create_identity().unwrap();
+    let separate = other.snapshot().unwrap();
+    assert_ne!(before.own_uid, separate.own_uid);
+    assert_eq!(separate.queued, 0);
+    assert!(separate.conversations.is_empty());
+    assert_ne!(
+        keys.load_database_key(first.clone()),
+        keys.load_database_key(second.clone()),
+    );
+    profile.shutdown().unwrap();
+    drop(profile);
+    let restarted = open(&first).unwrap();
+    let after = restarted.snapshot().unwrap();
+    assert_eq!(before.own_uid, after.own_uid);
+    assert_eq!(after.queued, 1);
+    assert_eq!(
+        after.conversations[0].messages[0].text,
+        "only the first profile can see this"
+    );
+    restarted.shutdown().unwrap();
+    drop(restarted);
+
+    let db = dir
+        .path()
+        .join("private-profiles")
+        .join(format!("{first}.db"));
+    let saved = std::fs::read(&db).unwrap();
+    assert!(!saved.starts_with(b"SQLite format 3"));
+    let slot = keys.slot(first.clone());
+    let correct_key = slot.1.lock().unwrap().take().unwrap();
+    assert!(matches!(open(&first), Err(FfiError::SecureStorage)));
+    assert!(slot.1.lock().unwrap().is_none());
+    assert_eq!(std::fs::read(&db).unwrap(), saved);
+    assert!(slot.save_database_key(vec![0xff; 32]));
+    assert!(matches!(open(&first), Err(FfiError::Storage)));
+    assert_eq!(std::fs::read(&db).unwrap(), saved);
+    assert!(slot.save_database_key(correct_key));
+    assert_eq!(open(&first).unwrap().snapshot().unwrap().queued, 1);
+}
+
+/// Captures outbound relay blobs without opening a second profile on the same
+/// platform. The other device in the test uses the ordinary engine with its
+/// own database and the same conversation context.
+struct ProfileRelayWire {
+    namespace: String,
+    online: std::sync::atomic::AtomicBool,
+    blobs: Mutex<Vec<(String, String, SignalKind)>>,
+}
+
+impl ProfileRelayWire {
+    fn new(namespace: &str, online: bool) -> Self {
+        Self {
+            namespace: namespace.into(),
+            online: online.into(),
+            blobs: Mutex::default(),
+        }
+    }
+
+    fn take(&self) -> Vec<(String, String, SignalKind)> {
+        std::mem::take(&mut *self.blobs.lock().unwrap())
+    }
+}
+
+impl PrivateRelayCallbacks for ProfileRelayWire {
+    fn available(&self, namespace: String) -> bool {
+        assert_eq!(namespace, self.namespace);
+        self.online.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn subscribe(&self, namespace: String, _mailbox: String) -> bool {
+        self.available(namespace)
+    }
+
+    fn unsubscribe(&self, namespace: String, _mailbox: String) {
+        assert_eq!(namespace, self.namespace);
+    }
+
+    fn publish(
+        &self,
+        namespace: String,
+        mailbox: String,
+        blob: String,
+        kind: SignalKind,
+        _ttl: u32,
+    ) -> bool {
+        if !self.available(namespace) {
+            return false;
+        }
+        self.blobs.lock().unwrap().push((mailbox, blob, kind));
+        true
+    }
+}
+
+impl TransportCallbacks for ProfileRelayWire {
+    fn send(&self, _peer: String, _frame: String) -> bool {
+        false
+    }
+    fn send_raw(&self, _link: String, _frame: String) -> bool {
+        false
+    }
+    fn close(&self, _peer: String) {}
+    fn signal_available(&self) -> bool {
+        self.available(self.namespace.clone())
+    }
+    fn signal_subscribe(&self, mailbox: String) -> bool {
+        self.subscribe(self.namespace.clone(), mailbox)
+    }
+    fn signal_unsubscribe(&self, mailbox: String) {
+        self.unsubscribe(self.namespace.clone(), mailbox);
+    }
+    fn signal_put(&self, mailbox: String, blob: String, kind: SignalKind, ttl: u32) -> bool {
+        self.publish(self.namespace.clone(), mailbox, blob, kind, ttl)
+    }
+}
+
+#[test]
+fn private_relay_resumes_the_isolated_outbox_and_rejects_other_ingress() {
+    use std::{
+        sync::atomic::Ordering,
+        time::{Duration, Instant},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    // A signed capability reply from a disposable native PrivCord relay.
+    let proof = |network: &str| PrivateProfileProof {
+        anchor_key: "df77aba8183140907fcc9b0beb39b55b65eda03fe809487586a897d61a7a7c4f".into(),
+        network: network.into(),
+        challenge: "294a39cac40c4883a8db269f396b0a1f".into(),
+        signed_capabilities: include_str!("fixtures/private-relay-proof.json").into(),
+    };
+    let provisioned = proof("orchard");
+    let namespace = server_verify_private_profile(
+        provisioned.anchor_key.clone(),
+        provisioned.challenge.clone(),
+        provisioned.network.clone(),
+        provisioned.signed_capabilities.clone(),
+    )
+    .unwrap();
+    let other_scope = format!("private-v1-{}", "d4".repeat(32));
+    let relay = Arc::new(ProfileRelayWire::new(&namespace, false));
+    let peer_relay = Arc::new(ProfileRelayWire::new(&namespace, true));
+    let keys = Arc::new(ProfileKeystore::default());
+    assert!(matches!(
+        PrivcordEngine::start_private_relay_profile(
+            root.clone(),
+            proof("harbor"),
+            keys.clone(),
+            relay.clone(),
+            Arc::new(Bell::default()),
+        ),
+        Err(FfiError::InvalidArgument)
+    ));
+    assert!(!dir.path().join("private-profiles").exists());
+    let local = PrivcordEngine::start_offline_private_profile(
+        root.clone(),
+        namespace.clone(),
+        keys.clone(),
+    )
+    .unwrap();
+    let peer = PrivcordEngine::start(
+        dir.path()
+            .join("other-device.db")
+            .to_string_lossy()
+            .into_owned(),
+        namespace.clone(),
+        Arc::new(FakeKeystore::default()),
+        peer_relay.clone(),
+        Arc::new(Bell::default()),
+    )
+    .unwrap();
+    peer.create_identity().unwrap();
+    local.create_identity().unwrap();
+    let peer_id = local
+        .add_contact(peer.own_card(Some("Peer".into())).unwrap(), true)
+        .unwrap();
+    peer.add_contact(local.own_card(Some("Local".into())).unwrap(), true)
+        .unwrap();
+    local.set_store_forward(true).unwrap();
+    let text = "The isolated relay resumed this message";
+    let message = local
+        .send_message(peer_id.clone(), text.into(), None)
+        .unwrap();
+    assert_eq!(local.snapshot().unwrap().queued, 1);
+    local.shutdown().unwrap();
+    drop(local);
+
+    let bell = Arc::new(Bell::default());
+    let local =
+        PrivcordEngine::start_private_relay_profile(root, provisioned, keys, relay.clone(), bell)
+            .unwrap();
+    assert_eq!(local.snapshot().unwrap().queued, 1);
+    assert!(relay.take().is_empty());
+    assert!(local.join_channel("general".into()).is_err());
+    assert!(local
+        .send_channel_message("general".into(), "blocked".into())
+        .is_err());
+    assert!(local.mesh_link_up("mesh".into()).is_err());
+    assert!(local.mesh_frame("mesh".into(), "blocked".into()).is_err());
+    assert!(local
+        .link_up(peer_id.clone(), PathKind::DirectNat, LinkKind::Encrypted)
+        .is_err());
+    assert!(local
+        .frame_received(peer_id.clone(), "blocked".into())
+        .is_err());
+    assert!(local
+        .send_signal(peer_id, SignalKindDto::Offer, Some("blocked SDP".into()))
+        .is_err());
+
+    relay.online.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        for (mailbox, blob, kind) in relay.take() {
+            assert_eq!(kind, SignalKind::Stored);
+            assert!(!blob.contains(text));
+            assert!(peer
+                .private_relay_blob(namespace.clone(), mailbox.clone(), blob.clone())
+                .is_err());
+            peer.signal_blob(mailbox, blob).unwrap();
+        }
+        for (mailbox, blob, _) in peer_relay.take() {
+            assert!(local.signal_blob(mailbox.clone(), blob.clone()).is_err());
+            assert!(local
+                .private_relay_blob(other_scope.clone(), mailbox.clone(), blob.clone())
+                .is_err());
+            local
+                .private_relay_blob(namespace.clone(), mailbox, blob)
+                .unwrap();
+        }
+        let snapshot = local.snapshot().unwrap();
+        if snapshot.queued == 0 {
+            let sent = snapshot
+                .conversations
+                .iter()
+                .flat_map(|c| &c.messages)
+                .find(|m| m.id == message)
+                .unwrap();
+            assert_eq!(sent.delivery, Delivery::Delivered);
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the private relay did not deliver a receipt"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let received = peer.snapshot().unwrap();
+    assert_eq!(
+        received
+            .conversations
+            .iter()
+            .flat_map(|c| &c.messages)
+            .filter(|m| m.text == text)
+            .count(),
+        1
+    );
+    local.shutdown().unwrap();
+    peer.shutdown().unwrap();
+}
+
+#[derive(Default)]
 struct Wire {
     to: OnceLock<Arc<PrivcordEngine>>,
     me: OnceLock<String>,

@@ -5,12 +5,25 @@ The destination is [raiden6767/PrivCord](https://github.com/raiden6767/PrivCord)
 - Original branch tip at audit start `d378c73ab19621b6b444575c234ea08e4ba2d896`.
 - PrivCord2 release source at audit start `6c4a2161681396baf18bc073f1af6fb29e04aa6e`.
 - Original fork baseline `213cfa1c1359e34c81ae9e33d65fbb156f8dfb1f` and PrivCord2 import `c71c2997f8f25ebbd315658efae6c26183201870`. Both commits reference tree `938f8e9d8eb7bcdbb6aff402c210660465d15d8f`. Git reports separate histories. The identical tree supplies the merge base.
-- The explicit-base merge preview reports 33 conflicts. Resolve conflicting code against the baseline and test both sets of behavior. Regenerate lockfiles and bindings from approved dependency and API choices.
+- The integration uses a lineage commit whose parents are the original fork baseline and the audited PrivCord2 revision. Its tree equals the PrivCord2 revision's tree. The integration merge uses the original fork baseline for its three-way comparison and keeps the original repository as the first parent.
+- The explicit-base comparison identified 33 conflicts. Keep the original [reliability audit](AUDIT_2026-12-26.md) alongside this inventory. Its numbered regressions specify the behavior to check when changes come from a bulk fix commit.
+
+## Reconciled behavior awaiting release verification
+
+| Area | Candidate behavior | Verification |
+| --- | --- | --- |
+| Android startup, discovery and BLE | Serializes radio work and BitChat startup. Retains the native queue budget, generation checks, service-registration retries, and permission/state transitions alongside BitChat stream handling. | Android compile and unit tests, plus direct and group exchange against the official BitChat app on physical devices. |
+| Android and Windows updates | Uses original repository feeds and Android app ID. Retains immutable download URLs, the exact-version installer check, and disabled public update traffic in isolated network modes. | The published Android v0.1.143 APK's manifest checksum and release certificate were verified. Candidate production publication checks that same certificate. A release-signed in-place update still needs verification. |
+| Local encrypted storage | Original Android Keystore namespace and desktop app ID are retained. Schema v5 upgrades to v8 with new delivery-state constraints and outbox fields. Foreign-key integrity is checked while existing messages and attachments migrate. | The production-schema test seeds an encrypted v5 database with a message, attachment, reaction, pending transfer, outbox row, and device setting. An OS-level upgrade with real Keystore credentials is a separate gate. |
+| Linked devices and attachments | Keeps pending removal cancellation, retryable checkpoint erasure, attachment notices in backups, and group membership checks. Keeps donor delivery deadlines and attachments enqueued by a received snapshot. | Native regression suites and linked-device upgrade test. |
+| Desktop network settings | Keeps failed-refresh feedback, TURN redial after settings change, and fallback to another configured online relay with public Internet transport enabled. Saved-server discovery and update checks respect the active network policy. | TypeScript and desktop regression suites, then CI against the real Rust engine. |
+| Release history and site | Original licence, website source, first-parent release history, desktop identity and signing settings are retained. Website changelog notes from both histories are present. | Canonical homepage and download links stay bound to the original repository. Current candidate release verification is pending. |
 
 ## Upgrade gates
 
 - Preserve the original Android application ID `com.duochat.app`, desktop app ID `com.duochat.desktop`, original updater feeds, signing configuration, maintainer attribution, website and licence. Validate the APK signer and increasing version code against a previously released original PrivCord APK.
 - Test an in-place upgrade with an existing account, linked devices, queued messages and files, encrypted credentials, local history and settings. Exercise existing backup restore and storage migrations. The PrivCord2 app uses a separate Android app ID. Verify its export and import path independently.
+- For PrivCord2 installs, verify an encrypted backup export and restore in the canonical app. The Android sandbox and Keystore are tied to the source app. Check which adapter data the backup includes before offering that migration.
 - Start with PrivCord2 code at the audited source revision. Native first-contact hybrid work is a separate candidate in the PrivCord2 checkout. Evaluate it against the same gates before including it in the consolidated PR.
 - Record each original-only item as already incorporated with evidence, ported and tested, or obsolete with evidence before requesting the final review.
 

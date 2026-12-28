@@ -593,6 +593,35 @@ describe('Bluetooth and relay recovery', () => {
     } finally { t.runtime.stop(); }
   });
 
+  it('stops an automatic Bluetooth search in Battery saver and still permits manual links', async () => {
+    const t = radio();
+    await t.runtime.attach();
+    try {
+      await t.runtime.connectBluetooth('bbb', false);
+      expect(t.links[0]?.closed).toBe(false);
+
+      t.network.transportMode = 'BATTERY_SAVER';
+      t.runtime.reloadNetwork();
+      expect(t.links[0]?.closed).toBe(true);
+      await expect(t.runtime.connectBluetooth('bbb', false)).rejects.toThrow('Bluetooth is disabled');
+      t.hub.state = 'online';
+      t.emit('signal-subscribe', { mailbox: 'mb' });
+      t.emit('event', { DialRequested: { peer: 'ccc', initiator: true } });
+      await flush();
+      expect(t.links).toHaveLength(1);
+      expect(sentSignals(t.calls)).toContainEqual({ peer: 'ccc', kind: 'offer', sdp: 'OFFER-SDP' });
+
+      await t.runtime.connectBluetooth('bbb');
+      t.links[1]!.open();
+      await flush();
+      t.runtime.reloadNetwork();
+      expect(t.links[1]!.closed).toBe(false);
+      expect(t.calls.filter((c) => c.command === 'link_up').map((c) => c.args.path)).toEqual(['bluetooth']);
+    } finally {
+      t.runtime.stop();
+    }
+  });
+
   it('ignores a late Bluetooth open when WebRTC won the race', async () => {
     const t = radio();
     await t.runtime.attach();
@@ -1156,4 +1185,38 @@ it('abandons a pending connection that used old internet relay settings so it ca
     expect(t.transports).toHaveLength(2);
     expect(t.calls.some(c=>c.command==='reset_dial_backoff')).toBe(true);
   }finally{t.runtime.stop();}
+});
+
+it.each(['OFFLINE_ONLY', 'PRIVATE_NETWORK'])('pauses relay and WebRTC traffic in %s and restores subscriptions in Automatic', async (mode) => {
+  const network = { transportMode: 'AUTOMATIC' };
+  const t = setup(network);
+  try {
+    await t.runtime.attach();
+    t.hub.state = 'online';
+    t.emit('signal-subscribe', { mailbox: 'mb' });
+    const priorCallback = t.hub.onBlob;
+    expect(priorCallback).toBeTruthy();
+    await t.runtime.manualOffer('bbb');
+
+    network.transportMode = mode;
+    t.runtime.reloadNetwork();
+    expect(t.transports[0]?.closed).toBe(true);
+    expect(t.hub.stopped).toBe(true);
+    expect(t.runtime.signalingStatus()).toBe('idle');
+    priorCallback?.(blob());
+    t.emit('signal-put', { mailbox: 'mb', blob: encodeBlob(blob()), kind: 'stored', ttlSec: 30 });
+    await expect(t.runtime.manualOffer('bbb')).rejects.toThrow('WebRTC is disabled');
+    if (mode === 'PRIVATE_NETWORK') {
+      await expect(t.runtime.connectBluetooth('bbb')).rejects.toThrow('Bluetooth is disabled');
+    }
+    expect(t.calls.some(({ command }) => command === 'signal_blob')).toBe(false);
+    expect(t.hub.puts).toHaveLength(0);
+
+    network.transportMode = 'AUTOMATIC';
+    t.runtime.reloadNetwork();
+    expect(t.runtime.signalingStatus()).toBe('online');
+    await expect(t.runtime.manualOffer('bbb')).resolves.toBe('OFFER-SDP');
+  } finally {
+    t.runtime.stop();
+  }
 });

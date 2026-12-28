@@ -5,6 +5,19 @@
  */
 
 /* ---------- Sidebar: one "New chat" button that opens the same three starts as the phone app ---------- */
+.chat-network-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 14px 10px;
+}
+.chat-network-filters .filter-pill {
+  min-height: 36px;
+  padding: 0 10px;
+}
+.chat-network-filters .filter-pill.active {
+  background: var(--tonal-strong);
+}
 .sidebar-actions {
   display: block;
   padding: 0 4px 12px;

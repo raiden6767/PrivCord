@@ -1,12 +1,14 @@
 import {
   DEFAULT_NETWORK_CONFIG,
+  allowsInternetTransport,
   iceServersFor,
   parseNetworkConfig,
+  serializeNetworkConfig,
   type NetworkConfig,
   type TurnServer,
 } from '@duochat/protocol';
 import { getSealed, setSealed } from './sealedSettings';
-import { overlay, parseSavedServers, strip, type SavedServer, type ServerInfo } from './myServer';
+import { MyServerError, overlay, parseSavedServers, strip, type FetchLike, type SavedServer, type ServerInfo } from './myServer';
 
 /** What each saved server last offered (not saved: the TURN login is short-lived). */
 const learned = new Map<string, ServerInfo>();
@@ -74,16 +76,28 @@ export function loadNetworkConfig(useSavedServers = true): NetworkConfig {
   try {
     config = parseNetworkConfig(getSealed('network'));
   } catch {
-    config = structuredClone(DEFAULT_NETWORK_CONFIG);
+    config = { ...structuredClone(DEFAULT_NETWORK_CONFIG), transportMode: 'BLUETOOTH_ONLY', bluetooth: false };
   }
+  if (config.transportMode === 'PRIVATE_NETWORK') return config;
   const servers = known();
   config = overlay(config, useSavedServers ? servers : servers.filter(({ saved }) => !saved.key));
   return torActive ? { ...config, torMode: true } : config;
 }
 
+export function serverDiscoveryAllowed(): boolean {
+  return allowsInternetTransport(loadNetworkConfig(false).transportMode);
+}
+
+export const fetchSavedServer: FetchLike = async (url, init) => {
+  if (!serverDiscoveryAllowed()) {
+    throw new MyServerError('The current connection mode pauses server discovery.', 'unreachable');
+  }
+  return fetch(url, init);
+};
+
 export function saveNetworkConfig(config: NetworkConfig): Promise<boolean> {
   const { torMode: _ignored, ...saved } = strip(config, known());
-  const stored = setSealed('network', JSON.stringify(saved));
+  const stored = setSealed('network', serializeNetworkConfig(saved));
   void pushNativeConfig();
   return stored;
 }
@@ -95,17 +109,17 @@ export function saveNetworkConfig(config: NetworkConfig): Promise<boolean> {
 export async function pushNativeConfig(notify?: { enabled: boolean; previews: boolean }): Promise<void> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const { torMode: _ignored, ...network } = loadNetworkConfig();
     let prefs = notify;
     if (!prefs) {
       const { loadSettings } = await import('./settings');
       const s = loadSettings();
       prefs = { enabled: s.notificationsEnabled, previews: s.notificationPreviews };
     }
+    const { torMode: _ignored, ...network } = loadNetworkConfig();
     const { torMode: _startupTor, ...startupNetwork } = loadNetworkConfig(false);
     await invoke('engine_network', {
-      network: JSON.stringify(network),
-      startupNetwork: JSON.stringify(startupNetwork),
+      network: serializeNetworkConfig(network),
+      startupNetwork: serializeNetworkConfig(startupNetwork),
       serverChecksPending: known().some(({ saved, info }) => Boolean(saved.key) && !info),
       notify: prefs.enabled,
       previews: prefs.previews,

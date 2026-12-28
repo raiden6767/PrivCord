@@ -29,7 +29,7 @@ it('keeps the save confirmation after resetting defaults, but clears it on a lat
     expect(save).toHaveBeenCalledExactlyOnceWith(DEFAULT_NETWORK_CONFIG);
     expect(reloadNetwork).toHaveBeenCalledOnce();
     expect(button('Saved')).toBeDefined();
-    act(()=>button('2. Bluetooth Only').click());
+    act(()=>button('Bluetooth only').click());
     expect(button('Save network settings')).toBeDefined();
   } finally { act(()=>root.unmount());host.remove(); }
 });

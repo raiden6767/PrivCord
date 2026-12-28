@@ -35,3 +35,10 @@ PrivCord is one product on two platforms. The phone leads; the desktop must read
 - **Tone:** plain words. Say what protects the person before how it works; the 12 words are explained once, at the moment they matter, not as a warning wall on the first screen.
 - **Anti-references:** a Slack, Discord or WhatsApp lookalike with no character of its own; a first run that is a security warning or a wall of key jargon; long tutorials before a person can chat; glow, decorative gradients, emoji icons, modals for everything.
 
+## Planned assistant
+
+- **Donny** is an optional built-in assistant with a visible **AI** label in its chat and on its replies.
+- Let users connect Donny with their own provider API key or a local LLM endpoint. Support local models through a compatible local API and evaluate an on-device runtime separately.
+- Let Donny receive images and common files alongside text, and return images and downloadable files when the selected model supports them. Use the app’s attachment previews and download controls, and show when a model cannot handle a file type.
+- Show a typing animation while Donny prepares a reply. Stop the animation when the reply starts streaming, completes, is canceled, or fails.
+- Keep model credentials in secure storage. Let users choose which messages to share with Donny, and show where the prompt will be sent before an external provider receives it.

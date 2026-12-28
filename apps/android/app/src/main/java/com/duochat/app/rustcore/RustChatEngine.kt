@@ -87,12 +87,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Bluetooth links and mesh, relay signaling, and manual connection codes are supplied by Android platform adapters.
  */
-class RustChatEngine(
+internal class RustChatEngine(
     private val app: Application,
     private val scope: CoroutineScope,
     private val conversationId: String,
-    private val networkConfig: () -> NetworkConfig,
-    private val ownName: () -> String,
+    private val loadPrivateProfile: suspend () -> AndroidPrivateProfile?,
+    private val currentNetworkConfig: () -> NetworkConfig,
+    private val publicDisplayName: () -> String,
     /** Chats this phone had muted before mutes moved into the shared engine; moved once, then cleared. */
     private val legacyMuted: () -> Set<String> = { emptySet() },
     private val clearLegacyMuted: () -> Unit = {},
@@ -105,6 +106,21 @@ class RustChatEngine(
     private val bluetoothAttemptBusy = AtomicBoolean(false)
 
     private var engine: PrivcordEngine? = null
+    @Volatile private var publicProfileReady = false
+    @Volatile private var privateProfileActive = false
+    @Volatile private var privateRelay: PrivateRelayTransport? = null
+    @Volatile private var privateRelayReady = false
+
+    private fun networkConfig(): NetworkConfig {
+        val current = currentNetworkConfig()
+        return if (publicProfileReady) current else NetworkConfig.privateNetwork(current.torMode)
+    }
+
+    private fun ownName(): String = if (privateProfileActive) "" else publicDisplayName()
+
+    private fun storeForwardAllowed(network: NetworkConfig): Boolean =
+        if (privateProfileActive) privateRelayReady && currentNetworkConfig().transportMode == TransportMode.PRIVATE_NETWORK
+        else network.relaysMessages && network.transportMode.allowsInternet
 
     /** Keep the engine's sync and media policy aligned with Android's current power and network state. */
     private val backgroundPolicyChanged: () -> Unit = {
@@ -174,6 +190,7 @@ class RustChatEngine(
         class GameFrame(val peer: String, val reliable: Boolean, val bytes: ByteArray) : Inbound()
         class GameChannel(val peer: String, val reliable: Boolean, val open: Boolean) : Inbound()
         class RelayBlob(val mailbox: String, val blob: String) : Inbound()
+        class PrivateRelayBlob(val namespace: String, val mailbox: String, val blob: String) : Inbound()
         data object RefreshBackgroundPolicy : Inbound()
         class RefreshDialPolicy(val relayChanged: Boolean = false) : Inbound()
         class MeshUp(val link: String) : Inbound()
@@ -211,8 +228,15 @@ class RustChatEngine(
 
     private suspend fun handleInbound(e: PrivcordEngine, op: Inbound) {
         when (op) {
-            is Inbound.Up -> if (op.path == PathKind.DIRECT_LAN || lan?.isOpen(op.peer) != true) {
-                deliver { e.linkUp(op.peer, op.path, op.kind) }
+            is Inbound.Up -> {
+                val mode = networkConfig().transportMode
+                val lanOpen = lan?.isOpen(op.peer) == true
+                val eligible = when (op.path) {
+                    PathKind.DIRECT_LAN -> mode.allowsLan && lanOpen
+                    PathKind.BLUETOOTH -> mode.allowsBluetooth && !lanOpen
+                    else -> mode.allowsInternet && !lanOpen
+                }
+                if (eligible) deliver { e.linkUp(op.peer, op.path, op.kind) }
             }
             is Inbound.Down -> if (lan?.isOpen(op.peer) != true &&
                 links[op.peer]?.isOpen != true && bleLinks[op.peer]?.isOpen != true
@@ -242,9 +266,14 @@ class RustChatEngine(
             // game is ready, or never ready (and the close after a dropped reliable frame comes exactly when it is busy).
             is Inbound.GameChannel -> deliver { e.gameChannel(op.peer, op.reliable, op.open) }
             is Inbound.RelayBlob -> deliver { e.signalBlob(op.mailbox, op.blob) }
+            is Inbound.PrivateRelayBlob -> if (currentNetworkConfig().transportMode == TransportMode.PRIVATE_NETWORK) {
+                deliver { e.privateRelayBlob(op.namespace, op.mailbox, op.blob) }
+            }
             Inbound.RefreshBackgroundPolicy -> deliver {
                 val plan = com.duochat.app.engine.BackgroundPolicy.plan
-                e.chatTool("battery_idle", "", com.duochat.app.engine.BackgroundPolicy.idleOnBattery.toString())
+                val batterySaver = networkConfig().transportMode == TransportMode.BATTERY_SAVER
+                val conserve = batterySaver || com.duochat.app.engine.BackgroundPolicy.idleOnBattery
+                e.chatTool("battery_idle", "", conserve.toString())
                 e.chatTool("wifi_available", "", transferWifi().toString())
                 e.setBackgroundPolicy(plan.internetSync, plan.bulk)
             }
@@ -353,6 +382,7 @@ class RustChatEngine(
     private val bleLastAttempt = ConcurrentHashMap<String, Long>()
     private var automaticBleSearch: Pair<String, BleTransport>? = null
     private var meshRadio: AndroidMeshRadio? = null
+    private var meshRequested = false
     private val links = ConcurrentHashMap<String, WebRtcTransport>()
     private val dialStartedAt = ConcurrentHashMap<String, Long>()
     /**
@@ -367,15 +397,21 @@ class RustChatEngine(
             inbound.trySend(Inbound.RefreshDialPolicy(relayChanged = true))
             requestRefresh()
         },
-        pingSeconds = { quietMs -> com.duochat.app.signaling.pingSecondsFor(EngineHost.screenStarted, EngineHost.unmetered, quietMs) },
+        pingSeconds = ::relayPingSeconds,
     )
 
-    private fun hubStatus(): SignalingStatus = sockets.status()
+    private fun relayPingSeconds(quietMs: Long) =
+        com.duochat.app.signaling.pingSecondsFor(EngineHost.screenStarted, EngineHost.unmetered, quietMs)
+
+    private fun hubStatus(): SignalingStatus = privateRelay?.status() ?: sockets.status()
+
+    private fun reconfigureRelay() {
+        if (privateProfileActive) privateRelay?.reconfigure() else sockets.reconfigure()
+    }
 
     private fun syncDialPolicy(engine: PrivcordEngine) {
         val network = networkConfig()
-        val relayOnline = network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY &&
-            hubStatus() == SignalingStatus.ONLINE
+        val relayOnline = storeForwardAllowed(network) && hubStatus() == SignalingStatus.ONLINE
         engine.chatTool("dial_policy", openChat.orEmpty().takeIf { visible }.orEmpty(), relayOnline.toString())
     }
 
@@ -399,7 +435,7 @@ class RustChatEngine(
         }
 
         override fun signalAvailable(): Boolean =
-            networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY && networkConfig().signaling.isNotEmpty()
+            networkConfig().transportMode.allowsInternet && networkConfig().signaling.isNotEmpty()
 
         override fun signalSubscribe(mailbox: String): Boolean = sockets.subscribe(mailbox)
 
@@ -471,7 +507,7 @@ class RustChatEngine(
     private val notifier = object : NotifierCallbacks {
         override fun messageReceived(conversation: String, sender: String, preview: String, silent: Boolean) {
             scope.launch {
-                if (stopped || visible && openChat == conversation) return@launch
+                if (stopped || privateProfileActive || visible && openChat == conversation) return@launch
                 // With the screen closed [last] is not refreshed: a chat added since then is looked up, not titled "New message".
                 val known = last?.takeIf { s ->
                     s.ownUid == conversation || s.contacts.any { it.uid == conversation } || s.groups.any { it.id == conversation }
@@ -545,13 +581,45 @@ class RustChatEngine(
     override suspend fun start() {
         var unclaimedEngine: PrivcordEngine? = null
         try {
+            val profile = loadPrivateProfile()
+            coroutineContext.ensureActive()
+            check((profile != null) == (currentNetworkConfig().transportMode == TransportMode.PRIVATE_NETWORK)) {
+                "The network profile changed during startup. Try again."
+            }
+            privateProfileActive = profile != null
+            publicProfileReady = !privateProfileActive
+            val relay = profile?.let {
+                PrivateRelayTransport(
+                    connection = PrivateRelayCredentials(app, it.namespace).connection(it.bootstrap, it.networkId),
+                    scope = scope,
+                    network = {
+                        val current = currentNetworkConfig()
+                        if (privateRelayReady) current else current.copy(transportMode = TransportMode.OFFLINE_ONLY)
+                    },
+                    deliver = { namespace, mailbox, blob -> inbound.trySend(Inbound.PrivateRelayBlob(namespace, mailbox, blob)) },
+                    changed = {
+                        inbound.trySend(Inbound.RefreshDialPolicy(relayChanged = true))
+                        requestRefresh()
+                    },
+                    pingSeconds = ::relayPingSeconds,
+                ).also { adapter ->
+                    privateRelay = adapter
+                    adapter.networkChanged(EngineHost.online)
+                }
+            }
             val started = withContext(Dispatchers.IO) {
-                PrivcordEngine.start(File(app.noBackupFilesDir, "privcord.db").path, conversationId, secure, transport, notifier)
-                    .also { unclaimedEngine = it }
+                val native = if (profile == null) {
+                    PrivcordEngine.start(File(app.noBackupFilesDir, "privcord.db").path, conversationId, secure, transport, notifier)
+                } else {
+                    profile.openEngine(app.noBackupFilesDir.path, PrivateProfileKeystore(app, profile.namespace), checkNotNull(relay), notifier)
+                }
+                native.also { unclaimedEngine = it }
             }
             engine = started
             unclaimedEngine = null
-            runCatching { started.setGameTransport(gameTransport) }
+            privateRelayReady = profile?.enrollment != null
+            applyMeshPolicy()
+            if (!privateProfileActive) runCatching { started.setGameTransport(gameTransport) }
             // The diagnostic log: screens and the platform write to it through here; it is on unless the person turned it off.
             runCatching {
                 com.duochat.app.engine.Diag.on = org.json.JSONObject(started.diagStatusJson()).optBoolean("enabled", true)
@@ -559,8 +627,10 @@ class RustChatEngine(
             com.duochat.app.engine.Diag.attach { category, event, detail -> started.diagLog(category, event, detail) }
             com.duochat.app.engine.Diag.log("app", "engine started", "")
             applyOwnName()
-            migrateLegacyMutes(started)
-            sendZone(started)
+            if (!privateProfileActive) {
+                migrateLegacyMutes(started)
+                sendZone(started)
+            }
             loadPrefs(started)
             val active = openChat
             val snapshot = readChatWindow(started, active)
@@ -585,12 +655,12 @@ class RustChatEngine(
             com.duochat.app.engine.BackgroundPolicy.addListener(backgroundPolicyChanged)
             backgroundPolicyChanged()
             // The account's other devices on this network: found and linked directly, even with no internet.
-            lan = AndroidLan(
+            lan = if (privateProfileActive) null else AndroidLan(
                 app, scope,
                 beacon = { port -> runCatching { started.lanBeacon(port.toUShort()) }.getOrNull() },
                 discover = {
                     lanAvailable() && !networkConfig().torMode &&
-                        networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY
+                        networkConfig().transportMode.allowsLan
                 },
                 onScreen = { EngineHost.screenStarted },
                 expectedPeers = { expectedLanPeers(last) },
@@ -598,6 +668,7 @@ class RustChatEngine(
                 onUp = { peer ->
                     stopSender(peer)
                     links.remove(peer)?.close()
+                    bleLinks.remove(peer)?.close()
                     inbound.trySend(Inbound.Up(peer, PathKind.DIRECT_LAN, LinkKind.OPEN))
                 },
                 onFrame = { peer, text -> inbound.trySend(Inbound.Frame(peer, text)) },
@@ -607,11 +678,17 @@ class RustChatEngine(
             runCatching {
                 withContext(Dispatchers.IO) {
                     val network = networkConfig()
-                    started.setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY)
+                    started.setStoreForward(storeForwardAllowed(network))
                 }
             }
+            relay?.reconfigure()
             requestRefresh()
         } catch (error: Throwable) {
+            publicProfileReady = false
+            privateRelayReady = false
+            applyMeshPolicy()
+            sockets.stop()
+            privateRelay?.close()
             if (!stopped) _state.update { it.copy(phase = EnginePhase.ERROR, error = error.message ?: "Startup failed.") }
         } finally {
             unclaimedEngine?.let { abandoned ->
@@ -639,6 +716,8 @@ class RustChatEngine(
     override fun stop() {
         if (stopped) return
         stopped = true
+        publicProfileReady = false
+        privateRelayReady = false
         cancelManual()
         com.duochat.app.engine.Diag.log("app", "engine stopping", "")
         com.duochat.app.engine.Diag.detach()
@@ -655,6 +734,7 @@ class RustChatEngine(
         bleLinks.clear()
         runCatching { meshRadio?.stop() }
         meshRadio = null
+        privateRelay?.close()
         sockets.stop()
         val e = engine
         engine = null
@@ -683,7 +763,7 @@ class RustChatEngine(
                     if (torRunning != was) {
                         was = torRunning
                         // Orbot just started: open the sockets now instead of waiting for their retry.
-                        if (torRunning) sockets.reconfigure()
+                        if (torRunning) reconfigureRelay()
                         requestRefresh()
                     }
                 } else {
@@ -745,7 +825,10 @@ class RustChatEngine(
     private suspend fun refreshNow() {
         if (!EngineHost.screenStarted) return
         val e = engine ?: return
-        withContext(Dispatchers.IO) { sendZone(e); loadPrefs(e) }
+        withContext(Dispatchers.IO) {
+            if (!privateProfileActive) sendZone(e)
+            loadPrefs(e)
+        }
         val active = openChat
         val readAt = android.os.SystemClock.elapsedRealtime()
         val snapshot = runCatching { readChatWindow(e, active) }
@@ -800,7 +883,7 @@ class RustChatEngine(
                 val e = engine
                 val name = e?.let { runCatching { withContext(Dispatchers.IO) { it.snapshotRecent(0u) } }.getOrNull() }
                     ?.requests?.firstOrNull { it.uid == event.uid }?.name ?: "Someone"
-                onNotify(IncomingNotice("request-${event.uid}", "", "$name wants to add you", "Open PrivCord to accept.", isMessage = false))
+                if (!privateProfileActive) onNotify(IncomingNotice("request-${event.uid}", "", "$name wants to add you", "Open PrivCord to accept.", isMessage = false))
                 notified["request-${event.uid}"] = android.os.SystemClock.elapsedRealtime()
                 requestRefresh()
             }
@@ -881,8 +964,8 @@ class RustChatEngine(
     private suspend fun dial(peer: String, initiator: Boolean) {
         if (lan?.isOpen(peer) == true) return
         val mode = networkConfig().transportMode
-        if (mode != TransportMode.INTERNET_ONLY) tryBluetooth(peer)
-        if (mode == TransportMode.BLUETOOTH_ONLY) return
+        if (mode.allowsBluetooth) tryBluetooth(peer)
+        if (!mode.allowsInternet) return
         // Tor mode: never a direct connection (it would show this phone's address); messages go through the relays.
         if (networkConfig().torMode) return
         if (hubStatus() != SignalingStatus.ONLINE) return
@@ -901,8 +984,8 @@ class RustChatEngine(
     }
 
     private fun newTransport(peer: String): WebRtcTransport {
-        check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) {
-            "WebRTC is disabled in Bluetooth-only mode."
+        check(networkConfig().transportMode.allowsInternet) {
+            "WebRTC is disabled by the current connection mode."
         }
         check(!networkConfig().torMode) { "WebRTC is disabled in Tor mode." }
         stopSender(peer)
@@ -923,7 +1006,13 @@ class RustChatEngine(
             object : WebRtcTransport.Handlers {
                 override fun onOpen() {
                     val active = mine[0] ?: return
-                    if (links[peer] !== active || lan?.isOpen(peer) == true) return
+                    if (links[peer] !== active) return
+                    if (lan?.isOpen(peer) == true || bleLinks[peer]?.isOpen == true ||
+                        !networkConfig().transportMode.allowsInternet
+                    ) {
+                        if (links.remove(peer, active)) active.close()
+                        return
+                    }
                     com.duochat.app.engine.Diag.log("link", "secure data channel open")
                     // Open the link in the engine at once; how it is routed (direct, relayed) is found out in the background and
                     // corrected afterwards, so connecting never waits for the statistics.
@@ -1012,6 +1101,7 @@ class RustChatEngine(
      * schedule, so this is not an error.
      */
     private suspend fun signal(peer: String, kind: SignalKindDto, sdp: String?): Boolean = io {
+        if (!networkConfig().transportMode.allowsInternet) return@io false
         val e = engine ?: return@io false
         runCatching { e.sendSignal(peer, kind, sdp) }
             .onFailure {
@@ -1022,7 +1112,7 @@ class RustChatEngine(
     }
 
     private suspend fun onSignal(peer: String, kind: SignalKindDto, sdp: String?) {
-        if (networkConfig().transportMode == TransportMode.BLUETOOTH_ONLY) return
+        if (!networkConfig().transportMode.allowsInternet) return
         if (lan?.isOpen(peer) == true || bleLinks[peer]?.isOpen == true) return
         heardFrom[peer] = true
         when (kind) {
@@ -1086,8 +1176,8 @@ class RustChatEngine(
 
     /** Automatic attempts: one friend at a time, never more than once a minute per friend, only when already allowed. */
     private fun tryBluetooth(peer: String) {
-        if (!networkConfig().bluetooth || bleLinks.isNotEmpty()) return
-        if (!EngineHost.screenStarted && networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) return
+        if (!allowsBluetoothAttempt(networkConfig(), manual = false) || bleLinks.isNotEmpty()) return
+        if (!EngineHost.screenStarted && networkConfig().transportMode.allowsInternet) return
         if (bleEnv.availability() != BleAvailability.READY) return
         val now = System.currentTimeMillis()
         if (now - (bleLastAttempt[peer] ?: 0L) < BLE_RETRY_MS) return
@@ -1095,10 +1185,14 @@ class RustChatEngine(
         scope.launch { connectBluetooth(peer, manual = false) }
     }
 
+    private fun allowsBluetoothAttempt(network: NetworkConfig, manual: Boolean): Boolean =
+        network.transportMode.allowsBluetooth &&
+            (manual || (network.bluetooth && network.transportMode.allowsPassiveBluetooth))
+
     override suspend fun connectBluetooth(uid: String, manual: Boolean): Result<Unit> {
         val failure = { message: String -> Result.failure<Unit>(IllegalStateException(message)) }
         val network = networkConfig()
-        if (network.transportMode == TransportMode.INTERNET_ONLY || (!manual && !network.bluetooth)) {
+        if (!allowsBluetoothAttempt(network, manual)) {
             return failure("Bluetooth is disabled by the current connection settings.")
         }
         val own = last?.ownUid ?: return failure("Identity is not ready yet.")
@@ -1107,7 +1201,7 @@ class RustChatEngine(
         val person = uid.substringBefore('.')
         val ownDevice = person == own && uid.contains('.')
         if (!ownDevice && last?.contacts?.none { it.uid == person } != false) return failure("Add your friend first.")
-        if (bleLinks[uid]?.isOpen == true) return Result.success(Unit)
+        if (lan?.isOpen(uid) == true || bleLinks[uid]?.isOpen == true || links[uid]?.isOpen == true) return Result.success(Unit)
         if (bleLinks.isNotEmpty() && !bleLinks.containsKey(uid)) return failure("Bluetooth is already in use for another friend.")
         when (bleEnv.availability()) {
             BleAvailability.UNSUPPORTED -> return failure("This phone has no Bluetooth LE.")
@@ -1120,7 +1214,7 @@ class RustChatEngine(
         }
         return try {
             val currentNetwork = networkConfig()
-            if (currentNetwork.transportMode == TransportMode.INTERNET_ONLY || (!manual && !currentNetwork.bluetooth)) {
+            if (!allowsBluetoothAttempt(currentNetwork, manual)) {
                 return failure("Bluetooth is disabled by the current connection settings.")
             }
             if (bleLinks.isNotEmpty() && !bleLinks.containsKey(uid)) {
@@ -1138,6 +1232,13 @@ class RustChatEngine(
 
                     override fun onOpen() {
                         if (bleLinks[uid] !== created) return
+                        if (lan?.isOpen(uid) == true || links[uid]?.isOpen == true ||
+                            !allowsBluetoothAttempt(networkConfig(), manual)
+                        ) {
+                            if (bleLinks.remove(uid, created)) created.close()
+                            return
+                        }
+                        links.remove(uid)?.close()
                         opened = true
                         scope.launch { if (automaticBleSearch?.second === created) automaticBleSearch = null }
                         inbound.trySend(Inbound.Up(uid, PathKind.BLUETOOTH, LinkKind.LAYERED))
@@ -1155,7 +1256,7 @@ class RustChatEngine(
                     }
 
                     override fun onFrame(data: String) {
-                        if (bleLinks[uid] === created) inbound.trySend(Inbound.Frame(uid, data))
+                        if (bleLinks[uid] === created && lan?.isOpen(uid) != true) inbound.trySend(Inbound.Frame(uid, data))
                     }
 
                     override fun onError(message: String) {
@@ -1165,6 +1266,11 @@ class RustChatEngine(
             )
             bleLinks[uid] = created
             if (!manual) automaticBleSearch = uid to created
+            if (!allowsBluetoothAttempt(networkConfig(), manual)) {
+                if (!manual) cancelAutomaticBluetoothSearch()
+                else if (bleLinks.remove(uid, created)) created.close()
+                return failure("Bluetooth is disabled by the current connection settings.")
+            }
             created.start()
             scope.launch {
                 delay(if (manual) BLE_MANUAL_SEARCH_MS else BLE_SEARCH_MS)
@@ -1201,6 +1307,12 @@ class RustChatEngine(
     }
 
     override fun setMeshEnabled(on: Boolean) {
+        meshRequested = on
+        applyMeshPolicy()
+    }
+
+    private fun applyMeshPolicy() {
+        val on = meshRequested && networkConfig().transportMode.allowsPassiveBluetooth
         if (on && meshRadio == null) {
             val radio = AndroidMeshRadio(app)
             meshRadio = radio
@@ -1263,6 +1375,8 @@ class RustChatEngine(
         Delivery.DELIVERED -> DeliveryState.DELIVERED
         Delivery.READ -> DeliveryState.READ
         Delivery.FAILED -> DeliveryState.FAILED
+        Delivery.EXPIRED -> DeliveryState.EXPIRED
+        Delivery.CANCELLED -> DeliveryState.CANCELLED
     }
 
     private fun stageOf(c: uniffi.privcord_ffi.ContactDto): com.duochat.app.data.ConnectionStage =
@@ -1548,6 +1662,7 @@ class RustChatEngine(
         is uniffi.privcord_ffi.FfiException.OwnCard -> "That is your own invite. Send it to a friend instead."
         is uniffi.privcord_ffi.FfiException.UnknownContact -> "Unknown friend."
         is uniffi.privcord_ffi.FfiException.BadFile -> "That file cannot be sent. It must not be empty, and can be 2 GB at most (50 MB in a group)."
+        is uniffi.privcord_ffi.FfiException.OutboxFull -> "The outgoing queue is full. Let pending messages deliver, or cancel some before sending."
         is uniffi.privcord_ffi.FfiException.DiskFull -> "There is not enough free space on this phone for a file this big."
         is uniffi.privcord_ffi.FfiException.Busy -> "The app is busy. Try again in a moment."
         is uniffi.privcord_ffi.FfiException.GroupFull -> "That group is full (10 members at most)."
@@ -1590,17 +1705,21 @@ class RustChatEngine(
         }
     }
 
+    private fun cancelAutomaticBluetoothSearch() {
+        val search = automaticBleSearch
+        automaticBleSearch = null
+        if (search != null && !search.second.isOpen && bleLinks.remove(search.first, search.second)) {
+            search.second.close()
+            refreshBluetooth()
+        }
+    }
+
     override fun setVisible(isVisible: Boolean) {
         visible = isVisible
         inbound.trySend(Inbound.RefreshDialPolicy())
         lan?.refreshPolicy()
-        if (!isVisible && networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) {
-            val search = automaticBleSearch
-            automaticBleSearch = null
-            if (search != null && !search.second.isOpen && bleLinks.remove(search.first, search.second)) {
-                search.second.close()
-                refreshBluetooth()
-            }
+        if (!isVisible && networkConfig().transportMode.allowsInternet) {
+            cancelAutomaticBluetoothSearch()
         }
         requestRefresh()
         // Back in the app: whatever dropped while it was away is dialled now, not after the retry delay it earned meanwhile.
@@ -1684,15 +1803,22 @@ class RustChatEngine(
         }.getOrDefault(emptyList())
     }
 
-    override suspend fun exportBackup(passphrase: String): Result<String> = call { exportBackup(passphrase) }
+    override suspend fun exportBackup(passphrase: String): Result<String> = call {
+        check(!privateProfileActive) { "Backups are unavailable in private profiles." }
+        exportBackup(passphrase)
+    }
 
-    override suspend fun importBackup(text: String, passphrase: String): Result<String> = call { importBackup(text, passphrase) }.map {
+    override suspend fun importBackup(text: String, passphrase: String): Result<String> = call {
+        check(!privateProfileActive) { "Backups are unavailable in private profiles." }
+        importBackup(text, passphrase)
+    }.map {
         "Restored ${it.friends} friends, ${it.groups} groups and ${it.messages} messages."
     }
 
     override suspend fun joinChannel(raw: String, persist: Boolean): Result<String> {
         // A channel needs the connection service or the Bluetooth mesh; with neither it could never carry a message.
-        if (networkConfig().signaling.isEmpty() && meshRadio == null) {
+        val network = networkConfig()
+        if ((!network.transportMode.allowsInternet || network.signaling.isEmpty()) && meshRadio == null) {
             return Result.failure(IllegalStateException("Channels need a connection service (Settings > Connection) or the Bluetooth mesh (Settings)."))
         }
         return call { joinChannel(raw) }
@@ -1952,6 +2078,9 @@ class RustChatEngine(
         }
         // Nothing is left to check for: the periodic check stays off until the app is opened again.
         com.duochat.app.notifications.BackgroundCheck.cancel(app)
+        check(withContext(Dispatchers.IO) { BitChatKeyStore.erase(app) }) {
+            "Could not erase the BitChat identity. Try again."
+        }
         secure.deleteIdentity()
         // The database (erased in place above) and its Keystore key go too. It must be closed first, so this engine
         // stops here and waits for the close; the caller starts a fresh one. (A delayed delete on the engine's scope was
@@ -1968,8 +2097,8 @@ class RustChatEngine(
     override fun reloadNetwork() {
         torPolicyChanged.trySend(Unit)
         val network = networkConfig()
-        scope.launch { call { setStoreForward(network.relaysMessages && network.transportMode != TransportMode.BLUETOOTH_ONLY) } }
-        val disableWebRtc = network.transportMode == TransportMode.BLUETOOTH_ONLY || network.torMode
+        scope.launch { call { setStoreForward(storeForwardAllowed(network)) } }
+        val disableWebRtc = !network.transportMode.allowsInternet || network.torMode
         val iceServers = network.iceServers()
         var needsRedial = false
         for ((peer, link) in links.entries.toList()) {
@@ -1988,7 +2117,7 @@ class RustChatEngine(
         if (disableWebRtc || (network.forceRelay && manual?.transport?.forceRelay == false)) cancelManual()
         if (disableWebRtc) dialStartedAt.clear()
         if (needsRedial && !disableWebRtc) scope.launch { call { resetDialBackoff(null) } }
-        if (network.transportMode == com.duochat.app.data.TransportMode.INTERNET_ONLY) {
+        if (!network.transportMode.allowsBluetooth) {
             for ((peer, link) in bleLinks.entries.toList()) {
                 if (!bleLinks.remove(peer, link)) continue
                 if (link.isOpen && links[peer]?.isOpen != true && lan?.isOpen(peer) != true) {
@@ -1999,8 +2128,11 @@ class RustChatEngine(
             }
             refreshBluetooth()
         }
+        if (!network.transportMode.allowsPassiveBluetooth) cancelAutomaticBluetoothSearch()
         lan?.refreshPolicy()
-        sockets.reconfigure()
+        applyMeshPolicy()
+        backgroundPolicyChanged()
+        reconfigureRelay()
     }
 
     /**
@@ -2009,11 +2141,13 @@ class RustChatEngine(
      * The relay's online callback retries links once signaling can carry the offers. Open links are kept (they close themselves
      * within seconds if their network really went away).
      */
-    override fun onPingPolicyChanged(forceFaster: Boolean) = sockets.pingPolicyChanged(forceFaster)
+    override fun onPingPolicyChanged(forceFaster: Boolean) {
+        if (privateProfileActive) privateRelay?.pingPolicyChanged(forceFaster) else sockets.pingPolicyChanged(forceFaster)
+    }
 
     override fun onNetworkAvailable() {
         onTransferNetworkChanged()
-        sockets.networkChanged(EngineHost.online)
+        if (privateProfileActive) privateRelay?.networkChanged(EngineHost.online) else sockets.networkChanged(EngineHost.online)
         lan?.refreshPolicy()
         for ((peer, link) in links.entries.toList()) {
             val stale = when (link.iceState) {
@@ -2032,7 +2166,7 @@ class RustChatEngine(
         }
         scope.launch {
             val network = networkConfig()
-            if (network.transportMode == TransportMode.BLUETOOTH_ONLY || network.signaling.isEmpty()) {
+            if (!network.transportMode.allowsInternet || network.signaling.isEmpty()) {
                 io { runCatching { engine?.resetDialBackoff(null) } }
             }
             requestRefresh()
@@ -2084,7 +2218,7 @@ class RustChatEngine(
 
     private fun manualTransport(card: String?): ManualSession<WebRtcTransport> {
         check(!networkConfig().torMode) { "Connection codes make a direct link, which Tor mode turns off. Turn Tor mode off in Settings > Connection to use them." }
-        check(networkConfig().transportMode != TransportMode.BLUETOOTH_ONLY) { "Connection codes use WebRTC, which Bluetooth-only mode turns off. Change the transport mode in Settings > Connection to use them." }
+        check(networkConfig().transportMode.allowsInternet) { "Connection codes use WebRTC, which this connection mode turns off. Change the transport mode in Settings > Connection to use them." }
         check(!stopped) { "PrivCord has stopped." }
         val session = ManualSession<WebRtcTransport>(card)
         session.transport = WebRtcTransport(

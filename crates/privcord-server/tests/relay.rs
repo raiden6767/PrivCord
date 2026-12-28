@@ -11,6 +11,7 @@ use privcord_server::{config::Config, start, Running};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Ws =
@@ -92,6 +93,274 @@ async fn http_get(addr: std::net::SocketAddr, path: &str, extra: &str) -> (u16, 
         status,
         out.split("\r\n\r\n").nth(1).unwrap_or("").to_owned(),
     )
+}
+
+const ORCHARD_TOKEN: &str = "orchard-fixture-only-0123456789abcdef";
+const ORCHARD_NEXT_TOKEN: &str = "orchard-replacement-0123456789abcdef";
+const HARBOR_TOKEN: &str = "harbor-fixture-only-0123456789abcdef";
+
+fn private_config(dir: &std::path::Path, id: &str, token: &str) -> Config {
+    let mut config = config(dir);
+    config.server.private_network_id = Some(id.to_owned());
+    config.server.access_tokens = vec![token.to_owned()];
+    config.admin.enabled = false;
+    config.nostr.enabled = false;
+    config
+}
+
+async fn private_connect(
+    url: &str,
+    scope: Option<&str>,
+    token: Option<&str>,
+) -> Result<Client, tokio_tungstenite::tungstenite::Error> {
+    let mut request = url.into_client_request().unwrap();
+    if let Some(scope) = scope {
+        request
+            .headers_mut()
+            .insert("x-privcord-network", scope.parse().unwrap());
+    }
+    if let Some(token) = token {
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    }
+    connect_async(request)
+        .await
+        .map(|(socket, _)| Client(socket))
+}
+
+#[tokio::test]
+async fn private_relays_require_membership_and_keep_mailboxes_separate() {
+    let orchard = tempfile::tempdir().unwrap();
+    let harbor = tempfile::tempdir().unwrap();
+    let public = tempfile::tempdir().unwrap();
+    let (orchard_server, orchard_url) =
+        spawn(private_config(orchard.path(), "orchard", ORCHARD_TOKEN)).await;
+    let (harbor_server, harbor_url) =
+        spawn(private_config(harbor.path(), "harbor", HARBOR_TOKEN)).await;
+    let (public_server, public_url) = spawn(config(public.path())).await;
+    let (status, about) = http_get(orchard_server.addr, "/.well-known/privcord-server", "").await;
+    let about: Value = serde_json::from_str(&about).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(about["private_network_id"], "orchard");
+    assert_eq!(about["capability_proof_version"], 2);
+    assert_eq!(about["requires_token"], true);
+    assert!(!about.to_string().contains(ORCHARD_TOKEN));
+    assert_eq!(http_get(orchard_server.addr, "/trust", "").await.0, 404);
+    let (status, health) = http_get(orchard_server.addr, "/healthz", "").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&health).unwrap(),
+        json!({ "ok": true })
+    );
+
+    for (url, scope, token) in [
+        (orchard_url.as_str(), None, Some(ORCHARD_TOKEN)),
+        (orchard_url.as_str(), Some("harbor"), Some(ORCHARD_TOKEN)),
+        (orchard_url.as_str(), Some("orchard"), Some(HARBOR_TOKEN)),
+        (orchard_url.as_str(), Some("orchard"), None),
+        (harbor_url.as_str(), Some("harbor"), Some(ORCHARD_TOKEN)),
+        (public_url.as_str(), Some("orchard"), Some(ORCHARD_TOKEN)),
+        (public_url.as_str(), Some("orchard"), None),
+    ] {
+        let result = private_connect(url, scope, token).await;
+        assert!(
+            matches!(result, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 401)
+        );
+    }
+    assert!(private_connect(
+        &format!("{orchard_url}/?token={ORCHARD_TOKEN}"),
+        Some("orchard"),
+        None
+    )
+    .await
+    .is_err());
+    let mut sender = private_connect(&orchard_url, Some("orchard"), Some(ORCHARD_TOKEN))
+        .await
+        .unwrap();
+    sender
+        .send(put("same-mailbox", "item", "SEALED", 60, "msg"))
+        .await;
+    assert_eq!(sender.next(|msg| msg["op"] == "ok").await["id"], "item");
+
+    for mut receiver in [
+        private_connect(&harbor_url, Some("harbor"), Some(HARBOR_TOKEN))
+            .await
+            .unwrap(),
+        Client::open(&public_url).await,
+    ] {
+        receiver
+            .send(json!({ "op": "sub", "mailbox": "same-mailbox" }))
+            .await;
+        assert_eq!(receiver.any().await["op"], "ok");
+        assert!(receiver.quiet().await);
+    }
+    drop(sender);
+    orchard_server.stop().await;
+    let (orchard_server, orchard_url) = spawn(private_config(
+        orchard.path(),
+        "orchard",
+        ORCHARD_NEXT_TOKEN,
+    ))
+    .await;
+    assert!(
+        private_connect(&orchard_url, Some("orchard"), Some(ORCHARD_TOKEN))
+            .await
+            .is_err()
+    );
+    let mut receiver = private_connect(&orchard_url, Some("orchard"), Some(ORCHARD_NEXT_TOKEN))
+        .await
+        .unwrap();
+    receiver
+        .send(json!({ "op": "sub", "mailbox": "same-mailbox" }))
+        .await;
+    assert_eq!(
+        receiver.next(|msg| msg["op"] == "event").await["id"],
+        "item"
+    );
+    orchard_server.stop().await;
+    harbor_server.stop().await;
+    public_server.stop().await;
+}
+
+#[tokio::test]
+async fn private_node_capabilities_prove_the_expected_network() {
+    use privcord_crypto::server_identity::verify_private_profile;
+    use privcord_server::node::{inspect, inspect_for_network};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (server, _) = spawn(private_config(dir.path(), "orchard", ORCHARD_TOKEN)).await;
+    let base = format!("http://{}", server.addr);
+    let (_, identity) = http_get(server.addr, "/identity", "").await;
+    let identity: Value = serde_json::from_str(&identity).unwrap();
+    let key = identity["key"].as_str().unwrap();
+
+    let proof = inspect_for_network(&base, key, Some("orchard"))
+        .await
+        .unwrap();
+    assert_eq!(proof.version, 2);
+    assert_eq!(proof.private_network_id.as_deref(), Some("orchard"));
+    let wire = serde_json::to_string(&proof).unwrap();
+    assert!(!wire.contains(ORCHARD_TOKEN));
+    let verify_client = privcord_crypto::server_identity::verify_private_capabilities;
+    assert!(verify_client(key, &proof.nonce, "orchard", &wire));
+    assert!(!verify_client(key, &proof.nonce, "harbor", &wire));
+    assert!(!verify_client(key, "fedcba9876543210", "orchard", &wire));
+    assert!(!verify_client(
+        &"00".repeat(32),
+        &proof.nonce,
+        "orchard",
+        &wire
+    ));
+    assert!(!privcord_crypto::server_identity::verify_capabilities(
+        key,
+        &proof.nonce,
+        &wire
+    ));
+    assert!(inspect(&base, key).await.is_err());
+    assert!(inspect_for_network(&base, key, Some("harbor"))
+        .await
+        .is_err());
+
+    let namespace = verify_private_profile(key, &proof.nonce, "orchard", &wire).unwrap();
+    assert!(namespace.starts_with("private-v1-"));
+    assert_eq!(namespace.len(), "private-v1-".len() + 64);
+    assert!(verify_private_profile(key, "fedcba9876543210", "orchard", &wire).is_none());
+    let next = inspect_for_network(&base, key, Some("orchard"))
+        .await
+        .unwrap();
+    assert_ne!(next.nonce, proof.nonce);
+    assert_eq!(
+        verify_private_profile(
+            &key.to_ascii_uppercase(),
+            &next.nonce,
+            "orchard",
+            &serde_json::to_string(&next).unwrap(),
+        ),
+        Some(namespace.clone())
+    );
+    let alternate = tempfile::tempdir().unwrap();
+    let (other, _) = spawn(private_config(alternate.path(), "orchard", ORCHARD_TOKEN)).await;
+    let (_, other_identity) = http_get(other.addr, "/identity", "").await;
+    let other_identity: Value = serde_json::from_str(&other_identity).unwrap();
+    let other_key = other_identity["key"].as_str().unwrap();
+    let other_proof = inspect_for_network(
+        &format!("http://{}", other.addr),
+        other_key,
+        Some("orchard"),
+    )
+    .await
+    .unwrap();
+    let other_wire = serde_json::to_string(&other_proof).unwrap();
+    assert!(verify_private_profile(key, &other_proof.nonce, "orchard", &other_wire).is_none());
+    assert_ne!(
+        verify_private_profile(other_key, &other_proof.nonce, "orchard", &other_wire).unwrap(),
+        namespace
+    );
+    other.stop().await;
+
+    let mut wrong_scope = proof.clone();
+    wrong_scope.private_network_id = Some("harbor".into());
+    assert!(!wrong_scope.verify_for_network(key, &proof.nonce, Some("harbor")));
+    assert!(!verify_client(
+        key,
+        &proof.nonce,
+        "harbor",
+        &serde_json::to_string(&wrong_scope).unwrap(),
+    ));
+    let mut dropped_scope = proof.clone();
+    dropped_scope.private_network_id = None;
+    dropped_scope.version = 1;
+    assert!(!dropped_scope.verify(key, &proof.nonce));
+
+    let key = key.to_owned();
+    let cli = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_privcord-server"))
+            .args([
+                "inspect-node",
+                &base,
+                "--key",
+                &key,
+                "--private-network",
+                "orchard",
+            ])
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let printed: privcord_server::node::SignedCapabilities =
+        serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(printed.private_network_id.as_deref(), Some("orchard"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_relay_cannot_reopen_storage_under_a_different_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut without_members = private_config(dir.path(), "orchard", ORCHARD_TOKEN);
+    without_members.server.access_tokens.clear();
+    assert!(start(without_members).await.is_err());
+    let (server, _) = spawn(private_config(dir.path(), "orchard", ORCHARD_TOKEN)).await;
+    server.stop().await;
+    assert!(start(config(dir.path())).await.is_err());
+    assert!(start(private_config(dir.path(), "harbor", HARBOR_TOKEN))
+        .await
+        .is_err());
+
+    let legacy = tempfile::tempdir().unwrap();
+    let (server, _) = spawn(config(legacy.path())).await;
+    server.stop().await;
+    assert!(
+        start(private_config(legacy.path(), "orchard", ORCHARD_TOKEN))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

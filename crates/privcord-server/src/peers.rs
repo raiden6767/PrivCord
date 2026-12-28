@@ -60,6 +60,16 @@ pub async fn get(url: &str) -> Result<Vec<u8>, String> {
     fetch(url, MAX_BODY, TIMEOUT).await
 }
 
+/// Retrieve a bounded capability response from exactly the configured address.
+pub(crate) async fn get_capabilities(url: &str) -> Result<Vec<u8>, String> {
+    match fetch_once(url, 4096, TIMEOUT).await? {
+        Answer::Body(body) => Ok(body),
+        Answer::Redirect(_) => {
+            Err("the capability endpoint redirected; check the configured address".into())
+        }
+    }
+}
+
 /// GET with a larger body and more time (a program download), following up to five redirects (a release file is served from
 /// another host). A redirect to plain http from https is refused.
 pub async fn fetch(url: &str, max_body: usize, timeout: Duration) -> Result<Vec<u8>, String> {

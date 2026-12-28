@@ -615,14 +615,14 @@ impl Core {
     fn deliver_for_devices(
         &self,
         own: &[privcord_ports::StoredMessage],
-        by_device: &BTreeSet<String>,
+        by_device: &std::collections::BTreeMap<String, Option<i64>>,
     ) -> Vec<StorageOp> {
         if self.identity.is_none() {
             return Vec::new();
         }
         let now = self.now();
         own.iter()
-            .filter(|m| by_device.contains(m.message.message_id.as_str()))
+            .filter(|m| by_device.contains_key(m.message.message_id.as_str()))
             .filter(|m| {
                 matches!(
                     m.message.delivery_state,
@@ -643,6 +643,11 @@ impl Core {
                         recipient: p.clone(),
                         attempts: 0,
                         next_try_ms: now,
+                        can_cancel_group_send: false,
+                        expires_at_ms: by_device
+                            .get(m.message.message_id.as_str())
+                            .copied()
+                            .flatten(),
                     }))
                 }
                 _ => None,
@@ -1086,12 +1091,9 @@ impl Core {
         for (index, op) in ops.iter().cloned().enumerate() {
             match op {
                 StorageOp::InsertMessage(row) => {
-                    let mut v = match self.row_json(&row) {
-                        Ok(value) => value,
-                        Err(_) => {
-                            self.sync_storage_status(false);
-                            return;
-                        }
+                    let Ok(mut v) = self.row_json(&row) else {
+                        self.sync_storage_status(false);
+                        return;
                     };
                     if let Some(o) = v.as_object_mut() {
                         // Who it still has to reach, its reactions and deletion travel separately.
@@ -2978,7 +2980,7 @@ impl Core {
         let mut deleted_contacts = Vec::new();
         let mut touched: BTreeSet<String> = BTreeSet::new();
         // Messages written by a device without the account key.
-        let mut by_device: BTreeSet<String> = BTreeSet::new();
+        let mut by_device = std::collections::BTreeMap::new();
         // File messages whose bytes come separately.
         let mut with_media: Vec<Value> = Vec::new();
         let mut muted: Option<Value> = None;
@@ -3016,7 +3018,10 @@ impl Core {
                             continue;
                         }
                         if body.get(FIELD_HELP).and_then(Value::as_bool) == Some(true) {
-                            by_device.insert(id.to_owned());
+                            by_device.insert(
+                                id.to_owned(),
+                                body.get("deliveryExpiresAt").and_then(Value::as_i64),
+                            );
                         }
                     }
                     if body.get("media").is_some() || body.get("mediabig").is_some() {

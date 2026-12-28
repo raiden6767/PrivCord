@@ -16,10 +16,10 @@ it('does not claim that there are no network hosts after a settings change that 
  try{
   current={...DEFAULT_NETWORK_CONFIG, transportMode:'BLUETOOTH_ONLY'};
   await act(async()=>root.render(<NetworkTransparency engine={engine}/>));
-  expect(host.textContent).toContain('Nothing.');
+  expect(host.textContent).toContain('No relay, connection setup, or update hosts are enabled.');
   current={...DEFAULT_NETWORK_CONFIG,transportMode:'INTERNET_ONLY'};
   await act(async()=>root.render(<NetworkTransparency engine={engine}/>));
-  expect(host.textContent).not.toContain('Nothing.');
+  expect(host.textContent).not.toContain('No relay, connection setup, or update hosts are enabled.');
   expect(host.textContent).toContain('Could not refresh connection details');
   await act(async()=>Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='Retry')!.click());
   expect(host.textContent).toContain('example.invalid');

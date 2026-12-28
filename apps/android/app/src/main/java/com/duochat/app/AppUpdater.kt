@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import com.duochat.app.data.AppUpdate
+import com.duochat.app.data.NetworkConfig
+import com.duochat.app.data.SettingsRepository
 import com.duochat.app.data.UpdateInfo
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +19,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** Bumped each time the app comes to the front, so the start-up check can run again; remembers when it last ran. */
 /** The state of a running or finished update download, shared by [UpdateService] and the buttons that start it. */
 data class UpdateDownload(val busy: Boolean = false, val percent: Int = -1, val message: String? = null)
 
@@ -41,29 +42,37 @@ object UpdateSignal {
  */
 object AppUpdater {
     /** Failure if the server could not be reached or the file is not ours; success(null) when already up to date. */
-    suspend fun latest(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+    suspend fun latest(context: Context): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            // Only the 64-bit APK is published; a 32-bit phone cannot install it, so it is not offered.
-            if (!AppUpdate.supportsPublicApk(Build.SUPPORTED_ABIS)) return@runCatching null
+            val testBuild = BuildConfig.PRIVCORD_TEST_UPDATES
+            val abi = AppUpdate.compatibleAbi(Build.SUPPORTED_ABIS.toList(), testBuild) ?: return@runCatching null
+            val manifestUrl = if (testBuild) AppUpdate.TEST_INFO_URL else AppUpdate.INFO_URL
+            val settings = SettingsRepository(context).settings
+            requireUpdateAllowed(settings.value.network)
             // Not from a cache: GitHub's download address can be served stale for minutes, and "is there a newer build" must
             // be answered with the latest file (the changing query makes a shared cache fetch it again).
-            val conn = open(AppUpdate.INFO_URL + "?t=" + System.currentTimeMillis() / 60_000)
-            try {
-                val body = conn.inputStream.use { it.readBytes().decodeToString() }
-                val info = AppUpdate.parse(body) ?: error("The update information is not valid.")
-                info.takeIf { AppUpdate.isNewer(it, BuildConfig.VERSION_CODE) }
-            } finally {
-                conn.disconnect()
+            val body = withConnection(manifestUrl + "?t=" + System.currentTimeMillis() / 60_000) { conn ->
+                conn.inputStream.use { it.readBytes().decodeToString() }
             }
+            requireUpdateAllowed(settings.value.network)
+            val info = AppUpdate.parse(body, abi.takeIf { testBuild }) ?: error("The update information is not valid.")
+            info.takeIf { AppUpdate.isNewer(it, BuildConfig.VERSION_CODE) }
         }
     }
 
     /** Downloads the APK into an install session and hands it to Android, which asks the user to confirm. */
     suspend fun install(context: Context, info: UpdateInfo, progress: (Int) -> Unit): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val testBuild = BuildConfig.PRIVCORD_TEST_UPDATES
+            val abi = AppUpdate.compatibleAbi(Build.SUPPORTED_ABIS.toList(), testBuild)
+                ?: error("There is no update for this device.")
+            check(AppUpdate.isEligible(info, abi.takeIf { testBuild }) && AppUpdate.isNewer(info, BuildConfig.VERSION_CODE)) {
+                "The update does not belong to this app version or device."
+            }
+            val settings = SettingsRepository(context).settings
+            requireUpdateAllowed(settings.value.network)
             val installer = context.packageManager.packageInstaller
-            val conn = open(info.url)
-            try {
+            withConnection(info.url) { conn ->
                 val length = conn.contentLengthLong
                 progress(if (length > 0) 0 else -1)
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -77,6 +86,7 @@ object AppUpdater {
                                 val buffer = ByteArray(64 * 1024)
                                 var done = 0L
                                 while (true) {
+                                    requireUpdateAllowed(settings.value.network)
                                     val n = input.read(buffer)
                                     if (n < 0) break
                                     coroutineContext.ensureActive()
@@ -93,6 +103,7 @@ object AppUpdater {
                         val result = Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName)
                         @SuppressLint("InlinedApi")
                         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                        requireUpdateAllowed(settings.value.network)
                         coroutineContext.ensureActive()
                         withContext(Dispatchers.Main.immediate) { UpdateSignal.installResult.beginSession(id) }
                         session.commit(PendingIntent.getBroadcast(context, id, result, flags).intentSender)
@@ -101,8 +112,6 @@ object AppUpdater {
                     runCatching { installer.abandonSession(id) }
                     throw e
                 }
-            } finally {
-                conn.disconnect()
             }
         }
     }
@@ -115,8 +124,12 @@ object AppUpdater {
         UpdateSignal.download.value = UpdateDownload(message = UpdateSignal.installResult.terminalMessage)
     }
 
-    private fun open(url: String): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+    private fun requireUpdateAllowed(network: NetworkConfig) {
+        check(AppUpdate.mayCheck(network)) { "Updates are paused by your connection settings." }
+    }
+
+    private inline fun <T> withConnection(url: String, use: (HttpURLConnection) -> T): T {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true
@@ -124,6 +137,12 @@ object AppUpdater {
             setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "PrivCord")
         }
+        return try {
+            use(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
 }
 
 /** Tracks the current install session so delayed callbacks cannot replace a newer attempt. */

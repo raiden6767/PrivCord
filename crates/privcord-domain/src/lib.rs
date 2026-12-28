@@ -14,6 +14,7 @@ pub mod diagnosis;
 pub mod error;
 pub mod files;
 pub mod ids;
+pub mod interoperability;
 pub mod killswitch;
 pub mod limits;
 pub mod link_policy;

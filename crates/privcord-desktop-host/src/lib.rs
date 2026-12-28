@@ -31,6 +31,7 @@ pub type HostError = String;
 
 pub struct DesktopHost {
     engine: Arc<PrivcordEngine>,
+    page_transport: Arc<dyn TransportCallbacks>,
     chat_refresh: Mutex<chat_refresh::ChatRefresh>,
     /// Connections to the account's other devices on the local network, once started (`start_lan`).
     lan: Arc<Mutex<Option<lan::Lan>>>,
@@ -44,14 +45,14 @@ struct LanRouted {
 
 impl TransportCallbacks for LanRouted {
     fn send(&self, peer: String, frame: String) -> bool {
-        if self
+        if let Some(written) = self
             .lan
             .lock()
             .ok()
-            .and_then(|lan| lan.as_ref().map(|l| l.send(&peer, &frame)))
-            .unwrap_or(false)
+            .and_then(|lan| lan.as_ref()?.send_if_connected(&peer, &frame))
         {
-            return true;
+            // If a LAN write fails, the engine reconnects and retries on a fresh session.
+            return written;
         }
         self.inner.send(peer, frame)
     }
@@ -87,7 +88,7 @@ impl TransportCallbacks for LanRouted {
 }
 
 /// The engine, as the local-network side sees it (weak: the engine owns the transport that owns the network side).
-struct EngineLan(Weak<PrivcordEngine>);
+struct EngineLan(Weak<PrivcordEngine>, Arc<dyn TransportCallbacks>);
 
 impl lan::LanEngine for EngineLan {
     fn beacon(&self, port: u16) -> Option<String> {
@@ -104,6 +105,7 @@ impl lan::LanEngine for EngineLan {
     fn link_up(&self, peer: &str) {
         if let Some(e) = self.0.upgrade() {
             // The engine authenticates and encrypts the link itself, with both devices' own keys.
+            self.1.close(peer.to_owned());
             let _ = e.link_up(peer.to_owned(), PathKind::DirectLan, LinkKind::Open);
         }
     }
@@ -285,6 +287,7 @@ impl DesktopHost {
         notifier: Arc<dyn NotifierCallbacks>,
     ) -> Result<Self, HostError> {
         let lan = Arc::new(Mutex::new(None));
+        let page_transport = transport.clone();
         let transport = Arc::new(LanRouted {
             inner: transport,
             lan: lan.clone(),
@@ -299,6 +302,7 @@ impl DesktopHost {
         .map_err(failed)?;
         Ok(Self {
             engine,
+            page_transport,
             lan,
             chat_refresh: Mutex::default(),
         })
@@ -322,8 +326,14 @@ impl DesktopHost {
         if lan.is_some() {
             return Ok(());
         }
-        let started = lan::Lan::start(config, Arc::new(EngineLan(Arc::downgrade(&self.engine))))
-            .map_err(failed)?;
+        let started = lan::Lan::start(
+            config,
+            Arc::new(EngineLan(
+                Arc::downgrade(&self.engine),
+                self.page_transport.clone(),
+            )),
+        )
+        .map_err(failed)?;
         *lan = Some(started);
         Ok(())
     }
@@ -811,6 +821,29 @@ impl DesktopHost {
                 &text(args, "nonce")?,
                 &text(args, "sig")?
             ))),
+            "server_verify_capabilities" => Ok(json!(
+                privcord_crypto::server_identity::verify_capabilities(
+                    &text(args, "key")?,
+                    &text(args, "nonce")?,
+                    &text(args, "proof")?
+                )
+            )),
+            "server_verify_private_capabilities" => Ok(json!(
+                privcord_crypto::server_identity::verify_private_capabilities(
+                    &text(args, "key")?,
+                    &text(args, "nonce")?,
+                    &text(args, "network")?,
+                    &text(args, "proof")?
+                )
+            )),
+            "server_verify_private_profile" => Ok(json!(
+                privcord_crypto::server_identity::verify_private_profile(
+                    &text(args, "key")?,
+                    &text(args, "nonce")?,
+                    &text(args, "network")?,
+                    &text(args, "proof")?
+                )
+            )),
             "server_fingerprint" => Ok(json!(privcord_crypto::server_identity::fingerprint(
                 &text(args, "key")?
             ))),

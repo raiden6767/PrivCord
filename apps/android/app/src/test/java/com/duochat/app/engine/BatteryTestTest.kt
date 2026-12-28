@@ -1,6 +1,10 @@
 package com.duochat.app.engine
 
+import com.duochat.app.data.AppSettings
+import com.duochat.app.data.TransportMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -22,6 +26,21 @@ class BatteryTestTest {
         val afterReboot = BatteryTest.Result(start, end.copy(boot = 3), false)
         assertNull(afterReboot.pointsUsed)
         assertNull(afterReboot.appNetworkBytes)
+    }
+
+    @Test fun pushWakePausesInRestrictedModesAndResumesWithTheSavedPreference() {
+        val saved = AppSettings(keepRunning = false, pushDelivery = true)
+        assertTrue(saved.pushWakeEnabled)
+        for (mode in listOf(TransportMode.BLUETOOTH_ONLY, TransportMode.OFFLINE_ONLY, TransportMode.PRIVATE_NETWORK)) {
+            val restricted = saved.copy(network = saved.network.copy(transportMode = mode))
+            assertFalse(restricted.allowsPushWake)
+            assertFalse(restricted.pushWakeEnabled)
+            assertTrue(restricted.pushDelivery)
+            assertEquals("Push wake paused", BatteryTest.mode(restricted))
+            assertTrue(restricted.copy(network = saved.network).pushWakeEnabled)
+        }
+        assertFalse(saved.copy(network = saved.network.copy(torMode = true)).pushWakeEnabled)
+        assertFalse(saved.copy(pushDelivery = false).pushWakeEnabled)
     }
 
     @Test fun aPhoneWithoutAChargeCounterStillReportsBatteryPercentage() {

@@ -159,16 +159,34 @@ jobs:
         run: >
           ./gradlew :app:assembleRelease -Pduochat.ciSign=true --console=plain
           -Pduochat.versionCode=${{ github.run_number }} -Pduochat.versionName=0.1.${{ github.run_number }}
-      - name: Each APK contains the Rust core for its CPU type
+      - name: Verify the Rust core and offline location assets in each APK
         run: |
+          set -euo pipefail
           for abi in arm64-v8a armeabi-v7a; do
-            unzip -l apps/android/app/build/outputs/apk/release/app-$abi-release.apk | grep "lib/$abi/libprivcord_ffi.so"
+            apk="apps/android/app/build/outputs/apk/release/app-$abi-release.apk"
+            unzip -l "$apk" "lib/$abi/libprivcord_ffi.so"
+            for asset in regions.u16.pack regions.tsv.pack cities.tsv.pack; do
+              unzip -p "$apk" "assets/location/$asset" | cmp - "apps/android/app/src/main/assets/location/$asset"
+            done
           done
+      - name: Verify APK signatures and record build provenance
+        working-directory: apps/android/app/build/outputs/apk/release
+        run: |
+          set -euo pipefail
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          for abi in arm64-v8a armeabi-v7a; do
+            "$apksigner" verify "app-$abi-release.apk"
+          done
+          sha256sum app-arm64-v8a-release.apk app-armeabi-v7a-release.apk > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
       - uses: actions/upload-artifact@v7
         with:
           name: duochat-android
           retention-days: 3
-          path: apps/android/app/build/outputs/apk/release/*.apk
+          path: |
+            apps/android/app/build/outputs/apk/release/*.apk
+            apps/android/app/build/outputs/apk/release/SHA256SUMS
+            apps/android/app/build/outputs/apk/release/SOURCE_COMMIT
 
   publish:
     name: Replace the release files
@@ -250,7 +268,7 @@ jobs:
           base="https://github.com/$GITHUB_REPOSITORY/releases/download"
           tags=()
           if [ "$ANDROID_ONLY" != true ]; then
-            # Windows: the installer, and (when it was signed) the update description the app reads.
+            # Update clients require a signed installer. Keep the current feed intact without one.
             exe=$(ls out/duochat-windows-unsigned/*-setup.exe)
             if [ ! -s "$exe.sig" ]; then
               assets=$(gh release view Windows --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
@@ -280,6 +298,15 @@ jobs:
           if [ "$WINDOWS_ONLY" != true ]; then
             # Android: the APK and the small file the app reads to learn there is a newer build.
             cp out/duochat-android/app-arm64-v8a-release.apk PrivCord.apk
+            # An in-place upgrade must use the same certificate as the existing production APK.
+            apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)
+            test -x "$apksigner"
+            certs=$("$apksigner" verify --print-certs PrivCord.apk)
+            signer=$(awk -F': ' '/certificate SHA-256 digest:/ {print $2}' <<< "$certs")
+            if [[ "$signer" != f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8 ]]; then
+              echo "The APK signer does not match the production Android certificate."
+              exit 1
+            fi
             sha=$(sha256sum PrivCord.apk | cut -d' ' -f1)
             versioned="PrivCord-0.1.$n-${sha:0:16}.apk"
             cp PrivCord.apk "$versioned"

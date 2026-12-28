@@ -40,6 +40,7 @@ When triggered from `Settings → Security → Emergency Actions`:
    - Decrypted ephemeral chunks purged from memory.
 6. **Cryptographic State**:
    - Local device identity private keys wiped from secure keystores.
+   - On Android, the app-wide erase removes private relay membership, private-profile identity and database keys, the encrypted catalog, and the private database directory. The key and file cleanup can find profile state even if the catalog is unavailable.
    - Double Ratchet session states, chain keys, and skipped message keys wiped.
 7. **Application Reset**:
    - Local settings deleted.

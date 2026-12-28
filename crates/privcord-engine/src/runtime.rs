@@ -87,7 +87,10 @@ enum Command {
         reply_to: Option<MessageId>,
         reply: Reply<MessageId>,
     },
-    ReserveFileId(Reply<MessageId>),
+    ReserveFileId {
+        size: usize,
+        reply: Reply<MessageId>,
+    },
     ReleaseFileId(MessageId),
     LoadFile {
         id: MessageId,
@@ -466,7 +469,15 @@ fn pump(core: &mut Core, cmd: Command) -> bool {
             FileTarget::Person(p) => core.send_file(&p, &name, &mime, body, reply_to.as_ref()),
             FileTarget::Group(g) => core.send_group_file(&g, &name, &mime, body, reply_to.as_ref()),
         })),
-        Command::ReserveFileId(reply) => drop(reply.send(core.reserve_file_id())),
+        Command::ReserveFileId { size, reply } => drop(reply.send(
+            core.file_quota_exceeded(size).and_then(|exceeded| {
+                if exceeded {
+                    Err(ErrorCode::DiskFull)
+                } else {
+                    core.reserve_file_id()
+                }
+            }),
+        )),
         Command::ReleaseFileId(id) => core.release_file_id(&id),
         Command::LoadFile { id, reply } => drop(reply.send(core.file(&id))),
         Command::Misc { op, reply } => drop(
@@ -971,7 +982,8 @@ impl EngineHandle {
                 return Err(ErrorCode::DiskFull);
             }
         }
-        self.ask(Command::ReserveFileId).await
+        self.ask(|reply| Command::ReserveFileId { size, reply })
+            .await
     }
 
     /// One piece of an upload: `data` goes at `offset` in a file of `size` bytes. Pieces may come in any order.

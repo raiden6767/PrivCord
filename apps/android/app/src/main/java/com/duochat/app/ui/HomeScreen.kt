@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -58,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,6 +73,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +83,7 @@ import androidx.compose.ui.composed
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,12 +98,15 @@ import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 
-private enum class Filter(val label: String) { ALL("All"), UNREAD("Unread"), PEOPLE("People"), GROUPS("Groups") }
+private enum class Filter(val label: String) { ALL("All PrivCord"), UNREAD("Unread"), PEOPLE("People"), GROUPS("Groups") }
+internal enum class ChatNetwork(val label: String) {
+    PRIVCORD("PrivCord"), BITCHAT("BitChat"), MATRIX("Matrix")
+}
 
 /** The chat list: a big title, search, an optional All/Unread/People/Groups filter, the chats, and one "New chat" button. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
     state: ChatState,
     onOpenChat: (ChatSummary) -> Unit,
     onAddFriend: () -> Unit,
@@ -122,31 +131,75 @@ fun HomeScreen(
     onClearChat: (String) -> Unit = {},
     draftTool: (suspend (String, String, String) -> Result<String>)? = null,
     selectedId: String? = null,
+    onNearbyBitChat: (() -> Unit)? = null,
+    bitChatPeers: Map<String, String> = emptyMap(),
+    onOpenBitChatPeer: (String) -> Unit = {},
+    bitChatRestriction: String? = null,
+    matrixAllowed: Boolean = false,
+    enabledNetworks: List<ChatNetwork> = ChatNetwork.entries,
+    networkState: androidx.compose.runtime.MutableState<ChatNetwork> = rememberSaveable { mutableStateOf(ChatNetwork.PRIVCORD) },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    var selectedNetwork by networkState
+    val network = selectedNetwork.takeIf { it in enabledNetworks } ?: ChatNetwork.PRIVCORD
+    LaunchedEffect(selectedNetwork, network) {
+        if (selectedNetwork != network) {
+            selectedNetwork = network
+            query = ""
+        }
+    }
+    val showingPrivCord = network == ChatNetwork.PRIVCORD
+    val showingBitChat = network == ChatNetwork.BITCHAT
     var sheetOpen by remember { mutableStateOf(false) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var menuChat by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf<ChatSummary?>(null) }
     val searching = query.trim().length >= 2
-    val hits by produceState(emptyList<com.duochat.app.engine.SearchHit>(), query, state.historyRevision) {
-        value = if (searching) withContext(Dispatchers.IO) { onSearch(query) } else emptyList()
+    val hits by produceState(emptyList<com.duochat.app.engine.SearchHit>(), query, network, state.historyRevision) {
+        value = if (searching && showingPrivCord) withContext(Dispatchers.IO) { onSearch(query) } else emptyList()
     }
     val listState = rememberLazyListState()
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Shown when there is something to filter: people and groups both, or unread chats (or the Unread filter is the one in use,
     // so there is always a way back out of an empty list).
-    val showFilters = (state.chats.any { it.isGroup } && state.chats.any { !it.isGroup }) || state.chats.any { it.unread > 0 } || filter == Filter.UNREAD
+    val networkChats = if (showingPrivCord) state.chats else emptyList()
+    val networkPeers = if (showingBitChat && bitChatRestriction == null) bitChatPeers else emptyMap()
+    val showFilters = showingPrivCord && (
+        networkChats.any { it.isGroup } && networkChats.any { !it.isGroup } ||
+            networkChats.any { it.unread > 0 } || filter != Filter.ALL
+        )
     // With the chips hidden (only people, or only groups), a filter picked earlier must not hide chats with no way back.
     val active = if (showFilters) filter else Filter.ALL
+    val compactFilters = LocalConfiguration.current.screenHeightDp < 460
+    val networkChips: @Composable () -> Unit = {
+        enabledNetworks.forEach { candidate ->
+            ChatFilterChip(candidate.label, network == candidate) {
+                if (network != candidate) {
+                    selectedNetwork = candidate
+                    query = ""
+                    filter = Filter.ALL
+                    showArchived = false
+                    listState.requestScrollToItem(0)
+                }
+            }
+        }
+    }
+    val typeChips: @Composable () -> Unit = {
+        Filter.entries.forEach { candidate ->
+            ChatFilterChip(candidate.label, active == candidate) {
+                filter = candidate
+                listState.requestScrollToItem(0)
+            }
+        }
+    }
     val chats = com.duochat.app.data.withPinsFirst(
         when (active) {
-            Filter.ALL -> state.chats
-            Filter.UNREAD -> state.chats.filter { it.unread > 0 }
-            Filter.PEOPLE -> state.chats.filter { !it.isGroup }
-            Filter.GROUPS -> state.chats.filter { it.isGroup }
+            Filter.ALL -> networkChats
+            Filter.UNREAD -> networkChats.filter { it.unread > 0 }
+            Filter.PEOPLE -> networkChats.filter { !it.isGroup }
+            Filter.GROUPS -> networkChats.filter { it.isGroup }
         }.filter { (it.id in archived) == showArchived },
         pinned,
     ) { it.id }
@@ -155,7 +208,7 @@ fun HomeScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            if (state.chats.isNotEmpty() && !searching) {
+            if (showingPrivCord && networkChats.isNotEmpty() && !searching) {
                 ExtendedFloatingActionButton(
                     onClick = { sheetOpen = true },
                     expanded = atTop,
@@ -164,7 +217,7 @@ fun HomeScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.navigationBarsPadding(),
+                    modifier = Modifier.navigationBarsPadding().semantics { contentDescription = "New chat" },
                 )
             }
         },
@@ -173,22 +226,75 @@ fun HomeScreen(
             Header(onOpenSettings = onOpenSettings, onPanic = onPanic)
             state.notice?.let { Notice(it, onClearNotice) }
             whatsNew?.let { n -> Notice("What's new: " + n.lines.joinToString(" \u00B7 "), onDismissWhatsNew) }
-            state.legacyGroups.forEach { g -> OldGroup(g, onRecreate = { onRecreateGroup(g.oldId) }, onDismiss = { onDismissOldGroup(g.oldId) }) }
-            if (state.chats.isEmpty()) {
-                EmptyHome(onAddFriend, onChannels)
+            if (compactFilters && (enabledNetworks.size > 1 || (showFilters && !searching))) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (enabledNetworks.size > 1) networkChips()
+                    if (showFilters && !searching) {
+                        if (enabledNetworks.size > 1) Spacer(Modifier.width(8.dp))
+                        typeChips()
+                    }
+                }
+            } else if (enabledNetworks.size > 1) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    WrapRow(6.dp, networkChips)
+                }
+            }
+            if (network == ChatNetwork.MATRIX) {
+                MatrixTab(matrixAllowed)
                 return@Column
             }
-            SearchField(query, onChange = { query = it })
+            if (showingPrivCord) {
+                state.legacyGroups.forEach { g ->
+                    OldGroup(g, onRecreate = { onRecreateGroup(g.oldId) }, onDismiss = { onDismissOldGroup(g.oldId) })
+                }
+                if (networkChats.isEmpty()) {
+                    EmptyHome(onAddFriend, onChannels)
+                    return@Column
+                }
+            }
+            if (showingBitChat) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
+                    if (bitChatRestriction != null) {
+                        Text(bitChatRestriction, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (onNearbyBitChat != null) {
+                        OutlinedButton(onClick = onNearbyBitChat) {
+                            Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Nearby BitChat")
+                        }
+                    }
+                }
+                if (networkPeers.isEmpty()) {
+                    if (bitChatRestriction == null) {
+                        Text("No saved BitChat chats yet", modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    return@Column
+                }
+            }
+            val searchLabel = if (showingBitChat) "Search BitChat contacts" else "Search messages"
+            SearchField(query, searchLabel) { query = it }
             if (searching) {
+                val nativeHits = if (showingPrivCord) hits else emptyList()
+                val matchingPeers = networkPeers.entries.filter { (id, name) ->
+                    id.contains(query.trim(), ignoreCase = true) || name.contains(query.trim(), ignoreCase = true)
+                }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = navBottom + 24.dp)) {
-                    if (hits.isEmpty()) item {
+                    if (nativeHits.isEmpty() && matchingPeers.isEmpty()) item {
                         Text(
                             "Nothing matches “${query.trim()}”.",
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    items(hits, key = { h -> h.messageId }) { h ->
+                    items(matchingPeers, key = { "bitchat:${it.key}" }) { (id, name) ->
+                        SavedBitChatRow(id, name) { onOpenBitChatPeer(id); query = "" }
+                    }
+                    items(nativeHits, key = { h -> h.messageId }) { h ->
                         Column(
                             Modifier.fillMaxWidth().clickable { onOpenConversation(h.conversationId); query = "" }
                                 .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -204,37 +310,21 @@ fun HomeScreen(
                 }
                 return@Column
             }
-            if (showFilters) {
+            if (showFilters && !compactFilters) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Filter.entries.forEach { f ->
-                        FilterChip(
-                            selected = active == f,
-                            onClick = { filter = f },
-                            label = { Text(f.label) },
-                            shape = CircleShape,
-                            border = null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                selectedContainerColor = MaterialTheme.colorScheme.onBackground,
-                                selectedLabelColor = MaterialTheme.colorScheme.background,
-                            ),
-                        )
-                    }
-                }
+                ) { typeChips() }
             }
             val introPlaying = remember { !homeIntroPlayed }
             LaunchedEffect(Unit) { homeIntroPlayed = true }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().semantics { contentDescription = "Chat list" },
                 // Room under the last chat so the floating button (and the navigation bar under it) never covers it.
                 contentPadding = PaddingValues(top = 6.dp, bottom = navBottom + 96.dp),
             ) {
-                if (chats.isEmpty() && active != Filter.ALL && !showArchived) item {
+                if (showingPrivCord && chats.isEmpty() && active != Filter.ALL && !showArchived) item {
                     Text(
                         when (active) {
                             Filter.UNREAD -> "You are all caught up."
@@ -296,7 +386,12 @@ fun HomeScreen(
                         }
                     }
                 }
-                if (archived.isNotEmpty() || showArchived) item(key = "archived-toggle") {
+                if (showingBitChat) {
+                    items(networkPeers.entries.toList().asReversed(), key = { "bitchat:${it.key}" }) { (id, name) ->
+                        SavedBitChatRow(id, name) { onOpenBitChatPeer(id) }
+                    }
+                }
+                if (showingPrivCord && (archived.isNotEmpty() || showArchived)) item(key = "archived-toggle") {
                     androidx.compose.material3.TextButton(
                         onClick = { showArchived = !showArchived },
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -327,9 +422,9 @@ fun HomeScreen(
         )
     }
 
-    if (sheetOpen) {
+    if (sheetOpen && showingPrivCord) {
         ModalBottomSheet(onDismissRequest = { sheetOpen = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.padding(bottom = 24.dp).navigationBarsPadding()) {
+            Column(Modifier.padding(bottom = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState())) {
                 Text(
                     "Start something", style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
@@ -344,6 +439,23 @@ fun HomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ChatFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        shape = CircleShape,
+        border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.onBackground,
+            selectedLabelColor = MaterialTheme.colorScheme.background,
+        ),
+    )
 }
 
 @Composable
@@ -415,7 +527,7 @@ private fun OldGroup(g: com.duochat.app.data.LegacyGroup, onRecreate: () -> Unit
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+private fun SearchField(query: String, label: String, onChange: (String) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -426,7 +538,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
             Icon(Icons.Filled.Search, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f).padding(vertical = 13.dp)) {
-                if (query.isEmpty()) Text("Search messages", color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (query.isEmpty()) Text(label, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BasicTextField(
                     value = query, onValueChange = onChange, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -498,7 +610,7 @@ private fun DuoLink() {
 @Composable
 private fun EmptyHome(onAddFriend: () -> Unit, onChannels: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 32.dp).navigationBarsPadding(),
+        Modifier.fillMaxSize().padding(horizontal = 32.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -619,6 +731,30 @@ private fun ChatRow(chat: ChatSummary, selected: Boolean, hasDraft: Boolean, men
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SavedBitChatRow(id: String, nickname: String, onClick: () -> Unit) {
+    val title = nickname.ifBlank { "BitChat peer" }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        InitialsAvatar(name = title, size = 54)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(id, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(
+            Icons.Filled.Bluetooth, contentDescription = "BitChat contact",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp).size(20.dp),
+        )
     }
 }
 

@@ -18,14 +18,14 @@ class PrivCordPushService : PushService() {
         if (url.scheme != "https" || url.host == null || url.userInfo != null ||
             url.fragment != null || endpoint.url.length > 2048) return
         SettingsRepository(this).update {
-            if (pushDelivery) copy(pushEndpoint = endpoint.url) else this
+            if (pushWakeEnabled) copy(pushEndpoint = endpoint.url) else this
         }
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
         if (instance != INSTANCE || message.content.size != SECRET_LENGTH) return
         val settings = SettingsRepository(this).settings.value
-        if (settings.pushDelivery && settings.pushEndpoint.isNotEmpty() &&
+        if (settings.pushWakeEnabled && settings.pushEndpoint.isNotEmpty() &&
             MessageDigest.isEqual(settings.pushSecret.toByteArray(Charsets.US_ASCII), message.content)) {
             BackgroundCheck.wake(this)
         }
@@ -48,6 +48,9 @@ class PrivCordPushService : PushService() {
         fun distributors(context: Context): List<String> = UnifiedPush.getDistributors(context)
 
         fun register(context: Context, distributor: String) {
+            check(SettingsRepository(context).settings.value.pushWakeEnabled) {
+                "Push wake is paused by the current connection settings."
+            }
             UnifiedPush.saveDistributor(context, distributor)
             UnifiedPush.register(context, INSTANCE, messageForDistributor = "PrivCord")
         }

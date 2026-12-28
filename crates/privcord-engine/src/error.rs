@@ -75,11 +75,18 @@ pub enum ErrorCode {
     ShuttingDown,
     #[error("The engine is busy; try again.")]
     Busy,
+    #[error(
+        "The outgoing queue is full. Let pending messages deliver, or cancel some before sending."
+    )]
+    OutboxFull,
 }
 
 impl From<privcord_ports::StorageError> for ErrorCode {
-    fn from(_: privcord_ports::StorageError) -> Self {
-        Self::Storage
+    fn from(error: privcord_ports::StorageError) -> Self {
+        match error {
+            privcord_ports::StorageError::Full => Self::DiskFull,
+            _ => Self::Storage,
+        }
     }
 }
 impl From<privcord_ports::SecureStoreError> for ErrorCode {

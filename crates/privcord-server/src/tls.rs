@@ -57,7 +57,7 @@ impl ResolvesServerCert for Resolver {
 fn placeholder(domain: &str) -> Result<Arc<CertifiedKey>, String> {
     let made = rcgen::generate_simple_self_signed(vec![domain.to_owned()])
         .map_err(|e| format!("could not make a placeholder certificate: {e}"))?;
-    let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der())
         .map_err(|e| format!("placeholder key: {e}"))?;
     let signing = any_supported_type(&key).map_err(|e| format!("placeholder key: {e}"))?;
     Ok(Arc::new(CertifiedKey::new(
@@ -153,7 +153,10 @@ impl Tls {
                 let made = rcgen::generate_simple_self_signed(names)
                     .map_err(|e| format!("could not make a certificate: {e}"))?;
                 // The key first, private from its first byte; the certificate (public) after it.
-                crate::fsutil::write_private_atomic(&k, made.key_pair.serialize_pem().as_bytes())?;
+                crate::fsutil::write_private_atomic(
+                    &k,
+                    made.signing_key.serialize_pem().as_bytes(),
+                )?;
                 crate::fsutil::write_private_atomic(&c, made.cert.pem().as_bytes())?;
             }
             (c, k, true)
@@ -443,7 +446,7 @@ mod tests {
         );
         std::thread::sleep(std::time::Duration::from_millis(1100)); // file times can be coarse
         std::fs::write(&c, made.cert.pem()).unwrap();
-        std::fs::write(&k, made.key_pair.serialize_pem()).unwrap();
+        std::fs::write(&k, made.signing_key.serialize_pem()).unwrap();
         assert!(tls.reload_if_changed().unwrap());
         assert_ne!(tls.leaf_der(), old);
         assert_eq!(exchange(&tls, &client_for(tls.leaf_der())).await, "hello");

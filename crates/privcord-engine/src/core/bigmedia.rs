@@ -219,12 +219,8 @@ impl Core {
         let Ok(usize_size) = usize::try_from(size) else {
             return;
         };
-        let no_room = super::over_storage_cap(self.stored_file_bytes(), usize_size)
-            || self
-                .ports
-                .storage
-                .free_bytes()
-                .is_some_and(|free| free < super::free_space_needed(usize_size));
+        let no_room = self.file_quota_exceeded(usize_size).unwrap_or(true)
+            || self.file_disk_space_insufficient(usize_size);
         let name = sanitize_file_name(name);
         if no_room {
             self.hub.publish(EngineEvent::FileTurnedAway {

@@ -111,6 +111,7 @@ pub struct LegacyMessage {
     pub reactions: Vec<(String, String)>,
     /// People this message still has to reach (group messages, or the one recipient of a direct one).
     pub pending: Vec<(String, u32)>,
+    pub delivery_expires_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -131,6 +132,8 @@ pub(crate) fn parse_delivery(s: &str) -> Option<DeliveryState> {
         "DELIVERED" => DeliveryState::Delivered,
         "READ" => DeliveryState::Read,
         "FAILED" => DeliveryState::Failed,
+        "EXPIRED" => DeliveryState::Expired,
+        "CANCELLED" => DeliveryState::Cancelled,
         _ => return None,
     })
 }
