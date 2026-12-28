@@ -1540,7 +1540,7 @@ mod tests {
         {
             let conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "key", &*key_pragma(&key)).unwrap();
-            init(&conn, &MIGRATIONS[..5], Some(&path)).unwrap();
+            init(&conn, MIGRATIONS.get(..5).unwrap(), Some(&path)).unwrap();
             conn.execute_batch(
                 "INSERT INTO messages VALUES (
                     'received', 'direct:bob', 'received', 'bob', 'hello', 100,
@@ -1560,15 +1560,19 @@ mod tests {
         let db = SqliteStorage::open_encrypted(&path, &key).unwrap();
         assert!(SqliteStorage::is_encrypted_file(&path));
         assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
-        assert_eq!(db.messages().unwrap()[0].message.text, "hello");
+        let messages = db.messages().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages.first().unwrap().message.text, "hello");
         assert_eq!(db.kv("device_id").unwrap().unwrap(), b"ab");
         assert_eq!(db.file(&received).unwrap().unwrap().bytes, b"a");
         assert_eq!(db.part_read(&pending, 0, 1).unwrap().unwrap(), b"b");
         assert_eq!(db.reactions().unwrap().len(), 1);
         let entries = db.outbox().unwrap();
-        assert_eq!(entries[0].attempts, 2);
-        assert_eq!(entries[0].expires_at_ms, None);
-        assert!(!entries[0].can_cancel_group_send);
+        assert_eq!(entries.len(), 1);
+        let entry = entries.first().unwrap();
+        assert_eq!(entry.attempts, 2);
+        assert_eq!(entry.expires_at_ms, None);
+        assert!(!entry.can_cancel_group_send);
     }
 
     #[test]
