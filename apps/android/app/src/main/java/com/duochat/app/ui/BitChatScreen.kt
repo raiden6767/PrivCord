@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +73,8 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import uniffi.privcord_ffi.BitChatGroup
 import uniffi.privcord_ffi.BitChatGroupInvite
+import uniffi.privcord_ffi.BitChatGroupMember
+import uniffi.privcord_ffi.BitChatGroupMembership
 
 private const val HISTORY_LIMIT = 100
 
@@ -118,6 +122,10 @@ internal fun BitChatScreen(
     var showNewGroup by remember { mutableStateOf(false) }
     var groupInviteTargets by remember { mutableStateOf(emptyList<String>()) }
     var groupNotice by remember { mutableStateOf<String?>(null) }
+    var membership by remember { mutableStateOf<BitChatGroupMembership?>(null) }
+    var manageGroup by remember { mutableStateOf(false) }
+    var editingMembers by remember { mutableStateOf(false) }
+    var membershipError by remember { mutableStateOf<String?>(null) }
     var savedPeers by remember { mutableStateOf(emptyMap<String, String>()) }
     var join by remember { mutableStateOf(false) }
     var room by remember { mutableStateOf<BitChatNearby?>(null) }
@@ -136,6 +144,9 @@ internal fun BitChatScreen(
         error = null
         groupNotice = null
         groupInviteTargets = emptyList()
+        membership = null
+        manageGroup = false
+        membershipError = null
         thread = next
         if (next is NearbyThread.Private) unreadPeers = unreadPeers - next.address
     }
@@ -232,6 +243,7 @@ internal fun BitChatScreen(
                 invites = update.invites
                 val oldGroup = (thread as? NearbyThread.Group)?.id
                 groupInviteTargets = oldGroup?.let(nearby::inviteTargets).orEmpty()
+                membership = oldGroup?.let(nearby::groupMembership)
                 groups = update.groups
                 groupLink = nearby.canSendGroup() && !update.groupStoragePending
                 if (update.groupStoragePending && thread is NearbyThread.Group) {
@@ -301,6 +313,39 @@ internal fun BitChatScreen(
         NearbyThread.Public -> "Public · Bluetooth"
         is NearbyThread.Group -> if (online) "Encrypted group · Bluetooth" else "Encrypted group · Offline"
         is NearbyThread.Private -> if (online) "Private · Bluetooth" else "Private · Peer offline"
+    }
+    fun editGroup(action: suspend (BitChatNearby, String) -> Unit) {
+        val nearby = room ?: return
+        val id = (current as? NearbyThread.Group)?.id ?: return
+        editingMembers = true
+        membershipError = null
+        scope.launch {
+            try {
+                action(nearby, id)
+                if (room === nearby && (thread as? NearbyThread.Group)?.id == id) {
+                    membership = nearby.groupMembership(id)
+                    groupNotice = "Membership saved. Nearby peers will receive the update over Bluetooth."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                membershipError = "Could not change membership. Check the connection and try again."
+            } finally {
+                editingMembers = false
+            }
+        }
+    }
+
+    if (permitted && manageGroup && room != null) membership?.let { details ->
+        BitChatManageGroupDialog(
+            membership = details,
+            names = peerNames,
+            saving = editingMembers,
+            error = membershipError,
+            onDismiss = { manageGroup = false },
+            onAdd = { peer -> editGroup { nearby, id -> nearby.addGroupMember(id, peer) } },
+            onRemove = { fingerprint -> editGroup { nearby, id -> nearby.removeGroupMember(id, fingerprint) } },
+        )
     }
     if (permitted && showNewGroup && room != null) {
         BitChatCreateGroupDialog(
@@ -485,6 +530,12 @@ internal fun BitChatScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
+                    if (groupId != null && membership != null && room != null) {
+                        TextButton(onClick = {
+                            membershipError = null
+                            manageGroup = true
+                        }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Manage members") }
+                    }
                     if (groupId != null && groupInviteTargets.isNotEmpty()) {
                         TextButton(onClick = {
                             val queued = room?.queueGroupInvites(groupId, groupInviteTargets) ?: 0
@@ -581,61 +632,160 @@ internal fun BitChatScreen(
 }
 
 @Composable
+private fun BitChatManageGroupDialog(
+    membership: BitChatGroupMembership,
+    names: Map<String, String>,
+    saving: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var removal by remember { mutableStateOf<BitChatGroupMember?>(null) }
+    val pending = removal
+    AlertDialog(
+        onDismissRequest = {
+            if (!saving) {
+                if (pending != null) removal = null else onDismiss()
+            }
+        },
+        title = { Text(if (pending == null) "Manage members" else "Remove group member?") },
+        text = {
+            if (pending != null) {
+                val label = bitChatName(pending.nickname).ifBlank { "This member" }
+                Text("$label will lose access to new group messages.")
+            } else {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    membership.members.forEach { member ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(bitChatName(member.nickname).ifBlank { "BitChat member" })
+                                Text(
+                                    if (member.isFounder) "Founder" else member.fingerprint.take(16),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (!member.isFounder) {
+                                TextButton(enabled = !saving, onClick = { removal = member }) { Text("Remove") }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("Add nearby peers", style = MaterialTheme.typography.titleSmall)
+                    if (membership.addablePeers.isEmpty()) Text("No nearby peers to add.")
+                    membership.addablePeers.forEach { peer ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(names[peer] ?: "BitChat peer")
+                                Text(peer, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(enabled = !saving, onClick = { onAdd(peer) }) { Text("Add") }
+                        }
+                    }
+                    if (saving) Text("Saving…")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = {
+            if (pending != null) {
+                TextButton(enabled = !saving, onClick = {
+                    removal = null
+                    onRemove(pending.fingerprint)
+                }) { Text("Remove member") }
+            } else {
+                TextButton(enabled = !saving, onClick = onDismiss) { Text("Done") }
+            }
+        },
+        dismissButton = {
+            if (pending != null) {
+                TextButton(enabled = !saving, onClick = { removal = null }) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+internal class BitChatGroupDraft {
+    var name by mutableStateOf("")
+    var selected by mutableStateOf(emptySet<String>())
+
+    fun invitees(peers: Map<String, String>): List<String> = selected.filter { it in peers }
+}
+
+@Composable
 internal fun BitChatCreateGroupDialog(
     peers: Map<String, String>,
     creating: Boolean,
     onDismiss: () -> Unit,
     onCreate: (String, List<String>) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(emptySet<String>()) }
-    val invitees = selected.filter { it in peers }
+    val draft = remember { BitChatGroupDraft() }
     AlertDialog(
         onDismissRequest = { if (!creating) onDismiss() },
         title = { Text("New BitChat group") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DuoTextField(
-                    value = name,
-                    onValueChange = { if (it.codePointCount(0, it.length) <= 40) name = it },
-                    label = { Text("Group name") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 1,
-                )
-                if (peers.isNotEmpty()) {
-                    Text("Invite nearby peers", style = MaterialTheme.typography.titleSmall)
-                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
-                        items(peers.entries.toList(), key = { it.key }) { (id, label) ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = id in selected,
-                                    modifier = Modifier.semantics { contentDescription = "Invite peer $id" },
-                                    enabled = !creating && (id in selected || invitees.size < 7),
-                                    onCheckedChange = { checked ->
-                                        selected = if (checked) selected + id else selected - id
-                                    },
-                                )
-                                Column {
-                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(id, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Text("Keep Nearby BitChat open until at least one peer appears.")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank() && invitees.isNotEmpty() && !creating,
-                onClick = { onCreate(name.trim(), invitees) },
-            ) { Text(if (creating) "Saving…" else "Create group") }
-        },
+        text = { BitChatCreateGroupFields(draft, peers, creating) },
+        confirmButton = { BitChatCreateGroupAction(draft, peers, creating, onCreate) },
         dismissButton = { TextButton(enabled = !creating, onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+internal fun BitChatCreateGroupFields(
+    draft: BitChatGroupDraft,
+    peers: Map<String, String>,
+    creating: Boolean,
+) {
+    val invitees = draft.invitees(peers)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DuoTextField(
+            value = draft.name,
+            onValueChange = { if (it.codePointCount(0, it.length) <= 40) draft.name = it },
+            label = { Text("Group name") },
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 1,
+        )
+        if (peers.isNotEmpty()) {
+            Text("Invite nearby peers", style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                peers.forEach { (id, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = id in draft.selected,
+                            modifier = Modifier.semantics { contentDescription = "Invite peer $id" },
+                            enabled = !creating && (id in draft.selected || invitees.size < 7),
+                            onCheckedChange = { checked ->
+                                draft.selected = if (checked) draft.selected + id else draft.selected - id
+                            },
+                        )
+                        Column {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(id, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        } else {
+            Text("Keep Nearby BitChat open until at least one peer appears.")
+        }
+    }
+}
+
+@Composable
+internal fun BitChatCreateGroupAction(
+    draft: BitChatGroupDraft,
+    peers: Map<String, String>,
+    creating: Boolean,
+    onCreate: (String, List<String>) -> Unit,
+) {
+    val invitees = draft.invitees(peers)
+    TextButton(
+        enabled = draft.name.isNotBlank() && invitees.isNotEmpty() && !creating,
+        onClick = { onCreate(draft.name.trim(), invitees) },
+    ) { Text(if (creating) "Saving…" else "Create group") }
 }
 
 @Composable

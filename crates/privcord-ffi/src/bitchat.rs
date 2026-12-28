@@ -104,8 +104,25 @@ impl std::fmt::Debug for BitChatGroupMessage {
     }
 }
 
+#[derive(Debug, uniffi::Record)]
+pub struct BitChatGroupMember {
+    pub fingerprint: String,
+    pub nickname: String,
+    pub is_founder: bool,
+}
+
+#[derive(Debug, uniffi::Record)]
+pub struct BitChatGroupMembership {
+    pub members: Vec<BitChatGroupMember>,
+    pub addable_peers: Vec<String>,
+}
+
 fn group_id(value: &str) -> Result<[u8; 16], FfiError> {
-    let mut id = [0; 16];
+    hex_id(value)
+}
+
+fn hex_id<const N: usize>(value: &str) -> Result<[u8; N], FfiError> {
+    let mut id = [0; N];
     let (pairs, tail) = value.as_bytes().as_chunks::<2>();
     if !tail.is_empty() || pairs.len() != id.len() {
         return Err(FfiError::InvalidArgument);
@@ -412,6 +429,42 @@ impl BitChatSession {
             .create_group(&name, &peers)
             .map_err(ffi_error)?;
         Ok(privcord_domain::codec::hex(&id))
+    }
+
+    pub fn group_membership(&self, id: String) -> Result<Option<BitChatGroupMembership>, FfiError> {
+        Ok(self
+            .adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .group_membership(group_id(&id)?)
+            .map(|membership| BitChatGroupMembership {
+                members: membership
+                    .members
+                    .into_iter()
+                    .map(|member| BitChatGroupMember {
+                        fingerprint: privcord_domain::codec::hex(&member.fingerprint),
+                        nickname: member.nickname,
+                        is_founder: member.is_founder,
+                    })
+                    .collect(),
+                addable_peers: membership.addable_peers,
+            }))
+    }
+
+    pub fn add_group_member(&self, id: String, peer: String) -> Result<(), FfiError> {
+        self.adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .add_group_member(group_id(&id)?, &peer)
+            .map_err(ffi_error)
+    }
+
+    pub fn remove_group_member(&self, id: String, fingerprint: String) -> Result<(), FfiError> {
+        self.adapter
+            .lock()
+            .map_err(|_| FfiError::Busy)?
+            .remove_group_member(group_id(&id)?, hex_id(&fingerprint)?)
+            .map_err(ffi_error)
     }
 
     pub fn group_invite_targets(&self, id: String) -> Result<Vec<String>, FfiError> {

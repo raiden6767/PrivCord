@@ -15,7 +15,9 @@ use std::borrow::Cow;
 
 mod state;
 
-pub use state::{GroupIdentity, GroupMember, GroupState, GroupUpdate};
+pub use state::{
+    GroupIdentity, GroupMember, GroupMembershipChange, GroupRotation, GroupState, GroupUpdate,
+};
 
 /// Group packets are unsigned on the outside. The envelope authenticates
 /// its author and content against the group’s current epoch and roster.

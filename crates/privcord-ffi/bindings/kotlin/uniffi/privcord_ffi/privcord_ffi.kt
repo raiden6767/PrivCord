@@ -1391,6 +1391,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_accept_group(
     ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_add_group_member(
+    ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_close_ble_link(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_create_group(
@@ -1404,6 +1406,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_drain_packets(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_group_invite_targets(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_group_membership(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_group_storage_pending(
     ): Int
@@ -1424,6 +1428,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_push_ble_chunk(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_push_packet(
+    ): Int
+    external fun uniffi_privcord_ffi_checksum_method_bitchatsession_remove_group_member(
     ): Int
     external fun uniffi_privcord_ffi_checksum_method_bitchatsession_send_group_text(
     ): Int
@@ -1880,6 +1886,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_accept_group(`ptr`: Long,`id`: RustBuffer.ByValue,`token`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_add_group_member(`ptr`: Long,`id`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_close_ble_link(`ptr`: Long,`linkId`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_create_group(`ptr`: Long,`name`: RustBuffer.ByValue,`peers`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1893,6 +1901,8 @@ internal object UniffiLib {
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_drain_packets(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_group_invite_targets(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_group_membership(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_group_storage_pending(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
@@ -1914,6 +1924,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_push_packet(`ptr`: Long,`packet`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_privcord_ffi_fn_method_bitchatsession_remove_group_member(`ptr`: Long,`id`: RustBuffer.ByValue,`fingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_send_group_text(`ptr`: Long,`id`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_privcord_ffi_fn_method_bitchatsession_send_private_text(`ptr`: Long,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -2590,6 +2602,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_accept_group() and 0xFFFF) != 23119) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_add_group_member() and 0xFFFF) != 29146) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_close_ble_link() and 0xFFFF) != 45668) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2609,6 +2624,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_group_invite_targets() and 0xFFFF) != 5233) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_group_membership() and 0xFFFF) != 35792) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_group_storage_pending() and 0xFFFF) != 43170) {
@@ -2639,6 +2657,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_push_packet() and 0xFFFF) != 3730) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_remove_group_member() and 0xFFFF) != 13822) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_privcord_ffi_checksum_method_bitchatsession_send_group_text() and 0xFFFF) != 57230) {
@@ -3923,6 +3944,8 @@ public interface BitChatSessionInterface {
     
     fun `acceptGroup`(`id`: kotlin.String, `token`: kotlin.String)
     
+    fun `addGroupMember`(`id`: kotlin.String, `peer`: kotlin.String)
+    
     /**
      * Discards an unfinished frame. Late callbacks for a closed link must be
      * ignored by the host, before it supplies the next connection.
@@ -3943,6 +3966,8 @@ public interface BitChatSessionInterface {
     fun `drainPackets`(): List<kotlin.ByteArray>
     
     fun `groupInviteTargets`(`id`: kotlin.String): List<kotlin.String>
+    
+    fun `groupMembership`(`id`: kotlin.String): BitChatGroupMembership?
     
     fun `groupStoragePending`(): kotlin.Boolean
     
@@ -3976,6 +4001,8 @@ public interface BitChatSessionInterface {
     fun `pushBleChunk`(`linkId`: kotlin.ULong, `chunk`: kotlin.ByteArray): kotlin.Boolean
     
     fun `pushPacket`(`packet`: kotlin.ByteArray): kotlin.Boolean
+    
+    fun `removeGroupMember`(`id`: kotlin.String, `fingerprint`: kotlin.String)
     
     fun `sendGroupText`(`id`: kotlin.String, `text`: kotlin.String): kotlin.String
     
@@ -4124,6 +4151,21 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
     
 
     
+    @Throws(FfiException::class)override fun `addGroupMember`(`id`: kotlin.String, `peer`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_add_group_member(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`peer`),_status)
+}
+    }
+    
+    
+
+    
     /**
      * Discards an unfinished frame. Late callbacks for a closed link must be
      * ignored by the host, before it supplies the next connection.
@@ -4218,6 +4260,21 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_group_invite_targets(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `groupMembership`(`id`: kotlin.String): BitChatGroupMembership? {
+            return FfiConverterOptionalTypeBitChatGroupMembership.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_group_membership(
         it,
         
         FfiConverterString.lower(`id`),_status)
@@ -4380,6 +4437,21 @@ open class BitChatSession: Disposable, AutoCloseable, BitChatSessionInterface
     }
     )
     }
+    
+
+    
+    @Throws(FfiException::class)override fun `removeGroupMember`(`id`: kotlin.String, `fingerprint`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_privcord_ffi_fn_method_bitchatsession_remove_group_member(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`fingerprint`),_status)
+}
+    }
+    
     
 
     
@@ -11473,6 +11545,87 @@ public object FfiConverterTypeBitChatGroupInvite: FfiConverterRustBuffer<BitChat
 
 
 
+data class BitChatGroupMember (
+    var `fingerprint`: kotlin.String
+    , 
+    var `nickname`: kotlin.String
+    , 
+    var `isFounder`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBitChatGroupMember: FfiConverterRustBuffer<BitChatGroupMember> {
+    override fun read(buf: ByteBuffer): BitChatGroupMember {
+        return BitChatGroupMember(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BitChatGroupMember) = (
+            FfiConverterString.allocationSize(value.`fingerprint`) +
+            FfiConverterString.allocationSize(value.`nickname`) +
+            FfiConverterBoolean.allocationSize(value.`isFounder`)
+    )
+
+    override fun write(value: BitChatGroupMember, buf: ByteBuffer) {
+            FfiConverterString.write(value.`fingerprint`, buf)
+            FfiConverterString.write(value.`nickname`, buf)
+            FfiConverterBoolean.write(value.`isFounder`, buf)
+    }
+}
+
+
+
+data class BitChatGroupMembership (
+    var `members`: List<BitChatGroupMember>
+    , 
+    var `addablePeers`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBitChatGroupMembership: FfiConverterRustBuffer<BitChatGroupMembership> {
+    override fun read(buf: ByteBuffer): BitChatGroupMembership {
+        return BitChatGroupMembership(
+            FfiConverterSequenceTypeBitChatGroupMember.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BitChatGroupMembership) = (
+            FfiConverterSequenceTypeBitChatGroupMember.allocationSize(value.`members`) +
+            FfiConverterSequenceString.allocationSize(value.`addablePeers`)
+    )
+
+    override fun write(value: BitChatGroupMembership, buf: ByteBuffer) {
+            FfiConverterSequenceTypeBitChatGroupMember.write(value.`members`, buf)
+            FfiConverterSequenceString.write(value.`addablePeers`, buf)
+    }
+}
+
+
+
 data class BitChatGroupMessage (
     var `groupId`: kotlin.String
     , 
@@ -16141,6 +16294,38 @@ public object FfiConverterOptionalTypeAnswerDto: FfiConverterRustBuffer<AnswerDt
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeBitChatGroupMembership: FfiConverterRustBuffer<BitChatGroupMembership?> {
+    override fun read(buf: ByteBuffer): BitChatGroupMembership? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeBitChatGroupMembership.read(buf)
+    }
+
+    override fun allocationSize(value: BitChatGroupMembership?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeBitChatGroupMembership.allocationSize(value)
+        }
+    }
+
+    override fun write(value: BitChatGroupMembership?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeBitChatGroupMembership.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeFileDto: FfiConverterRustBuffer<FileDto?> {
     override fun read(buf: ByteBuffer): FileDto? {
         if (buf.get().toInt() == 0) {
@@ -16555,6 +16740,34 @@ public object FfiConverterSequenceTypeBitChatGroupInvite: FfiConverterRustBuffer
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeBitChatGroupInvite.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBitChatGroupMember: FfiConverterRustBuffer<List<BitChatGroupMember>> {
+    override fun read(buf: ByteBuffer): List<BitChatGroupMember> {
+        val len = buf.getInt()
+        return List<BitChatGroupMember>(len) {
+            FfiConverterTypeBitChatGroupMember.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BitChatGroupMember>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBitChatGroupMember.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BitChatGroupMember>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBitChatGroupMember.write(it, buf)
         }
     }
 }

@@ -3,7 +3,7 @@
 mod direct;
 mod groups;
 
-pub use groups::{GroupMessage, GroupStorage, GroupSummary};
+pub use groups::{GroupMemberSummary, GroupMembership, GroupMessage, GroupStorage, GroupSummary};
 
 use super::{Adapter, AdapterError, AdapterState};
 use privcord_crypto::bitchat::{
@@ -167,6 +167,56 @@ impl BitChatAdapter {
             .ok_or(AdapterError::ProtectionUnavailable)?
             .accept(&groups::VerifiedGroup::new(state, &signed, signer))?;
         Ok(id)
+    }
+
+    pub fn group_membership(&self, id: [u8; 16]) -> Option<GroupMembership> {
+        let groups = self.groups.as_ref()?;
+        groups.membership(
+            id,
+            self.receiver
+                .peers()
+                .filter(|peer| self.transport.peer_link(peer.id()).is_some())
+                .map(|peer| (hex(&peer.id()), peer.group_identity())),
+        )
+    }
+
+    pub fn add_group_member(&mut self, id: [u8; 16], address: &str) -> Result<(), AdapterError> {
+        self.ready()?;
+        let peer = direct::peer_address(address).ok_or(AdapterError::Unsupported)?;
+        let known = self
+            .receiver
+            .peers()
+            .find(|known| known.id() == peer)
+            .filter(|_| self.transport.peer_link(peer).is_some())
+            .ok_or(AdapterError::Unavailable)?;
+        self.groups
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?
+            .change_membership(
+                id,
+                &self.sender,
+                privcord_crypto::bitchat::group::GroupMembershipChange::Add(known),
+            )
+    }
+
+    pub fn remove_group_member(
+        &mut self,
+        id: [u8; 16],
+        fingerprint: [u8; 32],
+    ) -> Result<(), AdapterError> {
+        self.ready()?;
+        let groups = self
+            .groups
+            .as_mut()
+            .ok_or(AdapterError::ProtectionUnavailable)?;
+        let member = groups
+            .member_by_fingerprint(id, fingerprint)
+            .ok_or(AdapterError::Unsupported)?;
+        groups.change_membership(
+            id,
+            &self.sender,
+            privcord_crypto::bitchat::group::GroupMembershipChange::Remove(member),
+        )
     }
 
     pub fn group_invite_targets(&self, id: [u8; 16]) -> Vec<String> {
@@ -507,6 +557,7 @@ impl Adapter for BitChatAdapter {
             let _ = groups.flush();
             if let Some(direct) = &mut self.direct {
                 direct.flush_invites(self.transport.as_mut(), &self.receiver, groups, now);
+                direct.sync_rotations(self.transport.as_mut(), &self.receiver, groups, now);
             }
         }
         Ok(messages)

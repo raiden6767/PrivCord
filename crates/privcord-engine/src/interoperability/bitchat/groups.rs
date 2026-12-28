@@ -1,6 +1,8 @@
 use super::{hex, AdapterError, PublicSender};
 use privcord_crypto::{
-    bitchat::group::{self, GroupIdentity, GroupState, GroupText, GroupUpdate},
+    bitchat::group::{
+        self, GroupIdentity, GroupMembershipChange, GroupState, GroupText, GroupUpdate,
+    },
     kdf::{sha256, sha256_hex},
     rng::{random_array, OsEntropy},
 };
@@ -8,6 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use zeroize::Zeroizing;
 
 const MAX_RECORDS: usize = 64;
+const MAX_REMOVAL_NOTICES: usize = 32;
 const MAX_SNAPSHOT: usize = 450 * 1024;
 const MAX_REPLAY_IDS: usize = 4096;
 const WINDOW_MS: u64 = 600_000;
@@ -19,10 +22,17 @@ pub trait GroupStorage: Send + Sync {
     fn save(&self, snapshot: &[u8]) -> Result<(), AdapterError>;
 }
 
+#[derive(Clone)]
+struct RemovalNotice {
+    recipient: GroupIdentity,
+    signed: Zeroizing<Vec<u8>>,
+}
+
 pub(super) struct VerifiedGroup {
     pub(super) state: GroupState,
     signed: Zeroizing<Vec<u8>>,
     signer: GroupIdentity,
+    removals: Vec<RemovalNotice>,
 }
 
 impl VerifiedGroup {
@@ -31,6 +41,7 @@ impl VerifiedGroup {
             state,
             signed: Zeroizing::new(signed.to_vec()),
             signer,
+            removals: Vec::new(),
         }
     }
 
@@ -49,6 +60,19 @@ pub struct GroupSummary {
     pub id: [u8; 16],
     pub name: String,
     pub member_count: usize,
+}
+
+#[derive(Debug)]
+pub struct GroupMemberSummary {
+    pub fingerprint: [u8; 32],
+    pub nickname: String,
+    pub is_founder: bool,
+}
+
+#[derive(Debug)]
+pub struct GroupMembership {
+    pub members: Vec<GroupMemberSummary>,
+    pub addable_peers: Vec<String>,
 }
 
 pub struct GroupMessage {
@@ -130,15 +154,25 @@ impl Groups {
             let (data, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes(*length)))?;
             let entry = match kind {
                 0 => SavedGroup::Removed(u32::from_be_bytes(data.try_into().ok()?)),
-                1 => {
+                1 | 2 => {
                     let (fingerprint, rest) = data.split_first_chunk::<32>()?;
-                    let (signing_key, signed) = rest.split_first_chunk::<32>()?;
+                    let (signing_key, data) = rest.split_first_chunk::<32>()?;
                     let signer = GroupIdentity::from_fingerprint(*fingerprint, *signing_key);
+                    let (signed, notices) = if kind == 2 {
+                        let (size, data) = data.split_first_chunk::<2>()?;
+                        data.split_at_checked(usize::from(u16::from_be_bytes(*size)))?
+                    } else {
+                        (data, &[][..])
+                    };
                     let state = GroupState::verify_invite(signed, signer, self.owner)?;
                     if &state.epoch().id != id {
                         return None;
                     }
-                    SavedGroup::Active(Box::new(VerifiedGroup::new(state, signed, signer)))
+                    let mut group = VerifiedGroup::new(state, signed, signer);
+                    if kind == 2 {
+                        self.restore_notices(&mut group, notices)?;
+                    }
+                    SavedGroup::Active(Box::new(group))
                 }
                 _ => return None,
             };
@@ -146,6 +180,44 @@ impl Groups {
                 return None;
             }
             input = rest;
+        }
+        Some(())
+    }
+
+    fn restore_notices(&self, group: &mut VerifiedGroup, mut data: &[u8]) -> Option<()> {
+        if !group.state.is_creator(self.owner) || group.signer != self.owner {
+            return None;
+        }
+        while !data.is_empty() {
+            if group.removals.len() >= MAX_REMOVAL_NOTICES {
+                return None;
+            }
+            let (fp, rest) = data.split_first_chunk::<32>()?;
+            let (key, rest) = rest.split_first_chunk::<32>()?;
+            let (size, rest) = rest.split_first_chunk::<2>()?;
+            let (signed, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes(*size)))?;
+            let recipient = GroupIdentity::from_fingerprint(*fp, *key);
+            let notice = GroupState::verify_invite(signed, self.owner, self.owner)?;
+            if notice.epoch().id != group.state.epoch().id
+                || notice.epoch().number > group.state.epoch().number
+                || notice.has_member(recipient)
+                || group
+                    .state
+                    .members()
+                    .iter()
+                    .any(|member| member.identity().fingerprint() == *fp)
+                || group
+                    .removals
+                    .iter()
+                    .any(|previous| previous.recipient.fingerprint() == *fp)
+            {
+                return None;
+            }
+            group.removals.push(RemovalNotice {
+                recipient,
+                signed: Zeroizing::new(signed.to_vec()),
+            });
+            data = rest;
         }
         Some(())
     }
@@ -176,13 +248,36 @@ impl Groups {
             snapshot.extend_from_slice(id);
             match record {
                 SavedGroup::Active(group) => {
-                    let length = u16::try_from(64 + group.signed.len())
+                    let has_notices = !group.removals.is_empty();
+                    let extra = if has_notices {
+                        2 + group
+                            .removals
+                            .iter()
+                            .map(|notice| 66 + notice.signed.len())
+                            .sum::<usize>()
+                    } else {
+                        0
+                    };
+                    let length = u16::try_from(64 + group.signed.len() + extra)
                         .map_err(|_| AdapterError::GroupStorage)?;
-                    snapshot.push(1);
+                    snapshot.push(if has_notices { 2 } else { 1 });
                     snapshot.extend_from_slice(&length.to_be_bytes());
                     snapshot.extend_from_slice(&group.signer.fingerprint());
                     snapshot.extend_from_slice(&group.signer.signing_key());
+                    if has_notices {
+                        let size = u16::try_from(group.signed.len())
+                            .map_err(|_| AdapterError::GroupStorage)?;
+                        snapshot.extend_from_slice(&size.to_be_bytes());
+                    }
                     snapshot.extend_from_slice(&group.signed);
+                    for notice in &group.removals {
+                        snapshot.extend_from_slice(&notice.recipient.fingerprint());
+                        snapshot.extend_from_slice(&notice.recipient.signing_key());
+                        let size = u16::try_from(notice.signed.len())
+                            .map_err(|_| AdapterError::GroupStorage)?;
+                        snapshot.extend_from_slice(&size.to_be_bytes());
+                        snapshot.extend_from_slice(&notice.signed);
+                    }
                 }
                 SavedGroup::Removed(epoch) => {
                     snapshot.push(0);
@@ -255,6 +350,148 @@ impl Groups {
             && peer != self.owner
             && group.state.has_member(peer))
         .then_some(group.signed.as_slice())
+    }
+
+    pub(super) fn membership(
+        &self,
+        id: [u8; 16],
+        nearby: impl Iterator<Item = (String, GroupIdentity)>,
+    ) -> Option<GroupMembership> {
+        let SavedGroup::Active(group) = self.saved.get(&id)? else {
+            return None;
+        };
+        if !group.state.can_rotate_as(self.owner) {
+            return None;
+        }
+        let members = group
+            .state
+            .members()
+            .iter()
+            .map(|member| GroupMemberSummary {
+                fingerprint: member.identity().fingerprint(),
+                nickname: member.nickname.clone(),
+                is_founder: member.identity() == self.owner,
+            })
+            .collect();
+        let addable_peers = nearby
+            .filter_map(|(address, identity)| {
+                (!group
+                    .state
+                    .members()
+                    .iter()
+                    .any(|member| member.identity().fingerprint() == identity.fingerprint())
+                    && !group
+                        .removals
+                        .iter()
+                        .any(|notice| notice.recipient.fingerprint() == identity.fingerprint()))
+                .then_some(address)
+            })
+            .collect();
+        Some(GroupMembership {
+            members,
+            addable_peers,
+        })
+    }
+
+    pub(super) fn member_by_fingerprint(
+        &self,
+        id: [u8; 16],
+        fingerprint: [u8; 32],
+    ) -> Option<GroupIdentity> {
+        let SavedGroup::Active(group) = self.saved.get(&id)? else {
+            return None;
+        };
+        group
+            .state
+            .members()
+            .iter()
+            .map(|member| member.identity())
+            .find(|member| member.fingerprint() == fingerprint)
+    }
+
+    pub(super) fn change_membership(
+        &mut self,
+        id: [u8; 16],
+        creator: &PublicSender,
+        change: GroupMembershipChange<'_>,
+    ) -> Result<(), AdapterError> {
+        self.flush()?;
+        let Some(SavedGroup::Active(prior)) = self.saved.get(&id) else {
+            return Err(AdapterError::Unsupported);
+        };
+        let removal_target = match &change {
+            GroupMembershipChange::Add(peer) => {
+                if prior.removals.iter().any(|notice| {
+                    notice.recipient.fingerprint() == peer.group_identity().fingerprint()
+                }) {
+                    return Err(AdapterError::Unsupported);
+                }
+                None
+            }
+            GroupMembershipChange::Remove(identity) => {
+                if prior.removals.len() >= MAX_REMOVAL_NOTICES {
+                    return Err(AdapterError::Unsupported);
+                }
+                Some(*identity)
+            }
+        };
+        let rotation = prior
+            .state
+            .rotate_founder(creator, change)
+            .ok_or(AdapterError::Unsupported)?;
+        let Some(GroupUpdate::Active(state)) =
+            prior
+                .state
+                .verify_update(&rotation.signed_state, self.owner, self.owner)
+        else {
+            return Err(AdapterError::Unavailable);
+        };
+        let mut updated = VerifiedGroup::new(state, &rotation.signed_state, self.owner);
+        updated.removals.clone_from(&prior.removals);
+        if let (Some(recipient), Some(signed)) = (removal_target, rotation.removal_notice) {
+            updated.removals.push(RemovalNotice { recipient, signed });
+        }
+        let previous = self
+            .saved
+            .insert(id, SavedGroup::Active(Box::new(updated)))
+            .ok_or(AdapterError::Unavailable)?;
+        self.dirty = true;
+        if let Err(error) = self.flush() {
+            self.saved.insert(id, previous);
+            self.dirty = false;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Redeliver the current signed roster to its members and a separate removal
+    /// notice to each removed identity. Each lookup is tied to the live Noise peer.
+    pub(super) fn rotation_deliveries(
+        &self,
+        peer: GroupIdentity,
+    ) -> impl Iterator<Item = ([u8; 16], u32, bool, &[u8])> {
+        self.saved.iter().filter_map(move |(id, record)| {
+            let SavedGroup::Active(group) = record else {
+                return None;
+            };
+            let epoch = group.state.epoch().number;
+            if self.dirty
+                || epoch <= 1
+                || !group.state.is_creator(self.owner)
+                || group.signer != self.owner
+                || peer == self.owner
+            {
+                return None;
+            }
+            if group.state.has_member(peer) {
+                return Some((*id, epoch, true, group.signed.as_slice()));
+            }
+            group
+                .removals
+                .iter()
+                .find(|notice| notice.recipient == peer)
+                .map(|notice| (*id, epoch, false, notice.signed.as_slice()))
+        })
     }
 
     pub(super) fn apply_update(&mut self, signer: GroupIdentity, signed: &[u8]) -> Option<()> {

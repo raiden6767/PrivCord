@@ -105,6 +105,19 @@ internal class BitChatNearby(context: Context, private val session: BitChatSessi
         return withContext(Dispatchers.IO) { session.createGroup(name, peers) }
     }
 
+    fun groupMembership(group: String) =
+        if (active()) session.groupMembership(group) else null
+
+    suspend fun addGroupMember(group: String, peer: String) {
+        check(active())
+        withContext(Dispatchers.IO) { session.addGroupMember(group, peer) }
+    }
+
+    suspend fun removeGroupMember(group: String, fingerprint: String) {
+        check(active())
+        withContext(Dispatchers.IO) { session.removeGroupMember(group, fingerprint) }
+    }
+
     fun inviteTargets(group: String): List<String> =
         if (active()) session.groupInviteTargets(group) else emptyList()
 

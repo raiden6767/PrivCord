@@ -9,12 +9,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -51,12 +49,8 @@ open class ScreensRenderTest {
     open val fontScale = 1.0f
 
     /** Shows [content] and lets a few frames run (without waiting for idle: some screens animate forever). */
-    private fun snapshot(
-        scale: Float = fontScale,
-        autoAdvance: Boolean = false,
-        content: @Composable () -> Unit,
-    ) {
-        compose.mainClock.autoAdvance = autoAdvance
+    private fun snapshot(scale: Float = fontScale, content: @Composable () -> Unit) {
+        compose.mainClock.autoAdvance = false
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) { content() }
@@ -352,16 +346,23 @@ open class ScreensRenderTest {
     fun bitChatGroupCreationConfirmsANameAndSelectedPeer() {
         val peer = "0123456789abcdef"
         var created: Pair<String, List<String>>? = null
-        // The dialog opens its own window and measures a lazy list on the first frame.
-        snapshot(autoAdvance = true) {
-            DuoChatTheme(AppSettings(theme = "dark")) {
-                BitChatCreateGroupDialog(mapOf(peer to "Alice"), false, {}, { name, peers ->
-                    created = name to peers
-                })
+        val peers = mapOf(peer to "Alice")
+        val draft = BitChatGroupDraft()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                DuoChatTheme(AppSettings(theme = "dark")) {
+                    androidx.compose.foundation.layout.Column {
+                        BitChatCreateGroupFields(draft, peers, false)
+                        BitChatCreateGroupAction(draft, peers, false) { name, selected ->
+                            created = name to selected
+                        }
+                    }
+                }
             }
         }
         compose.onNodeWithText("Create group").assertIsNotEnabled()
-        compose.onNode(hasSetTextAction()).performTextInput("Night route")
+        compose.runOnIdle { draft.name = "Night route" }
         compose.onNodeWithText("Create group").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Invite peer $peer").performClick()
         compose.onNodeWithText("Create group").performClick()

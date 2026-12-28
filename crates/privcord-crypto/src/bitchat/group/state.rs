@@ -54,6 +54,7 @@ impl fmt::Debug for GroupIdentity {
     }
 }
 
+#[derive(Clone)]
 pub struct GroupMember {
     identity: GroupIdentity,
     pub nickname: String,
@@ -99,6 +100,26 @@ pub enum GroupUpdate {
     Removed(GroupEpoch),
 }
 
+/// One founder-authorized change to a nearby group's roster.
+#[derive(Debug)]
+pub enum GroupMembershipChange<'a> {
+    Add(&'a PublicPeer),
+    Remove(GroupIdentity),
+}
+
+pub struct GroupRotation {
+    /// Updated roster and key. Only send it to members in the new roster.
+    pub signed_state: Zeroizing<Vec<u8>>,
+    /// Updated roster with an unrelated key for the removed peer.
+    pub removal_notice: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl fmt::Debug for GroupRotation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GroupRotation").finish_non_exhaustive()
+    }
+}
+
 impl GroupState {
     /// Generate a creator-signed epoch for a new nearby group. Invitees must
     /// come from verified discovery and receive the payload only through Noise.
@@ -122,29 +143,109 @@ impl GroupState {
         epoch: GroupEpoch,
         key: &[u8; 32],
     ) -> Option<Zeroizing<Vec<u8>>> {
+        if invitees.len() >= MAX_MEMBERS {
+            return None;
+        }
+        let local = GroupMember {
+            identity: creator.group_identity()?,
+            nickname: creator.nickname.clone(),
+            nostr_routing_key: None,
+        };
+        let members: Vec<_> = std::iter::once(local)
+            .chain(invitees.iter().map(|peer| nearby_member(peer)))
+            .collect();
+        Self::sign_founder_state(creator, name, &members, epoch, key)
+    }
+
+    /// Prepare a new epoch for a locally founded nearby group. The caller must
+    /// persist the state and its recipient-specific deliveries as one operation.
+    pub fn rotate_founder(
+        &self,
+        creator: &PublicSender,
+        change: GroupMembershipChange<'_>,
+    ) -> Option<GroupRotation> {
+        let owner = creator.group_identity()?;
+        if !self.can_rotate_as(owner) {
+            return None;
+        }
+        let mut members = self.members.clone();
+        let removed = match change {
+            GroupMembershipChange::Add(peer) => {
+                if self.contains(peer.group_identity()) {
+                    return None;
+                }
+                members.push(nearby_member(peer));
+                false
+            }
+            GroupMembershipChange::Remove(identity) => {
+                if identity == owner {
+                    return None;
+                }
+                let index = members
+                    .iter()
+                    .position(|member| member.identity == identity)?;
+                members.remove(index);
+                true
+            }
+        };
+        let number = self
+            .epoch
+            .number
+            .checked_add(1)
+            .filter(|number| *number < u32::MAX)?;
+        let epoch = GroupEpoch {
+            id: self.epoch.id,
+            number,
+        };
+        let key = Zeroizing::new(random_array(&mut OsEntropy).ok()?);
+        if *key == *self.key {
+            return None;
+        }
+        let signed_state = Self::sign_founder_state(creator, &self.name, &members, epoch, &key)?;
+        let removal_notice = if removed {
+            let throwaway = Zeroizing::new(random_array(&mut OsEntropy).ok()?);
+            if *throwaway == *key || *throwaway == *self.key {
+                return None;
+            }
+            Some(Self::sign_founder_state(
+                creator, &self.name, &members, epoch, &throwaway,
+            )?)
+        } else {
+            None
+        };
+        Some(GroupRotation {
+            signed_state,
+            removal_notice,
+        })
+    }
+
+    fn sign_founder_state(
+        creator: &PublicSender,
+        name: &str,
+        members: &[GroupMember],
+        epoch: GroupEpoch,
+        key: &[u8; 32],
+    ) -> Option<Zeroizing<Vec<u8>>> {
         let name = name.trim();
         if name.is_empty()
             || name.len() > 160
             || name.chars().count() > 40
             || name.chars().any(char::is_control)
-            || invitees.len() >= MAX_MEMBERS
+            || !(1..=MAX_MEMBERS).contains(&members.len())
         {
             return None;
         }
         let owner = creator.group_identity()?;
-        let mut roster = vec![u8::try_from(invitees.len() + 1).ok()?];
-        for (member, nickname) in std::iter::once((owner, creator.nickname.as_str())).chain(
-            invitees
-                .iter()
-                .map(|peer| (peer.group_identity(), peer.nickname.as_str())),
-        ) {
+        let mut roster = vec![u8::try_from(members.len()).ok()?];
+        for member in members {
+            let nickname = member.nickname.as_str();
             let mut end = nickname.len().min(64);
             while !nickname.is_char_boundary(end) {
                 end -= 1;
             }
             let nickname = nickname.get(..end)?;
-            roster.extend_from_slice(&member.fingerprint);
-            roster.extend_from_slice(&member.signing_key);
+            roster.extend_from_slice(&member.identity.fingerprint);
+            roster.extend_from_slice(&member.identity.signing_key);
             roster.push(u8::try_from(nickname.len()).ok()?);
             roster.extend_from_slice(nickname.as_bytes());
         }
@@ -230,6 +331,16 @@ impl GroupState {
 
     pub fn is_creator(&self, identity: GroupIdentity) -> bool {
         self.creator == identity
+    }
+
+    pub fn can_rotate_as(&self, identity: GroupIdentity) -> bool {
+        self.is_creator(identity)
+            && self.admins.len() == 1
+            && !self.crew_mode
+            && self
+                .members
+                .iter()
+                .all(|member| member.nostr_routing_key.is_none())
     }
 
     pub fn has_member(&self, identity: GroupIdentity) -> bool {
@@ -359,6 +470,14 @@ impl GroupState {
     }
 }
 
+fn nearby_member(peer: &PublicPeer) -> GroupMember {
+    GroupMember {
+        identity: peer.group_identity(),
+        nickname: peer.nickname.clone(),
+        nostr_routing_key: None,
+    }
+}
+
 fn signature_body(epoch: GroupEpoch, key: &[u8; 32], roster: &[u8], name: &str) -> Vec<u8> {
     [
         epoch.context().as_slice(),
@@ -471,6 +590,69 @@ mod tests {
         assert_eq!(signed.as_slice(), fixture("NOISE_INVITE"));
         assert!(GroupState::create(&creator, "Room", &[peer, peer]).is_none());
         assert!(GroupState::create(&creator, "  ", &[]).is_none());
+    }
+
+    #[test]
+    fn founder_rotation_admits_new_members_and_withholds_the_live_key_from_removals() {
+        use crate::bitchat::PublicReceiver;
+        let creator = PublicSender::from_secrets("Alice".into(), &[1; 32], &[0x42; 32]).unwrap();
+        let bob = PublicSender::from_secrets("Bob".into(), &[2; 32], &[0x43; 32]).unwrap();
+        let charlie = PublicSender::from_secrets("Charlie".into(), &[3; 32], &[0x44; 32]).unwrap();
+        let owner = creator.group_identity().unwrap();
+        let bob_identity = bob.group_identity().unwrap();
+        let charlie_identity = charlie.group_identity().unwrap();
+        let prior = GroupState::verify_invite(&fixture("NOISE_INVITE"), owner, owner).unwrap();
+
+        let now = 1_700_000_000_000;
+        let mut discovery = PublicReceiver::default();
+        discovery
+            .receive(&charlie.announce(now).unwrap(), now)
+            .unwrap();
+        let peer = discovery.peers().next().unwrap();
+        assert!(prior
+            .rotate_founder(&bob, GroupMembershipChange::Add(peer))
+            .is_none());
+        assert!(prior
+            .rotate_founder(&creator, GroupMembershipChange::Remove(owner))
+            .is_none());
+
+        let add = prior
+            .rotate_founder(&creator, GroupMembershipChange::Add(peer))
+            .unwrap();
+        assert!(add.removal_notice.is_none());
+        let added = GroupState::verify_invite(&add.signed_state, owner, charlie_identity).unwrap();
+        assert_eq!(added.epoch.number, prior.epoch.number + 1);
+        assert_ne!(*added.key, *prior.key);
+        assert!(matches!(
+            prior.verify_update(&add.signed_state, owner, bob_identity),
+            Some(GroupUpdate::Active(_))
+        ));
+        assert!(added
+            .rotate_founder(&creator, GroupMembershipChange::Add(peer))
+            .is_none());
+
+        let remove = added
+            .rotate_founder(&creator, GroupMembershipChange::Remove(bob_identity))
+            .unwrap();
+        let active =
+            GroupState::verify_invite(&remove.signed_state, owner, charlie_identity).unwrap();
+        assert_eq!(active.epoch.number, added.epoch.number + 1);
+        assert_ne!(*active.key, *added.key);
+        assert!(GroupState::verify_invite(&remove.signed_state, owner, bob_identity).is_none());
+        let notice = remove.removal_notice.unwrap();
+        let notice_state = GroupState::verify(&notice, owner).unwrap();
+        assert_eq!(notice_state.epoch.number, active.epoch.number);
+        assert_ne!(*notice_state.key, *active.key);
+        assert!(matches!(
+            added.verify_update(&notice, owner, bob_identity),
+            Some(GroupUpdate::Removed(_))
+        ));
+        let outgoing = active
+            .seal_text(&creator, "test", now, "After removal")
+            .unwrap();
+        assert!(notice_state.open_text(&outgoing).is_none());
+        assert!(added.open_text(&outgoing).is_none());
+        assert_eq!(active.open_text(&outgoing).unwrap().text, "After removal");
     }
 
     fn fixture(name: &str) -> Vec<u8> {

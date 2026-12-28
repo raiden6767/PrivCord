@@ -40,6 +40,7 @@ struct Session {
     peer_state: Option<PrivatePeerState>,
     queued: Option<PrivateText>,
     queued_invite: Option<[u8; 16]>,
+    rotations_sent: BTreeMap<[u8; 16], u32>,
     awaiting_ack: VecDeque<String>,
 }
 
@@ -344,6 +345,79 @@ impl DirectSessions {
         }
     }
 
+    pub(super) fn sync_rotations(
+        &mut self,
+        radio: &mut dyn PublicTransport,
+        public: &PublicReceiver,
+        groups: &Groups,
+        now: u64,
+    ) {
+        for known in public.peers() {
+            let peer = known.id();
+            let Some(link_id) = radio.peer_link(peer).filter(|_| peer != self.local) else {
+                continue;
+            };
+            let mut deliveries = groups.rotation_deliveries(known.group_identity());
+            if let Some(session) = self.peers.get_mut(&peer) {
+                let Some(ready) = session
+                    .ready
+                    .as_mut()
+                    .filter(|_| session.peer_state.is_some())
+                else {
+                    continue;
+                };
+                let Some((id, epoch, is_member, signed)) = deliveries
+                    .find(|(id, epoch, _, _)| session.rotations_sent.get(id) != Some(epoch))
+                else {
+                    continue;
+                };
+                // An invite also advances the epoch of a known group. This
+                // reaches roster members even if their first invite never arrived.
+                let cipher = if is_member {
+                    ready.seal_group_invite(signed)
+                } else {
+                    ready.seal_group_update(signed)
+                };
+                if let Some(cipher) = cipher {
+                    if send_packet(
+                        radio,
+                        PrivatePacketKind::Transport,
+                        self.local,
+                        peer,
+                        now,
+                        &cipher,
+                    )
+                    .is_ok()
+                    {
+                        session.rotations_sent.insert(id, epoch);
+                    }
+                }
+            } else if self.peers.len() < MAX_PEERS && deliveries.next().is_some() {
+                if let Some((pending, first)) = PrivateHandshake::initiate(&self.secret, known) {
+                    if send_packet(
+                        radio,
+                        PrivatePacketKind::Handshake,
+                        self.local,
+                        peer,
+                        now,
+                        &first,
+                    )
+                    .is_ok()
+                    {
+                        self.peers.insert(
+                            peer,
+                            Session {
+                                link_id,
+                                pending: Some(pending),
+                                ..Session::default()
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn receive(
         &mut self,
         radio: &mut dyn PublicTransport,
@@ -392,6 +466,7 @@ impl DirectSessions {
             }
             let ready = session.ready.insert(ready);
             session.peer_state = None;
+            session.rotations_sent.clear();
             session.awaiting_ack.clear();
             if let Some(state) = ready.seal_peer_state(&self.local_state) {
                 let _ = send_packet(

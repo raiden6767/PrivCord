@@ -704,6 +704,208 @@ fn a_founder_sends_an_invite_only_after_the_direct_noise_handshake() {
 }
 
 #[test]
+fn a_new_member_and_an_existing_member_receive_the_same_saved_rotation() {
+    use privcord_domain::codec::hex;
+    use zeroize::Zeroizing;
+
+    let clock = FakeClock::at(1_700_000_000_000);
+    let sender = |seed| {
+        PublicSender::from_secrets(format!("Peer {seed}"), &[seed; 32], &[seed + 0x40; 32]).unwrap()
+    };
+    let alice_id = sender(1).id();
+    let alice_store = Arc::new(GroupStore::default());
+    let bob_store = Arc::new(GroupStore::default());
+    let charlie_store = Arc::new(GroupStore::default());
+    let open = |seed, remote_peer, inbox, remote, store: Arc<GroupStore>| {
+        let mut adapter = BitChatAdapter::new(
+            Box::new(Radio {
+                inbox,
+                remote,
+                remote_peer: Some(remote_peer),
+                online: false,
+            }),
+            clock.clone(),
+            sender(seed),
+        )
+        .with_private_identity(Zeroizing::new([seed; 32]))
+        .unwrap()
+        .with_group_storage(store)
+        .unwrap();
+        adapter.start().unwrap();
+        adapter
+    };
+    let pair = |seed, peer_store| {
+        let founder_inbox = WireQueue::default();
+        let member_inbox = WireQueue::default();
+        let peer_id = sender(seed).id();
+        (
+            open(
+                1,
+                peer_id,
+                founder_inbox.clone(),
+                member_inbox.clone(),
+                alice_store.clone(),
+            ),
+            open(seed, alice_id, member_inbox, founder_inbox, peer_store),
+            hex(&peer_id),
+        )
+    };
+    let exchange = |founder: &mut BitChatAdapter, member: &mut BitChatAdapter| {
+        for _ in 0..5 {
+            assert!(founder.receive().unwrap().is_empty());
+            assert!(member.receive().unwrap().is_empty());
+        }
+    };
+    let (mut founder, mut bob, bob_address) = pair(2, bob_store.clone());
+    exchange(&mut founder, &mut bob);
+    let id = founder
+        .create_group("Night route", std::slice::from_ref(&bob_address))
+        .unwrap();
+    founder.invite_group_peer(id, &bob_address).unwrap();
+    exchange(&mut founder, &mut bob);
+    let invite = bob.pending_group_invites().pop().unwrap();
+    bob.accept_group(id, &invite.token).unwrap();
+    assert!(bob.group_membership(id).is_none());
+    founder.stop();
+    bob.stop();
+
+    let (mut founder, mut charlie, charlie_address) = pair(3, charlie_store);
+    exchange(&mut founder, &mut charlie);
+    let members = founder.group_membership(id).unwrap();
+    assert_eq!(members.addable_peers, vec![charlie_address.clone()]);
+    founder.add_group_member(id, &charlie_address).unwrap();
+    exchange(&mut founder, &mut charlie);
+    let invite = charlie.pending_group_invites().pop().unwrap();
+    assert_eq!(invite.member_count, 3);
+    assert!(charlie.list_groups().is_empty());
+    charlie.accept_group(id, &invite.token).unwrap();
+    charlie.send_group_text(id, "New member").unwrap();
+    exchange(&mut founder, &mut charlie);
+    assert_eq!(
+        founder.drain_group_messages().pop().unwrap().text,
+        "New member"
+    );
+    founder.stop();
+    charlie.stop();
+
+    let (mut founder, mut bob, _) = pair(2, bob_store);
+    assert_eq!(bob.list_groups().first().unwrap().member_count, 2);
+    exchange(&mut founder, &mut bob);
+    assert!(bob.pending_group_invites().is_empty());
+    assert_eq!(bob.list_groups().first().unwrap().member_count, 3);
+    bob.send_group_text(id, "Existing member").unwrap();
+    exchange(&mut founder, &mut bob);
+    assert_eq!(
+        founder.drain_group_messages().pop().unwrap().text,
+        "Existing member"
+    );
+}
+
+#[test]
+fn founder_removal_survives_restart_before_the_notice_is_sent() {
+    use privcord_domain::codec::hex;
+    use zeroize::Zeroizing;
+
+    let clock = FakeClock::at(1_700_000_000_000);
+    let sender = |name: &str, seed, signing| {
+        PublicSender::from_secrets(name.into(), &[seed; 32], &[signing; 32]).unwrap()
+    };
+    let alice_id = sender("Alice", 1, 0x42).id();
+    let bob_sender = sender("Bob", 2, 0x43);
+    let bob_id = bob_sender.id();
+    let bob_fingerprint = bob_sender.group_identity().unwrap().fingerprint();
+    let a_inbox = WireQueue::default();
+    let b_inbox = WireQueue::default();
+    let alice_store = Arc::new(GroupStore::default());
+    let bob_store = Arc::new(GroupStore::default());
+    let open = |sender, seed, remote_peer, inbox, remote, store: Arc<GroupStore>| {
+        let mut adapter = BitChatAdapter::new(
+            Box::new(Radio {
+                inbox,
+                remote,
+                remote_peer: Some(remote_peer),
+                online: false,
+            }),
+            clock.clone(),
+            sender,
+        )
+        .with_private_identity(Zeroizing::new([seed; 32]))
+        .unwrap()
+        .with_group_storage(store)
+        .unwrap();
+        adapter.start().unwrap();
+        adapter
+    };
+    let open_alice = || {
+        open(
+            sender("Alice", 1, 0x42),
+            1,
+            bob_id,
+            a_inbox.clone(),
+            b_inbox.clone(),
+            alice_store.clone(),
+        )
+    };
+    let open_bob = || {
+        open(
+            sender("Bob", 2, 0x43),
+            2,
+            alice_id,
+            b_inbox.clone(),
+            a_inbox.clone(),
+            bob_store.clone(),
+        )
+    };
+    let mut alice = open_alice();
+    let mut bob = open_bob();
+    let exchange = |alice: &mut BitChatAdapter, bob: &mut BitChatAdapter| {
+        for _ in 0..5 {
+            assert!(alice.receive().unwrap().is_empty());
+            assert!(bob.receive().unwrap().is_empty());
+        }
+    };
+    exchange(&mut alice, &mut bob);
+    let address = hex(&bob_id);
+    let group = alice
+        .create_group("Night route", std::slice::from_ref(&address))
+        .unwrap();
+    alice.invite_group_peer(group, &address).unwrap();
+    exchange(&mut alice, &mut bob);
+    let invite = bob.pending_group_invites().pop().unwrap();
+    bob.accept_group(group, &invite.token).unwrap();
+
+    alice_store.fail_write.store(true, Relaxed);
+    assert_eq!(
+        alice.remove_group_member(group, bob_fingerprint),
+        Err(AdapterError::GroupStorage)
+    );
+    alice_store.fail_write.store(false, Relaxed);
+    assert_eq!(alice.list_groups().first().unwrap().member_count, 2);
+    exchange(&mut alice, &mut bob);
+    assert_eq!(bob.list_groups().len(), 1);
+
+    alice.remove_group_member(group, bob_fingerprint).unwrap();
+    assert_eq!(alice.list_groups().first().unwrap().member_count, 1);
+    assert!(b_inbox.lock().unwrap().is_empty());
+    alice.stop();
+    bob.stop();
+
+    let mut alice = open_alice();
+    let mut bob = open_bob();
+    assert_eq!(alice.list_groups().first().unwrap().member_count, 1);
+    assert_eq!(bob.list_groups().len(), 1);
+    exchange(&mut alice, &mut bob);
+    assert!(bob.list_groups().is_empty());
+    assert!(alice.group_invite_targets(group).is_empty());
+    assert!(alice.add_group_member(group, &address).is_err());
+    alice.send_group_text(group, "After removal").unwrap();
+    exchange(&mut alice, &mut bob);
+    assert!(bob.drain_group_messages().is_empty());
+    bob.stop();
+    assert!(open_bob().list_groups().is_empty());
+}
+
+#[test]
 fn only_matching_protocol_and_protection_can_enter_the_inbox() {
     let mesh = Protocol::BitChatMesh;
     let public = InteroperableMessage {

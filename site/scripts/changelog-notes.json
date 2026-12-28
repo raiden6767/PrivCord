@@ -1,4 +1,12 @@
 {
+  "bitchat-group-membership": [
+    {
+      "title": "Manage private BitChat group members",
+      "areas": ["android"],
+      "changed": "Founders can add nearby peers or remove existing members. Membership changes save a fresh group key before PrivCord sends the roster over authenticated Bluetooth.",
+      "why": "Removed members lose access to messages sent with the new key."
+    }
+  ],
   "bitchat-group-founder": [
     {
       "title": "Create private BitChat groups on Android",
