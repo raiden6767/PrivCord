@@ -84,7 +84,7 @@ object Motion {
 fun routeDepth(route: String): Int = when {
     route == "home" -> 0
     route.startsWith("group:") -> 2
-    route == "add" || route == "newgroup" || route.startsWith("chat:") -> 1
+    route == "add" || route == "newgroup" || route == "bitchat" || route.startsWith("chat:") -> 1
     else -> -1
 }
 

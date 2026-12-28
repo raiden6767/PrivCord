@@ -3,7 +3,14 @@ package com.duochat.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class TransportMode { AUTOMATIC, BLUETOOTH_ONLY, INTERNET_ONLY }
+enum class TransportMode {
+    AUTOMATIC, BLUETOOTH_ONLY, OFFLINE_ONLY, INTERNET_ONLY, BATTERY_SAVER, PRIVATE_NETWORK;
+
+    val allowsInternet: Boolean get() = this == AUTOMATIC || this == INTERNET_ONLY || this == BATTERY_SAVER
+    val allowsBluetooth: Boolean get() = this != INTERNET_ONLY && this != PRIVATE_NETWORK
+    val allowsPassiveBluetooth: Boolean get() = allowsBluetooth && this != BATTERY_SAVER
+    val allowsLan: Boolean get() = this == AUTOMATIC || this == OFFLINE_ONLY || this == BATTERY_SAVER
+}
 
 data class TurnServer(
     val urls: List<String>,
@@ -33,7 +40,21 @@ data class NetworkConfig(
      */
     val torMode: Boolean = false,
 ) {
+    val allowsPublicBitChat: Boolean
+        get() = bluetooth && transportMode.allowsPassiveBluetooth && !torMode
+
     fun toJson(): String {
+        if (transportMode == TransportMode.PRIVATE_NETWORK) {
+            return privateNetwork(torMode)
+                .copy(transportMode = TransportMode.BLUETOOTH_ONLY)
+                .legacyJson()
+                .put("transportPolicy", JSONObject().put("version", 1).put("mode", transportMode.name))
+                .toString()
+        }
+        return legacyJson().toString()
+    }
+
+    private fun legacyJson(): JSONObject {
         val json = JSONObject()
             .put("stun", JSONArray(stun))
             .put(
@@ -65,10 +86,16 @@ data class NetworkConfig(
         if (!builtinTurn) json.put("builtinTurn", false)
         if (torMode) json.put("torMode", true)
 
-        if (transportMode != TransportMode.AUTOMATIC) {
-            json.put("transportMode", transportMode.name)
+        when (transportMode) {
+            TransportMode.OFFLINE_ONLY, TransportMode.BATTERY_SAVER -> {
+                val fallback = if (transportMode == TransportMode.OFFLINE_ONLY) TransportMode.BLUETOOTH_ONLY else TransportMode.INTERNET_ONLY
+                json.put("transportMode", fallback.name)
+                json.put("transportPolicy", JSONObject().put("version", 1).put("mode", transportMode.name))
+            }
+            TransportMode.AUTOMATIC -> Unit
+            else -> json.put("transportMode", transportMode.name)
         }
-        return json.toString()
+        return json
     }
 
     companion object {
@@ -112,10 +139,29 @@ data class NetworkConfig(
             else (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.trim() }
                 .filter { it.isNotEmpty() && it.length <= 512 }
 
+        internal fun privateNetwork(torMode: Boolean) = NetworkConfig(
+            stun = emptyList(),
+            signaling = emptyList(),
+            storeForward = false,
+            bluetooth = false,
+            transportMode = TransportMode.PRIVATE_NETWORK,
+            builtinTurn = false,
+            torMode = torMode,
+        )
+
         fun fromJson(raw: String?, fallback: NetworkConfig = NetworkConfig()): NetworkConfig {
-            if (raw.isNullOrBlank()) return fallback
+            if (raw == null) return fallback
             return try {
                 val json = JSONObject(raw)
+                val policy = json.optJSONObject("transportPolicy")
+                val setting = if (json.has("transportPolicy")) {
+                    if (policy != null && policy.opt("version") == 1) policy.opt("mode") else null
+                } else if (json.has("transportMode")) json.opt("transportMode") else fallback.transportMode.name
+                val mode = TransportMode.entries.firstOrNull { it.name == setting }
+
+                if (mode == TransportMode.PRIVATE_NETWORK) {
+                    return privateNetwork(json.optBoolean("torMode", fallback.torMode))
+                }
                 val stun = if (json.optJSONArray("stun") != null) {
                     strings(json.optJSONArray("stun")).filter(::isStunUrl)
                 } else fallback.stun
@@ -145,26 +191,19 @@ data class NetworkConfig(
                     }
                 } else fallback.signaling
 
-                val modeStr = json.optString("transportMode", "")
-                val mode = try {
-                    if (modeStr.isNotEmpty()) TransportMode.valueOf(modeStr) else fallback.transportMode
-                } catch (_: Exception) {
-                    fallback.transportMode
-                }
-
                 NetworkConfig(
                     stun = stun,
                     turn = turn,
                     signaling = signaling,
                     storeForward = if (json.has("storeForward")) json.opt("storeForward") == true else true,
                     forceRelay = json.opt("forceRelay") == true,
-                    bluetooth = json.opt("bluetooth") != false,
-                    transportMode = mode,
+                    bluetooth = mode != null && json.opt("bluetooth") != false,
+                    transportMode = mode ?: TransportMode.BLUETOOTH_ONLY,
                     builtinTurn = json.opt("builtinTurn") != false,
                     torMode = json.opt("torMode") == true,
                 )
             } catch (_: Exception) {
-                fallback
+                fallback.copy(bluetooth = false, transportMode = TransportMode.BLUETOOTH_ONLY)
             }
         }
     }
@@ -196,7 +235,8 @@ object TurnShare {
 }
 
 /** Store-and-forward as the engine should run it: Tor mode has no live connection, so it always needs it. */
-val NetworkConfig.relaysMessages: Boolean get() = storeForward || torMode
+val NetworkConfig.relaysMessages: Boolean get() =
+    transportMode != TransportMode.PRIVATE_NETWORK && (storeForward || torMode)
 
 /** Whether a TURN relay is available at all (needed to hide the IP address from friends without Tor). */
 val NetworkConfig.hasTurn: Boolean get() = turn.isNotEmpty() || (builtinTurn && com.duochat.app.p2p.hasBuiltinTurn)

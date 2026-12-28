@@ -16,9 +16,18 @@ impl Core {
         self.battery_idle && self.outbox.is_empty() && self.file_streams.is_empty()
     }
 
-    pub(super) fn load_transfer_preferences(&mut self) {
-        self.paused_files = self.kv_json(PAUSED_KEY).unwrap_or_default();
-        self.transfer_wifi_only = self.kv_json(WIFI_KEY).unwrap_or(false);
+    pub(super) fn load_transfer_preferences(&mut self) -> Result<(), ErrorCode> {
+        let paused = match self.ports.storage.kv(PAUSED_KEY)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => Default::default(),
+        };
+        let wifi_only = match self.ports.storage.kv(WIFI_KEY)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => false,
+        };
+        self.paused_files = paused;
+        self.transfer_wifi_only = wifi_only;
+        Ok(())
     }
 
     pub(super) fn file_blocked(&self, id: &MessageId) -> bool {
@@ -79,6 +88,66 @@ impl Core {
         Ok(())
     }
 
+    fn stop_file_send(&mut self, id: &MessageId) -> Result<bool, ErrorCode> {
+        let own = self.uid.as_ref().ok_or(ErrorCode::NoIdentity)?;
+        let eligible = self.messages.meta(id).is_some_and(|row| {
+            &row.sender_id == own
+                && row.kind == MessageKind::File
+                && matches!(
+                    row.delivery_state,
+                    DeliveryState::Queued | DeliveryState::Sent
+                )
+                && matches!(
+                    row.conversation,
+                    ConversationId::Direct(_) | ConversationId::Group(_)
+                )
+        });
+        if !eligible {
+            return Ok(false);
+        }
+        let mut ops: Vec<_> = self
+            .outbox
+            .iter()
+            .filter(|entry| &entry.message_id == id)
+            .map(|entry| StorageOp::RemoveOutbox {
+                message_id: id.clone(),
+                recipient: entry.recipient.clone(),
+            })
+            .collect();
+        if ops.is_empty() {
+            return Ok(false);
+        }
+        ops.push(StorageOp::SetDelivery {
+            id: id.clone(),
+            state: DeliveryState::Cancelled,
+            read_at: None,
+        });
+        if self.paused_files.contains(id) {
+            let mut paused = self.paused_files.clone();
+            paused.remove(id);
+            ops.push(StorageOp::SetKv {
+                key: PAUSED_KEY.into(),
+                value: serde_json::to_vec(&paused).map_err(|_| ErrorCode::Storage)?,
+            });
+        }
+        self.ports.storage.apply(&ops)?;
+        self.paused_files.remove(id);
+        self.outbox.retain(|entry| &entry.message_id != id);
+        self.file_waits.retain(|(_, message), _| message != id);
+        self.file_streams.retain(|(_, message), _| message != id);
+        self.file_sends.remove(id);
+        self.sealed.reset_message_retry(id);
+        self.messages
+            .set_delivery(id, DeliveryState::Cancelled, None);
+        self.record();
+        self.hub.publish(EngineEvent::MessageStatusChanged {
+            message_id: id.clone(),
+            status: DeliveryState::Cancelled,
+        });
+        self.finish_progress(id);
+        Ok(true)
+    }
+
     pub(super) fn mentions_only(&self, id: &str) -> bool {
         self.kv_json::<bool>(&format!("{MENTIONS_PREFIX}{id}.v1"))
             .unwrap_or(false)
@@ -116,6 +185,14 @@ impl Core {
             )
         };
         let result = match action {
+            "cancel_queued_send" => {
+                let message = MessageId::new(id).map_err(|_| ErrorCode::UnknownMessage)?;
+                json!(self.cancel_queued_send(&message)?)
+            }
+            "stop_file_send" => {
+                let message = MessageId::new(id).map_err(|_| ErrorCode::UnknownMessage)?;
+                json!(self.stop_file_send(&message)?)
+            }
             "sync_now" => {
                 self.request_account_sync()?;
                 Value::Null
@@ -189,6 +266,10 @@ impl Core {
                     let state = if outgoing {
                         if meta.delivery_state == DeliveryState::Failed {
                             "failed"
+                        } else if meta.delivery_state == DeliveryState::Expired {
+                            "expired"
+                        } else if meta.delivery_state == DeliveryState::Cancelled {
+                            "cancelled"
                         } else if matches!(
                             meta.delivery_state,
                             DeliveryState::Delivered | DeliveryState::Read

@@ -17,36 +17,38 @@ pub enum DeliveryState {
     Delivered,
     Read,
     Failed,
+    Expired,
+    Cancelled,
 }
 
 impl DeliveryState {
     fn rank(self) -> u8 {
         match self {
-            Self::Queued | Self::Failed => 0,
-            Self::Sent => 1,
-            Self::Delivered => 2,
-            Self::Read => 3,
+            Self::Failed => 0,
+            Self::Queued => 1,
+            Self::Sent => 2,
+            Self::Expired => 3,
+            Self::Cancelled => 4,
+            Self::Delivered => 5,
+            Self::Read => 6,
         }
     }
 
-    /// A message only moves forward: Read beats Delivered beats Sent beats Queued, and Failed yields to anything else.
+    /// Receipt evidence supersedes a locally expired or stopped send.
     pub fn highest(a: Self, b: Self) -> Self {
-        match (a, b) {
-            (Self::Failed, Self::Failed) => Self::Failed,
-            (Self::Failed, other) | (other, Self::Failed) => other,
-            _ => {
-                if a.rank() >= b.rank() {
-                    a
-                } else {
-                    b
-                }
-            }
+        if a.rank() >= b.rank() {
+            a
+        } else {
+            b
         }
     }
 
     /// Worth trying to send again.
     pub fn is_retryable(self) -> bool {
-        matches!(self, Self::Failed | Self::Queued)
+        matches!(
+            self,
+            Self::Failed | Self::Expired | Self::Cancelled | Self::Queued
+        )
     }
 }
 

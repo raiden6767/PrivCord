@@ -24,6 +24,15 @@ const text = (paths: string[]) => paths.map((p) => readFileSync(p, 'utf8')).join
 describe('engine and screens agree', () => {
   const rust = text(files(join(root, 'crates'), '.rs')) + text(files(join(root, 'apps/desktop/src-tauri/src'), '.rs'));
 
+  it('both message menus call the guarded send cancellation actions', () => {
+    expect(text([join(root, 'apps/desktop/src/components/ChatLayout.tsx')])).toContain("'cancel_queued_send'");
+    expect(text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/ChatScreen.kt')])).toContain('"cancel_queued_send"');
+    expect(text([join(root, 'crates/privcord-engine/src/core/chat_tools.rs')])).toContain('"cancel_queued_send" =>');
+    expect(text([join(root, 'apps/desktop/src/components/ChatLayout.tsx')])).toContain("'stop_file_send'");
+    expect(text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/ChatScreen.kt')])).toContain('"stop_file_send"');
+    expect(text([join(root, 'crates/privcord-engine/src/core/chat_tools.rs')])).toContain('"stop_file_send" =>');
+  });
+
   it('both apps wait through a relay retry and the reply delay', () => {
     const sync = text([join(root, 'crates/privcord-engine/src/core/sync.rs')]);
     const retry = Number(sync.match(/HELLO_WITH_GAPS_MS: i64 = (\d+) \* 1000/)?.[1]) * 1000;
@@ -61,14 +70,18 @@ describe('engine and screens agree', () => {
     }
   });
 
-  it('the chat list filters and the "start something" choices have the same names on the desktop and on Android', () => {
+  it('the chat list filters and the "start something" choices follow each platform’s chat layout', () => {
     const tsx = text([join(root, 'apps/desktop/src/components/FilterPills.tsx')]);
     const kt = text([join(root, 'apps/android/app/src/main/java/com/duochat/app/ui/HomeScreen.kt')]);
     const desktop = [...tsx.matchAll(/label: '([^']+)'/g)].map((x) => x[1]);
     const android = [...kt.matchAll(/^private enum class Filter\(val label: String\) \{ (.*) \}/gm)]
       .flatMap((x) => [...(x[1] ?? '').matchAll(/\("([^"]+)"\)/g)].map((y) => y[1]));
     expect(desktop).toEqual(['All', 'Unread', 'People', 'Groups']);
-    expect(android).toEqual(desktop);
+    expect(android).toEqual(['All PrivCord', 'Unread', 'People', 'Groups']);
+    const networkTabs = kt.match(/internal enum class ChatNetwork[^{]*\{([^}]+)\}/)?.[1] ?? '';
+    expect([...networkTabs.matchAll(/\("([^"]+)"\)/g)].map((match) => match[1])).toEqual([
+      'PrivCord', 'BitChat', 'Matrix',
+    ]);
     const menu = text([join(root, 'apps/desktop/src/components/ChatLayout.tsx')]);
     for (const label of ['Add a friend', 'New group', 'Public channels']) {
       expect(menu, `desktop is missing "${label}"`).toContain(`<strong>${label}</strong>`);
@@ -85,11 +98,11 @@ describe('engine and screens agree', () => {
     }
   });
 
-  it('the chat screens say the same things for a failed message, an empty chat and an empty search', () => {
+  it('the chat screens agree on manual retry labels and empty states', () => {
     const ui = join(root, 'apps/android/app/src/main/java/com/duochat/app/ui');
     const kt = text([join(ui, 'ChatScreen.kt'), join(ui, 'HomeScreen.kt')]);
     const tsx = text(['MessageList.tsx', 'ChatLayout.tsx'].map((f) => join(root, 'apps/desktop/src/components', f)));
-    for (const phrase of ['Not delivered · Retry', 'No messages yet', 'Nothing matches', 'Send a message to start the conversation.']) {
+    for (const phrase of ['Not delivered · Retry', 'Expired · Retry', 'Stopped · Retry', 'No messages yet', 'Nothing matches', 'Send a message to start the conversation.']) {
       expect(tsx, `desktop is missing "${phrase}"`).toContain(phrase);
       expect(kt, `Android is missing "${phrase}"`).toContain(phrase);
     }

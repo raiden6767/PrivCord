@@ -412,7 +412,14 @@ export function SettingsDialog({
         {section === 'devices' ? (
           <section className="settings-section">
             <DevicesStrip engine={engine} state={state} />
-            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.confirmedChecks} /> : null}
+            {engine?.syncNow && (state.devices?.length ?? 0) > 1 ? (
+              <>
+                <SyncNow request={engine.syncNow.bind(engine)} devices={state.devices ?? []} reports={state.prefs?.confirmedChecks} />
+                <p className="muted small">
+                  This check confirms chat history only. Files and voice messages can still be downloading; their progress appears in the chat. Media sync can be paused in Privacy and data.
+                </p>
+              </>
+            ) : null}
             {state.devices && state.devices.length > 0 ? (
               <ul className="device-list" aria-label="Your devices">
                 {state.devices.map((d) => (
@@ -554,6 +561,9 @@ export function SettingsDialog({
             </div>
             <p className="muted small">
               Friends reconnect by themselves whenever you are both online. Nothing here needs changing for that to work.
+            </p>
+            <p className="muted small">
+              Signaling online means devices can find each other; it does not prove a live data path is working. Open a chat's delivery details to see its actual route. A reachable TURN server may be needed on restrictive networks; store-and-forward can queue messages but does not carry live files.
             </p>
             <details className="advanced">
               <summary>Connection details and options (for people who want control)</summary>

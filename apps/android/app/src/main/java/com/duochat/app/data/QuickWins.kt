@@ -74,6 +74,8 @@ fun deliveryWords(s: DeliveryState): String = when (s) {
     DeliveryState.DELIVERED -> "Delivered to at least one of their devices"
     DeliveryState.READ -> "Read on at least one of their devices"
     DeliveryState.FAILED -> "Could not be sent"
+    DeliveryState.EXPIRED -> "Delivery window expired"
+    DeliveryState.CANCELLED -> "Sending stopped"
 }
 
 /** The sealed-chat explanation the engine gives for a chat kind ("direct", "group" or "channel"). */

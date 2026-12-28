@@ -31,7 +31,7 @@ class BackgroundCheck : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as Application
-        if (params.jobId == PUSH_JOB_ID && !SettingsRepository(app).settings.value.pushDelivery) return false
+        if (params.jobId == PUSH_JOB_ID && !SettingsRepository(app).settings.value.pushWakeEnabled) return false
         if (!enabled(app) || activeJobId != null) return false
         if (!runCatching { EngineHost.beginBackgroundCheck(app) }.getOrDefault(false)) return false
         activeJobId = params.jobId
@@ -72,7 +72,7 @@ class BackgroundCheck : JobService() {
 
         private fun enabled(context: Context): Boolean = runCatching {
             val settings = SettingsRepository(context).settings.value
-            settings.keepRunning || settings.periodicDelivery || settings.pushDelivery
+            settings.keepRunning || settings.periodicDelivery || settings.pushWakeEnabled
         }.getOrDefault(false)
 
         fun reconcile(context: Context) {
@@ -81,7 +81,7 @@ class BackgroundCheck : JobService() {
                 return
             }
             schedule(context)
-            if (!SettingsRepository(context).settings.value.pushDelivery) {
+            if (!SettingsRepository(context).settings.value.pushWakeEnabled) {
                 context.getSystemService(JobScheduler::class.java)?.cancel(PUSH_JOB_ID)
             }
         }
@@ -111,7 +111,7 @@ class BackgroundCheck : JobService() {
 
         /** Android owns retries if it cannot run now. A burst of wake hints needs only one fetch. */
         fun wake(context: Context) {
-            if (!SettingsRepository(context).settings.value.pushDelivery || EngineHost.screenStarted) return
+            if (!SettingsRepository(context).settings.value.pushWakeEnabled || EngineHost.screenStarted) return
             runCatching {
                 val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
                 if (scheduler.getPendingJob(PUSH_JOB_ID) != null) return

@@ -47,6 +47,16 @@ describe('updates', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it.each(['BLUETOOTH_ONLY', 'OFFLINE_ONLY', 'PRIVATE_NETWORK'] as const)(
+    'blocks checks and downloads in %s',
+    async (transportMode) => {
+      loadNetworkConfig.mockReturnValue({ forceRelay: false, transportMode });
+      await expect(checkForUpdate()).rejects.toThrow('unavailable');
+      await expect(installUpdate()).rejects.toThrow('unavailable');
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
   it('shares an update check already in progress', async () => {
     let finish!: (update: null) => void;
     invoke.mockReturnValueOnce(new Promise<null>((resolve) => { finish = resolve; }));

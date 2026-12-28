@@ -118,6 +118,20 @@ impl BigState {
 }
 
 impl Core {
+    pub(super) fn big_media_pending_report(&self) -> Option<(u32, u64)> {
+        let files: BTreeMap<String, BigIn> = match self.ports.storage.kv(KV_BIG) {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).ok()?,
+            Ok(None) => BTreeMap::new(),
+            Err(_) => return None,
+        };
+        Some((
+            u32::try_from(files.len()).unwrap_or(u32::MAX),
+            files.values().fold(0u64, |total, file| {
+                total.saturating_add(file.size.saturating_sub(file.next))
+            }),
+        ))
+    }
+
     /// The `mediabig` entry of a file message this install holds, when the file is too big for the relay and other
     /// devices exist. `None` otherwise (the relay path, or nothing to do).
     pub(super) fn big_for_sync(&mut self, id: &MessageId) -> Option<Value> {
@@ -196,19 +210,17 @@ impl Core {
         {
             return;
         }
-        self.load_big();
+        if !self.load_big() {
+            return;
+        }
         if self.media.big.files.contains_key(id.as_str()) {
             return;
         }
         let Ok(usize_size) = usize::try_from(size) else {
             return;
         };
-        let no_room = super::over_storage_cap(self.stored_file_bytes(), usize_size)
-            || self
-                .ports
-                .storage
-                .free_bytes()
-                .is_some_and(|free| free < super::free_space_needed(usize_size));
+        let no_room = self.file_quota_exceeded(usize_size).unwrap_or(true)
+            || self.file_disk_space_insufficient(usize_size);
         let name = sanitize_file_name(name);
         if no_room {
             self.hub.publish(EngineEvent::FileTurnedAway {
@@ -232,11 +244,34 @@ impl Core {
         self.diag("file", "a big file from another device is wanted", "");
     }
 
-    pub(super) fn load_big(&mut self) {
-        if !self.media.big.loaded {
-            self.media.big.files = self.kv_json(KV_BIG).unwrap_or_default();
-            self.media.big.loaded = true;
+    pub(super) fn load_big(&mut self) -> bool {
+        if self.media.big.loaded {
+            return true;
         }
+        match self.ports.storage.kv(KV_BIG) {
+            Ok(None) => self.media.big.files.clear(),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(files) => self.media.big.files = files,
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "large file transfer state could not be read",
+                        "stored transfer state is invalid",
+                    );
+                    return false;
+                }
+            },
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "large file transfer state could not be read",
+                    "storage read failed",
+                );
+                return false;
+            }
+        }
+        self.media.big.loaded = true;
+        true
     }
 
     pub(super) fn save_big_pub(&mut self) {
@@ -251,7 +286,9 @@ impl Core {
     /// Bulk work: asks a linked device of ours for the next window of every big file still to come, and again for one
     /// that went quiet.
     pub(super) fn tick_big(&mut self) {
-        self.load_big();
+        if !self.load_big() {
+            return;
+        }
         if self.media.big.files.is_empty() || !self.prefs.sync_media {
             return;
         }
@@ -450,7 +487,9 @@ impl Core {
         ) else {
             return;
         };
-        self.load_big();
+        if !self.load_big() {
+            return;
+        }
         let Some(file) = self.media.big.files.get(id) else {
             return;
         };

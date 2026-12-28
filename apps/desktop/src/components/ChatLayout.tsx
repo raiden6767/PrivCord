@@ -38,6 +38,9 @@ import { nearbyText, receiptLine } from '../lib/receipts';
 import type { DeviceReceipt } from '../lib/engineApi';
 import { AlertIcon, ArrowLeftIcon, BellOffIcon, DownloadIcon, HashIcon, InfoIcon, LoaderIcon, PinIcon, PlusIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, UserIcon, UsersIcon, XIcon } from './Icons';
 
+const CHAT_NETWORKS = ['PrivCord', 'BitChat', 'Matrix'] as const;
+type ChatNetwork = (typeof CHAT_NETWORKS)[number];
+
 const SettingsDialog = lazy(() => import('./SettingsDialog').then(({ SettingsDialog }) => ({ default: SettingsDialog })));
 
 interface Row {
@@ -86,6 +89,7 @@ export function ChatLayout({
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChatFilter>('all');
+  const [network, setNetwork] = useState<ChatNetwork>('PrivCord');
   const [menuOpen, setMenuOpen] = useState(false);
   const [bluetoothAvailable, setBluetoothAvailable] = useState(false);
   const [bluetoothSearch, setBluetoothSearch] = useState<{ uid: string; error: string | null } | null>(null);
@@ -203,6 +207,7 @@ export function ChatLayout({
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState<string | null>(null);
   const [legacyError, setError] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<{ chat: string | null; message: string } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const newRef = useRef<HTMLDivElement>(null);
   const [newOpen, setNewOpen] = useState(false);
@@ -225,8 +230,8 @@ export function ChatLayout({
     const go = (section: SettingsSection) => () => { setSettingsSection(section); setDialog('settings'); };
     return [
       // Only people with a direct chat (as in the chat list): a group-only person has none to open.
-      ...(state?.contacts ?? []).filter((c) => c.direct).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => setSelected(c.uid) })),
-      ...(state?.groups ?? []).map((g) => ({ id: `g-${g.groupId}`, label: g.name, kind: 'Group', run: () => setSelected(g.groupId) })),
+      ...(state?.contacts ?? []).filter((c) => c.direct).map((c) => ({ id: `c-${c.uid}`, label: c.name, kind: 'Chat', run: () => { setNetwork('PrivCord'); setSelected(c.uid); } })),
+      ...(state?.groups ?? []).map((g) => ({ id: `g-${g.groupId}`, label: g.name, kind: 'Group', run: () => { setNetwork('PrivCord'); setSelected(g.groupId); } })),
       { id: 'add', label: 'Add a friend', kind: 'Action', run: () => setDialog('add') },
       { id: 'group', label: 'New group', kind: 'Action', run: () => setDialog('group') },
       { id: 's-profile', label: 'Your name and profile', kind: 'Settings', run: go('profile') },
@@ -281,7 +286,10 @@ export function ChatLayout({
         state.contacts.some((c) => c.uid === id) ||
         state.groups.some((g) => g.groupId === id) ||
         state.channels.some((c) => c.id === id);
-      if (exists) setSelected(id);
+      if (exists) {
+        setNetwork('PrivCord');
+        setSelected(id);
+      }
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
@@ -395,12 +403,13 @@ export function ChatLayout({
       : '';
 
   function open(id: string) {
+    setNetwork('PrivCord');
     setSelected(id);
     setMenuOpen(false);
   }
 
   return (
-    <div className={`app-shell ${current ? 'has-chat' : ''} ${current && (person || group) && panelOpen ? 'with-details' : ''}`}>
+    <div className={`app-shell ${current && network === 'PrivCord' ? 'has-chat' : ''} ${network === 'PrivCord' && current && (person || group) && panelOpen ? 'with-details' : ''}`}>
       {transfersOpen && engine?.chatTool ? <TransfersInbox engine={engine} state={state} close={() => setTransfersOpen(false)} openChat={(id) => { setTransfersOpen(false); open(id); }} /> : null}
       <aside className="sidebar">
         <header className="sidebar-head">
@@ -410,6 +419,28 @@ export function ChatLayout({
             <SettingsIcon size={18} />
           </button>
         </header>
+        <div className="chat-network-filters" role="group" aria-label="Chat networks">
+          {CHAT_NETWORKS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`filter-pill ${network === item ? 'active' : ''}`}
+              aria-pressed={network === item}
+              onClick={() => {
+                if (network === item) return;
+                setNetwork(item);
+                setSelected(null);
+                setQuery('');
+                setFilter('all');
+                setShowArchived(false);
+                setNewOpen(false);
+              }}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+        {network === 'PrivCord' ? <>
         <div className="sidebar-actions menu-wrap" ref={newRef}>
           <button
             type="button"
@@ -563,10 +594,15 @@ export function ChatLayout({
             <p className="muted small">No chats yet.</p>
           </div>
         )}
+        </> : (
+          <div className="sidebar-empty">
+            <p className="muted">{network === 'Matrix' ? 'Coming soon' : 'BitChat is available in the Android app.'}</p>
+          </div>
+        )}
       </aside>
 
       <main className="chat-panel">
-        {current ? (
+        {network !== 'PrivCord' ? null : current ? (
           <>
             <header className="chat-header">
               <button type="button" className="icon-button back-button" aria-label="Back to chats" onClick={() => setSelected(null)}>
@@ -702,6 +738,15 @@ export function ChatLayout({
               </div>
             ) : null}
 
+            {cancelError && cancelError.chat === selected ? (
+              <div className="banner error" role="alert">
+                <AlertIcon size={16} />
+                <span>{cancelError.message}</span>
+                <button type="button" className="icon-button subtle" aria-label="Dismiss" onClick={() => setCancelError(null)}>
+                  <XIcon size={15} />
+                </button>
+              </div>
+            ) : null}
             {state.error ? (
               <div className="banner error" role="alert">
                 <AlertIcon size={16} />
@@ -764,6 +809,12 @@ export function ChatLayout({
               onRetry={(id) => void engine?.retry(id)}
               onReact={(id, emoji) => engine?.react(id, emoji)}
               onDelete={(id, everyone) => engine?.deleteMessage(id, everyone)}
+              onCancelQueued={engine?.chatTool && !isSelf && channel === null ? (id, file) => {
+                setCancelError(null);
+                void engine.chatTool?.<boolean>(file ? 'stop_file_send' : 'cancel_queued_send', id).then((cancelled) => {
+                  if (!cancelled) setCancelError({ chat: selected, message: 'That send can no longer be cancelled.' });
+                }, () => setCancelError({ chat: selected, message: 'Could not cancel the send. Try again.' }));
+              } : undefined}
               showDelivery={!isSelf}
               onDetails={isSelf ? undefined : (message) => setDetailsId(message.messageId)}
               focusId={focusId}
@@ -809,6 +860,9 @@ export function ChatLayout({
                   <p className="muted small">Created {new Date(detailsFor.clientCreatedAt).toLocaleString()}</p>
                   {detailsStatus === 'QUEUED' && person && person.conn !== 'connected' && state.signaling !== 'online' ? (
                     <p className="muted small">This chat has no direct connection and the connection service isn’t ready. PrivCord will retry.</p>
+                  ) : null}
+                  {detailsStatus === 'SENT' ? (
+                    <p className="muted small">Sent means this device handed the message to a link or relay. Delivery confirmation is separate and may still be waiting.</p>
                   ) : null}
                   <ul className="host-list">
                     {deliveryRows(

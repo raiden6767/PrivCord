@@ -324,7 +324,7 @@ fn check_common(f: &Value, db: &SqliteStorage, r: &ImportReport) {
         msg(db, 12).is_none(),
         "text that cannot be decrypted is not imported"
     );
-    // The file with good bytes is intact; the corrupt and the missing one are messages without bytes.
+    // The file with good bytes is intact. The other entries preserve the filename as text.
     let m4 = msg(db, 4).unwrap();
     assert_eq!(
         (m4.message.kind, m4.message.text.as_str()),
@@ -338,7 +338,9 @@ fn check_common(f: &Value, db: &SqliteStorage, r: &ImportReport) {
         f["pngSha"].as_str().unwrap()
     );
     for n in [5, 6] {
-        assert!(msg(db, n).is_some());
+        let unavailable = msg(db, n).unwrap().message;
+        assert_eq!(unavailable.kind, MessageKind::Text);
+        assert!(unavailable.text.starts_with("Attachment unavailable: "));
         assert!(db
             .file(&MessageId::new(format!("00000000-0000-4000-8000-{n:012}")).unwrap())
             .unwrap()

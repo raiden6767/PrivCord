@@ -13,6 +13,8 @@ const WORDS: Record<string, string> = {
   delivered: 'Delivered',
   read: 'Read',
   failed: 'Could not be sent',
+  expired: 'Delivery window expired',
+  cancelled: 'Sending stopped',
 };
 
 export function stateWords(s: DeliveryState | string): string {

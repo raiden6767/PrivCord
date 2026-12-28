@@ -131,16 +131,34 @@ jobs:
         run: >
           ./gradlew :app:assembleRelease -Pduochat.ciSign=true --console=plain
           -Pduochat.versionCode=${{ github.run_number }} -Pduochat.versionName=0.1.${{ github.run_number }}
-      - name: Each APK contains the Rust core for its CPU type
+      - name: Verify the Rust core and offline location assets in each APK
         run: |
+          set -euo pipefail
           for abi in arm64-v8a armeabi-v7a; do
-            unzip -l apps/android/app/build/outputs/apk/release/app-$abi-release.apk | grep "lib/$abi/libprivcord_ffi.so"
+            apk="apps/android/app/build/outputs/apk/release/app-$abi-release.apk"
+            unzip -l "$apk" "lib/$abi/libprivcord_ffi.so"
+            for asset in regions.u16.pack regions.tsv.pack cities.tsv.pack; do
+              unzip -p "$apk" "assets/location/$asset" | cmp - "apps/android/app/src/main/assets/location/$asset"
+            done
           done
+      - name: Verify APK signatures and record build provenance
+        working-directory: apps/android/app/build/outputs/apk/release
+        run: |
+          set -euo pipefail
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          for abi in arm64-v8a armeabi-v7a; do
+            "$apksigner" verify "app-$abi-release.apk"
+          done
+          sha256sum app-arm64-v8a-release.apk app-armeabi-v7a-release.apk > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
       - uses: actions/upload-artifact@v7
         with:
           name: duochat-android
           retention-days: 3
-          path: apps/android/app/build/outputs/apk/release/*.apk
+          path: |
+            apps/android/app/build/outputs/apk/release/*.apk
+            apps/android/app/build/outputs/apk/release/SHA256SUMS
+            apps/android/app/build/outputs/apk/release/SOURCE_COMMIT
 
   publish:
     name: Replace the release files
@@ -182,7 +200,7 @@ jobs:
             [[ "$version" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
             tag=Android
             if [ "$WINDOWS_ONLY" = true ]; then tag=Windows; fi
-            published=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json name --jq '.name' | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p')
+            published=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json name --jq '.name' | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p') || published=""
             if [ -n "$published" ] && [ "$version" -lt "$published" ]; then
               echo "The public $tag release already has a newer build."
               exit 1
@@ -217,26 +235,39 @@ jobs:
           base="https://github.com/$GITHUB_REPOSITORY/releases/download"
           tags=()
           if [ "$ANDROID_ONLY" != true ]; then
-            # Windows: the installer, and (when it was signed) the update description the app reads.
+            # Update clients require a signed installer. Keep the current feed intact without one.
             exe=$(ls out/duochat-windows-unsigned/*-setup.exe)
-            cp "$exe" PrivCord-setup.exe
-            gh release upload Windows PrivCord-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
-            if [ -f "$exe.sig" ]; then
-              jq -n --arg v "0.1.$n" --arg s "$(cat "$exe.sig")" --arg u "$base/Windows/PrivCord-setup.exe" --arg d "$(date -u +%FT%TZ)" \
-                '{version:$v,notes:"",pub_date:$d,platforms:{"windows-x86_64":{signature:$s,url:$u}}}' > latest.json
-              gh release upload Windows latest.json --clobber --repo "$GITHUB_REPOSITORY"
-            else
-              echo "No update signature (the TAURI_SIGNING_PRIVATE_KEY secret is not set): latest.json not published."
+            if [[ ! -s "$exe.sig" ]]; then
+              echo "Windows update publication requires TAURI_SIGNING_PRIVATE_KEY."
+              exit 1
             fi
-            # The old, versioned file name is replaced by the fixed one above.
-            gh release delete-asset Windows PrivCord_0.1.0_x64-setup.exe --yes --repo "$GITHUB_REPOSITORY" || true
+            cp "$exe" PrivCord-setup.exe
+            jq -n --arg v "0.1.$n" --arg s "$(cat "$exe.sig")" --arg u "$base/Windows/PrivCord-setup.exe" --arg d "$(date -u +%FT%TZ)" \
+              '{version:$v,notes:"",pub_date:$d,platforms:{"windows-x86_64":{signature:$s,url:$u}}}' > latest.json
+            if ! gh release view Windows --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create Windows --target "$SOURCE_SHA" --draft --title "PrivCord2 Windows installer" --repo "$GITHUB_REPOSITORY"
+            fi
+            gh release upload Windows PrivCord-setup.exe latest.json --clobber --repo "$GITHUB_REPOSITORY"
             tags+=(Windows)
           fi
           if [ "$WINDOWS_ONLY" != true ]; then
             # Android: the APK and the small file the app reads to learn there is a newer build.
             cp out/duochat-android/app-arm64-v8a-release.apk PrivCord.apk
+            # Fail closed: the committed test certificate is not a release signer.
+            apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)
+            test -x "$apksigner"
+            certs=$("$apksigner" verify --print-certs PrivCord.apk)
+            signer=$(awk -F': ' '/certificate SHA-256 digest:/ {print $2}' <<< "$certs")
+            [[ "$signer" =~ ^[0-9a-f]{64}$ ]]
+            if [[ "$signer" == ad7aee25ff228f2fe26fa4b69b7ddddbfb20561767fa4cd33c976b0d74959f61 ]]; then
+              echo "Refusing to publish an APK signed with the public test key."
+              exit 1
+            fi
             sha=$(sha256sum PrivCord.apk | cut -d' ' -f1)
             printf '{"versionCode":%s,"versionName":"0.1.%s","url":"%s/Android/PrivCord.apk","sha256":"%s"}\n' "$n" "$n" "$base" "$sha" > android.json
+            if ! gh release view Android --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create Android --target "$SOURCE_SHA" --draft --title "PrivCord2 Android APK" --repo "$GITHUB_REPOSITORY"
+            fi
             gh release upload Android PrivCord.apk android.json --clobber --repo "$GITHUB_REPOSITORY"
             tags+=(Android)
           fi

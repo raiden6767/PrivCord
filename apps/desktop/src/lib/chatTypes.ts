@@ -181,6 +181,10 @@ export interface DeviceInfo {
   /** When it last wrote anything this device has, if ever. */
   lastSeen?: number;
   syncConfirmed?: boolean;
+  mediaSyncEnabled?: boolean;
+  mediaPendingFiles?: number;
+  mediaPendingBytes?: number;
+  mediaReportedAt?: number;
   /** Not heard from for 90 days: "Remove or reconnect". */
   stale?: boolean;
   /** A removal was asked for: when it takes effect, unless taken back. */

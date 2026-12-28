@@ -102,7 +102,7 @@ Reviewed 13 December 2026. These notes describe the current source. Installed bu
 - **Tray tooltip and taskbar unread badge** and the global shortcut have only been built, not run on real Windows from the development environment.
 
 ## 11. Delivery details and nearby mode
-- **Per-device delivery and read marks** are kept on the device that sent the message (the newest 2000 messages) and are not synced. For a direct message, your friend's known devices that have not answered show as waiting. For a group message, only devices that answered are listed.
+- **Aggregate delivery state** (`sent`, `delivered`, `read`) is synced to your other devices. `Delivered` or `read` means at least one recipient device acknowledged the message; it does not prove the device they are using now has it. The **per-device receipt list** is kept only on the sending device (for its newest 2000 messages). In a direct chat, known devices that have not answered show as waiting; for a group, the list shows devices that answered.
 - **Hop counts** are shown only for channel messages that arrived over the Bluetooth mesh (up to 7 radio hops). They count radio hops, not distance, and the mesh has never run on real radios.
 
 ## 12. Screen privacy, voice notes, diagnostics

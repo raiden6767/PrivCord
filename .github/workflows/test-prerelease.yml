@@ -1,0 +1,255 @@
+name: Publish test prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing test tag, such as test-ac29157
+        required: true
+        type: string
+      ci_run:
+        description: Main CI run for the test tag
+        required: true
+        type: string
+      android_run:
+        description: Successful Android Test builds run
+        required: true
+        type: string
+      android_only:
+        description: Publish Android after Android tests and emulator launch both pass
+        required: false
+        type: boolean
+        default: false
+      linux_run:
+        description: Include packages from this Linux desktop run
+        required: false
+        type: string
+      server_run:
+        description: Include packages from this Server binaries run
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: test-prerelease
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Collect and verify packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          CI_RUN: ${{ inputs.ci_run }}
+          ANDROID_RUN: ${{ inputs.android_run }}
+          ANDROID_ONLY: ${{ inputs.android_only }}
+          LINUX_RUN: ${{ inputs.linux_run }}
+          SERVER_RUN: ${{ inputs.server_run }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^test-[0-9a-f]{7,40}$ ]]
+          source="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq 'select(.object.type == "commit") | .object.sha')"
+          [[ "$source" =~ ^[0-9a-f]{40}$ && "$source" == "${TAG#test-}"* ]]
+
+          run_for_source() {
+            local run_id="$1" workflow="$2" run
+            [[ "$run_id" =~ ^[0-9]+$ ]] || return 1
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id") || return 1
+            jq -e --arg sha "$source" --arg path ".github/workflows/$workflow" \
+              'select(.head_sha == $sha and .path == $path)' <<< "$run"
+          }
+
+          verify_run() {
+            local run_id="$1" workflow="$2" run
+            run=$(run_for_source "$run_id" "$workflow")
+            if [[ "$(jq -r .status <<< "$run")" != completed ]]; then
+              gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 30 --exit-status
+              run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
+            fi
+            jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+          }
+          verify_android_checks() {
+            local run jobs
+            run=$(run_for_source "$CI_RUN" ci.yml)
+            jq -e '.head_branch == "main" and .event == "push"' <<< "$run" >/dev/null
+            while true; do
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs?filter=latest&per_page=100")
+              if jq -e '
+                [.jobs[] | select(.name == "Android unit tests and APK" or .name == "Android release APK opens on an emulator")]
+                | length == 2 and ([.[].name] | unique | length == 2)
+                  and all(.[]; .status == "completed" and .conclusion == "success")
+              ' <<< "$jobs" >/dev/null; then
+                return
+              fi
+              if jq -e '
+                any(.jobs[]; (.name == "Android unit tests and APK" or .name == "Android release APK opens on an emulator")
+                    and .status == "completed" and .conclusion != "success")
+              ' <<< "$jobs" >/dev/null || jq -e '.status == "completed"' <<< "$run" >/dev/null; then
+                echo "The source CI run did not pass both Android checks."
+                return 1
+              fi
+              sleep 20
+              run=$(run_for_source "$CI_RUN" ci.yml)
+            done
+          }
+
+          if [[ "$ANDROID_ONLY" == true ]]; then
+            [[ -z "$LINUX_RUN" && -z "$SERVER_RUN" ]]
+            verify_android_checks
+            windows_note=""
+          else
+            verify_run "$CI_RUN" ci.yml
+            gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name duochat-windows-unsigned --dir windows
+            windows_note="- The Windows x64 installer is unsigned."
+          fi
+          verify_run "$ANDROID_RUN" test-builds.yml
+          gh run download "$ANDROID_RUN" --repo "$GITHUB_REPOSITORY" --name duochat-android --dir android
+
+          test "$(cat android/SOURCE_COMMIT)" = "$source"
+          (cd android && sha256sum --check SHA256SUMS)
+          mkdir release
+          cp android/app-arm64-v8a-release.apk release/PrivCord2-Android-arm64-v8a.apk
+          cp android/app-armeabi-v7a-release.apk release/PrivCord2-Android-armeabi-v7a.apk
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          for apk in release/PrivCord2-Android-*.apk; do
+            printf '%s\n' "${apk##*/}" >> release/ANDROID_SIGNING.txt
+            "$apksigner" verify --verbose --print-certs "$apk" >> release/ANDROID_SIGNING.txt
+            printf '\n' >> release/ANDROID_SIGNING.txt
+          done
+          if [[ "$ANDROID_ONLY" != true ]]; then
+            cp windows/*-setup.exe release/PrivCord2-Windows-x64-unsigned.exe
+          fi
+          linux_note="Linux desktop packages are building."
+          server_note="Self-hosting server binaries are building."
+          if [[ -n "$LINUX_RUN" ]]; then
+            verify_run "$LINUX_RUN" linux-build.yml
+            gh run download "$LINUX_RUN" --repo "$GITHUB_REPOSITORY" --name privcord-linux-x86_64 --dir linux
+            (cd linux && sha256sum --check SHA256SUMS)
+            cp linux/PrivCord-amd64.deb linux/PrivCord-x86_64.rpm linux/PrivCord-x86_64.pkg.tar.zst release/
+            linux_note="Linux desktop packages are available for Debian and Ubuntu, RPM-based distributions, and Arch."
+          fi
+          if [[ -n "$SERVER_RUN" ]]; then
+            run_for_source "$SERVER_RUN" server-release.yml >/dev/null
+            server_jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SERVER_RUN/jobs")
+            available=()
+            for platform in linux-x86_64 linux-aarch64 macos-arm64 windows-x86_64; do
+              if ! jq -e --arg platform ", $platform," \
+                'any(.jobs[]; .conclusion == "success" and (.name | contains($platform)))' \
+                <<< "$server_jobs" >/dev/null; then
+                continue
+              fi
+              folder="server/privcord-server-$platform"
+              binary="privcord-server-$platform"
+              if [[ "$platform" == windows-x86_64 ]]; then binary="$binary.exe"; fi
+              gh run download "$SERVER_RUN" --repo "$GITHUB_REPOSITORY" --name "privcord-server-$platform" --dir "$folder"
+              (cd "$folder" && sha256sum --check "SHA256-$platform.txt")
+              cp "$folder/$binary" release/
+              available+=("$platform")
+            done
+            if ((${#available[@]} == 0)); then
+              echo "The requested server run has no successful platform builds."
+              exit 1
+            fi
+            server_note="Self-hosting binaries are available for ${available[*]}."
+          fi
+          (cd release && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS . && sha256sum --check SHA256SUMS)
+          printf '%s\n' "$source" > release/SOURCE_COMMIT
+          cat > release-notes.md <<NOTES
+          Test packages from $source.
+
+          - Android APK signatures were verified. See ANDROID_SIGNING.txt for each APK's certificate fingerprint.
+          $windows_note
+          - $linux_note
+          - $server_note
+          - On Android, open **New chat → Nearby BitChat**, join, and choose **Private messages** to select a peer. Official-client testing on physical phones is still pending.
+
+          [Source CI](https://github.com/$GITHUB_REPOSITORY/actions/runs/$CI_RUN) · [Android](https://github.com/$GITHUB_REPOSITORY/actions/runs/$ANDROID_RUN)
+          NOTES
+          if [[ -n "$LINUX_RUN" ]]; then
+            printf '\n[Linux packaging](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$LINUX_RUN" >> release-notes.md
+          fi
+          if [[ -n "$SERVER_RUN" ]]; then
+            printf '\n[Server packaging](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$SERVER_RUN" >> release-notes.md
+          fi
+
+      - name: Publish the test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG"); then
+            gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "PrivCord2 test build ${TAG#test-}" --prerelease --latest=false --notes-file release-notes.md
+            exit
+          fi
+          jq -e '.prerelease and (.assets | length > 0)' <<< "$existing" >/dev/null
+
+          # An expanded prerelease must include every existing package and
+          # preserve its exact bytes. Only update the checksum list and notes.
+          while IFS=$'\t' read -r name digest; do
+            [[ "$name" == SHA256SUMS ]] && continue
+            [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]
+            [[ -f "release/$name" && "$digest" == sha256:* ]]
+            printf '%s  %s\n' "${digest#sha256:}" "release/$name" | sha256sum --check
+          done < <(jq -er '.assets[] | [.name, .digest] | @tsv' <<< "$existing")
+          for asset in release/*; do
+            name=${asset##*/}
+            if ! jq -e --arg name "$name" '.assets | any(.name == $name)' <<< "$existing" >/dev/null; then
+              gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          gh release upload "$TAG" release/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+
+      - name: Advance the Android test update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ANDROID_RUN: ${{ inputs.android_run }}
+        run: |
+          set -euo pipefail
+          version=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ANDROID_RUN" --jq '.run_number')
+          [[ "$version" =~ ^[1-9][0-9]*$ ]]
+          test_signer=ad7aee25ff228f2fe26fa4b69b7ddddbfb20561767fa4cd33c976b0d74959f61
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          apk_manifest='{}'
+          for abi in arm64-v8a armeabi-v7a; do
+            apk="PrivCord2-Android-$abi.apk"
+            report=$("$apksigner" verify --verbose --print-certs "release/$apk")
+            signer=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' <<< "$report" | sort -u)
+            if [[ "$signer" != "$test_signer" ]]; then
+              echo "This prerelease does not use the Android test certificate."
+              exit 0
+            fi
+            hash=$(sha256sum "release/$apk" | cut -d ' ' -f1)
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$apk"
+            apk_manifest=$(jq --arg abi "$abi" --arg url "$url" --arg sha "$hash" \
+              '.[$abi] = {url:$url, sha256:$sha}' <<< "$apk_manifest")
+          done
+          jq -n --argjson code "$version" --argjson apks "$apk_manifest" \
+            '{versionCode:$code,versionName:("0.1." + ($code|tostring)),apks:$apks}' > android.json
+
+          if gh release view Android-Test --repo "$GITHUB_REPOSITORY" --json assets > previous-assets.json; then
+            if jq -e '.assets | any(.name == "android.json")' previous-assets.json >/dev/null; then
+              gh release download Android-Test --repo "$GITHUB_REPOSITORY" --pattern android.json --dir previous
+              previous=$(jq -er '.versionCode | numbers | select(. > 0 and . == floor)' previous/android.json)
+              if (( previous >= version )); then exit 0; fi
+            fi
+            gh release upload Android-Test android.json --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create Android-Test android.json --verify-tag --prerelease --latest=false \
+              --title "PrivCord2 Android test updates" --repo "$GITHUB_REPOSITORY" \
+              --notes "Update feed for APKs signed with the repository test certificate."
+          fi

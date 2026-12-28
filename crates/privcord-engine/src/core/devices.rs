@@ -58,14 +58,13 @@ impl Core {
             return Ok(None);
         };
         let bytes = Zeroizing::new(bytes);
-        let Ok(both) = <&[u8; 64]>::try_from(bytes.as_slice()) else {
-            return Ok(None);
-        };
+        let both = <&[u8; 64]>::try_from(bytes.as_slice()).map_err(|_| ErrorCode::Storage)?;
         let (sign, dh) = both.split_at(32);
-        let (Ok(sign), Ok(dh)) = (<[u8; 32]>::try_from(sign), <[u8; 32]>::try_from(dh)) else {
-            return Ok(None);
-        };
-        Ok(Identity::from_stored(&StoredSecrets { sign, dh }).ok())
+        let sign = <[u8; 32]>::try_from(sign).map_err(|_| ErrorCode::Storage)?;
+        let dh = <[u8; 32]>::try_from(dh).map_err(|_| ErrorCode::Storage)?;
+        Identity::from_stored(&StoredSecrets { sign, dh })
+            .map(Some)
+            .map_err(|_| ErrorCode::Storage)
     }
 
     /// The account a linked device belongs to, from storage.
@@ -112,13 +111,14 @@ impl Core {
             }
         };
         let id = privcord_crypto::devices::device_id(&device.sign_public(), &device.dh_public())?;
-        let stored = self
-            .ports
-            .storage
-            .kv(KV_DEVICE_LIST)?
-            .and_then(|b| String::from_utf8(b).ok())
-            .and_then(|t| DeviceList::from_json(&t).ok())
-            .filter(|l| l.verify(&sign, &dh).is_ok());
+        let stored = match self.ports.storage.kv(KV_DEVICE_LIST)? {
+            Some(bytes) => {
+                let text = String::from_utf8(bytes).map_err(|_| ErrorCode::Storage)?;
+                let list = DeviceList::from_json(&text).map_err(|_| ErrorCode::Storage)?;
+                list.verify(&sign, &dh).is_ok().then_some(list)
+            }
+            None => None,
+        };
         if stored
             .as_ref()
             .is_some_and(|l| l.get(&id).is_some_and(|d| !d.active()))

@@ -113,6 +113,11 @@ fun DevicesSection(
             }
         }) { Text("Sync now") }
         syncStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Text(
+            "This check confirms chat history only. Files and voice messages can still be downloading; their progress appears in the chat. Media sync can be paused in Privacy and data.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     val date = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     val dateTime = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
@@ -152,6 +157,16 @@ fun DevicesSection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        if (!d.stale && removalAt == null) {
+                            val mediaWhen = d.mediaReportedAt?.let { " · reported " + dateTime.format(Date(it)) } ?: ""
+                            val media = when {
+                                d.mediaSyncEnabled == null -> "Media status has not been reported by this device yet."
+                                !d.mediaSyncEnabled -> "File and voice message sync is off on this device$mediaWhen."
+                                d.mediaPendingFiles == 0L -> "No media is currently waiting on this device$mediaWhen."
+                                else -> "${d.mediaPendingFiles ?: "Some"} media item${if (d.mediaPendingFiles == 1L) "" else "s"} still waiting on this device${d.mediaPendingBytes?.takeIf { it > 0L }?.let { " · attachments total ${com.duochat.app.data.formatBytes(it)}" } ?: ""}$mediaWhen."
+                            }
+                            Text(media, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (!d.thisDevice) {

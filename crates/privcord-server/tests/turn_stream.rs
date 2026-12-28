@@ -30,8 +30,9 @@ async fn server() -> (
     cfg.turn.tcp_listen = "127.0.0.1:0".into();
     cfg.turn.tls_listen = "127.0.0.1:0".into();
     cfg.turn.public_ip = "127.0.0.1".into();
-    cfg.turn.min_port = 50200;
-    cfg.turn.max_port = 50300;
+    // Keep the relay pool below the default Windows and Linux ephemeral port ranges.
+    cfg.turn.min_port = 30200;
+    cfg.turn.max_port = 30300;
     cfg.turn.allow_private_peers = true;
     let secret = turn_role::load_or_make_secret(dir.path()).unwrap();
     let r = privcord_server::start(cfg).await.unwrap();

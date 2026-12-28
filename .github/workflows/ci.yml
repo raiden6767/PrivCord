@@ -21,7 +21,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # The test publisher may be waiting on the running main revision.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   node:
@@ -93,9 +94,19 @@ jobs:
         run: |
           python3 docs/rust/tools/gen_migration_map.py
           git diff --exit-code docs/rust/MIGRATION_MAP.md
-      - name: Pure crates build for the other declared targets
+      - name: Install cross-compilers for native dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
+      - name: Engine crates build for the other declared targets
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          ndk_tools="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk_tools/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="$ndk_tools/llvm-ar"
+          test -x "$CC_aarch64_linux_android"
+          test -x "$AR_aarch64_linux_android"
           rustup target add aarch64-linux-android x86_64-pc-windows-gnu aarch64-unknown-linux-gnu
           for t in aarch64-linux-android x86_64-pc-windows-gnu aarch64-unknown-linux-gnu; do
             cargo check --locked --target "$t" -p privcord-domain -p privcord-crypto -p privcord-ports -p privcord-engine
@@ -166,10 +177,15 @@ jobs:
           PRIVCORD_TURN_URLS: ${{ secrets.PRIVCORD_TURN_URLS }}
           PRIVCORD_TURN_USERNAME: ${{ secrets.PRIVCORD_TURN_USERNAME }}
           PRIVCORD_TURN_CREDENTIAL: ${{ secrets.PRIVCORD_TURN_CREDENTIAL }}
-      - name: Each APK contains the Rust core for its CPU type
+      - name: Verify the Rust core and offline location assets in each APK
         run: |
+          set -euo pipefail
           for abi in arm64-v8a armeabi-v7a; do
-            unzip -l apps/android/app/build/outputs/apk/release/app-$abi-release.apk | grep "lib/$abi/libprivcord_ffi.so"
+            apk="apps/android/app/build/outputs/apk/release/app-$abi-release.apk"
+            unzip -l "$apk" "lib/$abi/libprivcord_ffi.so"
+            for asset in regions.u16.pack regions.tsv.pack cities.tsv.pack; do
+              unzip -p "$apk" "assets/location/$asset" | cmp - "apps/android/app/src/main/assets/location/$asset"
+            done
           done
       # R8 cannot see what native code reaches by name (JNI exports, class lookups); a miss crashes at run time, not
       # here (WebRTC's org.jni_zero.JniZero did, on every launch). Check the shipped APKs.
@@ -225,6 +241,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare the emulator SDK package
+        run: |
+          for attempt in 1 2 3; do
+            if "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --install emulator --channel=0; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 2))"; fi
+          done
+          exit 1
       # Install, open, wait, and fail if the app is no longer running. Keep the log as an artifact if the check fails.
       - name: Open the app and keep it open for 30 seconds
         uses: reactivecircus/android-emulator-runner@v2
@@ -236,11 +261,11 @@ jobs:
           script: |
             adb install -r apps/android/app/build/outputs/apk/release/app-x86_64-release.apk
             adb logcat -c
-            adb shell am start -W -n com.duochat.app/.MainActivity
+            adb shell am start -W -n com.duochat.app.privcord2/com.duochat.app.MainActivity
             sleep 30
             adb logcat -d -b main -b system -b crash > android-launch-logcat.txt || true
             grep -E "FATAL EXCEPTION|Fatal signal|AndroidRuntime|DEBUG   :|libprivcord|uniffi" android-launch-logcat.txt | head -200 || true
-            adb shell pidof com.duochat.app
+            adb shell pidof com.duochat.app.privcord2
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

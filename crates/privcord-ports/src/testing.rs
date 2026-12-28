@@ -6,7 +6,9 @@ use crate::{
     SecureStoreError, Storage, StorageError, StorageOp, StoredContact, StoredFile, StoredMessage,
     StoredMessageMeta, StoredReaction, Transport, TransportError,
 };
-use privcord_domain::{signaling::PutKind, ConversationId, MessageId, UserId};
+use privcord_domain::{
+    limits::MAX_STORED_FILE_BYTES, signaling::PutKind, ConversationId, MessageId, UserId,
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -292,6 +294,16 @@ impl Storage for MemoryStorage {
                     {
                         return Err(StorageError::Rejected);
                     }
+                    let used = next
+                        .files
+                        .iter()
+                        .filter(|(id, _)| *id != &f.message_id)
+                        .map(|(_, file)| file.bytes.len() as u64)
+                        .chain(next.parts.values().map(|part| part.len() as u64))
+                        .fold(f.bytes.len() as u64, u64::saturating_add);
+                    if used > MAX_STORED_FILE_BYTES {
+                        return Err(StorageError::Full);
+                    }
                     next.files.insert(f.message_id.clone(), f.clone());
                 }
                 StorageOp::CommitPart {
@@ -389,6 +401,23 @@ impl Storage for MemoryStorage {
             return Err(StorageError::Rejected);
         }
         let mut guard = lock(&self.data);
+        if guard.parts.get(id).is_none_or(|part| part.len() != size) {
+            let used = guard
+                .files
+                .values()
+                .map(|file| file.bytes.len() as u64)
+                .chain(
+                    guard
+                        .parts
+                        .iter()
+                        .filter(|(key, _)| *key != id)
+                        .map(|(_, part)| part.len() as u64),
+                )
+                .fold(size as u64, u64::saturating_add);
+            if used > MAX_STORED_FILE_BYTES {
+                return Err(StorageError::Full);
+            }
+        }
         let part = guard.parts.entry(id.clone()).or_default();
         if part.len() != size {
             *part = vec![0; size];

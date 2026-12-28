@@ -22,18 +22,77 @@ fn start_relay() -> (TestRelay, u16) {
 type Inbox = Arc<Mutex<Vec<(String, String)>>>;
 
 fn install(port: u16) -> (NativeSignaling, Inbox) {
+    install_on(&[port])
+}
+
+fn install_on(ports: &[u16]) -> (NativeSignaling, Inbox) {
     let inbox: Inbox = Arc::default();
     let sink = inbox.clone();
     let s = NativeSignaling::start(
         Arc::new(move |mailbox, blob| sink.lock().unwrap().push((mailbox, blob))),
         Arc::new(|_| {}),
     );
-    s.configure(
-        &json!({ "signaling": [{ "kind": "relay", "url": format!("ws://127.0.0.1:{port}") }] })
-            .to_string(),
-        None,
-    );
+    let signaling: Vec<_> = ports
+        .iter()
+        .map(|port| json!({ "kind": "relay", "url": format!("ws://127.0.0.1:{port}") }))
+        .collect();
+    s.configure(&json!({ "signaling": signaling }).to_string(), None);
     (s, inbox)
+}
+
+#[test]
+fn a_live_relay_shutdown_preserves_delivery_via_the_other_relay() {
+    let (primary, primary_port) = start_relay();
+    let (_alternative, alternative_port) = start_relay();
+    let (sender, _) = install_on(&[primary_port, alternative_port]);
+    let (witness, primary_inbox) = install(primary_port);
+    let (alternative_witness, alternative_inbox) = install(alternative_port);
+    let (recipient, inbox) = install_on(&[primary_port, alternative_port]);
+    let mailbox = "failover-test-box";
+    witness.subscribe(mailbox);
+    alternative_witness.subscribe(mailbox);
+    recipient.subscribe(mailbox);
+    let mut rng = SeededEntropy::new("native-signaling-relay-shutdown");
+    let sender_identity = Identity::generate(&mut rng).unwrap();
+    let recipient_identity = Identity::generate(&mut rng).unwrap();
+    let mut blob = |step: &str| {
+        seal(
+            &sender_identity,
+            &recipient_identity.uid().unwrap(),
+            &recipient_identity.dh_public(),
+            &json!({ "step": step }),
+            &mut rng,
+        )
+        .unwrap()
+        .encode()
+    };
+    let before = blob("before shutdown");
+    let received = |inbox: &Inbox, blob: &str| {
+        inbox
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, b)| m == mailbox && b == blob)
+    };
+    // Each witness can observe traffic from only one relay.
+    wait("delivery through both relays", || {
+        if received(&primary_inbox, &before) && received(&alternative_inbox, &before) {
+            return true;
+        }
+        sender.put(mailbox, &before, PutKind::Msg, 60);
+        false
+    });
+    drop(primary);
+    wait("the primary-only client to go offline", || {
+        !witness.online()
+    });
+    let after = blob("after shutdown");
+    assert!(sender.put(mailbox, &after, PutKind::Msg, 60));
+    wait("delivery through the surviving relay", || {
+        received(&inbox, &after)
+    });
+    assert!(sender.online());
+    assert!(recipient.online());
 }
 
 fn wait(what: &str, mut ok: impl FnMut() -> bool) {

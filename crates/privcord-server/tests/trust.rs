@@ -309,3 +309,95 @@ async fn the_apps_verifier_accepts_what_a_real_server_answers_over_http_and_refu
         r.stop().await;
     }
 }
+
+#[tokio::test]
+async fn pinned_node_capabilities_verify_across_two_independent_servers() {
+    use privcord_server::node::{inspect, SignedCapabilities};
+
+    let (a, _a_dir, _) = boot().await;
+    let b_dir = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.server.listen = "127.0.0.1:0".into();
+    cfg.server.data_dir = b_dir.path().into();
+    cfg.server.access_tokens = vec!["fixture-token".into()];
+    cfg.relay.enabled = true;
+    cfg.relay.store_and_forward = true;
+    cfg.turn.enabled = false;
+    let b = start(cfg).await.unwrap();
+    let (key_a, _) = identity(&a).await;
+    let (key_b, _) = identity(&b).await;
+    assert_ne!(key_a, key_b);
+
+    let first = inspect(&format!("http://{}", a.addr), &key_a)
+        .await
+        .unwrap();
+    let second = inspect(&format!("http://{}", b.addr), &key_b)
+        .await
+        .unwrap();
+    assert!(first.capabilities.relay && !first.capabilities.mailbox);
+    assert!(second.capabilities.relay && second.capabilities.mailbox);
+    assert!(second.capabilities.requires_token && !second.capabilities.turn);
+    let base = format!("http://{}", b.addr);
+    let pin = key_b.to_ascii_uppercase();
+    let cli = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_privcord-server"))
+            .args(["inspect-node", &base, "--key", &pin])
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let cli_reply: SignedCapabilities = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(cli_reply.capabilities, second.capabilities);
+    assert_ne!(first.nonce, second.nonce);
+    assert!(inspect(&format!("http://{}", b.addr), &key_a)
+        .await
+        .is_err());
+
+    let nonce = "0123456789abcdef";
+    let path = format!("/identity/capabilities?nonce={nonce}");
+    let (status, body) = http(b.addr, "GET", &path, None, None).await;
+    assert_eq!(status, 200);
+    assert!(!body.to_string().contains("fixture-token"));
+    let signed: SignedCapabilities = serde_json::from_value(body).unwrap();
+    assert!(signed.verify(&key_b, nonce));
+    assert!(!signed.verify_for_network(&key_b, nonce, Some("orchard")));
+    assert!(
+        !privcord_crypto::server_identity::verify_private_capabilities(
+            &key_b,
+            nonce,
+            "orchard",
+            &serde_json::to_string(&signed).unwrap(),
+        )
+    );
+    let app_verify = |reply: &SignedCapabilities| {
+        privcord_crypto::server_identity::verify_capabilities(
+            &key_b,
+            nonce,
+            &serde_json::to_string(reply).unwrap(),
+        )
+    };
+    assert!(app_verify(&signed));
+    assert!(!signed.verify(&key_b, "fedcba9876543210"));
+
+    let mut modified = signed.clone();
+    modified.capabilities.turn = !modified.capabilities.turn;
+    assert!(!modified.verify(&key_b, nonce));
+    assert!(!app_verify(&modified));
+    modified = signed.clone();
+    modified.version += 1;
+    assert!(!modified.verify(&key_b, nonce));
+    let (status, _) = http(b.addr, "GET", "/identity/capabilities?nonce=no", None, None).await;
+    assert_eq!(status, 400);
+    let (status, about) = http(b.addr, "GET", "/.well-known/privcord-server", None, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(about["relay"]["store_and_forward"], true);
+
+    a.stop().await;
+    b.stop().await;
+}

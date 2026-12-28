@@ -100,6 +100,7 @@ pub fn read_bundle(data: &Value) -> Option<(String, LegacyBundle)> {
             deleted: m.get("deleted").and_then(Value::as_bool).unwrap_or(false),
             reactions: reactions_from(m.get("reactions")),
             pending,
+            delivery_expires_at_ms: m.get("deliveryExpiresAt").and_then(Value::as_i64),
         });
     }
     Some((owner, bundle))

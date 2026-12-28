@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_NETWORK_CONFIG,
+  allowsAutomaticBluetooth,
+  allowsBluetoothTransport,
+  allowsInternetTransport,
   classifyPath,
   decodeBlob,
   validateBlob,
@@ -13,6 +16,7 @@ import {
   mailboxFor,
   open,
   parseNetworkConfig,
+  serializeNetworkConfig,
   seal,
   SecureChannel,
   selectedPairFromStats,
@@ -180,8 +184,40 @@ describe('network config', () => {
     expect(iceServersFor(c)).toEqual([]);
   });
 
-  it('falls back to defaults on garbage', () => {
-    expect(parseNetworkConfig('{nope')).toEqual(DEFAULT_NETWORK_CONFIG);
+  it('uses defaults for fresh installs and blocks internet on unreadable or unknown saved policy', () => {
+    expect(parseNetworkConfig(null)).toEqual(DEFAULT_NETWORK_CONFIG);
+    for (const raw of ['', '{nope', 'null', '[]', '{"transportMode":"PRIVATE_FUTURE"}', '{"transportMode":null}']) {
+      const config = parseNetworkConfig(raw);
+      expect(config).toMatchObject({ transportMode: 'BLUETOOTH_ONLY', bluetooth: false });
+      expect(iceServersFor(config)).toEqual([]);
+    }
+  });
+
+  it('blocks unscoped routes and strips copied public settings in private network mode', () => {
+    const input = { ...DEFAULT_NETWORK_CONFIG, transportMode: 'PRIVATE_NETWORK' as const,
+      turn: [{ urls: ['turn:public.example'], username: 'u', credential: 'p' }], torMode: true };
+    const wire = JSON.parse(serializeNetworkConfig(input));
+    expect(wire).toMatchObject({
+      transportMode: 'BLUETOOTH_ONLY', transportPolicy: { version: 1, mode: 'PRIVATE_NETWORK' },
+      stun: [], turn: [], signaling: [], bluetooth: false, builtinTurn: false, storeForward: false,
+    });
+    expect(wire).not.toHaveProperty('torMode');
+    const config = parseNetworkConfig(JSON.stringify({ ...input, transportPolicy: wire.transportPolicy }));
+    expect(config).toEqual(parseNetworkConfig(JSON.stringify(wire)));
+    expect(config.transportMode).toBe('PRIVATE_NETWORK');
+    expect(allowsInternetTransport(config.transportMode)).toBe(false);
+    expect(allowsBluetoothTransport(config.transportMode)).toBe(false);
+    expect(allowsAutomaticBluetooth(config.transportMode)).toBe(false);
+    expect(iceServersFor(config, input.turn[0])).toEqual([]);
+  });
+
+  it('writes a restrictive legacy transport mode alongside versioned offline settings', () => {
+    const raw = serializeNetworkConfig({ ...DEFAULT_NETWORK_CONFIG, transportMode: 'OFFLINE_ONLY' });
+    const payload = JSON.parse(raw);
+    expect(payload.transportMode).toBe('BLUETOOTH_ONLY');
+    expect(parseNetworkConfig(raw).transportMode).toBe('OFFLINE_ONLY');
+    payload.transportPolicy.version = 2;
+    expect(parseNetworkConfig(JSON.stringify(payload))).toMatchObject({ transportMode: 'BLUETOOTH_ONLY', bluetooth: false });
   });
 });
 

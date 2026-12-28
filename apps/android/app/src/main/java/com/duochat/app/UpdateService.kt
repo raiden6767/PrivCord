@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
  * coroutine in the screen was stopped by Android within seconds). Progress goes to [UpdateSignal] (the screen) and to
  * a notification; when the installer needs the person's confirmation, [InstallResultReceiver] posts a tap-to-install one.
  */
-class UpdateService : Service() {
+open class UpdateService : Service() {
     // Lifecycle events and screen state share the main thread. AppUpdater moves network I/O to IO.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var running = false
@@ -66,7 +66,7 @@ class UpdateService : Service() {
             // A dropped connection (the phone changed network, or the system cut the socket) starts the download again.
             var result: Result<Unit> = Result.failure(IllegalStateException("The update failed."))
             for (attempt in 1..3) {
-                result = AppUpdater.install(applicationContext, info) { p ->
+                result = download(info) { p ->
                     if (p != last) {
                         last = p
                         launch {
@@ -98,6 +98,9 @@ class UpdateService : Service() {
         }
         return START_NOT_STICKY
     }
+
+    internal open suspend fun download(info: UpdateInfo, progress: (Int) -> Unit): Result<Unit> =
+        AppUpdater.install(applicationContext, info, progress)
 
     /** Android 15 stops a "data sync" service after six hours a day and expects it to stop itself when told. */
     override fun onTimeout(startId: Int, fgsType: Int) {

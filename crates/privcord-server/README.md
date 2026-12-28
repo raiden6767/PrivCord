@@ -335,8 +335,10 @@ revocations it has itself signed.
 * The trust list is in `data/trust.json`. `tests/trust.rs` runs four servers against each other: fingerprint required, vouch,
   refresh, fake server unknown, revocation, imposter at a trusted address.
 
-Not done yet: the apps do not check a server's key when you add it with "Use my server" (they should pin it and warn if it
-changes), and no traffic between servers uses this yet (the tunnel and federation will).
+Android and desktop pin the server's key in **Use my server** and warn if it changes. To provision an independently trusted
+key before first contact, run `privcord-server inspect-node https://relay.example.org --key "$PINNED_SERVER_KEY" --bootstrap-link`
+and give the resulting link to your users through a trusted channel. Federation remains separate from client discovery.
+See the [distributed network guide](../../docs/DISTRIBUTED_NETWORK.md).
 
 ## Backup, restore, and moving to another server
 

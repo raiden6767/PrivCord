@@ -7,9 +7,10 @@
 //! * it does not create a runtime per call: the engine owns its thread, calls here only wait for its answer;
 //! * adapters (secure storage, transport, notifications) are implemented by the platform and passed in as callbacks.
 //!
-//! One thing does cross the boundary on purpose: the identity's private scalars go *into* the platform's
+//! The PrivCord identity's private scalars go *into* the platform's
 //! `SecureStoreCallbacks` (Android Keystore, Windows Credential Manager, ...) to be stored, and come back from it when
-//! the identity is loaded. They never go to UI code, and the callback trait is the only place they appear.
+//! the identity is loaded. The BitChat key callback separately supplies BitChat key material to Rust. Keep both
+//! callbacks within platform key storage code.
 
 use privcord_crypto::rng::OsEntropy;
 use privcord_domain::{
@@ -31,6 +32,16 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
+
+mod bitchat;
+mod private_profile;
+pub use bitchat::{
+    bitchat_gatt_frames, BitChatDeliveryReceipt, BitChatDirectedPacket, BitChatKeyCallbacks,
+    BitChatNearbyMessage, BitChatNearbyPeer, BitChatPublicMessage, BitChatSession,
+};
+pub use private_profile::{
+    PrivateProfileProof, PrivateProfileSecureStoreCallbacks, PrivateRelayCallbacks,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -107,6 +118,12 @@ pub enum FfiError {
     BackupUnreadable,
     #[error("backup belongs to someone else")]
     BackupNotYours,
+    #[error("backup incomplete")]
+    BackupIncomplete,
+    #[error(
+        "The outgoing queue is full. Let pending messages deliver, or cancel some before sending."
+    )]
+    OutboxFull,
 }
 
 impl From<ErrorCode> for FfiError {
@@ -129,6 +146,7 @@ impl From<ErrorCode> for FfiError {
             ErrorCode::Crypto => Self::Crypto,
             ErrorCode::ShuttingDown => Self::ShuttingDown,
             ErrorCode::Busy => Self::Busy,
+            ErrorCode::OutboxFull => Self::OutboxFull,
             ErrorCode::NoSuchGroup => Self::NoSuchGroup,
             ErrorCode::GroupRefused => Self::GroupRefused,
             ErrorCode::GroupFull => Self::GroupFull,
@@ -146,6 +164,7 @@ impl From<ErrorCode> for FfiError {
             ErrorCode::WeakPassphrase => Self::WeakPassphrase,
             ErrorCode::BackupUnreadable => Self::BackupUnreadable,
             ErrorCode::BackupNotYours => Self::BackupNotYours,
+            ErrorCode::BackupIncomplete => Self::BackupIncomplete,
         }
     }
 }
@@ -545,6 +564,8 @@ pub enum Delivery {
     Delivered,
     Read,
     Failed,
+    Expired,
+    Cancelled,
 }
 
 impl From<DeliveryState> for Delivery {
@@ -555,6 +576,8 @@ impl From<DeliveryState> for Delivery {
             DeliveryState::Delivered => Self::Delivered,
             DeliveryState::Read => Self::Read,
             DeliveryState::Failed => Self::Failed,
+            DeliveryState::Expired => Self::Expired,
+            DeliveryState::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -749,6 +772,10 @@ pub struct DeviceDto {
     pub last_seen: Option<i64>,
     /// Whether both devices reported the same durably applied chat history, if checked.
     pub sync_confirmed: Option<bool>,
+    pub media_sync_enabled: Option<bool>,
+    pub media_pending_files: Option<i64>,
+    pub media_pending_bytes: Option<i64>,
+    pub media_reported_at: Option<i64>,
     /// Not heard from for 90 days: offer "Remove or reconnect".
     pub stale: bool,
     /// A removal was asked for: when it takes effect (milliseconds), unless taken back.
@@ -1180,6 +1207,8 @@ pub struct PrivcordEngine {
     events: Mutex<EventStream>,
     /// The game-channel sender slot shared with the transport adapter.
     game: Arc<Mutex<Option<Arc<dyn GameTransportCallbacks>>>>,
+    /// Kept until this handle releases its database, including after shutdown.
+    private_profile: Option<Arc<private_profile::ProfileSecrets>>,
 }
 
 impl std::fmt::Debug for PrivcordEngine {
@@ -1213,12 +1242,43 @@ impl PrivcordEngine {
             notifier: Arc::new(NotifierAdapter(notifier)),
             entropy: Box::new(OsEntropy),
         };
-        let (handle, events) = EngineHandle::start_with_context(ports, &context)?;
-        Ok(Arc::new(Self {
-            handle,
-            events: Mutex::new(events),
-            game,
-        }))
+        Self::start_with_ports(ports, &context, game, None)
+    }
+
+    /// Open the database and identity of a provisioned private profile for
+    /// offline use. The namespace comes from server_verify_private_profile.
+    #[uniffi::constructor]
+    pub fn start_offline_private_profile(
+        data_dir: String,
+        namespace: String,
+        secure: Arc<dyn PrivateProfileSecureStoreCallbacks>,
+    ) -> Result<Arc<Self>, FfiError> {
+        private_profile::start(
+            std::path::Path::new(&data_dir),
+            namespace,
+            secure,
+            None,
+            None,
+        )
+    }
+
+    /// Resume the same isolated profile with a host-owned private relay. The host
+    /// must verify the anchor and each relay before adding its membership token.
+    #[uniffi::constructor]
+    pub fn start_private_relay_profile(
+        data_dir: String,
+        proof: PrivateProfileProof,
+        secure: Arc<dyn PrivateProfileSecureStoreCallbacks>,
+        relay: Arc<dyn PrivateRelayCallbacks>,
+        notifier: Arc<dyn NotifierCallbacks>,
+    ) -> Result<Arc<Self>, FfiError> {
+        private_profile::start(
+            std::path::Path::new(&data_dir),
+            proof.namespace()?,
+            secure,
+            Some(relay),
+            Some(Arc::new(NotifierAdapter(notifier))),
+        )
     }
 
     /// Make a new identity. Returns the 12 recovery words, once. Show them, make the person save them, then drop them.
@@ -1495,6 +1555,7 @@ impl PrivcordEngine {
 
     /// Join a public channel; returns its normalised name.
     pub fn join_channel(&self, name: String) -> Result<String, FfiError> {
+        self.require_public_engine()?;
         Ok(pollster::block_on(
             self.handle.channel(ChannelOp::Join(name)),
         )?)
@@ -1507,6 +1568,7 @@ impl PrivcordEngine {
 
     /// Write to a joined channel (flooded over the Bluetooth mesh). Returns the message id.
     pub fn send_channel_message(&self, name: String, text: String) -> Result<String, FfiError> {
+        self.require_public_engine()?;
         Ok(pollster::block_on(
             self.handle.channel(ChannelOp::Send { name, text }),
         )?)
@@ -1514,15 +1576,18 @@ impl PrivcordEngine {
 
     /// A Bluetooth mesh neighbour appeared.
     pub fn mesh_link_up(&self, link: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.mesh_link(link, true)?)
     }
 
     pub fn mesh_link_down(&self, link: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.mesh_link(link, false)?)
     }
 
     /// A mesh packet arrived from a neighbour.
     pub fn mesh_frame(&self, link: String, frame: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.mesh_frame(link, frame)?)
     }
 
@@ -1596,6 +1661,24 @@ impl PrivcordEngine {
 
     /// The signaling service delivered a blob on a mailbox we listen on.
     pub fn signal_blob(&self, mailbox: String, blob: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
+        Ok(self.handle.signal_blob(mailbox, blob)?)
+    }
+
+    /// Deliver from a current private relay connection to its matching profile.
+    pub fn private_relay_blob(
+        &self,
+        namespace: String,
+        mailbox: String,
+        blob: String,
+    ) -> Result<(), FfiError> {
+        if !self
+            .private_profile
+            .as_ref()
+            .is_some_and(|profile| profile.relay_enabled && profile.namespace == namespace)
+        {
+            return Err(FfiError::InvalidArgument);
+        }
         Ok(self.handle.signal_blob(mailbox, blob)?)
     }
 
@@ -1633,6 +1716,7 @@ impl PrivcordEngine {
         kind: SignalKindDto,
         sdp: Option<String>,
     ) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         let message = match (kind, sdp) {
             (SignalKindDto::Ready, _) => privcord_engine::SignalMessage::Ready,
             (SignalKindDto::Offer, Some(s)) => privcord_engine::SignalMessage::Offer(s),
@@ -2061,6 +2145,7 @@ impl PrivcordEngine {
 
     /// The platform's link to `peer` is up, protected the way `kind` says.
     pub fn link_up(&self, peer: String, path: PathKind, kind: LinkKind) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         let security = match kind {
             LinkKind::Encrypted => LinkSecurity::TransportEncrypted,
             LinkKind::Open => LinkSecurity::EngineEncrypted,
@@ -2074,11 +2159,13 @@ impl PrivcordEngine {
     }
 
     pub fn link_down(&self, peer: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.link_down(&user(&peer)?)?)
     }
 
     /// A frame arrived from `peer`.
     pub fn frame_received(&self, peer: String, frame: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.frame_received(&user(&peer)?, frame)?)
     }
 
@@ -2088,6 +2175,7 @@ impl PrivcordEngine {
         &self,
         callbacks: Arc<dyn GameTransportCallbacks>,
     ) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         *self
             .game
             .lock()
@@ -2097,6 +2185,7 @@ impl PrivcordEngine {
 
     /// Ask for linked play with `peer`: binary game channels on the live link.
     pub fn open_game(&self, peer: String) -> Result<GameOpenActionDto, FfiError> {
+        self.require_public_engine()?;
         Ok(GameOpenActionDto::from(pollster::block_on(
             self.handle.open_game(&user(&peer)?),
         )?))
@@ -2104,6 +2193,7 @@ impl PrivcordEngine {
 
     /// Stop wanting linked play with `peer`.
     pub fn close_game(&self, peer: String) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.close_game(&user(&peer)?)?)
     }
 
@@ -2111,6 +2201,7 @@ impl PrivcordEngine {
     /// `reliable` selects. Fire and forget like inbound frames: `Busy` means
     /// the frame was not taken (and not sealed, so no counter was consumed).
     pub fn send_game(&self, peer: String, reliable: bool, bytes: Vec<u8>) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.send_game(&user(&peer)?, reliable, bytes)?)
     }
 
@@ -2123,6 +2214,7 @@ impl PrivcordEngine {
         reliable: bool,
         bytes: Vec<u8>,
     ) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self
             .handle
             .game_bytes_received(&user(&peer)?, reliable, bytes)?)
@@ -2130,6 +2222,7 @@ impl PrivcordEngine {
 
     /// One of `peer`'s game channels opened or closed.
     pub fn game_channel(&self, peer: String, reliable: bool, open: bool) -> Result<(), FfiError> {
+        self.require_public_engine()?;
         Ok(self.handle.game_channel(&user(&peer)?, reliable, open)?)
     }
 
@@ -2220,6 +2313,30 @@ impl PrivcordEngine {
     /// Stop the engine and wait for it to finish. Safe to call more than once.
     pub fn shutdown(&self) -> Result<(), FfiError> {
         Ok(pollster::block_on(self.handle.shutdown())?)
+    }
+}
+
+impl PrivcordEngine {
+    fn require_public_engine(&self) -> Result<(), FfiError> {
+        if self.private_profile.is_some() {
+            return Err(FfiError::InvalidArgument);
+        }
+        Ok(())
+    }
+
+    fn start_with_ports(
+        ports: Ports,
+        context: &str,
+        game: Arc<Mutex<Option<Arc<dyn GameTransportCallbacks>>>>,
+        private_profile: Option<Arc<private_profile::ProfileSecrets>>,
+    ) -> Result<Arc<Self>, FfiError> {
+        let (handle, events) = EngineHandle::start_with_context(ports, context)?;
+        Ok(Arc::new(Self {
+            handle,
+            events: Mutex::new(events),
+            game,
+            private_profile,
+        }))
     }
 }
 
@@ -2705,6 +2822,10 @@ fn snapshot_dto(s: privcord_engine::Snapshot) -> SnapshotDto {
                 this_device: d.this_device,
                 last_seen: d.last_seen,
                 sync_confirmed: d.sync_confirmed,
+                media_sync_enabled: d.media_sync_enabled,
+                media_pending_files: d.media_pending_files,
+                media_pending_bytes: d.media_pending_bytes,
+                media_reported_at: d.media_reported_at,
                 stale: d.stale,
                 removal_at: d.removal_at,
             })
@@ -2769,6 +2890,34 @@ pub fn server_fingerprint(key: String) -> String {
 #[uniffi::export]
 pub fn server_verify_proof(key: String, nonce: String, sig: String) -> bool {
     privcord_crypto::server_identity::verify_proof(&key, &nonce, &sig)
+}
+
+/// Checks the server's signed capability response against the current challenge.
+#[uniffi::export]
+pub fn server_verify_capabilities(key: String, nonce: String, proof: String) -> bool {
+    privcord_crypto::server_identity::verify_capabilities(&key, &nonce, &proof)
+}
+
+/// Checks a private relay's signed proof against the expected network and pinned key.
+#[uniffi::export]
+pub fn server_verify_private_capabilities(
+    key: String,
+    nonce: String,
+    network: String,
+    proof: String,
+) -> bool {
+    privcord_crypto::server_identity::verify_private_capabilities(&key, &nonce, &network, &proof)
+}
+
+/// Verifies private provisioning and returns its stable local profile namespace.
+#[uniffi::export]
+pub fn server_verify_private_profile(
+    key: String,
+    nonce: String,
+    network: String,
+    proof: String,
+) -> Option<String> {
+    privcord_crypto::server_identity::verify_private_profile(&key, &nonce, &network, &proof)
 }
 
 /// Version of the Rust core inside this build.

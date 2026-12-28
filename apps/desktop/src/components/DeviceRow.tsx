@@ -56,6 +56,17 @@ export function DeviceRow({ device, engine, checkedAt }: { device: DeviceInfo; e
               : 'Waiting for sync confirmation. Open PrivCord on this device to check.'}
         </p>
       ) : null}
+      {!device.stale && !device.removalAt ? (
+        <p className="muted small device-row-note">
+          {device.mediaSyncEnabled === undefined
+            ? 'Media status has not been reported by this device yet.'
+            : !device.mediaSyncEnabled
+              ? 'File and voice message sync is off on this device.'
+              : device.mediaPendingFiles === 0
+                ? `No media is currently waiting on this device${device.mediaReportedAt ? ` · reported ${when(device.mediaReportedAt)}` : ''}.`
+              : `${device.mediaPendingFiles ?? 'Some'} media item${device.mediaPendingFiles === 1 ? '' : 's'} still waiting on this device${device.mediaPendingBytes ? ` · attachments total ${Math.ceil(device.mediaPendingBytes / 1_000_000)} MB` : ''}${device.mediaReportedAt ? ` · reported ${when(device.mediaReportedAt)}` : ''}.`}
+        </p>
+      ) : null}
       {device.removalAt ? (
         <div className="device-row-note">
           <span className="small">Will be removed {when(device.removalAt)}.</span>

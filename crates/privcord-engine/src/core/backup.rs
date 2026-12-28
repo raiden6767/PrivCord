@@ -39,6 +39,8 @@ fn delivery_str(d: DeliveryState) -> &'static str {
         DeliveryState::Delivered => "DELIVERED",
         DeliveryState::Read => "READ",
         DeliveryState::Failed => "FAILED",
+        DeliveryState::Expired => "EXPIRED",
+        DeliveryState::Cancelled => "CANCELLED",
     }
 }
 
@@ -79,7 +81,7 @@ impl Core {
     }
 
     /// One stored message in the backup format (also what the sync log carries).
-    pub(super) fn row_json(&self, m: &privcord_ports::StoredMessage) -> Value {
+    pub(super) fn row_json(&self, m: &privcord_ports::StoredMessage) -> Result<Value, ErrorCode> {
         let id = &m.message.message_id;
         let msg = &m.message;
         let mut o = Map::new();
@@ -90,10 +92,20 @@ impl Core {
         o.insert("clientCreatedAt".into(), json!(msg.client_created_at));
         // The file's details, its hash read a piece at a time: loading it whole gave nothing for a file over the
         // whole-read limit (256 MiB), which then went into sync and backups as a text message and was lost there.
-        let file = (msg.kind == MessageKind::File)
-            .then(|| self.ports.storage.file_info(id).ok().flatten())
-            .flatten()
-            .and_then(|f| Some((self.stored_hash(id, f.size)?, f)));
+        let file = if msg.kind == MessageKind::File && !self.deleted.contains(id) {
+            let info = self
+                .ports
+                .storage
+                .file_info(id)
+                .map_err(|_| ErrorCode::Storage)?
+                .ok_or(ErrorCode::BackupIncomplete)?;
+            let hash = self
+                .stored_hash(id, info.size)
+                .ok_or(ErrorCode::BackupIncomplete)?;
+            Some((hash, info))
+        } else {
+            None
+        };
         o.insert(
             "type".into(),
             json!(if file.is_some() { "file" } else { "text" }),
@@ -144,7 +156,15 @@ impl Core {
         if !pending.is_empty() {
             o.insert("recipients".into(), Value::Object(pending));
         }
-        Value::Object(o)
+        if let Some(deadline) = self
+            .outbox
+            .iter()
+            .find(|entry| &entry.message_id == id)
+            .and_then(|entry| entry.expires_at_ms)
+        {
+            o.insert("deliveryExpiresAt".into(), json!(deadline));
+        }
+        Ok(Value::Object(o))
     }
 
     /// A passphrase-protected copy of friends, groups, channels, muted people and messages.
@@ -171,21 +191,28 @@ impl Core {
         for m in newest {
             // Sized first, so a file that will not fit is never read (one can be 2 GB).
             let id = &m.message.message_id;
-            let Ok(Some(info)) = self.ports.storage.file_info(id) else {
-                continue;
-            };
+            let info = self
+                .ports
+                .storage
+                .file_info(id)
+                .map_err(|_| ErrorCode::Storage)?
+                .ok_or(ErrorCode::BackupIncomplete)?;
             let size = usize::try_from(info.size).unwrap_or(usize::MAX);
             if used.saturating_add(size) > BACKUP_FILE_BUDGET {
                 left_out += 1;
                 continue;
             }
-            if let Ok(Some(f)) = self.ports.storage.file(id) {
-                used += f.bytes.len();
-                files.insert(
-                    id.to_string(),
-                    json!(privcord_domain::codec::encode(&f.bytes)),
-                );
-            }
+            let f = self
+                .ports
+                .storage
+                .file(id)
+                .map_err(|_| ErrorCode::Storage)?
+                .ok_or(ErrorCode::BackupIncomplete)?;
+            used += f.bytes.len();
+            files.insert(
+                id.to_string(),
+                json!(privcord_domain::codec::encode(&f.bytes)),
+            );
         }
         if left_out > 0 {
             self.diag(
@@ -194,6 +221,10 @@ impl Core {
                 &left_out.to_string(),
             );
         }
+        let messages = rows
+            .iter()
+            .map(|row| self.row_json(row))
+            .collect::<Result<Vec<_>, _>>()?;
         let data = json!({
             "v": 1,
             "uid": uid,
@@ -202,7 +233,7 @@ impl Core {
             "groups": self.groups.as_ref().map(|g| g.export()).unwrap_or_default(),
             "channels": self.channels.keys().collect::<Vec<_>>(),
             "blocked": self.muted.iter().collect::<Vec<_>>(),
-            "messages": rows.iter().map(|r| self.row_json(r)).collect::<Vec<_>>(),
+            "messages": messages,
             "files": files,
             "legacyGroups": self.legacy_groups_json(),
         });

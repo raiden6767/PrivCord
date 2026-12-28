@@ -33,8 +33,12 @@ fn tail_key(id: &str) -> String {
 }
 
 impl Core {
-    pub(super) fn part_ids(&self) -> Vec<String> {
-        self.kv_json(KV_PARTS).unwrap_or_default()
+    pub(super) fn part_ids(&self) -> Option<Vec<String>> {
+        match self.ports.storage.kv(KV_PARTS) {
+            Ok(None) => Some(Vec::new()),
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).ok(),
+            Err(_) => None,
+        }
     }
 
     /// What is saved for `id`: (sha256, size, whole segments).
@@ -69,6 +73,14 @@ impl Core {
 
     /// Saves what a transfer has so far: the new whole segments and the tail, in one batch with the list of checkpoints.
     pub(super) fn save_partial(&mut self, peer: &UserId, id: &MessageId) {
+        let Some(mut ids) = self.part_ids() else {
+            self.diag(
+                "error",
+                "file resume index could not be read",
+                "checkpoint state was kept unchanged",
+            );
+            return;
+        };
         let Some(offer) = self.peers.get(peer).and_then(|p| p.files.active_offer(id)) else {
             return;
         };
@@ -89,7 +101,6 @@ impl Core {
                     .to_string()
                     .into_bytes(),
             }];
-            let mut ids = self.part_ids();
             ids.retain(|i| *i != key);
             ids.push(key);
             // The oldest checkpoints go first, but never one of a file still arriving: dropping its staged bytes would
@@ -171,7 +182,6 @@ impl Core {
                 .to_string()
                 .into_bytes(),
         });
-        let mut ids = self.part_ids();
         ids.retain(|i| *i != key);
         ids.push(key);
         while ids.len() > MAX_PARTS {
@@ -234,9 +244,16 @@ impl Core {
     /// on from its checkpoint is arriving again and keeps its bytes, however old the checkpoint is.
     pub(super) fn expire_partials(&mut self) {
         let now = self.now();
-        let old: Vec<String> = self
-            .part_ids()
-            .into_iter()
+        let Some(mut ids) = self.part_ids() else {
+            self.diag(
+                "error",
+                "file resume index could not be read",
+                "expired checkpoints were left untouched",
+            );
+            return;
+        };
+        let old: Vec<String> = ids
+            .iter()
             .filter(|id| {
                 self.kv_json::<Value>(&head_key(id))
                     .and_then(|h| h.get("at").and_then(Value::as_i64))
@@ -250,11 +267,11 @@ impl Core {
                         .any(|p| p.files.active_offer(&m).is_some())
                 })
             })
+            .cloned()
             .collect();
         if old.is_empty() {
             return;
         }
-        let mut ids = self.part_ids();
         let mut ops = Vec::new();
         for id in &old {
             ids.retain(|i| i != id);
@@ -301,7 +318,9 @@ impl Core {
     /// Forgets the checkpoint of a transfer that is over. The staged file itself is not touched: when the transfer
     /// succeeded it is about to become the stored file.
     pub(super) fn drop_partial(&mut self, id: &MessageId) {
-        let mut ids = self.part_ids();
+        let Some(mut ids) = self.part_ids() else {
+            return;
+        };
         if !ids.iter().any(|i| i == id.as_str()) {
             return;
         }
@@ -317,6 +336,7 @@ impl Core {
     /// Older checkpoints have no owner. Erase those conservatively on a wipe.
     pub(super) fn cancel_chat_transfers(&mut self, conv: &ConversationId) {
         let key = conv.storage_key();
+        let ids = self.part_ids();
         for (addr, p) in &mut self.peers {
             let person = Self::person_of(addr);
             for id in p.files.active_ids() {
@@ -328,7 +348,15 @@ impl Core {
                 }
             }
         }
-        for id in self.part_ids() {
+        let Some(ids) = ids else {
+            self.diag(
+                "error",
+                "file resume index could not be read",
+                "saved chat checkpoints were left untouched",
+            );
+            return;
+        };
+        for id in ids {
             let head = self.kv_json::<Value>(&head_key(&id));
             if head
                 .as_ref()
@@ -347,7 +375,20 @@ impl Core {
 
     /// Forgets every checkpoint (erasing messages or files, cancelling transfers).
     pub(super) fn drop_all_partials(&mut self) {
-        let ids = self.part_ids();
+        let Some(ids) = self.part_ids() else {
+            // This path is used by explicit erase operations. Remove every staged file even if the index is unreadable.
+            let _ = self.ports.storage.part_sweep(&[]);
+            let _ = self.ports.storage.apply(&[StorageOp::SetKv {
+                key: KV_PARTS.into(),
+                value: Vec::new(),
+            }]);
+            self.diag(
+                "error",
+                "file resume index could not be read",
+                "all staged pieces were removed during erase",
+            );
+            return;
+        };
         if ids.is_empty() {
             return;
         }

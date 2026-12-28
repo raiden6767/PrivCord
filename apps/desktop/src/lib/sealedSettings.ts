@@ -49,7 +49,9 @@ export async function loadSealedSettings(): Promise<void> {
     try {
       value = await shell<string | null>('settings_get', { name });
     } catch {
-      value = null;
+      // Keep the unreadable copy on disk. An empty network blob is a restrictive policy.
+      copy.set(name, name === 'network' ? '' : legacy);
+      continue;
     }
     if (value === null && legacy !== null) {
       value = legacy;

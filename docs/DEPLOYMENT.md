@@ -173,3 +173,18 @@ The development sandbox could not test these; do them before you call a build pr
 ## 7. What is *not* provided
 
 The project currently publishes Android, Windows, and Linux apps. Local erasure affects the device where you run it.
+
+## Cross-platform test prereleases
+
+Use the **Publish test prerelease** workflow to assemble packages from a single verified source commit. Create a lightweight tag named `test-<commit prefix>` at that commit. Supply run IDs for CI and Android Test builds. Add Linux desktop and Server binaries run IDs when available. An expanded prerelease must include every package already published with the same checksum. The workflow waits for in-progress inputs and requires each to succeed. Run Linux desktop against the test tag and leave server publishing disabled. The prerelease workflow checks the source commit and upstream checksums, creates a combined `SHA256SUMS`, and records `SOURCE_COMMIT` with the APKs, Windows installer, Linux packages, and server binaries. Android packaging signs with the test certificate when release credentials are unavailable. Windows test installers are unsigned.
+
+
+## PrivCord2 update channels
+
+The **Publish test prerelease** workflow advances the `Android-Test/android.json` manifest after publishing a verified test release. The two APK entries point to immutable `test-<commit>` release assets for ARM64 and ARMv7. Only APKs with the repository test certificate qualify for this feed. Re-publishing an older source release can add packages without rolling back the feed. To publish Android first, select **android_only** and supply the matching main CI and Android Test builds runs. This mode requires the Android unit tests and APK job and the Android emulator launch job to pass. A later full run can add the Windows and Linux packages to the same prerelease.
+
+An Android test build opts into this channel at build time when CI uses the repository test certificate. Install an update-enabled build once to migrate from older test APKs. Later checks run on foreground entry and about every six hours while open. The app verifies the APK checksum and Android confirms the install under its normal package-signature rules. Stable Android binaries use `Android/android.json` and the release certificate.
+
+Windows checks `PrivCord2/releases/download/Windows/latest.json`. Publishing that feed requires a Tauri private signing key that matches the application's configured update public key. Linux users install the published packages through their package manager.
+
+Updates contact GitHub. Private Network, Offline Only, Bluetooth Only, Tor, and Hide my IP pause public update checks and downloads.

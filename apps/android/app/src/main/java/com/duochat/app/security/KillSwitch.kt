@@ -2,7 +2,12 @@ package com.duochat.app.security
 
 import android.content.Context
 import com.duochat.app.data.local.DuoDatabase
+import com.duochat.app.rustcore.PrivateProfileCatalog
+import com.duochat.app.rustcore.PrivateProfileKeystore
+import com.duochat.app.rustcore.erasePrivateProfileDatabases
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -328,6 +333,10 @@ class AppWideHooks(
                 } catch (_: Exception) {
                     failures.add("local-crypto")
                 }
+                withContext(Dispatchers.IO) {
+                    if (!PrivateProfileCatalog.eraseAll(context)) failures.add("private relay credentials")
+                    if (!PrivateProfileKeystore.eraseAll(context)) failures.add("private identity and database keys")
+                }
                 if (failures.isEmpty()) {
                     KillSwitchStepResult(
                         stepId,
@@ -343,6 +352,9 @@ class AppWideHooks(
                 }
             }
             "database.erase" -> {
+                val profilesRemoved = withContext(Dispatchers.IO) {
+                    erasePrivateProfileDatabases(context.noBackupFilesDir.toPath())
+                }
                 try {
                     eraseDatabaseRows()
                     val database = databaseProvider()
@@ -355,12 +367,13 @@ class AppWideHooks(
                     context.cacheDir?.listFiles()?.forEach { file ->
                         if (file.isDirectory) file.deleteRecursively() else file.delete()
                     }
-                    KillSwitchStepResult(stepId, StepStatus.ERASED)
-                } catch (error: Exception) {
+                    if (profilesRemoved) KillSwitchStepResult(stepId, StepStatus.ERASED)
+                    else KillSwitchStepResult(stepId, StepStatus.FAILED, "Some private-profile database files could not be removed.")
+                } catch (_: Exception) {
                     KillSwitchStepResult(
                         stepId,
                         StepStatus.FAILED,
-                        "Database files could not be fully removed; rows were erased and a retry is attempted at restart.",
+                        "Some database files could not be removed. Run emergency erase again to retry.",
                     )
                 }
             }

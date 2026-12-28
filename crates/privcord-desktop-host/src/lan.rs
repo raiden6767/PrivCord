@@ -223,15 +223,18 @@ impl Lan {
 
     /// Sends one frame to a device we are connected to. `false` when there is no such connection (or it broke).
     pub fn send(&self, peer: &str, frame: &str) -> bool {
-        let Some(stream) = self.conns.lock().ok().and_then(|c| c.get(peer).cloned()) else {
-            return false;
-        };
+        self.send_if_connected(peer, frame).unwrap_or(false)
+    }
+
+    /// Distinguish an absent LAN route from a failed write on the current LAN session.
+    pub(crate) fn send_if_connected(&self, peer: &str, frame: &str) -> Option<bool> {
+        let stream = self.conns.lock().ok()?.get(peer)?.clone();
         if writeln!(&*stream, "{frame}").is_ok() {
-            return true;
+            return Some(true);
         }
         // The reader owns link-down reporting, including when a write wakes it by closing the socket.
         let _ = stream.shutdown(std::net::Shutdown::Both);
-        false
+        Some(false)
     }
 
     pub fn connected(&self, peer: &str) -> bool {

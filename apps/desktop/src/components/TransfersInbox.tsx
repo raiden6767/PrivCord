@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import type { ChatEngineApi } from '../lib/engineApi';
 import type { ChatState } from '../lib/chatTypes';
 
 type Transfer = { id: string; conversation: string; name: string; outgoing: boolean; state: string };
-const labels: Record<string, string> = { sending: 'Sending', receiving: 'Receiving', waiting: 'Waiting for a connection or another device', paused: 'Paused', wifi: 'Waiting for Wi-Fi', failed: 'Failed', complete: 'Complete' };
+const labels: Record<string, string> = { sending: 'Sending', receiving: 'Receiving', waiting: 'Waiting for a connection or another device', paused: 'Paused', wifi: 'Waiting for Wi-Fi', failed: 'Failed', expired: 'Expired', cancelled: 'Stopped', complete: 'Complete' };
 
 export function TransfersInbox({ engine, state, close, openChat }: {
   engine: ChatEngineApi; state: ChatState; close: () => void; openChat: (id: string) => void;
@@ -46,8 +46,8 @@ export function TransfersInbox({ engine, state, close, openChat }: {
       });
     }
   }
-  function act(file: Transfer) {
-    const action = file.state === 'failed' ? () => engine.retry(file.id) :
+  function act(file: Transfer, retryable: boolean) {
+    const action = retryable ? () => engine.retry(file.id) :
       () => engine.chatTool!(file.state === 'paused' ? 'resume' : 'pause', file.id);
     setBusy(file.id);
     setError('');
@@ -62,6 +62,7 @@ export function TransfersInbox({ engine, state, close, openChat }: {
       <ul className="host-list">
         {[...displayed.values()].sort((a, b) => Number(a.state === 'complete') - Number(b.state === 'complete')).map((file) => {
           const pct = progress.get(file.id);
+          const retryable = file.state === 'failed' || file.state === 'expired' || file.state === 'cancelled';
           return (
             <li key={file.id}>
               <div className="transfer-info">
@@ -73,8 +74,8 @@ export function TransfersInbox({ engine, state, close, openChat }: {
                 </div> : null}
               </div>
               {file.outgoing && file.state !== 'complete' && file.state !== 'wifi' ? (
-                <button type="button" className="button secondary small" disabled={busy !== null} onClick={() => act(file)}>
-                  {file.state === 'failed' ? 'Retry' : file.state === 'paused' ? 'Resume' : 'Pause'}
+                <button type="button" className="button secondary small" disabled={busy !== null} onClick={() => act(file, retryable)}>
+                  {retryable ? 'Retry' : file.state === 'paused' ? 'Resume' : 'Pause'}
                 </button>
               ) : null}
             </li>

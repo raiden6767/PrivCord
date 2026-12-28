@@ -40,7 +40,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.duochat.app"
+        applicationId = "com.duochat.app.privcord2"
         minSdk = 26
         // The TURN relay built into this release (empty: none). Set in CI from repository secrets; see docs/turn-server/README.md.
         buildConfigString("PRIVCORD_TURN_URLS", System.getenv("PRIVCORD_TURN_URLS") ?: "")
@@ -50,6 +50,8 @@ android {
         // The automatic builds pass their run number, so every build is newer than the last (updates need that).
         versionCode = (project.findProperty("duochat.versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("duochat.versionName") as String?) ?: "0.1.0"
+        val testUpdates = releaseKeystore == null && project.findProperty("duochat.ciSign") == "true"
+        buildConfigField("boolean", "PRIVCORD_TEST_UPDATES", testUpdates.toString())
 
 
         buildConfigString("CONVERSATION_ID", setting("duochat.conversationId", "duo"))
@@ -166,9 +168,9 @@ dependencies {
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.fragment:fragment-ktx:1.9.1")
+    implementation("androidx.fragment:fragment-ktx:1.9.2")
     implementation("androidx.biometric:biometric:1.4.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
@@ -209,5 +211,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (the android.jar one is a stub); reads docs/ble-vectors.json.
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
 }

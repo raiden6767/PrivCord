@@ -59,6 +59,13 @@ object DuoNotifications {
         context.getSystemService(NotificationManager::class.java)?.cancel("event:$id", CHAT_NOTIFICATION_ID)
     }
 
+    @Synchronized
+    internal fun clearProfileNotices(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications.filter { it.tag != null && it.id == CHAT_NOTIFICATION_ID }
+            .forEach { manager.cancel(it.tag, it.id) }
+    }
+
     // When the phone catches up it hands over many messages at once: the first few make a sound, the rest arrive quietly.
     private val recentAlerts = ArrayDeque<Long>()
     private const val BURST_ALERTS = 3

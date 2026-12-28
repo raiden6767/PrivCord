@@ -2,6 +2,7 @@ package com.duochat.app.rustcore
 
 import com.duochat.app.data.NetworkConfig
 import com.duochat.app.data.SignalingConfig
+import com.duochat.app.data.TransportMode
 import com.duochat.app.signaling.FOREGROUND_PING_SECONDS
 import com.duochat.app.signaling.SignalingStatus
 import com.duochat.app.signaling.newSignalingClient
@@ -30,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * backoff, one copy of each blob, one answer per publish. This class only opens OkHttp WebSockets, tells Rust what happened
  * on them, and does what Rust asks (connect, send, close). OkHttp pings and closes a socket that stops answering by itself.
  */
-class RelaySockets(
+internal class RelaySockets(
     private val scope: CoroutineScope,
     private val network: () -> NetworkConfig,
     /** A blob arrived for a mailbox (still encoded): hand it to the engine. */
@@ -39,12 +40,16 @@ class RelaySockets(
     private val changed: () -> Unit,
     /** Seconds between pings, given how long no blob has arrived (see `pingSecondsFor`). */
     private val pingSeconds: (quietMs: Long) -> Int = { FOREGROUND_PING_SECONDS },
+    private val privateRelay: PrivateRelayConnection? = null,
 ) {
+    // A random mailbox starts the scoped socket before the private engine subscribes to its own.
+    private val privateProbeMailbox = privateRelay?.let { java.util.UUID.randomUUID().toString().replace("-", "") }
     /** The ping interval each open socket was started with (a socket keeps it for its whole life). */
     private val pingApplied = ConcurrentHashMap<String, Int>()
     @Volatile private var lastBlobAt = System.currentTimeMillis()
     @Volatile private var rust: SignalingClient? = null
     @Volatile private var http: OkHttpClient? = null
+    @Volatile private var privateTor: Boolean? = null
     private val sockets = ConcurrentHashMap<String, WebSocket>()
 
     /** Bumped each time a socket is opened or closed on purpose, so a late callback from an old socket is ignored. */
@@ -60,37 +65,60 @@ class RelaySockets(
 
     private fun now() = System.currentTimeMillis()
 
-    private fun configured(): Boolean =
-        network().transportMode != com.duochat.app.data.TransportMode.BLUETOOTH_ONLY && network().signaling.isNotEmpty()
+    private fun configured(cfg: NetworkConfig = network()): Boolean =
+        if (privateRelay != null) cfg.transportMode == TransportMode.PRIVATE_NETWORK
+        else cfg.transportMode.allowsInternet && cfg.signaling.isNotEmpty()
+
+    private fun privateRouteCurrent(): Boolean {
+        val cfg = network()
+        return !stopped && configured(cfg) && privateTor == cfg.torMode
+    }
 
     /** (Re)build the Rust client from the current settings and listen on every mailbox again. */
     @Synchronized
     private fun rebuild() {
-        closeEverything()
-        waiting.addAll(inFlight.values)
+        val cfg = network()
+        val privateNetwork = cfg.transportMode == TransportMode.PRIVATE_NETWORK
+        closeEverything(cancelSockets = privateNetwork)
+        if (privateNetwork != (privateRelay != null)) {
+            waiting.clear()
+        } else {
+            waiting.addAll(inFlight.values)
+        }
         inFlight.clear()
         setStatus(RelayStatus.IDLE)
-        if (!configured() || !networkUp) return
-        val cfg = network()
-        val nostr = cfg.signaling.filterIsInstance<SignalingConfig.Nostr>().flatMap { it.relays }
-        val relays = cfg.signaling.filterIsInstance<SignalingConfig.Relay>().map { it.url }
-        http = newSignalingClient(cfg.torMode)
+        if (!configured(cfg) || !configured() || !networkUp) return
+        val nostr = if (privateRelay == null) cfg.signaling.filterIsInstance<SignalingConfig.Nostr>().flatMap { it.relays }
+            else emptyList()
+        val relays = privateRelay?.let { listOf(it.socketUrl) }
+            ?: cfg.signaling.filterIsInstance<SignalingConfig.Relay>().map { it.url }
+        privateTor = privateRelay?.let { cfg.torMode }
+        http = privateRelay?.client(cfg.torMode) {
+            privateRouteCurrent() && privateTor == cfg.torMode
+        } ?: newSignalingClient(cfg.torMode)
         val client = SignalingClient(nostr, relays, true)
         rust = client
+        privateProbeMailbox?.let { apply(client, client.subscribe(it, now())) }
         for (m in mailboxes.toList()) apply(client, client.subscribe(m, now()))
     }
 
-    private fun closeEverything() {
+    private fun closeEverything(cancelSockets: Boolean = false) {
         ticker?.cancel()
         ticker = null
         tickAt = null
         val old = rust
         rust = null
-        if (old != null) runCatching { apply(old, old.stop()) }
+        privateTor = null
+        if (!cancelSockets && old != null) runCatching { apply(old, old.stop()) }
         for ((url, ws) in sockets.entries.toList()) {
             generation.getOrPut(url) { AtomicInteger() }.incrementAndGet()
             sockets.remove(url)
             runCatching { ws.cancel() }
+        }
+        if (privateRelay != null) {
+            http?.dispatcher?.cancelAll()
+            http?.connectionPool?.evictAll()
+            http = null
         }
         runCatching { old?.close() }
     }
@@ -175,6 +203,7 @@ class RelaySockets(
     /** Publish. `false` when there is nothing to publish through (so the engine can hand it to mutual friends instead). */
     @Synchronized
     fun put(mailbox: String, blob: String, live: Boolean, ttlSec: Int): Boolean {
+        if (!configured() || (privateRelay != null && !privateRouteCurrent())) return false
         val client = rust ?: return false
         if (waiting.size + inFlight.size >= MAX_PENDING) return false
         if (client.status() == RelayStatus.ERROR || client.status() == RelayStatus.IDLE) return false
@@ -197,7 +226,8 @@ class RelaySockets(
         if (!configured()) return "no relay configured"
         val client = rust ?: return "connection service starting"
         val open = client.openLinks()
-        val total = network().signaling.sumOf { if (it is SignalingConfig.Nostr) it.relays.size else 1 }
+        val total = if (privateRelay != null) 1
+            else network().signaling.sumOf { if (it is SignalingConfig.Nostr) it.relays.size else 1 }
         return "$open of $total relays connected"
     }
 
@@ -206,7 +236,7 @@ class RelaySockets(
     @Synchronized
     fun stop() {
         stopped = true
-        closeEverything()
+        closeEverything(cancelSockets = privateRelay != null)
         mailboxes.clear()
         waiting.clear()
         inFlight.clear()
@@ -243,13 +273,14 @@ class RelaySockets(
 
     /** Does what Rust asked for and passes on what it reported, until nothing more comes back. */
     private fun apply(client: SignalingClient, first: SignalingStep) {
+        if (privateRelay != null && (rust !== client || !privateRouteCurrent())) return
         val queue = ArrayDeque<SignalingStep>()
         queue.add(first)
         while (queue.isNotEmpty()) {
             val step = queue.removeFirst()
             for (n in step.news) {
                 when (n) {
-                    is SignalingNews.Blob -> if (rust === client) {
+                    is SignalingNews.Blob -> if (rust === client && n.mailbox != privateProbeMailbox) {
                         lastBlobAt = now()
                         deliver(n.mailbox, n.blob)
                     }
@@ -292,7 +323,10 @@ class RelaySockets(
             return
         }
         val gen = generation.getOrPut(url) { AtomicInteger() }.incrementAndGet()
-        val current = { generation[url]?.get() == gen && rust === client }
+        val current = {
+            generation[url]?.get() == gen && rust === client &&
+                if (privateRelay != null) privateRouteCurrent() else configured()
+        }
         val seconds = pingSeconds(now() - lastBlobAt)
         pingApplied[url] = seconds
         val ws = (http ?: return).newBuilder().pingInterval(seconds.toLong(), java.util.concurrent.TimeUnit.SECONDS).build().newWebSocket(
@@ -300,7 +334,10 @@ class RelaySockets(
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(this@RelaySockets) {
-                        if (!current()) return
+                        if (!current()) {
+                            webSocket.cancel()
+                            return
+                        }
                         sockets[url] = webSocket
                         apply(client, client.socketOpened(url, now()))
                         flush(client)

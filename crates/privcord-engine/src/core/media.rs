@@ -37,6 +37,34 @@ const ASK_LINK_AGAIN_MS: i64 = 30 * 60 * 1000;
 /// A file that is wanted is first given this long to arrive by itself (its pieces are usually already on their way): asking
 /// at once would make the other device put them up a second time.
 const FIRST_ASK_AFTER_MS: i64 = 5 * 60 * 1000;
+
+impl Core {
+    /// Do not turn a failed or corrupt state read into an empty queue that a later update overwrites.
+    fn media_json<T: serde::de::DeserializeOwned + Default>(&mut self, key: &str) -> Option<T> {
+        match self.ports.storage.kv(key) {
+            Ok(None) => Some(T::default()),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(value) => Some(value),
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "media state could not be read",
+                        "stored media state is invalid",
+                    );
+                    None
+                }
+            },
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media state could not be read",
+                    "storage read failed",
+                );
+                None
+            }
+        }
+    }
+}
 /// How long the pieces wait on the relay (its longest).
 const MEDIA_TTL_SEC: u32 = 7 * 24 * 3600;
 /// The largest piece sent over Bluetooth: after both encryption layers it stays well under the 64 KiB BLE message
@@ -52,6 +80,15 @@ pub(super) struct Wanted {
     reference: MediaRef,
     name: String,
     mime: String,
+}
+
+/// A device's media backlog, reported to other devices with sync hellos. This is distinct from the history cursor:
+/// matching history says nothing about whether attachments have finished arriving on this install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct MediaSyncReport {
+    pub(super) enabled: bool,
+    pub(super) pending_files: u32,
+    pub(super) pending_bytes: u64,
 }
 
 pub(super) struct MediaState {
@@ -97,6 +134,38 @@ impl Default for MediaState {
 }
 
 impl Core {
+    pub(super) fn local_media_sync_report(&self) -> Option<MediaSyncReport> {
+        let wanted: BTreeMap<String, Wanted> = match self.ports.storage.kv(KV_IN) {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).ok()?,
+            Ok(None) => BTreeMap::new(),
+            Err(_) => return None,
+        };
+        let pending: Vec<&Wanted> = wanted
+            .iter()
+            .filter(|(id, _)| {
+                !id.starts_with(super::snapshots::SNAP_PREFIX) && self.prefs.sync_media
+            })
+            .map(|(_, item)| item)
+            .collect();
+        let (big_files, big_bytes) = if self.prefs.sync_media {
+            self.big_media_pending_report()?
+        } else {
+            (0, 0)
+        };
+        Some(MediaSyncReport {
+            enabled: self.prefs.sync_media,
+            pending_files: u32::try_from(pending.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(big_files),
+            pending_bytes: pending
+                .iter()
+                .fold(0u64, |total, item| {
+                    total.saturating_add(item.reference.size)
+                })
+                .saturating_add(big_bytes),
+        })
+    }
+
     pub(super) fn set_media_sync_allowed(&mut self, allowed: bool) {
         if !allowed {
             for label in std::mem::take(&mut self.media.subscribed).into_keys() {
@@ -109,10 +178,30 @@ impl Core {
     }
 
     fn media_secret(&mut self) -> Option<Zeroizing<[u8; 32]>> {
-        if let Some(b) = self.ports.storage.kv(KV_SECRET).ok().flatten() {
-            if let Ok(a) = <[u8; 32]>::try_from(b.as_slice()) {
-                return Some(Zeroizing::new(a));
+        match self.ports.storage.kv(KV_SECRET) {
+            Ok(Some(bytes)) => {
+                let bytes = Zeroizing::new(bytes);
+                match <[u8; 32]>::try_from(bytes.as_slice()) {
+                    Ok(secret) => return Some(Zeroizing::new(secret)),
+                    Err(_) => {
+                        self.diag(
+                            "error",
+                            "media encryption key could not be read",
+                            "stored key is invalid; keeping it unchanged",
+                        );
+                        return None;
+                    }
+                }
             }
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media encryption key could not be read",
+                    "storage read failed; keeping the stored key unchanged",
+                );
+                return None;
+            }
+            Ok(None) => {}
         }
         let fresh: [u8; 32] = privcord_crypto::rng::random_array(&mut *self.ports.entropy).ok()?;
         self.ports
@@ -133,7 +222,9 @@ impl Core {
             return;
         }
         let gone: std::collections::HashSet<&str> = ids.iter().map(MessageId::as_str).collect();
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         let before = wanted.len();
         let dropped: Vec<(String, Wanted)> = {
             let keys: Vec<String> = wanted
@@ -181,16 +272,17 @@ impl Core {
         if wanted.len() != before {
             self.save_json(KV_IN, &wanted);
         }
-        self.load_big();
-        let mut big_changed = false;
-        for id in ids {
-            if self.media.big.forget(id.as_str()) {
-                big_changed = true;
-                let _ = self.ports.storage.part_drop(id);
+        if self.load_big() {
+            let mut big_changed = false;
+            for id in ids {
+                if self.media.big.forget(id.as_str()) {
+                    big_changed = true;
+                    let _ = self.ports.storage.part_drop(id);
+                }
             }
-        }
-        if big_changed {
-            self.save_big_pub();
+            if big_changed {
+                self.save_big_pub();
+            }
         }
     }
 
@@ -219,10 +311,12 @@ impl Core {
 
     /// Puts something on the list of what goes up to the relay (pieces are cut when it is its turn).
     pub(super) fn queue_upload(&mut self, id: &str) {
-        let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
+        let Some(mut out): Option<Vec<String>> = self.media_json(KV_OUT) else {
+            return;
+        };
         if !out.iter().any(|o| o == id) {
             out.push(id.to_owned());
-            self.save_json(KV_OUT, &out);
+            let _ = self.save_json(KV_OUT, &out);
         }
     }
 
@@ -231,7 +325,9 @@ impl Core {
         if !reference.plausible() {
             return;
         }
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         let id = format!("{}{short}", super::snapshots::SNAP_PREFIX);
         if wanted.contains_key(&id) {
             return;
@@ -244,7 +340,7 @@ impl Core {
                 mime: String::new(),
             },
         );
-        self.save_json(KV_IN, &wanted);
+        let _ = self.save_json(KV_IN, &wanted);
     }
 
     /// The reference for a file message this install holds the bytes of, when other devices of the account need it;
@@ -261,10 +357,12 @@ impl Core {
             return None;
         }
         let r = self.sealed_media(id)?.reference;
-        let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
+        let mut out: Vec<String> = self.media_json(KV_OUT)?;
         if !out.iter().any(|o| o == id.as_str()) {
             out.push(id.to_string());
-            self.save_json(KV_OUT, &out);
+            if !self.save_json(KV_OUT, &out) {
+                return None;
+            }
         }
         Some(r)
     }
@@ -294,7 +392,9 @@ impl Core {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         wanted.insert(
             id.to_string(),
             Wanted {
@@ -303,11 +403,11 @@ impl Core {
                 mime: privcord_domain::files::sanitize_mime(&text("mime")),
             },
         );
-        self.save_json(KV_IN, &wanted);
+        let _ = self.save_json(KV_IN, &wanted);
         self.diag("file", "a file from another device is wanted", "");
     }
 
-    pub(super) fn save_json<T: Serialize>(&mut self, key: &str, value: &T) {
+    pub(super) fn save_json<T: Serialize>(&mut self, key: &str, value: &T) -> bool {
         match serde_json::to_vec(value) {
             Ok(bytes) => {
                 if self
@@ -324,13 +424,18 @@ impl Core {
                         "media state could not be saved",
                         "storage write failed",
                     );
+                    return false;
                 }
+                true
             }
-            Err(_) => self.diag(
-                "error",
-                "media state could not be saved",
-                "state encoding failed",
-            ),
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media state could not be saved",
+                    "state encoding failed",
+                );
+                false
+            }
         }
     }
 
@@ -402,7 +507,28 @@ impl Core {
         }
         self.tick_big();
         let relay = self.ports.transport.signal_available();
-        let wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let wanted: BTreeMap<String, Wanted> = match self.ports.storage.kv(KV_IN) {
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(wanted) => wanted,
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "media download queue unreadable",
+                        "storage value is invalid",
+                    );
+                    return;
+                }
+            },
+            Ok(None) => BTreeMap::new(),
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "media download queue unavailable",
+                    "storage read failed",
+                );
+                return;
+            }
+        };
         let mut waiting: Vec<(i64, String)> = Vec::new();
         for (id, w) in &wanted {
             let snapshot = id.starts_with(super::snapshots::SNAP_PREFIX);
@@ -742,7 +868,9 @@ impl Core {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         wanted.insert(
             id.to_string(),
             Wanted {
@@ -751,7 +879,9 @@ impl Core {
                 mime: privcord_domain::files::sanitize_mime(&text("mime")),
             },
         );
-        self.save_json(KV_IN, &wanted);
+        if !self.save_json(KV_IN, &wanted) {
+            return;
+        }
         self.diag(
             "file",
             "a file from before this device was linked is on its way",
@@ -760,7 +890,9 @@ impl Core {
     }
 
     fn upload_one(&mut self, sync_media: bool) {
-        let mut out: Vec<String> = self.kv_json(KV_OUT).unwrap_or_default();
+        let Some(mut out): Option<Vec<String>> = self.media_json(KV_OUT) else {
+            return;
+        };
         let index = if sync_media {
             (!out.is_empty()).then_some(0)
         } else {
@@ -775,7 +907,7 @@ impl Core {
         };
         let done = |core: &mut Self, out: &mut Vec<String>| {
             out.remove(index);
-            core.save_json(KV_OUT, out);
+            let _ = core.save_json(KV_OUT, out);
         };
         let (Ok(mid), Some(device)) = (
             MessageId::new(id.as_str()),
@@ -788,7 +920,22 @@ impl Core {
         };
         // Gone since (deleted): nothing to send.
         let Some(sealed) = self.sealed_media(&mid) else {
-            done(self, &mut out);
+            // A deleted file can leave a stale queue item, but a read/key/crypto failure must
+            // not silently discard a still-present attachment. Keep uncertain sources queued.
+            let confirmed_missing = !id.starts_with(super::snapshots::SNAP_PREFIX)
+                && matches!(self.ports.storage.file_info(&mid), Ok(None));
+            if confirmed_missing {
+                done(self, &mut out);
+            } else {
+                if self.media.upload_trouble.insert(id.clone()) {
+                    self.diag(
+                        "file",
+                        "a queued file could not be read; will try again",
+                        "local file or encryption state is temporarily unavailable",
+                    );
+                }
+                self.requeue_last(&mut out, &id);
+            }
             return;
         };
         let Ok(mbox) = MediaBox::of(&sealed.reference) else {
@@ -840,7 +987,7 @@ impl Core {
         if out.len() > 1 && out.first().is_some_and(|f| f == id) {
             let first = out.remove(0);
             out.push(first);
-            self.save_json(KV_OUT, out);
+            let _ = self.save_json(KV_OUT, out);
         }
     }
 
@@ -1009,28 +1156,49 @@ impl Core {
             self.ports.transport.signal_unsubscribe(mailbox);
         }
         self.media.asked.retain(|(l, _), _| l != mailbox);
-        let mut wanted: BTreeMap<String, Wanted> = self.kv_json(KV_IN).unwrap_or_default();
+        let Some(mut wanted): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+            return;
+        };
         let Some(w) = wanted.remove(id.as_str()) else {
             return;
         };
-        self.clear_partial_media(mailbox, w.reference.chunks);
         let Some(bytes) = asm.finish() else {
             return;
         };
         if let Some(sh) = id.as_str().strip_prefix(super::snapshots::SNAP_PREFIX) {
-            self.save_json(KV_IN, &wanted);
             let sh = sh.to_owned();
-            self.snapshot_arrived(&sh, bytes);
+            if !self.snapshot_arrived(&sh, bytes) {
+                return;
+            }
+            // Applying the snapshot can add attachments to the same queue. Remove only
+            // the completed snapshot from the updated queue so those downloads survive.
+            let Some(mut current): Option<BTreeMap<String, Wanted>> = self.media_json(KV_IN) else {
+                return;
+            };
+            current.remove(id.as_str());
+            if !self.save_json(KV_IN, &current) {
+                return;
+            }
+            self.clear_partial_media(mailbox, w.reference.chunks);
             return;
         }
-        let stored = self.ports.storage.apply(&[StorageOp::PutFile(StoredFile {
-            message_id: id.clone(),
-            name: w.name,
-            mime: w.mime,
-            bytes,
-        })]);
+        let Ok(wanted_value) = serde_json::to_vec(&wanted) else {
+            return;
+        };
+        let stored = self.ports.storage.apply(&[
+            StorageOp::PutFile(StoredFile {
+                message_id: id.clone(),
+                name: w.name,
+                mime: w.mime,
+                bytes,
+            }),
+            StorageOp::SetKv {
+                key: KV_IN.into(),
+                value: wanted_value,
+            },
+        ]);
         if stored.is_ok() {
-            self.save_json(KV_IN, &wanted);
+            self.clear_partial_media(mailbox, w.reference.chunks);
             self.diag("file", "a file arrived from another device", "");
             self.hub.publish(EngineEvent::FileProgress {
                 message_id: id.clone(),

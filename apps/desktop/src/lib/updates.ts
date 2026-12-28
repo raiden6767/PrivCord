@@ -1,8 +1,9 @@
 /**
  * In-app updates (the Windows app only; a plain browser has nothing to update). The shell does the work: it reads the
  * signed `latest.json` of our release and checks the installer's signature. A check contacts GitHub directly, so it is
- * never made while Hide my IP or Tor mode is on.
+ * subject to the active transport policy.
  */
+import { allowsInternetTransport, type NetworkConfig } from '@duochat/protocol';
 import { isTauri } from '../config';
 import { loadNetworkConfig } from './network';
 
@@ -18,8 +19,8 @@ export function supportsInAppUpdates(): boolean {
   return isTauri() && /\bWindows\b/i.test(globalThis.navigator?.userAgent ?? '');
 }
 
-export function mayCheckForUpdates(network: { forceRelay: boolean; torMode?: boolean }): boolean {
-  return supportsInAppUpdates() && !network.forceRelay && !network.torMode;
+export function mayCheckForUpdates(network: Pick<NetworkConfig, 'forceRelay' | 'torMode' | 'transportMode'>): boolean {
+  return supportsInAppUpdates() && allowsInternetTransport(network.transportMode) && !network.forceRelay && !network.torMode;
 }
 
 let pendingCheck: Promise<FoundUpdate | null> | null = null;

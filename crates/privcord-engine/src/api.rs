@@ -277,6 +277,14 @@ pub struct DeviceView {
     pub last_seen: Option<i64>,
     /// Whether both devices reported the same durably applied chat history, if checked.
     pub sync_confirmed: Option<bool>,
+    /// Whether this install has media sync enabled, as last reported by that device.
+    pub media_sync_enabled: Option<bool>,
+    /// Number of media attachments this install still lacks, if its report is known.
+    pub media_pending_files: Option<i64>,
+    /// Total declared size of media attachments this install still lacks, in bytes (not remaining transfer bytes).
+    pub media_pending_bytes: Option<i64>,
+    /// When this install's media status report was received by this device (milliseconds).
+    pub media_reported_at: Option<i64>,
     /// Not heard from for 90 days: "Remove or reconnect".
     pub stale: bool,
     /// A removal was asked for: when it takes effect (milliseconds), unless taken back.

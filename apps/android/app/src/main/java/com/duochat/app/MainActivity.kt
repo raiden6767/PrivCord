@@ -40,11 +40,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.duochat.app.ble.AndroidBleEnvironment
 import com.duochat.app.ble.BleAvailability
 import com.duochat.app.ble.BlePermissions
 import com.duochat.app.data.EnginePhase
 import com.duochat.app.data.TransportMode
+import com.duochat.app.data.allowsMatrixConnection
 import com.duochat.app.ui.AddFriendScreen
 import com.duochat.app.ui.AppViewModel
 import com.duochat.app.ui.ChatScreen
@@ -108,11 +110,6 @@ class MainActivity : FragmentActivity() {
         chatModel.onScreenStarted()
     }
 
-    override fun onResume() {
-        super.onResume()
-        com.duochat.app.UpdateSignal.resumes.value++
-    }
-
     override fun onStop() {
         chatModel.onScreenStopped()
         super.onStop()
@@ -122,6 +119,7 @@ class MainActivity : FragmentActivity() {
 // Where the user is, as plain text so it survives process death and rotation:
 // "home", "add", "newgroup", "chat:<id>" (friend or group chat), "group:<groupId>" (details).
 private const val HOME = "home"
+private const val BITCHAT = "bitchat"
 private const val SHARE_CONSUMED = "share_consumed"
 
 @Composable
@@ -136,6 +134,7 @@ private fun RootScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
 
     var route by rememberSaveable { mutableStateOf(HOME) }
+    var bitChatPeer by rememberSaveable { mutableStateOf<String?>(null) }
     val creatingGroup by viewModel.creatingGroup.collectAsStateWithLifecycle()
     val createdGroup by viewModel.createdGroup.collectAsStateWithLifecycle()
     // A group made while the phone turned: its own screen's callback went to the old screen, so open the chat from here.
@@ -144,10 +143,32 @@ private fun RootScreen(viewModel: AppViewModel) {
         if (createdGroup != null) viewModel.createdGroupShown()
     }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var privateNetworksOpen by rememberSaveable { mutableStateOf(false) }
     var manualOpen by rememberSaveable { mutableStateOf(false) }
     var nukeOpen by rememberSaveable { mutableStateOf(false) }
     var panic by remember { mutableStateOf(false) }
     var channelsOpen by rememberSaveable { mutableStateOf(false) }
+    val canOpenBitChat = {
+        val current = viewModel.settings.value
+        route == BITCHAT && !viewModel.locked.value && !nukeOpen && current.bitChatEnabled &&
+            current.network.allowsPublicBitChat
+    }
+    val showSavedBitChat = settings.bitChatEnabled && !locked && !nukeOpen && settings.network.allowsPublicBitChat
+    val bitChatPeerRevision by com.duochat.app.rustcore.BitChatSavedPeers.revision.collectAsStateWithLifecycle()
+    val savedBitChatPeers by androidx.compose.runtime.produceState(emptyMap<String, String>(), bitChatPeerRevision, showSavedBitChat) {
+        value = if (showSavedBitChat) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.duochat.app.rustcore.BitChatSavedPeers(context.applicationContext).load()
+        } else emptyMap()
+    }
+    val bitChatRestriction = when {
+        !settings.network.bluetooth -> "Turn on Bluetooth in PrivCord’s connection settings."
+        settings.network.torMode -> "Nearby BitChat is unavailable while Tor mode is on."
+        !settings.network.transportMode.allowsPassiveBluetooth -> "This connection mode disables Nearby BitChat."
+        else -> null
+    }
+    LaunchedEffect(locked, nukeOpen, settings.bitChatEnabled) {
+        if ((locked || nukeOpen || !settings.bitChatEnabled) && route == BITCHAT) route = HOME
+    }
     var friendDialog by rememberSaveable { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -251,21 +272,32 @@ private fun RootScreen(viewModel: AppViewModel) {
     // alive in the background, so "opening" the app is only a resume), at most every six hours. Never while Hide my IP or Tor
     // is on; "Later" snoozes it for 3 days.
     var update by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.duochat.app.data.UpdateInfo?>(null) }
-    val resumes = com.duochat.app.UpdateSignal.resumes.value
-    LaunchedEffect(settings.updateChecks, settings.network.forceRelay, settings.network.torMode, resumes) {
-        val now = System.currentTimeMillis()
-        if (update == null && settings.updateChecks && com.duochat.app.data.AppUpdate.mayCheck(settings.network) &&
-            com.duochat.app.data.AppUpdate.dueForCheck(com.duochat.app.UpdateSignal.lastCheck, now)
-        ) {
-            // Only a finished look counts: a failed one (no network yet) or one cut short is tried again at the next resume.
-            com.duochat.app.AppUpdater.latest().onSuccess {
-                com.duochat.app.UpdateSignal.lastCheck = now
-                // "Later" puts off the build that was shown, not every build after it: a newer one is offered at once.
-                if (it != null && com.duochat.app.data.AppUpdate.shouldOffer(it, settings.updateSnoozedUntil, settings.updateSnoozedFor, now)) update = it
+    val updatesAllowed = com.duochat.app.data.AppUpdate.mayCheck(settings.network)
+    LaunchedEffect(settings.updateChecks, updatesAllowed, lifecycleOwner) {
+        if (!settings.updateChecks || !updatesAllowed) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                val lastCheck = com.duochat.app.UpdateSignal.lastCheck
+                val interval = com.duochat.app.data.AppUpdate.RECHECK_MS
+                if (!com.duochat.app.data.AppUpdate.dueForCheck(lastCheck, now)) {
+                    kotlinx.coroutines.delay((lastCheck + interval - now).coerceAtLeast(1_000L))
+                    continue
+                }
+                com.duochat.app.AppUpdater.latest(context).onSuccess { info ->
+                    com.duochat.app.UpdateSignal.lastCheck = now
+                    val current = viewModel.settings.value
+                    if (info != null && com.duochat.app.data.AppUpdate.shouldOffer(
+                            info, current.updateSnoozedUntil, current.updateSnoozedFor, now,
+                        )
+                    ) update = info
+                }
+                // Retry a failed request on the next resume, or after the regular interval.
+                kotlinx.coroutines.delay(interval)
             }
         }
     }
-    update?.let { info ->
+    update?.takeIf { updatesAllowed }?.let { info ->
         com.duochat.app.ui.UpdateDialog(info) {
             update = null
             viewModel.updateSettings {
@@ -360,6 +392,7 @@ private fun RootScreen(viewModel: AppViewModel) {
     }
     val back = { route = HOME }
 
+    val chatNetwork = rememberSaveable { mutableStateOf(com.duochat.app.ui.ChatNetwork.PRIVCORD) }
     val chatList: @Composable () -> Unit = {
         if (state != null && !locked) {
             HomeScreen(
@@ -378,6 +411,18 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onAddFriend = { route = "add" },
                 onNewGroup = { route = "newgroup" },
                 onChannels = { channelsOpen = true },
+                onNearbyBitChat = { bitChatPeer = null; route = BITCHAT },
+                bitChatPeers = if (showSavedBitChat) savedBitChatPeers else emptyMap(),
+                bitChatRestriction = bitChatRestriction,
+                matrixAllowed = settings.matrixEnabled && route == HOME && !settingsOpen && !privateNetworksOpen &&
+                    !nukeOpen && settings.network.allowsMatrixConnection(),
+                enabledNetworks = buildList {
+                    add(com.duochat.app.ui.ChatNetwork.PRIVCORD)
+                    if (settings.bitChatEnabled) add(com.duochat.app.ui.ChatNetwork.BITCHAT)
+                    if (settings.matrixEnabled) add(com.duochat.app.ui.ChatNetwork.MATRIX)
+                },
+                networkState = chatNetwork,
+                onOpenBitChatPeer = { bitChatPeer = it; route = BITCHAT },
                 onOpenSettings = { settingsOpen = true },
                 onClearNotice = viewModel::clearNotice,
                 onSearch = viewModel::search,
@@ -417,11 +462,13 @@ private fun RootScreen(viewModel: AppViewModel) {
             onSubmitLinkCode = viewModel::submitLinkCode,
             onCancelDeviceLink = viewModel::cancelDeviceLink,
             onDeviceLinked = viewModel::onDeviceLinked,
+            onPrivateNetworks = { privateNetworksOpen = true },
         )
 
         shown == "error" -> FatalScreen(
             message = state?.error ?: "The chat engine could not start.",
             onRetry = viewModel::startEngine,
+            onPrivateNetworks = { privateNetworksOpen = true },
         )
 
         // A screen on its way out can outlive its data (a chat removed, the engine restarting): draw nothing for it.
@@ -430,6 +477,18 @@ private fun RootScreen(viewModel: AppViewModel) {
         else -> {
             val openChatId = shown.takeIf { it.startsWith("chat:") }?.removePrefix("chat:")
             when {
+                shown == BITCHAT -> com.duochat.app.ui.BitChatScreen(
+                    allowed = canOpenBitChat,
+                    displayName = settings.displayName,
+                    initialPeer = bitChatPeer,
+                    restriction = bitChatRestriction,
+                    onOpenSettings = {
+                        route = HOME
+                        settingsOpen = true
+                    },
+                    onBack = back,
+                )
+
                 shown == "add" -> {
                     AddFriendScreen(
                         state = state,
@@ -523,8 +582,8 @@ private fun RootScreen(viewModel: AppViewModel) {
                                     onCancelAttach = viewModel::cancelAttach,
                                     onAttachErrorShown = viewModel::attachErrorShown,
                                     onConnectBluetooth = {
-                                        if (settings.network.transportMode == TransportMode.INTERNET_ONLY) {
-                                            bluetoothNotice("Connection mode is set to Internet only.")
+                                        if (!settings.network.transportMode.allowsBluetooth) {
+                                            bluetoothNotice("Bluetooth is disabled by the current connection settings.")
                                         } else if (pendingBluetoothChat == null) {
                                             if (AndroidBleEnvironment(context).availability() == BleAvailability.NEEDS_PERMISSION) {
                                                 pendingBluetoothChat = openChatId
@@ -551,10 +610,13 @@ private fun RootScreen(viewModel: AppViewModel) {
             if (channelsOpen) {
                 com.duochat.app.ui.ChannelsDialog(
                     channels = state.channels,
+                    locationChannelsAllowed = settings.network.transportMode != TransportMode.PRIVATE_NETWORK,
                     onJoin = viewModel::joinChannel,
                     onLeave = { id -> viewModel.leaveChannel(id); if (route == "chat:$id") route = HOME },
                     onOpen = { id -> route = "chat:$id" },
                     onDismiss = { channelsOpen = false },
+                    savedAreas = settings.savedLocationAreas,
+                    onToggleSavedArea = viewModel::toggleSavedLocationArea,
                 )
             }
 
@@ -587,6 +649,9 @@ private fun RootScreen(viewModel: AppViewModel) {
                     insight = viewModel::insight,
                     diagnosticsJson = viewModel::diagnosticsJson,
                     selfTestJson = viewModel::selfTestJson,
+                    privateNetworks = {
+                        com.duochat.app.ui.PrivateNetworksSection(viewModel) { route = HOME }
+                    },
                     phoneTestTools = {
                         com.duochat.app.ui.PhoneTestTools(state.contacts, viewModel::runPhoneDiagnostics)
                     },
@@ -631,6 +696,10 @@ private fun RootScreen(viewModel: AppViewModel) {
                     onAcceptOffer = viewModel::acceptManualOffer,
                 )
             }
+    }
+
+    if (privateNetworksOpen && !locked) {
+        com.duochat.app.ui.PrivateNetworksRecoveryDialog(viewModel) { privateNetworksOpen = false }
     }
 
     val crash by viewModel.crash.collectAsStateWithLifecycle()

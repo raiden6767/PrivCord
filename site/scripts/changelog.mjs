@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const OUT = new URL('../src/changelog.json', import.meta.url);
 const ROOT = new URL('../../', import.meta.url);
-const REQUIRE_NOTES_AFTER = 'e80e51e211b2071c5a18082858f3e54605c968b3';
+const REQUIRE_NOTES_AFTER = 'eeeeed7df6c7eaf34f74a8e03d562e7c95fc198c';
 const check = process.env.GITHUB_ACTIONS === 'true' || process.argv.includes('--check');
 // Existing notes can use a short commit ID. New commits can name a note with a Changelog-Note trailer.
 const notes = JSON.parse(readFileSync(new URL('./changelog-notes.json', import.meta.url), 'utf8'));

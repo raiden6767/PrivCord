@@ -11,6 +11,8 @@ pub const MAX_GROUP_MEMBERS: usize = 10;
 /// Largest file that can be sent in a direct chat (2 GB; kept under 2^31 so a size fits the apps' 32-bit integers). It travels in windows, each answered by the receiver, and a transfer that is
 /// cut off goes on from the last saved point.
 pub const MAX_FILE_BYTES: usize = 2_000_000_000;
+/// Combined logical size of committed attachments and reserved partial files on one device.
+pub const MAX_STORED_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// Largest file sent to a group: every member gets its own copy, so it stays small (50 MiB).
 pub const MAX_GROUP_FILE_BYTES: usize = 50 * 1024 * 1024;
 /// The largest file versions before windows could take: a receiver that does not answer is sent a file of this size or

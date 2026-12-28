@@ -11,6 +11,7 @@
 //! * statements are prepared and cached, and one connection is owned for the store's whole life.
 
 use privcord_domain::{
+    limits::MAX_STORED_FILE_BYTES,
     message::{ChatMessage, DeliveryState, MessageKind, ReplyRef, TransportKind},
     privacy::ContactTrust,
     ConversationId, GroupId, MessageId, UserId,
@@ -19,14 +20,44 @@ use privcord_ports::{
     EraseScope, OutboxEntry, Storage, StorageError, StorageOp, StoredContact, StoredFile,
     StoredMessage, StoredMessageMeta, StoredReaction,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard},
 };
 
 /// The newest schema this build understands.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 8;
+
+// Replace the parent table without cascading deletes in outbox, files and reactions.
+const ADD_TERMINAL_DELIVERY_STATES: &str = "CREATE TABLE messages_v8 (
+    message_id TEXT PRIMARY KEY NOT NULL,
+    conversation TEXT NOT NULL,
+    client_message_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    client_created_at INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('text', 'file')),
+    transport TEXT NOT NULL CHECK (transport IN ('p2p', 'relay')),
+    delivery_state TEXT NOT NULL CHECK (
+        delivery_state IN ('QUEUED', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'EXPIRED', 'CANCELLED')
+    ),
+    read_at INTEGER,
+    reply_id TEXT,
+    reply_author TEXT,
+    reply_preview TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO messages_v8 (
+    message_id, conversation, client_message_id, sender_id, text, client_created_at, kind,
+    transport, delivery_state, read_at, reply_id, reply_author, reply_preview, deleted
+)
+SELECT message_id, conversation, client_message_id, sender_id, text, client_created_at, kind,
+    transport, delivery_state, read_at, reply_id, reply_author, reply_preview, deleted
+FROM messages;
+DROP TABLE messages;
+ALTER TABLE messages_v8 RENAME TO messages;
+CREATE INDEX idx_messages_conversation ON messages (conversation, client_created_at, message_id);";
 
 /// Each entry takes the database from version `index` to `index + 1`.
 const MIGRATIONS: &[&str] = &[
@@ -101,6 +132,9 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (message_id, idx)
     );
     ALTER TABLE files ADD COLUMN size INTEGER;",
+    "ALTER TABLE outbox ADD COLUMN expires_at_ms INTEGER;",
+    "ALTER TABLE outbox ADD COLUMN can_cancel_group_send INTEGER NOT NULL DEFAULT 0;",
+    ADD_TERMINAL_DELIVERY_STATES,
 ];
 
 /// Bytes in one row of `file_chunks`.
@@ -183,19 +217,46 @@ fn init(
             .enumerate()
             .skip(usize::try_from(version).map_err(unavailable)?)
         {
-            // One transaction per step: an interrupted or failing migration leaves the previous version intact.
-            let tx = conn.unchecked_transaction().map_err(unavailable)?;
-            tx.execute_batch(sql).map_err(|_| StorageError::Rejected)?;
-            tx.pragma_update(
-                None,
-                "user_version",
-                i64::try_from(i + 1).map_err(unavailable)?,
-            )
-            .map_err(unavailable)?;
-            tx.commit().map_err(unavailable)?;
+            migrate(conn, sql, i64::try_from(i + 1).map_err(unavailable)?)?;
         }
     }
     Ok(())
+}
+
+fn migrate(conn: &Connection, sql: &str, target: i64) -> Result<(), StorageError> {
+    let replaces_parent = sql == ADD_TERMINAL_DELIVERY_STATES;
+    if replaces_parent {
+        conn.pragma_update(None, "foreign_keys", false)
+            .map_err(unavailable)?;
+    }
+    let result = (|| {
+        // One transaction per step: an interrupted migration leaves the previous version intact.
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
+        let current: i64 = tx
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(unavailable)?;
+        if current >= target {
+            return Ok(());
+        }
+        tx.execute_batch(sql).map_err(|_| StorageError::Rejected)?;
+        if replaces_parent
+            && tx
+                .prepare("PRAGMA foreign_key_check")
+                .and_then(|mut statement| statement.exists([]))
+                .map_err(unavailable)?
+        {
+            return Err(StorageError::Rejected);
+        }
+        tx.pragma_update(None, "user_version", target)
+            .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)
+    })();
+    if replaces_parent {
+        conn.pragma_update(None, "foreign_keys", true)
+            .map_err(unavailable)?;
+    }
+    result
 }
 
 /// The first 16 bytes of every unencrypted SQLite file. An encrypted (SQLCipher) file starts with random bytes instead.
@@ -474,6 +535,8 @@ fn state_str(s: DeliveryState) -> &'static str {
         DeliveryState::Delivered => "DELIVERED",
         DeliveryState::Read => "READ",
         DeliveryState::Failed => "FAILED",
+        DeliveryState::Expired => "EXPIRED",
+        DeliveryState::Cancelled => "CANCELLED",
     }
 }
 
@@ -484,8 +547,35 @@ fn parse_state(s: &str) -> Option<DeliveryState> {
         "DELIVERED" => DeliveryState::Delivered,
         "READ" => DeliveryState::Read,
         "FAILED" => DeliveryState::Failed,
+        "EXPIRED" => DeliveryState::Expired,
+        "CANCELLED" => DeliveryState::Cancelled,
         _ => return None,
     })
+}
+
+/// Check the replacement size against the database's shared attachment budget.
+fn check_attachment_room(
+    tx: &rusqlite::Transaction<'_>,
+    replacing_file: Option<&str>,
+    replacing_part: Option<&str>,
+    size: u64,
+) -> Result<(), StorageError> {
+    let used: i64 = tx
+        .query_row(
+            "SELECT
+                (SELECT COALESCE(SUM(COALESCE(size, length(bytes))), 0) FROM files
+                 WHERE ?1 IS NULL OR message_id != ?1) +
+                (SELECT COALESCE(SUM(size), 0) FROM file_stage
+                 WHERE ?2 IS NULL OR message_id != ?2)",
+            params![replacing_file, replacing_part],
+            |row| row.get(0),
+        )
+        .map_err(unavailable)?;
+    let used = u64::try_from(used).map_err(|_| StorageError::Corrupt)?;
+    if used.saturating_add(size) > MAX_STORED_FILE_BYTES {
+        return Err(StorageError::Full);
+    }
+    Ok(())
 }
 
 fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), StorageError> {
@@ -698,6 +788,7 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
             }
         }
         StorageOp::PutFile(f) => {
+            check_attachment_room(tx, Some(f.message_id.as_str()), None, f.bytes.len() as u64)?;
             tx.execute(
                 "DELETE FROM file_chunks WHERE message_id = ?1 AND message_id NOT IN (SELECT message_id FROM file_stage)",
                 params![f.message_id.as_str()],
@@ -763,10 +854,10 @@ fn apply_op(tx: &rusqlite::Transaction<'_>, op: &StorageOp) -> Result<(), Storag
         StorageOp::PutOutbox(e) => {
             // The foreign key makes an entry for an unknown message fail, rolling back the whole batch.
             tx.prepare_cached(
-                "INSERT INTO outbox (message_id, recipient, attempts, next_try_ms) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(message_id, recipient) DO UPDATE SET attempts=?3, next_try_ms=?4",
+                "INSERT INTO outbox (message_id, recipient, attempts, next_try_ms, expires_at_ms, can_cancel_group_send) VALUES (?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(message_id, recipient) DO UPDATE SET attempts=?3, next_try_ms=?4, expires_at_ms=?5, can_cancel_group_send=?6",
             )
-            .and_then(|mut s| s.execute(params![e.message_id.as_str(), e.recipient.as_str(), e.attempts, e.next_try_ms]))
+            .and_then(|mut s| s.execute(params![e.message_id.as_str(), e.recipient.as_str(), e.attempts, e.next_try_ms, e.expires_at_ms, e.can_cancel_group_send]))
             .map_err(rej)?;
         }
         StorageOp::RemoveOutbox {
@@ -1098,7 +1189,7 @@ impl Storage for SqliteStorage {
 
     fn outbox(&self) -> Result<Vec<OutboxEntry>, StorageError> {
         let conn = self.lock();
-        let mut stmt = conn.prepare_cached("SELECT message_id, recipient, attempts, next_try_ms FROM outbox ORDER BY next_try_ms, message_id").map_err(unavailable)?;
+        let mut stmt = conn.prepare_cached("SELECT message_id, recipient, attempts, next_try_ms, expires_at_ms, can_cancel_group_send FROM outbox ORDER BY next_try_ms, message_id").map_err(unavailable)?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -1106,17 +1197,22 @@ impl Storage for SqliteStorage {
                     r.get::<_, String>(1)?,
                     r.get::<_, u32>(2)?,
                     r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, bool>(5)?,
                 ))
             })
             .map_err(unavailable)?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, recipient, attempts, next) = row.map_err(|_| StorageError::Corrupt)?;
+            let (id, recipient, attempts, next, expires_at_ms, can_cancel_group_send) =
+                row.map_err(|_| StorageError::Corrupt)?;
             out.push(OutboxEntry {
                 message_id: MessageId::new(id).map_err(|_| StorageError::Corrupt)?,
                 recipient: UserId::new(recipient).map_err(|_| StorageError::Corrupt)?,
                 attempts,
                 next_try_ms: next,
+                expires_at_ms,
+                can_cancel_group_send,
             });
         }
         Ok(out)
@@ -1215,9 +1311,12 @@ impl Storage for SqliteStorage {
         if end > size {
             return Err(StorageError::Rejected);
         }
-        let conn = self.lock();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
         // A file already stored under this id owns its chunks: a late piece must not reset them.
-        let committed: Option<Option<i64>> = conn
+        let committed: Option<Option<i64>> = tx
             .query_row(
                 "SELECT size FROM files WHERE message_id = ?1",
                 params![id.as_str()],
@@ -1228,7 +1327,7 @@ impl Storage for SqliteStorage {
         if matches!(committed, Some(Some(_))) {
             return Err(StorageError::Rejected);
         }
-        let have: Option<i64> = conn
+        let have: Option<i64> = tx
             .query_row(
                 "SELECT size FROM file_stage WHERE message_id = ?1",
                 params![id.as_str()],
@@ -1239,8 +1338,8 @@ impl Storage for SqliteStorage {
         let size_i = i64::try_from(size).map_err(|_| StorageError::Rejected)?;
         // One transaction: a crash between clearing the old pieces and listing the new size would leave the old size listed
         // over missing pieces, which read back as zeros.
-        let tx = conn.unchecked_transaction().map_err(unavailable)?;
         if have != Some(size_i) {
+            check_attachment_room(&tx, None, Some(id.as_str()), size)?;
             // Another file under this id (or none yet): start from nothing.
             tx.execute(
                 "DELETE FROM file_chunks WHERE message_id = ?1",
@@ -1282,26 +1381,31 @@ impl Storage for SqliteStorage {
     }
 
     fn part_drop(&self, id: &MessageId) -> Result<(), StorageError> {
-        let conn = self.lock();
-        conn.execute(
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(unavailable)?;
+        tx.execute(
             "DELETE FROM file_stage WHERE message_id = ?1",
             params![id.as_str()],
         )
         .map_err(unavailable)?;
         // The rows stay if the id is also a stored file's (a part is dropped after it was committed).
-        conn.execute(
+        tx.execute(
             "DELETE FROM file_chunks WHERE message_id = ?1
              AND message_id NOT IN (SELECT message_id FROM files WHERE size IS NOT NULL)",
             params![id.as_str()],
         )
         .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)?;
         reclaim(&conn);
         Ok(())
     }
 
     fn part_sweep(&self, keep: &[MessageId]) -> Result<(), StorageError> {
-        let conn = self.lock();
-        let mut stmt = conn
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
+        let mut stmt = tx
             .prepare_cached("SELECT message_id FROM file_stage")
             .map_err(unavailable)?;
         let ids: Vec<String> = stmt
@@ -1312,18 +1416,19 @@ impl Storage for SqliteStorage {
         drop(stmt);
         for id in ids {
             if !keep.iter().any(|k| k.as_str() == id) {
-                conn.execute("DELETE FROM file_stage WHERE message_id = ?1", params![id])
+                tx.execute("DELETE FROM file_stage WHERE message_id = ?1", params![id])
                     .map_err(unavailable)?;
             }
         }
         // Rows that belong to neither a file being received nor a stored file (left by a crash, or by a message that was
         // deleted) go too.
-        conn.execute(
+        tx.execute(
             "DELETE FROM file_chunks WHERE message_id NOT IN (SELECT message_id FROM file_stage)
              AND message_id NOT IN (SELECT message_id FROM files WHERE size IS NOT NULL)",
             [],
         )
         .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)?;
         reclaim(&conn);
         Ok(())
     }
@@ -1376,5 +1481,61 @@ impl Storage for SqliteStorage {
             })
             .optional()
             .map_err(unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn v7_delivery_upgrade_preserves_children_and_enforces_foreign_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v7.db");
+        let id = MessageId::new("old-file").unwrap();
+        {
+            let db = SqliteStorage::open_with(&path, MIGRATIONS.get(..7).unwrap()).unwrap();
+            db.lock()
+                .execute_batch(
+                    "INSERT INTO messages VALUES (
+                        'old-file', 'direct:bob', 'old-file', 'alice', 'a.txt', 100,
+                        'file', 'p2p', 'SENT', NULL, NULL, NULL, NULL, 0
+                    );
+                    INSERT INTO files (message_id, name, mime, bytes)
+                        VALUES ('old-file', 'a.txt', 'text/plain', X'61');
+                    INSERT INTO reactions VALUES ('old-file', 'bob', '👍');
+                    INSERT INTO outbox VALUES ('old-file', 'bob', 1, 200, 300, 0);",
+                )
+                .unwrap();
+        }
+
+        let db = SqliteStorage::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.outbox().unwrap().len(), 1);
+        assert_eq!(db.reactions().unwrap().len(), 1);
+        assert_eq!(db.file(&id).unwrap().unwrap().bytes, b"a");
+        for state in [DeliveryState::Expired, DeliveryState::Cancelled] {
+            db.apply(&[StorageOp::SetDelivery {
+                id: id.clone(),
+                state,
+                read_at: None,
+            }])
+            .unwrap();
+            assert_eq!(
+                db.messages()
+                    .unwrap()
+                    .first()
+                    .unwrap()
+                    .message
+                    .delivery_state,
+                state
+            );
+        }
+        db.apply(&[StorageOp::DeleteMessage(id.clone())]).unwrap();
+        assert!(db.outbox().unwrap().is_empty());
+        assert!(db.reactions().unwrap().is_empty());
+        assert!(db.file(&id).unwrap().is_none());
     }
 }

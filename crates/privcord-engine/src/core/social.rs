@@ -92,6 +92,63 @@ impl Core {
         Ok(())
     }
 
+    /// Persist the start of group delivery before any route can hand off the text.
+    pub(super) fn begin_group_dispatch(&mut self, id: &MessageId) -> Result<(), ErrorCode> {
+        let waiting = |entry: &privcord_ports::OutboxEntry| {
+            &entry.message_id == id && entry.can_cancel_group_send
+        };
+        let ops: Vec<_> = self
+            .outbox
+            .iter()
+            .filter(|entry| waiting(entry))
+            .map(|entry| {
+                StorageOp::PutOutbox(privcord_ports::OutboxEntry {
+                    can_cancel_group_send: false,
+                    ..entry.clone()
+                })
+            })
+            .collect();
+        if !ops.is_empty() {
+            self.ports.storage.apply(&ops)?;
+            for entry in self.outbox.iter_mut().filter(|entry| waiting(entry)) {
+                entry.can_cancel_group_send = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stop a queued text and remove it from this account's history.
+    pub fn cancel_queued_send(&mut self, id: &MessageId) -> Result<bool, ErrorCode> {
+        self.require_live()?;
+        let own = self.uid.as_ref().ok_or(ErrorCode::NoIdentity)?;
+        let Some(row) = self.messages.meta(id) else {
+            return Ok(false);
+        };
+        if &row.sender_id != own
+            || row.kind != MessageKind::Text
+            || row.delivery_state != DeliveryState::Queued
+        {
+            return Ok(false);
+        }
+        let mut pending = self.outbox.iter().filter(|entry| &entry.message_id == id);
+        let cancellable = match &row.conversation {
+            ConversationId::Direct(_) => pending.any(|entry| entry.attempts == 0),
+            ConversationId::Group(_) => {
+                let eligible = |entry: &privcord_ports::OutboxEntry| {
+                    entry.can_cancel_group_send && entry.attempts == 0
+                };
+                pending.next().is_some_and(eligible) && pending.all(eligible)
+            }
+            ConversationId::Channel(_) => false,
+        };
+        if !cancellable {
+            return Ok(false);
+        }
+        self.delete_here(std::slice::from_ref(id))?;
+        self.sealed.reset_message_retry(id);
+        Ok(true)
+    }
+
     /// Remove messages from this install (and, through sync, from the account's other devices), as "delete for me" does.
     pub(super) fn delete_here(&mut self, ids: &[MessageId]) -> Result<(), ErrorCode> {
         let ops: Vec<StorageOp> = ids.iter().cloned().map(StorageOp::DeleteMessage).collect();
@@ -182,8 +239,10 @@ impl Core {
             .and_then(|r| r.get(&own))
             .map(String::as_str)
             != Some(emoji);
-        self.set_reaction(id, &own, on.then_some(emoji))?;
-        let mut withdrawn = self.withdrawn_reactions();
+        // Read and persist the offline replay ledger before changing the local reaction. If
+        // the ledger is unavailable, do not claim success while an offline device can retain
+        // a reaction that this device has removed.
+        let mut withdrawn = self.withdrawn_reactions()?;
         let before = withdrawn.len();
         withdrawn.retain(|(m, _)| m != id.as_str());
         if !on {
@@ -192,13 +251,13 @@ impl Core {
             withdrawn.drain(..drop);
         }
         if !on || withdrawn.len() != before {
-            if let Ok(value) = serde_json::to_vec(&withdrawn) {
-                let _ = self.ports.storage.apply(&[StorageOp::SetKv {
-                    key: KV_WITHDRAWN.into(),
-                    value,
-                }]);
-            }
+            let value = serde_json::to_vec(&withdrawn).map_err(|_| ErrorCode::Storage)?;
+            self.ports.storage.apply(&[StorageOp::SetKv {
+                key: KV_WITHDRAWN.into(),
+                value,
+            }])?;
         }
+        self.set_reaction(id, &own, on.then_some(emoji))?;
         for peer in self.conversation_others(&conversation) {
             self.send_social(&peer, &react_frame(id, emoji, on));
         }
@@ -235,14 +294,13 @@ impl Core {
         }
     }
 
-    fn withdrawn_reactions(&self) -> Vec<(String, String)> {
+    fn withdrawn_reactions(&self) -> Result<Vec<(String, String)>, ErrorCode> {
         self.ports
             .storage
-            .kv(KV_WITHDRAWN)
-            .ok()
-            .flatten()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .kv(KV_WITHDRAWN)?
+            .map(|b| serde_json::from_slice(&b).map_err(|_| ErrorCode::Storage))
+            .transpose()
+            .map(|v| v.unwrap_or_default())
     }
 
     fn set_reaction(
@@ -354,7 +412,10 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
-        let withdrawn: BTreeMap<String, String> = self.withdrawn_reactions().into_iter().collect();
+        let Ok(withdrawn) = self.withdrawn_reactions() else {
+            return;
+        };
+        let withdrawn: BTreeMap<String, String> = withdrawn.into_iter().collect();
         let mut frames: Vec<Value> = Vec::new();
         for (id, m) in self.messages.iter() {
             let relevant = match &m.conversation {

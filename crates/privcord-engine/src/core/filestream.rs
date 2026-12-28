@@ -255,6 +255,13 @@ impl Core {
         });
     }
 
+    fn owes_file(&self, peer: &UserId, id: &MessageId, now: i64) -> bool {
+        let who = Self::person_of(peer);
+        self.outbox
+            .iter()
+            .any(|entry| &entry.message_id == id && entry.recipient == who && !entry.expired(now))
+    }
+
     /// Sends the next window of chunks to one recipient: up to `FILE_WINDOW_CHUNKS` past what they have.
     fn pump_stream(&mut self, peer: &UserId, id: &MessageId) {
         if self.file_blocked(id) {
@@ -313,6 +320,7 @@ impl Core {
             .file_waits
             .remove(&(peer.clone(), id.clone()))
             .is_none()
+            || !self.owes_file(peer, &id, self.now())
             || !self.ensure_send(&id)
         {
             return;
@@ -355,6 +363,9 @@ impl Core {
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(0);
         let now = self.now();
+        if !self.owes_file(peer, &id, now) {
+            return;
+        }
         let key = (peer.clone(), id.clone());
         let Some(st) = self.file_streams.get_mut(&key) else {
             return;
@@ -418,21 +429,28 @@ impl Core {
             // The big files being fetched are read from storage first: they are loaded lazily by the transfer tick,
             // which does not run while bulk transfers wait (mobile data, low battery), and a sweep before it deleted
             // a half-finished download.
-            self.load_big();
-            // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
-            let live: Vec<MessageId> = self
-                .peers
-                .values()
-                .flat_map(|p| p.files.active_ids())
-                .chain(self.staging.keys().cloned())
-                .chain(self.media.big.ids())
-                .chain(
-                    self.part_ids()
-                        .into_iter()
-                        .filter_map(|i| MessageId::new(i).ok()),
-                )
-                .collect();
-            let _ = self.ports.storage.part_sweep(&live);
+            // If the durable big-transfer index is unreadable, its staged pieces are still live.
+            // Skip sweeping until that index can be loaded; otherwise a temporary read error deletes resumable data.
+            if self.load_big() {
+                if let Some(parts) = self.part_ids() {
+                    // Staged files a checkpoint points at stay too: they are what a transfer goes on from.
+                    let live: Vec<MessageId> = self
+                        .peers
+                        .values()
+                        .flat_map(|p| p.files.active_ids())
+                        .chain(self.staging.keys().cloned())
+                        .chain(self.media.big.ids())
+                        .chain(parts.into_iter().filter_map(|i| MessageId::new(i).ok()))
+                        .collect();
+                    let _ = self.ports.storage.part_sweep(&live);
+                } else {
+                    self.diag(
+                        "error",
+                        "file resume index could not be read",
+                        "staged pieces were not swept",
+                    );
+                }
+            }
         }
         let mut stalled = std::collections::HashSet::new();
         let mut ended = Vec::new();
@@ -441,7 +459,7 @@ impl Core {
             let recipient = Self::person_of(peer);
             if !outbox
                 .iter()
-                .any(|o| &o.message_id == id && o.recipient == recipient)
+                .any(|o| &o.message_id == id && o.recipient == recipient && !o.expired(now))
             {
                 ended.push(id.clone());
                 return false;
@@ -482,7 +500,7 @@ impl Core {
             .collect();
         for (peer, id) in due {
             self.file_waits.remove(&(peer.clone(), id.clone()));
-            if self.file_blocked(&id) {
+            if !self.owes_file(&peer, &id, now) || self.file_blocked(&id) {
                 continue;
             }
             let small = self

@@ -10,18 +10,19 @@ evidence is named. Everything else says who has to do it.
 - [x] Server identity pinning on "Use my server" (verified / new / unverified / changed states, Android and desktop).
 - [x] Files up to 2 GB in a direct chat (stages 3 and #237); resumable transfers.
 - [x] Windows updater refuses a mismatched or older signed update (unit tested).
-- [x] In-house security review fixed what it found (`docs/SECURITY_REVIEW.md`); CI runs formatting, types, unit tests,
-  clippy, fuzzing and an emulator boot on every pull request.
+- [ ] An independent security audit has not been done; the internal review is not a substitute (`AUDIT.md`).
+- [ ] CI results apply to the commit that ran them. The current workflow runs a lighter set on pull requests and heavy
+  jobs on pushes to `main` or explicit request; a green earlier run does not verify later code.
 
 ## Needs the owner
-- [ ] **Second phone from another maker** (Samsung / Xiaomi / Oppo kill background apps differently): run the background
-  delivery check in Settings > Notifications with the screen off for a day.
+- [ ] **Real-device beta matrix** in [`docs/DEVICE_BETA_CHECKLIST.md`](docs/DEVICE_BETA_CHECKLIST.md): second Android OEM,
+  cross-carrier/TURN connectivity, interrupted media, long-offline catch-up, and a 24-hour Linux/Windows endurance run.
 - [ ] **Windows code-signing certificate** (SmartScreen warns on the unsigned installer). Configure `bundle.windows`
   signing in Tauri; see `docs/DEPLOYMENT.md` section "Code signing".
 - [ ] **Android release keystore** created once, backed up in two places, and stored as the `DUOCHAT_KEYSTORE_*` CI
   secrets. Changing it later stops every installed phone from updating.
 - [ ] **Real Windows Hello and Android biometric prompt** tried once each (`docs/KNOWN_LIMITATIONS.md`, section 6).
-- [ ] **A group of 5+ real phones** sending text and a file (the 10-member limit is only simulated).
+- [ ] **A group of 5+ real phones** sending text and a file (the 10-member limit is only simulated; see the beta matrix).
 - [ ] **Decide on an outside security review** before the name "1.0" (the existing review is in-house).
 
 ## Needs a decision, then I can do it

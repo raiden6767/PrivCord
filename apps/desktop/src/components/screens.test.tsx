@@ -61,6 +61,25 @@ it('starts a chat from one "New chat" menu with the three starts the phone app o
   expect(document.body.textContent).toContain('Add a friend');
 });
 
+it('keeps native chats out of the BitChat and Matrix views', async () => {
+  await show(baseState({ contacts: [contact('ann', 'Ann')] }));
+  const choose = (name: string) => click(qa('[aria-label="Chat networks"] button').find((button) => button.textContent === name));
+  await click(chatRow('Ann'));
+  expect(q('.chat-header h2')?.textContent).toContain('Ann');
+
+  await choose('Matrix');
+  expect(chatRow('Ann')).toBeUndefined();
+  expect(q('.chat-header')).toBeNull();
+  expect(q('.sidebar-empty')?.textContent).toBe('Coming soon');
+
+  await choose('BitChat');
+  expect(chatRow('Ann')).toBeUndefined();
+  expect(q('.sidebar-empty')?.textContent).toContain('Android app');
+
+  await choose('PrivCord');
+  expect(chatRow('Ann')).toBeDefined();
+});
+
 it('offers New group only once there is a friend to put in it', async () => {
   await show(baseState());
   await click(qa('.sidebar-actions button').find((b) => b.textContent?.includes('New chat')));

@@ -8,6 +8,7 @@
 //! starts from the snapshot, then takes the entries after it.
 
 use super::{sync::entry_key, Core, StorageOp};
+use crate::error::ErrorCode;
 use privcord_crypto::{
     media::{file_key, seal_media_with, MediaRef},
     synclog::{kind, Entry, Snapshot},
@@ -60,9 +61,14 @@ fn superseded(note: &Value, base_id: &str, upto: &privcord_crypto::synclog::Summ
 }
 
 impl Core {
-    pub(super) fn stored_base(&self) -> Option<Snapshot> {
-        let b = self.ports.storage.kv(KV_BASE).ok()??;
-        Snapshot::from_json(std::str::from_utf8(&b).ok()?)
+    pub(super) fn stored_base(&self) -> Result<Option<Snapshot>, ErrorCode> {
+        let Some(bytes) = self.ports.storage.kv(KV_BASE)? else {
+            return Ok(None);
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|_| ErrorCode::Storage)?;
+        Snapshot::from_json(text)
+            .map(Some)
+            .ok_or(ErrorCode::Storage)
     }
 
     /// The bytes of a snapshot this install holds, and the key its pieces are cut with (the one its announcement names).
@@ -197,8 +203,29 @@ impl Core {
         let Some(s) = self.sync.as_ref() else { return };
         let gaps = s.replica().gaps();
         let now = self.now();
-        let mut seen: std::collections::BTreeMap<String, i64> =
-            self.kv_json(KV_GAPS).unwrap_or_default();
+        let mut seen: std::collections::BTreeMap<String, i64> = match self.ports.storage.kv(KV_GAPS)
+        {
+            Ok(None) => std::collections::BTreeMap::new(),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(seen) => seen,
+                Err(_) => {
+                    self.diag(
+                        "error",
+                        "sync gap timer could not be read",
+                        "saved timers were left unchanged",
+                    );
+                    return;
+                }
+            },
+            Err(_) => {
+                self.diag(
+                    "error",
+                    "sync gap timer could not be read",
+                    "storage read failed; saved timers were left unchanged",
+                );
+                return;
+            }
+        };
         let before = seen.clone();
         let key = |g: &(String, u32, u64, u64)| format!("{}/{}/{}-{}", g.0, g.1, g.2, g.3);
         seen.retain(|k, _| gaps.iter().any(|g| &key(g) == k));
@@ -378,15 +405,15 @@ impl Core {
     }
 
     /// A snapshot arrived whole (checked against its root): a device behind it starts from it; any other keeps it.
-    pub(super) fn snapshot_arrived(&mut self, sh: &str, bytes: Vec<u8>) {
+    pub(super) fn snapshot_arrived(&mut self, sh: &str, bytes: Vec<u8>) -> bool {
         let Some(snap) = std::str::from_utf8(&bytes)
             .ok()
             .and_then(Snapshot::from_json)
         else {
-            return;
+            return false;
         };
         if short(&snap.id()) != sh {
-            return;
+            return false;
         }
         if self
             .ports
@@ -397,10 +424,12 @@ impl Core {
             }])
             .is_err()
         {
-            return;
+            return false;
         }
         let now = self.now();
-        let Some(s) = self.sync.as_mut() else { return };
+        let Some(s) = self.sync.as_mut() else {
+            return true;
+        };
         if s.replica_mut().install(snap.clone(), now) {
             s.snapshot_pending = true;
             self.finish_pending_snapshot();
@@ -408,6 +437,7 @@ impl Core {
         } else {
             s.replica_mut().hold(snap);
         }
+        true
     }
 
     pub(super) fn finish_pending_snapshot(&mut self) {

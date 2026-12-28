@@ -11,15 +11,20 @@ use privcord_crypto::{
     card::ContactCard, identity::Identity, rng::SeededEntropy, secure_channel::SecureChannel,
 };
 use privcord_domain::{
-    message::DeliveryState,
+    message::{ChatMessage, DeliveryState},
     privacy::ContactTrust,
     state::{ConnectionFailure, ConnectionPath, ConnectionState},
-    ConversationId, UserId,
+    ConversationId, MessageId, UserId,
 };
-use privcord_engine::{core::RETRY_AFTER_MS, Core, EngineEvent, ErrorCode, EventStream, Ports};
+use privcord_engine::{
+    core::{
+        DIRECT_TEXT_DELIVERY_WINDOW_MS, MAX_OUTBOX_ENTRIES, RETRY_AFTER_MS, TEXT_DELIVERY_WINDOW_MS,
+    },
+    Core, EngineEvent, ErrorCode, EventStream, LinkSecurity, Ports,
+};
 use privcord_ports::{
     testing::{FakeClock, MemorySecureStore, MemoryStorage, RecordingNotifier, RecordingTransport},
-    Notification, Storage,
+    Clock, Notification, OutboxEntry, Storage, StorageOp, StoredMessage,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -322,6 +327,94 @@ fn messages_written_offline_are_kept_and_sent_when_the_link_comes_up() {
 }
 
 #[test]
+fn outbox_capacity_keeps_pending_work_intact_and_admits_a_group_atomically() {
+    let (mut a, _, au, bu) = pair();
+    let carol = fresh("carol", &a.clock);
+    let card = carol.core.own_card(Some("Carol")).unwrap();
+    let cu = a.core.add_contact(&card, ContactTrust::Verified).unwrap();
+    let group = a
+        .core
+        .create_group("Trip", &[bu.clone(), cu.clone()])
+        .unwrap();
+    let now = a.clock.now_ms();
+    let mut ops = Vec::with_capacity((MAX_OUTBOX_ENTRIES - 1) * 2);
+    for n in 0..MAX_OUTBOX_ENTRIES - 1 {
+        let id = MessageId::new(format!("existing-{n}")).unwrap();
+        ops.push(StorageOp::InsertMessage(StoredMessage {
+            conversation: ConversationId::Direct(bu.clone()),
+            message: ChatMessage::outgoing(au.clone(), "pending", now, id.clone(), None).unwrap(),
+        }));
+        ops.push(StorageOp::PutOutbox(OutboxEntry {
+            message_id: id,
+            recipient: bu.clone(),
+            attempts: 0,
+            next_try_ms: now,
+            expires_at_ms: None,
+            can_cancel_group_send: false,
+        }));
+    }
+    a.storage.apply(&ops).unwrap();
+    let (storage, secure, clock) = (a.storage.clone(), a.secure.clone(), a.clock.clone());
+    drop(a);
+    let mut a = boot("alice-restarted", storage, secure, clock);
+    assert_eq!(a.storage.outbox().unwrap().len(), MAX_OUTBOX_ENTRIES - 1);
+    let before = a.storage.messages().unwrap().len();
+    assert_eq!(
+        a.core.send_group_message(&group, "needs two slots", None),
+        Err(ErrorCode::OutboxFull)
+    );
+    assert_eq!(a.storage.outbox().unwrap().len(), MAX_OUTBOX_ENTRIES - 1);
+    assert_eq!(a.storage.messages().unwrap().len(), before);
+
+    let last_slot = a.core.send_message(&cu, "last slot", None).unwrap();
+    assert_eq!(a.storage.outbox().unwrap().len(), MAX_OUTBOX_ENTRIES);
+    assert_eq!(a.core.retry_message(&last_slot), Ok(()));
+    assert_eq!(
+        a.core
+            .send_file(&bu, "note.txt", "text/plain", b"test".to_vec(), None),
+        Err(ErrorCode::OutboxFull)
+    );
+    assert_eq!(
+        a.core.send_message(&bu, "queue is full", None),
+        Err(ErrorCode::OutboxFull)
+    );
+    assert_eq!(a.storage.messages().unwrap().len(), before + 1);
+
+    a.core.send_message(&au, "local note", None).unwrap();
+    assert_eq!(a.storage.outbox().unwrap().len(), MAX_OUTBOX_ENTRIES);
+    let scheduled = a
+        .core
+        .schedule_message(bu.as_str(), false, "send later", now)
+        .unwrap();
+    a.core.tick();
+    assert_eq!(a.core.scheduled()[0].id, scheduled);
+    assert_eq!(a.storage.outbox().unwrap().len(), MAX_OUTBOX_ENTRIES);
+    a.core.delete_message(&last_slot, false).unwrap();
+    a.core.tick();
+    assert!(a.core.scheduled().is_empty());
+    assert_eq!(a.storage.outbox().unwrap().len(), MAX_OUTBOX_ENTRIES);
+
+    for n in 0..2 {
+        a.core
+            .delete_message(&MessageId::new(format!("existing-{n}")).unwrap(), false)
+            .unwrap();
+    }
+    let sent = a
+        .core
+        .send_group_message(&group, "two slots available", None)
+        .unwrap();
+    let outbox = a.storage.outbox().unwrap();
+    assert_eq!(outbox.len(), MAX_OUTBOX_ENTRIES);
+    assert_eq!(
+        outbox
+            .iter()
+            .filter(|entry| entry.message_id == sent)
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn a_lost_receipt_causes_a_resend_that_is_stored_once() {
     let (mut a, mut b, au, bu) = pair();
     connect(&mut a, &mut b, &au, &bu);
@@ -342,6 +435,272 @@ fn a_lost_receipt_causes_a_resend_that_is_stored_once() {
         "stored once despite two deliveries"
     );
     assert_eq!(status(&a, &id), DeliveryState::Delivered);
+}
+
+#[test]
+fn an_unacknowledged_message_survives_a_restart_between_authenticated_routes() {
+    let (mut a, mut b, au, bu) = pair();
+    connect(&mut a, &mut b, &au, &bu);
+    let id = a
+        .core
+        .send_message(&bu, "carry across routes", None)
+        .unwrap();
+    for (_, frame) in a.transport.drain() {
+        b.core.frame_received(&au, &frame);
+    }
+    drop(b.transport.drain());
+    assert_eq!(status(&a, &id), DeliveryState::Sent);
+    assert_eq!(
+        a.storage.outbox().unwrap()[0].next_try_ms,
+        a.clock.now_ms() + RETRY_AFTER_MS
+    );
+
+    a.core.link_down(&bu);
+    b.core.link_down(&au);
+    assert_eq!(a.storage.outbox().unwrap()[0].next_try_ms, a.clock.now_ms());
+    let (storage, secure, clock) = (a.storage.clone(), a.secure.clone(), a.clock.clone());
+    drop(a);
+    let mut a = boot("alice-restarted", storage, secure, clock);
+    a.transport.set_connected(&bu, true);
+    b.transport.set_connected(&au, true);
+    a.core
+        .link_up_with(&bu, ConnectionPath::Bluetooth, LinkSecurity::Layered)
+        .unwrap();
+    assert_eq!(status(&a, &id), DeliveryState::Sent);
+    b.core
+        .link_up_with(&au, ConnectionPath::Bluetooth, LinkSecurity::Layered)
+        .unwrap();
+    pump(&mut a, &mut b, &au, &bu);
+
+    assert_eq!(
+        state_of(&a, &bu),
+        ConnectionState::Connected {
+            path: ConnectionPath::Bluetooth
+        }
+    );
+    assert_eq!(texts(&b, &au), vec!["carry across routes"]);
+    assert_eq!(status(&a, &id), DeliveryState::Delivered);
+    assert!(a.storage.outbox().unwrap().is_empty());
+}
+
+#[test]
+fn cancelling_unsent_text_clears_the_persistent_outbox_before_reconnection() {
+    let (mut a, mut b, au, bu) = pair();
+    let id = a
+        .core
+        .send_message(&bu, "cancel before reconnecting", None)
+        .unwrap();
+    assert_eq!(status(&a, &id), DeliveryState::Queued);
+    a.storage.fail_next_applies(1);
+    assert!(a
+        .core
+        .chat_tool("cancel_queued_send", id.as_str(), "")
+        .is_err());
+    assert_eq!(status(&a, &id), DeliveryState::Queued);
+    assert_eq!(a.storage.outbox().unwrap().len(), 1);
+    assert_eq!(
+        a.core
+            .chat_tool("cancel_queued_send", id.as_str(), "")
+            .unwrap(),
+        "true"
+    );
+    assert!(a.storage.outbox().unwrap().is_empty());
+
+    let mut a = boot(
+        "alice",
+        a.storage.clone(),
+        a.secure.clone(),
+        a.clock.clone(),
+    );
+    connect(&mut a, &mut b, &au, &bu);
+    assert!(texts(&b, &au).is_empty());
+    let delivered = a.core.send_message(&bu, "already delivered", None).unwrap();
+    pump(&mut a, &mut b, &au, &bu);
+    assert_eq!(status(&a, &delivered), DeliveryState::Delivered);
+    assert_eq!(
+        a.core
+            .chat_tool("cancel_queued_send", delivered.as_str(), "")
+            .unwrap(),
+        "false"
+    );
+    assert_eq!(texts(&a, &bu), ["already delivered"]);
+}
+
+#[test]
+fn direct_texts_expire_after_restart_and_can_be_retried_explicitly() {
+    let (mut a, mut b, au, bu) = pair();
+    let id = a.core.send_message(&bu, "keep my text", None).unwrap();
+    let deadline = a.clock.now_ms() + DIRECT_TEXT_DELIVERY_WINDOW_MS;
+    assert_eq!(a.storage.outbox().unwrap()[0].expires_at_ms, Some(deadline));
+    a.clock.advance(DIRECT_TEXT_DELIVERY_WINDOW_MS);
+    let mut a = boot(
+        "alice",
+        a.storage.clone(),
+        a.secure.clone(),
+        a.clock.clone(),
+    );
+    // Before the first tick, reconnect must not transmit the expired message.
+    connect(&mut a, &mut b, &au, &bu);
+    assert!(texts(&b, &au).is_empty());
+    a.storage.fail_next_applies(1);
+    a.core.tick();
+    assert_eq!(a.storage.outbox().unwrap().len(), 1);
+    assert_eq!(status(&a, &id), DeliveryState::Queued);
+    a.core.tick();
+    assert!(a.storage.outbox().unwrap().is_empty());
+    assert_eq!(status(&a, &id), DeliveryState::Expired);
+    assert_eq!(texts(&a, &bu), ["keep my text"]);
+    a.core.retry_message(&id).unwrap();
+    assert_eq!(
+        a.storage.outbox().unwrap()[0].expires_at_ms,
+        Some(deadline + DIRECT_TEXT_DELIVERY_WINDOW_MS),
+    );
+    pump(&mut a, &mut b, &au, &bu);
+    assert_eq!(texts(&b, &au), ["keep my text"]);
+    assert_eq!(status(&a, &id), DeliveryState::Delivered);
+}
+
+#[test]
+fn native_backup_keeps_a_direct_text_delivery_deadline() {
+    let (mut a, _, _, bu) = pair();
+    let id = a
+        .core
+        .send_message(&bu, "pending in the backup", None)
+        .unwrap();
+    let deadline = a.clock.now_ms() + DIRECT_TEXT_DELIVERY_WINDOW_MS;
+    let backup = a.core.export_backup("a test backup passphrase").unwrap();
+    a.clock.advance(DIRECT_TEXT_DELIVERY_WINDOW_MS + 1);
+    let mut restored = boot(
+        "restored",
+        MemoryStorage::new(),
+        MemorySecureStore::new(),
+        a.clock,
+    );
+    restored.core.recover_identity(&a.phrase, "").unwrap();
+    restored
+        .core
+        .import_backup(&backup, "a test backup passphrase")
+        .unwrap();
+    assert_eq!(
+        restored.storage.outbox().unwrap()[0].expires_at_ms,
+        Some(deadline)
+    );
+    restored.core.tick();
+    assert_eq!(status(&restored, &id), DeliveryState::Expired);
+    assert!(restored.storage.outbox().unwrap().is_empty());
+}
+
+#[test]
+fn native_backup_keeps_group_text_delivery_deadlines() {
+    let (mut a, _, _, bu) = pair();
+    let group = a
+        .core
+        .create_group("Trip", std::slice::from_ref(&bu))
+        .unwrap();
+    let id = a
+        .core
+        .send_group_message(&group, "group reminder", None)
+        .unwrap();
+    let deadline = a.clock.now_ms() + TEXT_DELIVERY_WINDOW_MS;
+    let backup = a.core.export_backup("a test backup passphrase").unwrap();
+    a.clock.advance(TEXT_DELIVERY_WINDOW_MS);
+    let mut restored = boot(
+        "restored",
+        MemoryStorage::new(),
+        MemorySecureStore::new(),
+        a.clock,
+    );
+    restored.core.recover_identity(&a.phrase, "").unwrap();
+    restored
+        .core
+        .import_backup(&backup, "a test backup passphrase")
+        .unwrap();
+    let pending = restored.storage.outbox().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].message_id, id);
+    assert_eq!(pending[0].recipient, bu);
+    assert_eq!(pending[0].expires_at_ms, Some(deadline));
+    restored.core.tick();
+    assert!(restored.storage.outbox().unwrap().is_empty());
+    assert_eq!(status(&restored, &id), DeliveryState::Expired);
+}
+
+#[test]
+fn native_backup_keeps_a_file_delivery_deadline_and_attachment() {
+    let (mut a, _, _, bu) = pair();
+    let id = a
+        .core
+        .send_file(
+            &bu,
+            "note.txt",
+            "text/plain",
+            b"file to keep".to_vec(),
+            None,
+        )
+        .unwrap();
+    let deadline = a.storage.outbox().unwrap()[0].expires_at_ms.unwrap();
+    let backup = a.core.export_backup("a test backup passphrase").unwrap();
+    let mut restored = boot(
+        "restored",
+        MemoryStorage::new(),
+        MemorySecureStore::new(),
+        a.clock,
+    );
+    restored.core.recover_identity(&a.phrase, "").unwrap();
+    restored
+        .core
+        .import_backup(&backup, "a test backup passphrase")
+        .unwrap();
+    let pending = restored.storage.outbox().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].message_id, id);
+    assert_eq!(pending[0].expires_at_ms, Some(deadline));
+    assert_eq!(
+        restored.core.file(&id).unwrap().unwrap().bytes,
+        b"file to keep"
+    );
+}
+
+#[test]
+fn unanswered_text_retries_back_off_without_blocking_new_messages() {
+    let (mut a, mut b, au, bu) = pair();
+    connect(&mut a, &mut b, &au, &bu);
+    let id = a.core.send_message(&bu, "keeps waiting", None).unwrap();
+    drop(a.transport.drain());
+    let pending = |a: &Node| {
+        a.storage
+            .outbox()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.message_id == id)
+            .unwrap()
+    };
+    for (attempts, target_ms) in [
+        (1, 20_000),
+        (2, 40_000),
+        (3, 80_000),
+        (4, 120_000),
+        (5, 120_000),
+    ] {
+        let entry = pending(&a);
+        let wait = entry.next_try_ms - a.clock.now_ms();
+        assert_eq!(entry.attempts, attempts);
+        assert!(
+            (target_ms - 999..=target_ms).contains(&wait),
+            "retry wait {wait}"
+        );
+        pass_time(&mut a, &mut b, &au, &bu, wait - 1);
+        assert_eq!(pending(&a).attempts, attempts);
+        a.clock.advance(1);
+        a.core.tick();
+        drop(a.transport.drain());
+    }
+
+    let newer = a.core.send_message(&bu, "new message", None).unwrap();
+    pump(&mut a, &mut b, &au, &bu);
+    assert_eq!(texts(&b, &au), vec!["new message"]);
+    assert_eq!(status(&a, &newer), DeliveryState::Delivered);
+    assert_eq!(status(&a, &id), DeliveryState::Sent);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ChannelView } from '../lib/chatTypes';
 import type { ChatEngineApi } from '../lib/engineApi';
+import { loadNetworkConfig } from '../lib/network';
 import { Modal } from './Modal';
 
 const SUGGESTIONS = ['general', 'random', 'help', 'news', 'music', 'tech'];
@@ -20,12 +21,17 @@ export function ChannelsDialog({
   onJoined: (id: string) => void;
 }) {
   const [name, setName] = useState('');
+  const [area, setArea] = useState('');
+  const code = area.trim().toLowerCase().replace(/^#/, '');
+  const validArea = /^[0-9bcdefghjkmnpqrstuvwxyz]{2,5}$/.test(code);
+  const locationAllowed = loadNetworkConfig(false).transportMode !== 'PRIVATE_NETWORK';
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setName('');
+    setArea('');
     setError(null);
   }, [open]);
 
@@ -80,6 +86,33 @@ export function ChannelsDialog({
           Join channel
         </button>
       </div>
+      {locationAllowed ? (
+        <section aria-label="Location channels">
+          <h3 className="section-title">Location channels</h3>
+          <p className="muted small">Join a public room using a coarse area code. Enter a 2–5 character geohash.</p>
+          <label className="field">
+            <span>Area code</span>
+            <input
+              value={area}
+              maxLength={12}
+              placeholder="u4pru"
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={(event) => setArea(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && validArea && !busy) {
+                  void join(`area-${code}`);
+                }
+              }}
+            />
+          </label>
+          <div className="button-row">
+            <button type="button" className="button secondary" disabled={busy || !validArea} onClick={() => void join(`area-${code}`)}>
+              Join area
+            </button>
+          </div>
+        </section>
+      ) : null}
       {channels.length > 0 ? (
         <>
           <h3 className="section-title">Your channels</h3>

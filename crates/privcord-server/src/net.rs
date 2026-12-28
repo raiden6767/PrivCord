@@ -46,6 +46,7 @@ pub struct App {
     access_changed: tokio::sync::watch::Sender<()>,
     storage_slots: Arc<tokio::sync::Semaphore>,
     turn_asks: Mutex<HashMap<String, (u32, u64)>>,
+    node_probes: Mutex<crate::node::ProbeBudget>,
     mgmt_asks: Mutex<HashMap<String, (u32, u64)>>,
     /// Addresses refused by the management API (`blockip`): the relay, the Nostr relay and TURN (credentials and logins).
     blocked_ips: std::sync::RwLock<std::collections::HashSet<std::net::IpAddr>>,
@@ -121,6 +122,7 @@ impl App {
             access_changed: tokio::sync::watch::channel(()).0,
             storage_slots: Arc::new(tokio::sync::Semaphore::new(16)),
             turn_asks: Mutex::new(HashMap::new()),
+            node_probes: Mutex::default(),
             mgmt_asks: Mutex::new(HashMap::new()),
             blocked_ips: std::sync::RwLock::new(std::collections::HashSet::new()),
             admin: std::sync::OnceLock::new(),
@@ -207,11 +209,12 @@ impl App {
 
     /// Whether clients must present a token.
     pub fn requires_token(&self) -> bool {
-        !self
-            .tokens
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
+        self.cfg.server.private_network_id.is_some()
+            || !self
+                .tokens
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
     }
 
     /// Whether a connection that was let in is still welcome: its token is still accepted (a token deleted in the panel
@@ -222,20 +225,34 @@ impl App {
     }
 
     fn allowed(&self, headers: &HeaderMap, query: &HashMap<String, String>) -> bool {
-        let tokens = self
-            .tokens
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if tokens.is_empty() {
-            return true;
-        }
         let bearer = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "));
-        let presented = bearer
-            .or_else(|| query.get("token").map(String::as_str))
-            .unwrap_or("");
+        let tokens = self
+            .tokens
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let presented = if let Some(id) = &self.cfg.server.private_network_id {
+            let mut network = headers.get_all("x-privcord-network").iter();
+            if network.next().and_then(|value| value.to_str().ok()) != Some(id.as_str())
+                || network.next().is_some()
+                || headers.get_all("authorization").iter().count() != 1
+                || query.contains_key("token")
+            {
+                return false;
+            }
+            let Some(bearer) = bearer else { return false };
+            bearer
+        } else if headers.contains_key("x-privcord-network") {
+            return false;
+        } else if tokens.is_empty() {
+            return true;
+        } else {
+            bearer
+                .or_else(|| query.get("token").map(String::as_str))
+                .unwrap_or("")
+        };
         let hash: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
         // Compared as hashes, over every accepted token, without stopping early.
         tokens.iter().fold(false, |ok, t| ok | ct_eq(t, &hash))
@@ -368,16 +385,23 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/turn", get(turn_credentials).options(preflight))
         .route("/identity", get(identity_page).options(preflight))
         .route("/identity/prove", get(identity_prove).options(preflight))
-        .route("/trust", get(trust_page).options(preflight))
-        .route("/tunnel", get(tunnel_socket))
-        .route("/join", get(join_page).post(join_post))
-        .route("/join.js", get(join_script))
-        .route("/join/info", get(join_info))
-        .route("/join/challenge", get(join_challenge))
-        .layer(axum::middleware::map_response(cors));
+        .route(
+            "/identity/capabilities",
+            get(identity_capabilities).options(preflight),
+        );
+    let open = if app.cfg.server.private_network_id.is_none() {
+        open.route("/trust", get(trust_page).options(preflight))
+            .route("/tunnel", get(tunnel_socket))
+            .route("/join", get(join_page).post(join_post))
+            .route("/join.js", get(join_script))
+            .route("/join/info", get(join_info))
+            .route("/join/challenge", get(join_challenge))
+    } else {
+        open
+    };
     Router::new()
         .route("/healthz", get(healthz))
-        .merge(open)
+        .merge(open.layer(axum::middleware::map_response(cors)))
         .route("/metrics", get(metrics))
         // NIP-86: management calls are POSTs to the relay's own address; a GET there is still the relay's socket.
         .route(
@@ -392,7 +416,8 @@ pub fn router(app: Arc<App>) -> Router {
 
 async fn healthz(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> {
     // Asked through a proxy: a minimal answer, and no counters.
-    if headers.contains_key(app.cfg.server.real_ip_header.as_str())
+    if app.cfg.server.private_network_id.is_some()
+        || headers.contains_key(app.cfg.server.real_ip_header.as_str())
         || headers.contains_key("x-forwarded-for")
     {
         return Json(json!({ "ok": true }));
@@ -452,10 +477,15 @@ async fn about(State(app): State<Arc<App>>) -> Json<Value> {
     if app.turn.is_some() {
         roles.push("turn");
     }
-    Json(json!({
+    let mut body = json!({
         "name": "privcord-server",
         "version": env!("CARGO_PKG_VERSION"),
         "roles": roles,
+        "capability_proof_version": if c.server.private_network_id.is_some() {
+            crate::node::PRIVATE_VERSION
+        } else {
+            crate::node::PUBLIC_VERSION
+        },
         "admin": c.server.admin_contact,
         "requires_token": app.requires_token(),
         "relay": app.relay.as_ref().map(|r| json!({
@@ -465,7 +495,11 @@ async fn about(State(app): State<Arc<App>>) -> Json<Value> {
         })),
         "turn": app.turn.as_ref().map(|(_, urls)| json!({ "urls": urls, "credentials": "/turn", "ttl_secs": c.turn.ttl_secs })),
         "note": "This server is run by its administrator, who is responsible for it. It carries sealed messages and cannot read them.",
-    }))
+    });
+    if let (Some(id), Some(fields)) = (&c.server.private_network_id, body.as_object_mut()) {
+        fields.insert("private_network_id".into(), json!(id));
+    }
+    Json(body)
 }
 
 const JOIN_HTML: &str = include_str!("join/index.html");
@@ -648,6 +682,59 @@ async fn identity_prove(
     }
     let key = app.identity.public_hex();
     Json(json!({ "key": key, "nonce": nonce, "sig": app.identity.prove(nonce) })).into_response()
+}
+
+/// A challenge-bound inventory of this server's enabled roles.
+async fn identity_capabilities(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    use crate::node::{Capabilities, SignedCapabilities};
+
+    let Some(nonce) = q
+        .get("nonce")
+        .filter(|nonce| crate::node::valid_nonce(nonce))
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "nonce: 16 to 64 hexadecimal characters",
+        )
+            .into_response();
+    };
+    let ip = client_addr(addr, &headers, &app.cfg.server, &app.trusted_proxies);
+    if app.ip_blocked(ip) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let admitted = app
+        .node_probes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .admit(ip, app.started.elapsed().as_secs());
+    if !admitted {
+        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "60")]).into_response();
+    }
+    let caps = Capabilities {
+        relay: app.relay.is_some(),
+        mailbox: app
+            .relay
+            .as_ref()
+            .is_some_and(|relay| relay.store_and_forward()),
+        nostr: app.cfg.nostr.enabled,
+        turn: app.turn.is_some(),
+        requires_token: app.requires_token(),
+    };
+    (
+        [("cache-control", "no-store")],
+        Json(SignedCapabilities::new(
+            &app.identity,
+            nonce,
+            caps,
+            app.cfg.server.private_network_id.as_deref(),
+        )),
+    )
+        .into_response()
 }
 
 /// What this server itself vouches for and has revoked. Each statement proves itself, so a copy is as good as the original.

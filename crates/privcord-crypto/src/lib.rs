@@ -12,6 +12,7 @@
 
 pub mod aead;
 pub mod backup;
+pub mod bitchat;
 pub mod ble;
 pub mod canonical;
 pub mod card;

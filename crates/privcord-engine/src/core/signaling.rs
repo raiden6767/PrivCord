@@ -588,6 +588,9 @@ impl Core {
             .as_me = Some(own.clone());
         let text = |k: &str| payload.get(k).and_then(Value::as_str);
         let kind = text("t").unwrap_or("?").to_owned();
+        if blob.v == 1 && matches!(kind.as_str(), "keys" | "hello") {
+            self.keys_recovery_requested(&from);
+        }
         self.diag("relay", "received", &format!("t={kind} from={from}"));
         match text("t") {
             Some("chat_request") => {
@@ -830,7 +833,8 @@ impl Core {
             .outbox
             .iter()
             .filter(|o| {
-                !self.person_ready(&o.recipient)
+                !o.expired(now)
+                    && !self.person_ready(&o.recipient)
                     && self
                         .sealed
                         .meshed
@@ -911,8 +915,15 @@ impl Core {
                     .map(|f| json!({ "t": "frame", "f": f }))
                     .collect()
             };
+            let mut targets = self.addresses_of(&entry.recipient);
+            targets.retain(|addr| self.can_seal_content(addr));
+            if targets.is_empty()
+                || (entry.can_cancel_group_send
+                    && self.begin_group_dispatch(&entry.message_id).is_err())
+            {
+                continue;
+            }
             let mut sent = true;
-            let targets = self.addresses_of(&entry.recipient);
             'payloads: for payload in payloads {
                 for target in &targets {
                     let Ok(blob) = self.seal_to(target, &payload) else {
@@ -1009,7 +1020,8 @@ impl Core {
             .outbox
             .iter()
             .filter(|o| {
-                !self.person_ready(&o.recipient)
+                !o.expired(now)
+                    && !self.person_ready(&o.recipient)
                     && match self
                         .sealed
                         .relayed
@@ -1033,6 +1045,13 @@ impl Core {
             if row.message.kind != MessageKind::Text || row.message.sender_id != uid {
                 continue;
             }
+            let ttl = entry.expires_at_ms.map_or(RELAY_TTL_SEC, |deadline| {
+                let seconds = deadline.saturating_sub(now) / 1_000;
+                u32::try_from(seconds.clamp(0, i64::from(RELAY_TTL_SEC))).unwrap_or_default()
+            });
+            if ttl == 0 {
+                continue;
+            }
             let mut payload = json!({ "t": "msg", "id": row.message.message_id, "text": row.message.text, "at": row.message.client_created_at });
             if let (ConversationId::Group(g), Some(o)) =
                 (&row.conversation, payload.as_object_mut())
@@ -1045,13 +1064,19 @@ impl Core {
             let was_queued = row.message.delivery_state == DeliveryState::Queued;
             let key = (entry.message_id.clone(), entry.recipient.clone());
             let tries = self.sealed.relayed.get(&key).map_or(0, |(_, t)| *t);
+            let mut targets = self.addresses_of(&entry.recipient);
+            targets.retain(|addr| self.can_seal_content(addr));
+            if targets.is_empty()
+                || (entry.can_cancel_group_send
+                    && self.begin_group_dispatch(&entry.message_id).is_err())
+            {
+                continue;
+            }
             let kept = self.sealed.relayed.insert(key.clone(), (now, tries + 1));
             // A copy for each of their devices: the first receipt from any of them counts.
             let mut put = false;
-            for addr in self.addresses_of(&entry.recipient) {
-                put |= self
-                    .put_sealed(&addr, &payload, PutKind::Msg, RELAY_TTL_SEC)
-                    .is_ok();
+            for addr in targets {
+                put |= self.put_sealed(&addr, &payload, PutKind::Msg, ttl).is_ok();
             }
             self.diag(
                 "relay",

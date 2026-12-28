@@ -146,33 +146,54 @@ export function NetworkSettings({ engine, state }: { engine: ChatEngineApi | nul
       <MyServerSettings engine={engine} />
 
       <div className="field">
-        <span>Transport Selector</span>
-        <div className="button-group" style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+        <span>Communication mode</span>
+        <div className="button-group" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' }}>
           <button
             type="button"
             className={`button ${transportMode === 'AUTOMATIC' ? 'primary' : 'secondary'} small`}
+            aria-pressed={transportMode === 'AUTOMATIC'}
             onClick={() => setTransportMode('AUTOMATIC')}
           >
-            1. Automatic (Default)
+            Automatic
+          </button>
+          <button
+            type="button"
+            className={`button ${transportMode === 'BATTERY_SAVER' ? 'primary' : 'secondary'} small`}
+            aria-pressed={transportMode === 'BATTERY_SAVER'}
+            onClick={() => setTransportMode('BATTERY_SAVER')}
+          >
+            Battery saver
+          </button>
+          <button
+            type="button"
+            className={`button ${transportMode === 'OFFLINE_ONLY' ? 'primary' : 'secondary'} small`}
+            aria-pressed={transportMode === 'OFFLINE_ONLY'}
+            onClick={() => setTransportMode('OFFLINE_ONLY')}
+          >
+            Offline only
           </button>
           <button
             type="button"
             className={`button ${transportMode === 'BLUETOOTH_ONLY' ? 'primary' : 'secondary'} small`}
+            aria-pressed={transportMode === 'BLUETOOTH_ONLY'}
             onClick={() => setTransportMode('BLUETOOTH_ONLY')}
           >
-            2. Bluetooth Only
+            Bluetooth only
           </button>
           <button
             type="button"
             className={`button ${transportMode === 'INTERNET_ONLY' ? 'primary' : 'secondary'} small`}
+            aria-pressed={transportMode === 'INTERNET_ONLY'}
             onClick={() => setTransportMode('INTERNET_ONLY')}
           >
-            3. Internet Only
+            Internet only
           </button>
         </div>
         <p className="muted small" style={{ marginTop: '4px' }}>
           {transportMode === 'AUTOMATIC' && 'Tries direct Bluetooth, then WebRTC P2P, then the relay outbox.'}
-          {transportMode === 'BLUETOOTH_ONLY' && 'Never touches Internet, WebRTC, TURN, or Nostr relays. Direct radio and BLE mesh only.'}
+          {transportMode === 'BATTERY_SAVER' && 'Pauses automatic Bluetooth searches and reduces idle connection attempts. You can still connect over Bluetooth manually.'}
+          {transportMode === 'OFFLINE_ONLY' && 'Uses paired Bluetooth and local Wi-Fi between linked devices. Internet messaging is paused.'}
+          {transportMode === 'BLUETOOTH_ONLY' && 'Uses Bluetooth for messaging. Local Wi-Fi and internet messaging are paused.'}
           {transportMode === 'INTERNET_ONLY' && 'Disables Bluetooth completely; uses WebRTC P2P and configured relays.'}
         </p>
       </div>

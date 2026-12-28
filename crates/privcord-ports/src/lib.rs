@@ -37,6 +37,8 @@ pub enum StorageError {
     Corrupt,
     #[error("the database was written by a newer version")]
     NewerVersion,
+    #[error("the attachment storage limit has been reached")]
+    Full,
     #[error("storage rejected the operation")]
     Rejected,
 }
@@ -110,6 +112,18 @@ pub struct OutboxEntry {
     pub recipient: UserId,
     pub attempts: u32,
     pub next_try_ms: i64,
+    /// A wall-clock deadline for automatic delivery. Legacy entries can be undated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<i64>,
+    /// A new group text may be cancelled until its first dispatch is attempted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_cancel_group_send: bool,
+}
+
+impl OutboxEntry {
+    pub fn expired(&self, now: i64) -> bool {
+        self.expires_at_ms.is_some_and(|deadline| now >= deadline)
+    }
 }
 
 /// One person's reaction to one message (one emoji each).

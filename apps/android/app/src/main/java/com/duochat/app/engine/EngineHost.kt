@@ -5,15 +5,23 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import com.duochat.app.data.SettingsRepository
+import com.duochat.app.data.TransportMode
+import com.duochat.app.rustcore.PrivateProfileCatalog
+import com.duochat.app.rustcore.resolvePrivateProfile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Where the running chat engine lives. It belongs to the process, not to the screen: when the screen is closed with
@@ -25,9 +33,11 @@ object EngineHost {
         private set
     private var startJob: Job? = null
     private var stopJob: Job? = null
+    @Volatile internal var switchingProfile = false
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var scope: CoroutineScope? = null
     private var networkWatching = false
+    private val discoveryRetry = Channel<Unit>(Channel.CONFLATED)
 
     // Activity, service, JobService, and notification actions change ownership on the main thread.
     @Volatile private var startedScreens = 0
@@ -41,7 +51,7 @@ object EngineHost {
 
     fun startRunner(app: Application, owner: Any) {
         runnerOwner = owner
-        ensureStarted(app)
+        if (!switchingProfile) ensureStarted(app)
     }
 
     /** A late destroy from an older service instance must not release the current one's engine. */
@@ -52,7 +62,7 @@ object EngineHost {
     }
 
     fun beginBackgroundCheck(app: Application): Boolean {
-        if (runnerOwner != null || screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
+        if (switchingProfile || runnerOwner != null || screenStarted || activeChecks > 0 || !allowsBackgroundChecks(app)) return false
         ensureStarted(app)
         activeChecks++
         return true
@@ -94,10 +104,13 @@ object EngineHost {
     }
 
     private fun allowsBackgroundChecks(app: Application): Boolean = SettingsRepository(app).settings.value.let {
-        it.keepRunning || it.periodicDelivery || it.pushDelivery
+        it.keepRunning || it.periodicDelivery || it.pushWakeEnabled
     }
 
     suspend fun reply(app: Application, conversation: String, text: String) = withContext(Dispatchers.Main.immediate) {
+        if (switchingProfile || SettingsRepository(app).settings.value.network.transportMode == TransportMode.PRIVATE_NETWORK) {
+            return@withContext Result.failure<Unit>(IllegalStateException("Open PrivCord to reply in a private profile."))
+        }
         replies++
         var allowSendWindow = false
         try {
@@ -153,25 +166,37 @@ object EngineHost {
         val settings = com.duochat.app.data.SettingsRepository(app)
         val s = settings.settings.value
         val newScope = newScope()
+        val closing = stopJob
+        val startedDuringSwitch = switchingProfile
+        val profile = newScope.async(Dispatchers.IO) {
+            closing?.join()
+            runCatching {
+                check(!startedDuringSwitch && !switchingProfile) { "A profile switch is in progress." }
+                resolvePrivateProfile(PrivateProfileCatalog(app).read(), settings.settings.value.network.transportMode)
+            }
+        }
         val rust = com.duochat.app.rustcore.RustChatEngine(
             app = app,
             scope = newScope,
             conversationId = com.duochat.app.AppConfig.conversationId,
-            networkConfig = {
+            loadPrivateProfile = { profile.await().getOrThrow() },
+            currentNetworkConfig = {
                 val now = settings.settings.value
                 com.duochat.app.data.MyServer.overlay(
                     now.network,
                     now.servers.map { it to com.duochat.app.data.MyServerState.get(it.base) },
                 )
             },
-            ownName = { settings.settings.value.displayName },
+            publicDisplayName = { settings.settings.value.displayName },
             legacyMuted = { settings.settings.value.mutedChats },
             clearLegacyMuted = { settings.update { copy(mutedChats = emptySet()) } },
             onNotify = { notice ->
                 val now = settings.settings.value
                 // Also while it runs only for a reply from a notification: a message taken in then is delivered and gone from
                 // the relay, so without a notification nobody would know it came.
-                if (screenStarted || idleStop?.isActive == true || replies > 0 || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app)) {
+                if (now.network.transportMode != TransportMode.PRIVATE_NETWORK &&
+                    (screenStarted || idleStop?.isActive == true || replies > 0 || now.keepRunning && runnerOwner != null || activeChecks > 0 && allowsBackgroundChecks(app))
+                ) {
                     com.duochat.app.notifications.DuoNotifications.showNotice(app, notice, now)
                 }
             },
@@ -182,7 +207,6 @@ object EngineHost {
         // The Rust crypto checks who a server is (its key is pinned when it is added).
         com.duochat.app.data.MyServer.checker = com.duochat.app.data.RustIdentityChecker
         engine = created
-        val closing = stopJob
         startJob = newScope.launch {
             closing?.join()
             if (settings.settings.value.mesh) created.setMeshEnabled(true)
@@ -190,25 +214,55 @@ object EngineHost {
         }
         // The servers added with "Use my server": asked again when a login is about to run out.
         newScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val selection = profile.await()
+            if (selection.isFailure || selection.getOrNull() != null) return@launch
+            var retryFailures = false
             while (true) {
-                var changed = false
                 // Tor mode: this phone makes no direct request to anyone (the relay sockets go through Tor; this HTTP call
                 // does not), so what a server offers is not asked for. Pinned servers still require a current proof.
-                val servers = if (settings.settings.value.network.torMode) emptyList() else settings.settings.value.servers
-                for (server in servers) {
-                    val before = com.duochat.app.data.MyServerState.get(server.base)
-                    if (!com.duochat.app.data.MyServer.needsRefresh(before)) continue
-                    val after = com.duochat.app.data.MyServer.refresh(server, before, com.duochat.app.data.MyServer::httpGet)
+                val current = settings.settings.value
+                val servers = if (current.network.torMode || !current.network.transportMode.allowsInternet) {
+                    emptyList()
+                } else current.servers
+                // Publish each result as it arrives. The settings cap the number of probes.
+                channelFlow {
+                    for (server in servers) {
+                        val before = com.duochat.app.data.MyServerState.get(server.base)
+                        if (!com.duochat.app.data.MyServer.needsRefresh(before) && !(retryFailures && before?.error != null)) continue
+                        launch {
+                            val policy = settings.settings.value.network
+                            if (policy.torMode || !policy.transportMode.allowsInternet) return@launch
+                            val after = com.duochat.app.data.MyServer.refresh(server, before, { url, token ->
+                                val latestPolicy = settings.settings.value.network
+                                check(!latestPolicy.torMode && latestPolicy.transportMode.allowsInternet)
+                                com.duochat.app.data.MyServer.httpGet(url, token)
+                            })
+                            send(server to after)
+                        }
+                    }
+                }.collect { (server, after) ->
+                    val latest = settings.settings.value
+                    if (latest.network.torMode || !latest.network.transportMode.allowsInternet || server !in latest.servers) return@collect
                     com.duochat.app.data.MyServerState.set(server.base, after)
                     // A server added before it had an identity (or by an older app) is pinned the first time it proves one.
                     val id = after.identity
-                    if (id != null && id.state == com.duochat.app.data.ServerIdentity.State.NEW && server.key.isEmpty()) {
-                        settings.update { copy(servers = this.servers.map { if (it.base == server.base && it.key.isEmpty()) it.copy(key = id.key) else it }) }
+                    if (after.error == null && id != null && id.key.isNotEmpty() &&
+                        (server.key.isEmpty() || (after.capabilitiesVerified && !server.capabilitiesRequired))
+                    ) {
+                        settings.update {
+                            copy(servers = this.servers.map {
+                                if (it == server) {
+                                    it.copy(key = id.key, capabilitiesRequired = it.capabilitiesRequired || after.capabilitiesVerified)
+                                } else it
+                            })
+                        }
                     }
-                    changed = true
+                    created.reloadNetwork()
                 }
-                if (changed) created.reloadNetwork()
-                kotlinx.coroutines.delay(5 * 60_000L)
+                retryFailures = withTimeoutOrNull(5 * 60_000L) {
+                    discoveryRetry.receive()
+                    true
+                } ?: false
                 // Screen closed or quiet for a while: let the relay sockets ping slower.
                 engine?.onPingPolicyChanged()
             }
@@ -218,9 +272,13 @@ object EngineHost {
         // Weekly automatic backups (when turned on): checked a minute after start and then every few hours, with the
         // screen open or only the background service running.
         newScope.launch(Dispatchers.IO) {
+            val selection = profile.await()
+            if (selection.isFailure || selection.getOrNull() != null) return@launch
             kotlinx.coroutines.delay(60_000)
             while (true) {
-                runCatching { com.duochat.app.data.AutoBackup.runIfDue(app, { p -> created.exportBackup(p) }) }
+                if (settings.settings.value.network.transportMode != TransportMode.PRIVATE_NETWORK) {
+                    runCatching { com.duochat.app.data.AutoBackup.runIfDue(app, { p -> created.exportBackup(p) }) }
+                }
                 kotlinx.coroutines.delay(6L * 3600 * 1000)
             }
         }
@@ -245,6 +303,11 @@ object EngineHost {
         }
     }
 
+    /** Wait for the previous engine and any in-flight native startup to release local storage. */
+    suspend fun awaitStopped() {
+        stopJob?.join()
+    }
+
     /** A new network is a reason to retry signaling now instead of waiting out the backoff. Registered once per process. */
     fun watchNetwork(app: Application) {
         if (networkWatching) return
@@ -259,6 +322,7 @@ object EngineHost {
                     BackgroundPolicy.refresh()
                     if (changed) {
                         Diag.log("net", "default network changed", "")
+                        discoveryRetry.trySend(Unit)
                         scope?.launch { engine?.onNetworkAvailable() }
                     }
                 }
@@ -275,7 +339,10 @@ object EngineHost {
                     }
                     unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                     Diag.log("net", "network capabilities", "kind=$kind validated=$validated")
-                    if (restored) scope?.launch { engine?.onNetworkAvailable() }
+                    if (restored) {
+                        discoveryRetry.trySend(Unit)
+                        scope?.launch { engine?.onNetworkAvailable() }
+                    }
                 }
 
                 override fun onLost(network: Network) {

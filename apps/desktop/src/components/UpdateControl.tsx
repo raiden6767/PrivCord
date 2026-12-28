@@ -39,7 +39,7 @@ export function UpdateCheck() {
     return <p className="muted small">Download Linux updates from the PrivCord GitHub releases page.</p>;
   }
   if (!allowed) {
-    return <p className="muted small">Turn off Hide my IP and Tor mode to check for updates: a check contacts GitHub directly.</p>;
+    return <p className="muted small">Update checks are paused by your connection settings. A check contacts GitHub directly.</p>;
   }
   return (
     <>

@@ -16,9 +16,9 @@
 //! verify against the account's keys (an install restored from the recovery phrase). Linking a device by QR code adds
 //! to the same list once its screens are in.
 //!
-//! "Sent means synced": entries are posted on the first tick after they are written, before the store-and-forward
-//! pass of the same tick. ponytail: a message delivered over a direct link in the second before that tick is ahead of
-//! its sync copy; holding delivery for the copy comes with the delivery rework (step 5).
+//! Before an outbox message or file offer leaves over a live link, its pending changes are committed to the local sync
+//! log. The next sync tick publishes those entries to the self-mailbox before the relay store-and-forward pass. Relay
+//! acceptance is asynchronous and is not a prerequisite for direct delivery.
 
 use super::{Core, StorageOp, StoredContactState};
 use crate::{api::EngineEvent, error::ErrorCode};
@@ -557,6 +557,9 @@ pub(super) struct SyncState {
     pending_answers: BTreeMap<String, Summary>,
     /// Authenticated cursors that the other devices have actually reported applying.
     remote_summaries: BTreeMap<String, Summary>,
+    /// Last media backlog reported by each authenticated account device.
+    remote_media: BTreeMap<String, super::media::MediaSyncReport>,
+    media_report_order: BTreeMap<String, i64>,
     report_times: BTreeMap<String, i64>,
     /// The newest `sent_at` seen per device (that device's clock), to drop a replayed older hello.
     report_order: BTreeMap<String, i64>,
@@ -612,14 +615,14 @@ impl Core {
     fn deliver_for_devices(
         &self,
         own: &[privcord_ports::StoredMessage],
-        by_device: &BTreeSet<String>,
+        by_device: &std::collections::BTreeMap<String, Option<i64>>,
     ) -> Vec<StorageOp> {
         if self.identity.is_none() {
             return Vec::new();
         }
         let now = self.now();
         own.iter()
-            .filter(|m| by_device.contains(m.message.message_id.as_str()))
+            .filter(|m| by_device.contains_key(m.message.message_id.as_str()))
             .filter(|m| {
                 matches!(
                     m.message.delivery_state,
@@ -640,6 +643,11 @@ impl Core {
                         recipient: p.clone(),
                         attempts: 0,
                         next_try_ms: now,
+                        can_cancel_group_send: false,
+                        expires_at_ms: by_device
+                            .get(m.message.message_id.as_str())
+                            .copied()
+                            .flatten(),
                     }))
                 }
                 _ => None,
@@ -704,21 +712,34 @@ impl Core {
             return Ok(());
         };
         let now = self.now();
-        let writer = self
-            .kv_json::<Writer>(KV_WRITER)
-            .filter(|w| w.device == id)
-            .unwrap_or_else(|| Writer::new(&id, 1));
+        // Do not restart the cursor on a transient read error or damaged value: the writer
+        // sequence is part of each durable entry key, so guessing 1 can overwrite the log.
+        let writer = match self.ports.storage.kv(KV_WRITER)? {
+            Some(bytes) => {
+                let stored: Writer =
+                    serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?;
+                if stored.device == id {
+                    stored
+                } else {
+                    Writer::new(&id, 1)
+                }
+            }
+            None => Writer::new(&id, 1),
+        };
         let mut replica = Replica::new(list);
         if let Some((sign, _)) = &self.account {
             replica.set_account(sign.clone());
         }
         // Where the log starts, once older entries were pruned: the snapshot kept then.
-        let base = self.stored_base();
+        let base = self.stored_base()?;
         if let Some(b) = &base {
             replica.restore(b.clone(), now);
         }
         let mut others = BTreeSet::new();
-        let lists: Vec<String> = self.kv_json(KV_LISTS).unwrap_or_default();
+        let lists: Vec<String> = match self.ports.storage.kv(KV_LISTS)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => Vec::new(),
+        };
         if let Some(account) = &self.identity {
             let (sign, dh) = (account.sign_public(), account.dh_public());
             for text in &lists {
@@ -731,7 +752,10 @@ impl Core {
             }
         }
         // Every entry after the base is read and checked again at start (the pruned ones are in the base).
-        let mut index: Summary = self.kv_json(KV_INDEX).unwrap_or_default();
+        let mut index: Summary = match self.ports.storage.kv(KV_INDEX)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => Summary::default(),
+        };
         // The writer and its entries are saved atomically. A crash before saving the
         // replica index can leave the durable writer ahead of that index.
         let own_stream = format!("{}/{}", writer.device, writer.series);
@@ -759,7 +783,10 @@ impl Core {
                 }
             }
         }
-        let pushed = self.kv_json(KV_PUSHED).unwrap_or(0);
+        let pushed: u64 = match self.ports.storage.kv(KV_PUSHED)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| ErrorCode::Storage)?,
+            None => 0,
+        };
         // The sync key: stored, or (a holder of the account key) derived; a linked device waits to be given it.
         let stored = self.kv_json::<Value>(KV_SYNC_KEY);
         let key_sig = stored
@@ -840,6 +867,8 @@ impl Core {
             last_answer: BTreeMap::new(),
             pending_answers: BTreeMap::new(),
             remote_summaries: BTreeMap::new(),
+            remote_media: BTreeMap::new(),
+            media_report_order: BTreeMap::new(),
             report_times: BTreeMap::new(),
             report_order: BTreeMap::new(),
             manual_check_at: None,
@@ -1062,7 +1091,10 @@ impl Core {
         for (index, op) in ops.iter().cloned().enumerate() {
             match op {
                 StorageOp::InsertMessage(row) => {
-                    let mut v = self.row_json(&row);
+                    let Ok(mut v) = self.row_json(&row) else {
+                        self.sync_storage_status(false);
+                        return;
+                    };
                     if let Some(o) = v.as_object_mut() {
                         // Who it still has to reach, its reactions and deletion travel separately.
                         for k in ["recipients", "reactions", "deleted"] {
@@ -1114,8 +1146,14 @@ impl Core {
                     if Some(index) != latest_groups {
                         continue;
                     }
-                    let groups: BTreeMap<String, Vec<Value>> =
-                        serde_json::from_slice(&value).unwrap_or_default();
+                    let groups: BTreeMap<String, Vec<Value>> = match serde_json::from_slice(&value)
+                    {
+                        Ok(groups) => groups,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     for (id, events) in groups {
                         let sent = self.sync.as_ref().and_then(|s| s.group_sent.get(&id));
                         let new: Vec<Value> = events
@@ -1153,16 +1191,29 @@ impl Core {
                 StorageOp::SetKv { key, value } if key.starts_with(super::prefs::PREFIX) => {
                     // "pref.pins.v1" travels as the setting "pref.pins".
                     let name = key.strip_suffix(".v1").unwrap_or(&key).to_owned();
-                    let v: Value = serde_json::from_slice(&value).unwrap_or(Value::Null);
+                    let v: Value = match serde_json::from_slice(&value) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     items.push((kind::SETTING, json!({ "key": name, "value": v })));
                 }
-                StorageOp::SetKv { value, .. } => {
-                    let list: Value = serde_json::from_slice(&value).unwrap_or(json!([]));
+                StorageOp::SetKv { key, value } if key == super::social::KV_MUTED => {
+                    let list: Value = match serde_json::from_slice(&value) {
+                        Ok(list) => list,
+                        Err(_) => {
+                            self.sync_storage_status(false);
+                            return;
+                        }
+                    };
                     items.push((
                         kind::SETTING,
                         json!({ "key": SETTING_MUTED, "value": list }),
                     ));
                 }
+                StorageOp::SetKv { .. } => {}
                 StorageOp::SetDelivery { id, state, read_at } => {
                     // A message from someone else: read here, read everywhere. One of ours: how far it got with them
                     // (the receipt came to the device that sent it; the others learn it here).
@@ -1205,6 +1256,20 @@ impl Core {
                         .extend(event_ids(&events));
                 }
             }
+        }
+    }
+
+    /// Commit pending durable changes to the local sync log before an outbox entry can leave this device.
+    /// A send must remain queued if recording fails: otherwise a peer could acknowledge a message that this
+    /// account's other devices cannot recover after the sending app closes.
+    pub(super) fn record_before_delivery(&mut self) -> bool {
+        if self.sync.is_none() {
+            return true;
+        }
+        self.record();
+        match self.recorder.pending() {
+            Ok(pending) => pending.is_empty(),
+            Err(_) => false,
         }
     }
 
@@ -1405,6 +1470,49 @@ impl Core {
             .map_or_else(BTreeMap::new, |sync| sync.report_times.clone())
     }
 
+    pub(super) fn remote_media_sync_report(
+        &self,
+        device: &str,
+    ) -> Option<super::media::MediaSyncReport> {
+        self.sync
+            .as_ref()
+            .and_then(|sync| sync.remote_media.get(device).cloned())
+    }
+
+    fn remember_media_report(
+        &mut self,
+        device: &str,
+        report: Option<super::media::MediaSyncReport>,
+        sent_at: Option<i64>,
+    ) {
+        let Some(report) = report else { return };
+        if !self
+            .device_list
+            .as_ref()
+            .and_then(|list| list.get(device))
+            .is_some_and(privcord_crypto::devices::DeviceEntry::active)
+        {
+            return;
+        }
+        let Some(sync) = self.sync.as_mut() else {
+            return;
+        };
+        if let Some(at) = sent_at {
+            if sync
+                .media_report_order
+                .get(device)
+                .is_some_and(|last| at <= *last)
+            {
+                return;
+            }
+            sync.media_report_order.insert(device.to_owned(), at);
+        }
+        if sync.remote_media.get(device) != Some(&report) {
+            sync.remote_media.insert(device.to_owned(), report);
+            self.hub.publish(EngineEvent::SettingsChanged);
+        }
+    }
+
     fn remember_sync_summary(
         &mut self,
         device: &str,
@@ -1480,12 +1588,13 @@ impl Core {
             return;
         };
         let now = self.now();
+        let media = self.local_media_sync_report();
         let check = sync
             .manual_check_at
             .is_some_and(|at| now.saturating_sub(at) <= MANUAL_CHECK_MS);
         let payload = json!({
             "t": "hello", "list": list.to_json(), "summary": sync.replica.summary(),
-            "sent_at": now, "check": check,
+            "sent_at": now, "check": check, "media": media,
             "request_id": check.then_some(&sync.check_id), "replies": sync.replies,
         });
         let posted = self.post_self(&payload);
@@ -1793,10 +1902,12 @@ impl Core {
         if !self.direct_sync_allowed(peer) || self.sync_projection_pending() {
             return;
         }
+        let media = self.local_media_sync_report();
+        let sent_at = self.now();
         let Some(s) = self.sync.as_mut() else { return };
         let summary = s.replica.summary();
-        let text = serde_json::to_string(&summary).unwrap_or_default();
-        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "check": check, "request_id": check.then_some(&s.check_id), "reply": reply });
+        let text = serde_json::json!({"summary": summary, "media": media}).to_string();
+        let frame = json!({ "v": privcord_domain::limits::PROTOCOL_VERSION, "kind": "sync", "t": "hello", "summary": summary, "media": media, "sent_at": sent_at, "check": check, "request_id": check.then_some(&s.check_id), "reply": reply });
         if self.send_secure(peer, &frame) {
             if let Some(s) = self.sync.as_mut() {
                 s.link_told.insert(peer.to_string(), text);
@@ -1806,15 +1917,26 @@ impl Core {
 
     /// Our log changed: tell the devices we are linked to directly.
     fn tick_link_sync(&mut self) {
-        let Some(s) = self.sync.as_ref() else { return };
-        let now_text = serde_json::to_string(&s.replica.summary()).unwrap_or_default();
-        let due: Vec<UserId> = self
+        let peers: Vec<UserId> = self
             .own_other_devices()
             .into_iter()
-            .filter(|a| {
-                self.direct_sync_allowed(a) && self.peers.get(a).is_some_and(super::Peer::ready)
+            .filter(|peer| {
+                self.direct_sync_allowed(peer)
+                    && self.peers.get(peer).is_some_and(super::Peer::ready)
             })
-            .filter(|a| s.link_told.get(a.as_str()) != Some(&now_text))
+            .collect();
+        if peers.is_empty() {
+            return;
+        }
+        let Some(s) = self.sync.as_ref() else { return };
+        let now_text = serde_json::json!({
+            "summary": s.replica.summary(),
+            "media": self.local_media_sync_report(),
+        })
+        .to_string();
+        let due: Vec<UserId> = peers
+            .into_iter()
+            .filter(|peer| s.link_told.get(peer.as_str()) != Some(&now_text))
             .collect();
         for peer in due {
             self.link_sync_hello(&peer);
@@ -1836,13 +1958,21 @@ impl Core {
                 else {
                     return;
                 };
+                let sent_at = frame.get("sent_at").and_then(Value::as_i64).unwrap_or(now);
                 if let Some(device) = Self::device_of(peer) {
                     self.remember_sync_summary(
                         device,
                         &theirs,
-                        Some(now),
+                        Some(sent_at),
                         frame.get("reply").and_then(Value::as_str),
                         frame.get("reply").is_some(),
+                    );
+                    self.remember_media_report(
+                        device,
+                        frame
+                            .get("media")
+                            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                        Some(sent_at),
                     );
                 }
                 let Some(s) = self.sync.as_ref() else { return };
@@ -2120,6 +2250,13 @@ impl Core {
                     sent_at,
                     reply,
                     payload.get("replies").is_some(),
+                );
+                self.remember_media_report(
+                    device,
+                    payload
+                        .get("media")
+                        .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                    sent_at,
                 );
                 if payload.get("check").and_then(Value::as_bool) == Some(true)
                     && issued
@@ -2792,14 +2929,27 @@ impl Core {
         let mut deleted_contacts = Vec::new();
         let mut touched: BTreeSet<String> = BTreeSet::new();
         // Messages written by a device without the account key.
-        let mut by_device: BTreeSet<String> = BTreeSet::new();
+        let mut by_device = std::collections::BTreeMap::new();
         // File messages whose bytes come separately.
         let mut with_media: Vec<Value> = Vec::new();
         let mut muted: Option<Value> = None;
         let mut pref_settings: BTreeSet<String> = BTreeSet::new();
         let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut synced_groups: Vec<String> = Vec::new();
-        let mut unplaced: BTreeSet<String> = self.kv_json(KV_UNPLACED).unwrap_or_default();
+        let mut unplaced: BTreeSet<String> = match self.ports.storage.kv(KV_UNPLACED) {
+            Ok(None) => BTreeSet::new(),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(ids) => ids,
+                Err(_) => {
+                    self.sync_storage_status(false);
+                    return false;
+                }
+            },
+            Err(_) => {
+                self.sync_storage_status(false);
+                return false;
+            }
+        };
         let late = self.late_messages(entries, &unplaced);
         for (kind, body) in entries
             .iter()
@@ -2817,7 +2967,10 @@ impl Core {
                             continue;
                         }
                         if body.get(FIELD_HELP).and_then(Value::as_bool) == Some(true) {
-                            by_device.insert(id.to_owned());
+                            by_device.insert(
+                                id.to_owned(),
+                                body.get("deliveryExpiresAt").and_then(Value::as_i64),
+                            );
                         }
                     }
                     if body.get("media").is_some() || body.get("mediabig").is_some() {
@@ -2898,13 +3051,13 @@ impl Core {
             // Groups: each event is checked again and added to what this install has (never replacing it). Before the
             // messages, or a message to a group that came in the same batch was dropped as being to nobody we know.
             if !groups.is_empty() {
-                let mut saved: BTreeMap<String, Vec<Value>> = self
-                    .ports
-                    .storage
-                    .kv(super::KV_GROUPS)?
-                    .as_deref()
-                    .and_then(|b| serde_json::from_slice(b).ok())
-                    .unwrap_or_default();
+                let mut saved: BTreeMap<String, Vec<Value>> =
+                    match self.ports.storage.kv(super::KV_GROUPS)? {
+                        Some(bytes) => {
+                            serde_json::from_slice(&bytes).map_err(|_| StorageError::Corrupt)?
+                        }
+                        None => BTreeMap::new(),
+                    };
                 synced_groups.extend(groups.keys().cloned());
                 for (id, events) in groups {
                     let mut log = privcord_crypto::group::GroupLog::new(&id);
@@ -3126,7 +3279,7 @@ impl Core {
                     self.load_muted()?;
                 }
                 if !pref_settings.is_empty() {
-                    self.load_prefs();
+                    self.load_prefs()?;
                 }
                 Ok(())
             })
