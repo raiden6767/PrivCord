@@ -343,6 +343,50 @@ open class ScreensRenderTest {
     }
 
     @Test
+    fun disablingTheSelectedNetworkReturnsToPrivCord() {
+        val selected = mutableStateOf(ChatNetwork.BITCHAT)
+        val enabled = mutableStateOf(ChatNetwork.entries.toList())
+        snapshot {
+            DuoChatTheme(AppSettings(theme = "light")) {
+                HomeScreen(
+                    state = state,
+                    onOpenChat = {}, onAddFriend = {}, onNewGroup = {}, onChannels = {},
+                    onOpenSettings = {}, onClearNotice = {}, onNearbyBitChat = {},
+                    bitChatPeers = mapOf("0123456789abcdef" to "BitChat Alex"),
+                    enabledNetworks = enabled.value, networkState = selected,
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("BitChat Alex").assertExists()
+        compose.runOnIdle { enabled.value = listOf(ChatNetwork.PRIVCORD) }
+        compose.onNodeWithText("Ann Lee").assertExists()
+        compose.onNodeWithText("BitChat").assertDoesNotExist()
+        compose.onNodeWithText("Matrix").assertDoesNotExist()
+        compose.onNodeWithText("BitChat Alex").assertDoesNotExist()
+        compose.runOnIdle { org.junit.Assert.assertEquals(ChatNetwork.PRIVCORD, selected.value) }
+    }
+
+    @Test
+    fun chatNetworkSwitchesUpdateSettingsIndependently() {
+        val settings = mutableStateOf(AppSettings())
+        snapshot {
+            DuoChatTheme(settings.value) {
+                settingsDialog(settings.value) { change -> settings.value = settings.value.change() }
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Chat networks").performScrollTo().performClick()
+        compose.onNodeWithText("BitChat", substring = true).performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertFalse(settings.value.bitChatEnabled)
+            org.junit.Assert.assertTrue(settings.value.matrixEnabled)
+        }
+        compose.onNodeWithText("Matrix", substring = true).performClick()
+        compose.runOnIdle { org.junit.Assert.assertFalse(settings.value.matrixEnabled) }
+    }
+
+    @Test
     fun bitChatGroupCreationConfirmsANameAndSelectedPeer() {
         val peer = "0123456789abcdef"
         var created: Pair<String, List<String>>? = null

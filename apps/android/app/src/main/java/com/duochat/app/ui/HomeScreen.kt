@@ -136,11 +136,19 @@ internal fun HomeScreen(
     onOpenBitChatPeer: (String) -> Unit = {},
     bitChatRestriction: String? = null,
     matrixAllowed: Boolean = false,
+    enabledNetworks: List<ChatNetwork> = ChatNetwork.entries,
     networkState: androidx.compose.runtime.MutableState<ChatNetwork> = rememberSaveable { mutableStateOf(ChatNetwork.PRIVCORD) },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
-    var network by networkState
+    var selectedNetwork by networkState
+    val network = selectedNetwork.takeIf { it in enabledNetworks } ?: ChatNetwork.PRIVCORD
+    LaunchedEffect(selectedNetwork, network) {
+        if (selectedNetwork != network) {
+            selectedNetwork = network
+            query = ""
+        }
+    }
     val showingPrivCord = network == ChatNetwork.PRIVCORD
     val showingBitChat = network == ChatNetwork.BITCHAT
     var sheetOpen by remember { mutableStateOf(false) }
@@ -166,10 +174,10 @@ internal fun HomeScreen(
     val active = if (showFilters) filter else Filter.ALL
     val compactFilters = LocalConfiguration.current.screenHeightDp < 460
     val networkChips: @Composable () -> Unit = {
-        ChatNetwork.entries.forEach { candidate ->
+        enabledNetworks.forEach { candidate ->
             ChatFilterChip(candidate.label, network == candidate) {
                 if (network != candidate) {
-                    network = candidate
+                    selectedNetwork = candidate
                     query = ""
                     filter = Filter.ALL
                     showArchived = false
@@ -218,19 +226,19 @@ internal fun HomeScreen(
             Header(onOpenSettings = onOpenSettings, onPanic = onPanic)
             state.notice?.let { Notice(it, onClearNotice) }
             whatsNew?.let { n -> Notice("What's new: " + n.lines.joinToString(" \u00B7 "), onDismissWhatsNew) }
-            if (compactFilters) {
+            if (compactFilters && (enabledNetworks.size > 1 || (showFilters && !searching))) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    networkChips()
+                    if (enabledNetworks.size > 1) networkChips()
                     if (showFilters && !searching) {
-                        Spacer(Modifier.width(8.dp))
+                        if (enabledNetworks.size > 1) Spacer(Modifier.width(8.dp))
                         typeChips()
                     }
                 }
-            } else {
+            } else if (enabledNetworks.size > 1) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
                     WrapRow(6.dp, networkChips)
                 }

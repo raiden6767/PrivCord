@@ -48,6 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -153,7 +154,7 @@ fun SettingsDialog(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
             // This page is its own window: it needs the screen-privacy flag too.
-            securePolicy = if (state.prefs.secureScreen || page == SettingsPage.PrivateNetworks) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+            securePolicy = if (state.prefs.secureScreen || page == SettingsPage.PrivateNetworks || page == SettingsPage.Donny) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
         ),
     ) {
         // Sizes come from the screen, not from one phone: side room grows with the width (16 to 32 dp), the text column
@@ -224,6 +225,7 @@ fun SettingsDialog(
                     SettingsGroup(
                         "Data and devices", listOf(SettingsPage.Privacy, SettingsPage.Devices, SettingsPage.Backup),
                     ) { selectedPage = it }
+                    SettingsGroup("Chats", listOf(SettingsPage.ChatNetworks, SettingsPage.Donny)) { selectedPage = it }
                     SettingsGroup("PrivCord", listOf(SettingsPage.About)) { selectedPage = it }
                     Spacer(Modifier.height(14.dp))
                     SettingsGroup("Advanced", SettingsPage.entries.filter { it.advanced }) { selectedPage = it }
@@ -618,6 +620,21 @@ fun SettingsDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    SettingsPage.ChatNetworks -> {
+                        ToggleRow(
+                            "BitChat",
+                            "Show BitChat in Chats and allow Nearby BitChat to connect.",
+                            settings.bitChatEnabled,
+                        ) { onUpdateSettings { copy(bitChatEnabled = it) } }
+                        ToggleRow(
+                            "Matrix",
+                            "Show Matrix in Chats and allow homeserver connections.",
+                            settings.matrixEnabled,
+                        ) { onUpdateSettings { copy(matrixEnabled = it) } }
+                    }
+                    SettingsPage.Donny -> DonnySettings(settings.donnyConnection) { connection ->
+                        onUpdateSettings { copy(donnyConnection = connection) }
+                    }
                     SettingsPage.PrivateNetworks -> privateNetworks()
                     SettingsPage.Connection -> if (settings.network.transportMode == com.duochat.app.data.TransportMode.PRIVATE_NETWORK) {
                         Text("This profile uses its private relay. Manage your selection in Private networks.")
@@ -971,6 +988,8 @@ private enum class SettingsPage(
     Privacy("Privacy and data", Icons.Filled.Shield, "App lock and local data"),
     Devices("Linked devices", Icons.Filled.Devices, "Pair and sync your devices"),
     Backup("Backup", Icons.Filled.Cloud, "Save and restore chats"),
+    ChatNetworks("Chat networks", Icons.Filled.Wifi, "Choose which integrations appear in Chats"),
+    Donny("Donny", Icons.Filled.AutoAwesome, "Set up an AI connection"),
     About("About and updates", Icons.Filled.Info, "Version and update checks"),
     Connection("Connection", Icons.Filled.Wifi, "Networks and servers", advanced = true),
     PrivateNetworks("Private networks", Icons.Filled.Lock, "Add or switch private relays", advanced = true),

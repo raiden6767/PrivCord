@@ -1,4 +1,18 @@
 {
+  "android-integration-settings": [
+    {
+      "title": "Choose which chat networks to show",
+      "areas": ["Android"],
+      "changed": "Settings lets you turn off BitChat or Matrix. Turning off a network removes its tab and pauses its connections.",
+      "why": "Keep the Chats screen focused on the networks you use."
+    },
+    {
+      "title": "Save your Donny connection setup",
+      "areas": ["Android"],
+      "changed": "The Donny settings page stores an API endpoint, model and optional key in the encrypted settings store.",
+      "why": "You can set up a provider or a local endpoint ahead of AI chat support."
+    }
+  ],
   "hybrid-recovery-matrix-room-state": [
     {
       "title": "Keep hybrid encryption through connection repair",

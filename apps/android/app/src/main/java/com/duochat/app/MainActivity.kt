@@ -149,9 +149,11 @@ private fun RootScreen(viewModel: AppViewModel) {
     var panic by remember { mutableStateOf(false) }
     var channelsOpen by rememberSaveable { mutableStateOf(false) }
     val canOpenBitChat = {
-        route == BITCHAT && !viewModel.locked.value && !nukeOpen && viewModel.settings.value.network.allowsPublicBitChat
+        val current = viewModel.settings.value
+        route == BITCHAT && !viewModel.locked.value && !nukeOpen && current.bitChatEnabled &&
+            current.network.allowsPublicBitChat
     }
-    val showSavedBitChat = !locked && !nukeOpen && settings.network.allowsPublicBitChat
+    val showSavedBitChat = settings.bitChatEnabled && !locked && !nukeOpen && settings.network.allowsPublicBitChat
     val bitChatPeerRevision by com.duochat.app.rustcore.BitChatSavedPeers.revision.collectAsStateWithLifecycle()
     val savedBitChatPeers by androidx.compose.runtime.produceState(emptyMap<String, String>(), bitChatPeerRevision, showSavedBitChat) {
         value = if (showSavedBitChat) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -164,8 +166,8 @@ private fun RootScreen(viewModel: AppViewModel) {
         !settings.network.transportMode.allowsPassiveBluetooth -> "This connection mode disables Nearby BitChat."
         else -> null
     }
-    LaunchedEffect(locked, nukeOpen) {
-        if ((locked || nukeOpen) && route == BITCHAT) route = HOME
+    LaunchedEffect(locked, nukeOpen, settings.bitChatEnabled) {
+        if ((locked || nukeOpen || !settings.bitChatEnabled) && route == BITCHAT) route = HOME
     }
     var friendDialog by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -412,8 +414,13 @@ private fun RootScreen(viewModel: AppViewModel) {
                 onNearbyBitChat = { bitChatPeer = null; route = BITCHAT },
                 bitChatPeers = if (showSavedBitChat) savedBitChatPeers else emptyMap(),
                 bitChatRestriction = bitChatRestriction,
-                matrixAllowed = route == HOME && !settingsOpen && !privateNetworksOpen &&
+                matrixAllowed = settings.matrixEnabled && route == HOME && !settingsOpen && !privateNetworksOpen &&
                     !nukeOpen && settings.network.allowsMatrixConnection(),
+                enabledNetworks = buildList {
+                    add(com.duochat.app.ui.ChatNetwork.PRIVCORD)
+                    if (settings.bitChatEnabled) add(com.duochat.app.ui.ChatNetwork.BITCHAT)
+                    if (settings.matrixEnabled) add(com.duochat.app.ui.ChatNetwork.MATRIX)
+                },
                 networkState = chatNetwork,
                 onOpenBitChatPeer = { bitChatPeer = it; route = BITCHAT },
                 onOpenSettings = { settingsOpen = true },

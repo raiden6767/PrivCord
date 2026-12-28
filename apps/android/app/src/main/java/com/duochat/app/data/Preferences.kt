@@ -44,6 +44,9 @@ data class AppSettings(
     /** Old per-phone mutes. They are moved into the shared engine once (muted with no end) and then cleared. */
     val mutedChats: Set<String> = emptySet(),
     val savedLocationAreas: List<String> = emptyList(),
+    val bitChatEnabled: Boolean = true,
+    val matrixEnabled: Boolean = true,
+    val donnyConnection: DonnyConnection? = null,
     /** When a backup was last made (milliseconds), or 0. Only used by the privacy checkup. */
     val lastBackupAt: Long = 0L,
     /** The app version whose "What's new" was last shown (empty before the first run). */
@@ -154,6 +157,8 @@ class SettingsRepository(context: Context) {
         .put("panicWipe", s.panicWipe).put("appLock", s.appLock)
         .put("mutedChats", JSONArray(s.mutedChats.toList()))
         .put("savedLocationAreas", JSONArray(s.savedLocationAreas))
+        .put("bitChatEnabled", s.bitChatEnabled).put("matrixEnabled", s.matrixEnabled)
+        .put("donnyConnection", s.donnyConnection?.toJson())
         .put("lastBackupAt", s.lastBackupAt).put("lastSeenVersion", s.lastSeenVersion)
         .put("updateChecks", s.updateChecks).put("updateSnoozedUntil", s.updateSnoozedUntil).put("updateSnoozedFor", s.updateSnoozedFor)
         .put("network", s.network.toJson())
@@ -215,6 +220,9 @@ class SettingsRepository(context: Context) {
                     .mapNotNull { index -> locationChannelName(areas.optString(index))?.removePrefix("area-") }
                     .distinct().take(MAX_SAVED_LOCATION_AREAS).toList()
             }.orEmpty(),
+            bitChatEnabled = o.optBoolean("bitChatEnabled", true),
+            matrixEnabled = o.optBoolean("matrixEnabled", true),
+            donnyConnection = o.optJSONObject("donnyConnection")?.let(DonnyConnection::fromJson),
             lastBackupAt = o.optLong("lastBackupAt", 0L),
             lastSeenVersion = o.optString("lastSeenVersion", ""),
             updateChecks = o.optBoolean("updateChecks", true),

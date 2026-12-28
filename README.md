@@ -49,6 +49,7 @@ Android test builds with the test update channel check for newer verified PrivCo
 
 - **Add a friend in seconds.** Show a QR code or six words; your friend scans the code or types the words, and you tap *Add* when they answer. No long strings to copy.
 - **Chat one-to-one** with end-to-end encryption. Live messages and attachments use symmetric frame keys derived from a post-quantum hybrid session (ML-KEM-768 with P-256). [Delivery coverage](docs/CRYPTO_BASELINE.md#coverage-by-delivery-path)
+- **Configure integrations on Android** under **Settings → Chat networks**. Turn off BitChat or Matrix to hide its tab and pause its connections. **Settings → Donny** saves an API endpoint, model, and optional key for future AI chats. [Protocol compatibility](docs/PROTOCOL_COMPATIBILITY.md)
 - **Use one account on several devices.** Link your phone, laptop or tablet with a QR code; chats, contacts and read state stay in step with no server in between, and the account key stays on the first device. Remove a lost device in 24 hours (or at once with your recovery phrase). See [multi-device sync](#multi-device-sync-one-account-on-your-phone-and-your-pc).
 - **Reply** to any message. The quote shows for everyone, in chats and groups.
 - **Send files up to 2 GB** to a friend in a direct chat, from the desktop app or a phone (50 MB in a group). Photos and videos show a preview you can open; every file can be saved.
