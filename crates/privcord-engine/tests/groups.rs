@@ -228,6 +228,31 @@ fn relay_dispatch_closes_group_cancellation_before_a_receipt() {
 }
 
 #[test]
+fn group_text_waiting_for_replacement_hybrid_keys_is_still_cancelable() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let (mut a, mut b) = (node("alice", &clock), node("bob", &clock));
+    befriend(&mut a, &mut b);
+    link(&mut [&mut a, &mut b], 0, 1);
+    let gid = a
+        .core
+        .create_group("Trip", std::slice::from_ref(&b.uid))
+        .unwrap();
+    pump(&mut [&mut a, &mut b]);
+    a.core.repair_contact(&b.uid).unwrap();
+    a.transport.set_connected(&b.uid, false);
+    a.transport.set_signaling(true);
+    a.core.set_store_forward(true).unwrap();
+
+    let id = a
+        .core
+        .send_group_message(&gid, "cancel while waiting", None)
+        .unwrap();
+    a.core.tick();
+    assert!(a.core.cancel_queued_send(&id).unwrap());
+    assert!(group_texts(&b, &gid).is_empty());
+}
+
+#[test]
 fn group_text_expiry_preserves_partial_receipts_across_restart() {
     let clock = FakeClock::at(1_700_000_000_000);
     let (mut a, mut b, mut c) = (

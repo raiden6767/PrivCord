@@ -588,6 +588,9 @@ impl Core {
             .as_me = Some(own.clone());
         let text = |k: &str| payload.get(k).and_then(Value::as_str);
         let kind = text("t").unwrap_or("?").to_owned();
+        if blob.v == 1 && matches!(kind.as_str(), "keys" | "hello") {
+            self.keys_recovery_requested(&from);
+        }
         self.diag("relay", "received", &format!("t={kind} from={from}"));
         match text("t") {
             Some("chat_request") => {
@@ -912,7 +915,8 @@ impl Core {
                     .map(|f| json!({ "t": "frame", "f": f }))
                     .collect()
             };
-            let targets = self.addresses_of(&entry.recipient);
+            let mut targets = self.addresses_of(&entry.recipient);
+            targets.retain(|addr| self.can_seal_content(addr));
             if targets.is_empty()
                 || (entry.can_cancel_group_send
                     && self.begin_group_dispatch(&entry.message_id).is_err())
@@ -1060,7 +1064,8 @@ impl Core {
             let was_queued = row.message.delivery_state == DeliveryState::Queued;
             let key = (entry.message_id.clone(), entry.recipient.clone());
             let tries = self.sealed.relayed.get(&key).map_or(0, |(_, t)| *t);
-            let targets = self.addresses_of(&entry.recipient);
+            let mut targets = self.addresses_of(&entry.recipient);
+            targets.retain(|addr| self.can_seal_content(addr));
             if targets.is_empty()
                 || (entry.can_cancel_group_send
                     && self.begin_group_dispatch(&entry.message_id).is_err())

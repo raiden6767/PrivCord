@@ -2,10 +2,16 @@
 
 ## Resume point
 
-- Work in `/workspace/privcord2-merge-all` on the selected Cloud machine. The GitHub repository is `raiden6767/PrivCord2`. Read [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md).
+- Work in `/workspace/PrivCord2` on the selected Cloud machine. The GitHub repository is `raiden6767/PrivCord2`. Read [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md).
 - The user wants verified changes pushed directly to `main`. Batch related changes, preserve Git history, and keep the full Master PRD goal active through release acceptance.
 - Use the [Master PRD](docs/MASTER_PRD_000-003.md) and [acceptance status](docs/MASTER_PRD_STATUS.md) to distinguish implementation, automated checks, and release evidence.
 - Before the session ends, refresh this handover with the pushed commit, the latest CI result, the build links, and the next concrete task.
+
+## Current Android and encryption work
+
+- Android v0.1.28 from `23650b0` is on the Android-Test update feed. Both public APKs match the signed build manifest and the previous test certificate. This release contains Matrix room discovery and the BitChat founder re-invite flow. [APK downloads](https://github.com/raiden6767/PrivCord2/releases/tag/test-23650b0) · [Source CI](https://github.com/raiden6767/PrivCord2/actions/runs/52210568747)
+- Current source retains the hybrid requirement through signed recovery traffic and a contact connection repair. Native sessions drop ephemeral private handshake keys immediately after deriving the frame chains. Matrix can check a selected room's reported encryption state. The BitChat reconnect test checks that ciphertext from a previous Noise session is discarded. [Encryption coverage](docs/CRYPTO_BASELINE.md#coverage-by-delivery-path) · [Bridge trust](docs/INTEROPERABILITY.md#android-matrix)
+- Next acceptance gates are secure Matrix device and crypto-store integration, physical BitChat direct and group interoperability, and independent review of native hybrid composition before extending it to identity authentication or in-session rekeying. The Matrix Rust SDK Android artifact exposes encrypted SQLite storage and E2EE initialization. Keep its device identity distinct from the discovery access token, test crypto-store migration and panic erase, and gate timeline and sending on E2EE.
 
 ## Verified work
 

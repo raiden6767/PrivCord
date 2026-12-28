@@ -20,10 +20,11 @@ exchange (invites, channels, self-sync), so every blob has one shape.
 
 ## What was checked, and the result
 
-- **Hybrid handshake** (`pq_channel.rs`, `pq.rs`): both sides send a signed hello with a fresh P-256 key, a fresh
+- **Hybrid session establishment** (`pq_channel.rs`, `pq.rs`): both sides send a signed hello with a fresh P-256 key, a fresh
   ML-KEM-768 key and a nonce; each checks the signature against the pinned contact; both encapsulate to the other. The
   root key is HKDF over the ECDH secret and both ML-KEM secrets, salted with a length-prefixed hash of the whole
-  transcript (both hellos and both ciphertexts) in an order both sides agree on. Breaking it needs both P-256 and ML-KEM.
+  transcript (both hellos and both ciphertexts) in an order both sides agree on. The channel drops the ephemeral
+  private keys and shared secrets after deriving its directional session keys.
 - **Frames:** a one-way HKDF chain per direction gives every frame its own key (old keys erased); the nonce is the frame
   number; associated data binds the number; plaintext is padded to buckets. A nonce is never reused under a key.
 - **Randomness:** only the OS generator in release builds. The deterministic test generator exists only behind the
@@ -57,6 +58,21 @@ exchange (invites, channels, self-sync), so every blob has one shape.
    would break compatibility with existing links, so it needs a version bump if wanted.
 7. **Metadata** (who talks to whom, when, roughly how much) is visible to relays and TURN servers by design;
    see `docs/KNOWN_LIMITATIONS.md`.
+
+## Coverage by delivery path
+
+| Path | Key and protection |
+|---|---|
+| Live direct chat | The hybrid root derives two HKDF chains. Every text frame uses a fresh symmetric key and AES-256-GCM. A link must complete the hybrid exchange before it can carry application frames, including over WebRTC. |
+| Live private groups | The sender fans out to individual members through their authenticated hybrid links. Group roster signatures use classical identity keys. |
+| Live attachments and recorded media | File offers, streaming chunks and direct media recovery frames use the same hybrid-derived channel. This includes voice notes, images and video files. |
+| Offline direct and group delivery | Where the recipient has shared hybrid prekeys, queued text uses one-time prekeys while available and a standing prekey afterward. Group attachment chunks forwarded by another member are sealed to the intended recipient. The first-contact compatibility path can use classical P-256 before hybrid confirmation. After confirmation, signed legacy bootstrap traffic can recover connectivity without reopening classical content delivery, including after a connection repair or a restart. |
+| Between devices of one account | Direct transport uses the same hybrid links. Relay sync protects media with symmetric per-file and mailbox keys derived from account or device secrets. It has its own key lifecycle. |
+
+Fresh hybrid contributions enter during each new connection. Frame ratcheting on a live connection uses symmetric key
+steps. Periodic in-session hybrid rekeying and post-quantum identity signatures remain open. FIPS 203 specifies ML-KEM.
+PrivCord's hybrid transcript and ratchet use its existing wire protocol and still need independent review. This coverage
+concerns messages and files. A future live audio or video call needs its own review of media key establishment.
 
 ## How to re-run
 

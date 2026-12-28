@@ -1461,7 +1461,7 @@ impl Core {
             self.link_down(a);
             self.ports.transport.close(a);
         }
-        self.forget_keys_of_person(uid);
+        self.repair_contact_keys(uid);
         // Only this friend's backoff: resetting everyone's re-dialed every offline friend at once, and with more than a
         // few of them the one being reset could miss the few dial slots.
         for (a, p) in &mut self.peers {

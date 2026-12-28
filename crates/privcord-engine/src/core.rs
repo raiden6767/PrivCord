@@ -1576,7 +1576,7 @@ impl Core {
             // From another device of ours: the sync log and files, and the link's own upkeep. Nothing else (a device of
             // ours is not a friend writing to us).
             match frame.get("kind").and_then(Value::as_str) {
-                Some("keys") => self.on_keys_frame(peer, frame),
+                Some("keys") => self.take_keys(peer, frame),
                 Some("sync") => self.on_sync_frame(peer, frame),
                 Some("media_want") => self.on_media_want(peer, frame),
                 Some("media_piece") => self.on_media_piece(frame),
@@ -1597,7 +1597,7 @@ impl Core {
         match frame.get("kind").and_then(Value::as_str) {
             Some("message") => self.on_message(peer, frame),
             Some("ack") => self.on_ack(peer, frame),
-            Some("keys") => self.on_keys_frame(peer, frame),
+            Some("keys") => self.take_keys(peer, frame),
             Some("declined") => self.on_declined(peer, frame),
             Some("group_push" | "group_events" | "group_have") => {
                 self.on_group_frame(&Self::person_of(peer), frame)

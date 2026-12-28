@@ -17,6 +17,8 @@ import kotlin.coroutines.resumeWithException
 internal fun NetworkConfig.allowsMatrixConnection(): Boolean =
     transportMode.allowsInternet && !forceRelay && !torMode
 
+internal enum class MatrixRoomEncryption { MEGOLM, STATE_MISSING, UNKNOWN }
+
 /**
  * Foreground account and room discovery only. Message bodies belong to a
  * Matrix E2EE client rather than this metadata session.
@@ -27,17 +29,27 @@ internal class MatrixClient private constructor(
     private val http: OkHttpClient,
 ) {
     suspend fun account(): String {
-        val id = get(endpoint("account", "whoami")).optString("user_id")
+        val id = get(endpoint("account", "whoami"))?.optString("user_id").orEmpty()
         if (!validId(id, '@')) throw IOException("The homeserver did not return a Matrix user ID.")
         return id
     }
 
     suspend fun joinedRooms(): List<String> {
-        val rooms = get(endpoint("joined_rooms")).optJSONArray("joined_rooms")
+        val rooms = get(endpoint("joined_rooms"))?.optJSONArray("joined_rooms")
             ?: throw IOException("The homeserver did not return joined rooms.")
         return (0 until rooms.length()).mapNotNull { index ->
             (rooms.opt(index) as? String)?.takeIf { validId(it, '!') }
         }.distinct().sorted().take(500)
+    }
+
+    suspend fun roomEncryption(roomId: String): MatrixRoomEncryption {
+        require(validId(roomId, '!'))
+        val state = get(endpoint("rooms", roomId, "state", "m.room.encryption"), allowMissingState = true)
+        return when {
+            state == null -> MatrixRoomEncryption.STATE_MISSING
+            state.opt("algorithm") == "m.megolm.v1.aes-sha2" -> MatrixRoomEncryption.MEGOLM
+            else -> MatrixRoomEncryption.UNKNOWN
+        }
     }
 
     private fun endpoint(vararg segments: String): HttpUrl =
@@ -45,35 +57,42 @@ internal class MatrixClient private constructor(
             segments.forEach { addPathSegment(it) }
         }.build()
 
-    private suspend fun get(url: HttpUrl): JSONObject = suspendCancellableCoroutine { continuation ->
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $token")
-            .header("Accept", "application/json")
-            .build()
-        val call = http.newCall(request)
-        continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWithException(IOException("Could not reach the Matrix homeserver."))
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    val payload = response.use {
-                        if (!it.isSuccessful) throw IOException("Matrix homeserver returned HTTP ${it.code}.")
-                        val source = it.body?.source() ?: throw IOException("Empty Matrix response.")
-                        if (source.request(MAX_RESPONSE_BYTES + 1)) throw IOException("Matrix response is too large.")
-                        source.readUtf8()
-                    }
-                    if (!boundedDepth(payload)) throw IOException("Invalid Matrix response.")
-                    continuation.resume(JSONObject(payload))
-                } catch (e: Exception) {
-                    continuation.resumeWithException(if (e is IOException) e else IOException("Invalid Matrix response."))
+    private suspend fun get(url: HttpUrl, allowMissingState: Boolean = false): JSONObject? =
+        suspendCancellableCoroutine { continuation ->
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/json")
+                .build()
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(IOException("Could not reach the Matrix homeserver."))
                 }
-            }
-        })
-    }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val payload = response.use {
+                            if (!it.isSuccessful && !(allowMissingState && it.code == 404)) {
+                                throw IOException("Matrix homeserver returned HTTP ${it.code}.")
+                            }
+                            val source = it.body?.source() ?: throw IOException("Empty Matrix response.")
+                            if (source.request(MAX_RESPONSE_BYTES + 1)) throw IOException("Matrix response is too large.")
+                            source.readUtf8()
+                        }
+                        if (!boundedDepth(payload)) throw IOException("Invalid Matrix response.")
+                        val body = JSONObject(payload)
+                        if (response.code == 404 && body.optString("errcode") != "M_NOT_FOUND") {
+                            throw IOException("Matrix could not determine room encryption.")
+                        }
+                        continuation.resume(body.takeUnless { response.code == 404 })
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(if (e is IOException) e else IOException("Invalid Matrix response."))
+                    }
+                }
+            })
+        }
 
     companion object {
         private const val MAX_RESPONSE_BYTES = 512L * 1024

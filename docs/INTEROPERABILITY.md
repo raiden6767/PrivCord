@@ -68,9 +68,11 @@ The reference is the official BitChat source at [18cfe41](https://github.com/per
 
 Open **Chats → Matrix**, enter an HTTPS Matrix homeserver URL and an access token, and tap **Connect**. The homeserver reports the signed-in account and joined room IDs. The session and access token live in memory while the tab is open. Leaving the tab, locking the app, or switching to an incompatible connection mode discards the session. The transport rejects credential-bearing URLs and redirects. It pauses while Offline Only, Bluetooth Only, Private Network, Tor, or Hide my IP is active.
 
-This first Android client requests account and room metadata. Matrix message access will use Matrix end-to-end encryption for both reading and sending. Room names, room management, login discovery, and desktop support remain open. Local tests use a fake homeserver transport to check authentication, joined room parsing, and connection policy.
+Select **Check encryption** beside a room to request its `m.room.encryption` state. The result reports the homeserver's setting. Device and participant verification require a Matrix E2EE session. Matrix message access will use the official Matrix encryption stack for reading and sending. Next steps are a dedicated Matrix device, an isolated encrypted crypto store, verification and recovery, and encrypted timeline and send tests against a Matrix homeserver. Room names, room management, login discovery, and desktop support remain open. Local tests cover authenticated metadata requests, encryption-state parsing, and connection policy.
 
-Official BitChat direct messages use Noise and group messages use BitChat's signed encrypted envelopes. That compatibility profile uses classical key agreement. PrivCord's native one-to-one sessions use the existing ML-KEM-768 and P-256 hybrid handshake. Public BitChat broadcasts are separately labeled as public.
+Official BitChat direct messages use Noise XX and group messages use BitChat's signed encrypted envelopes with shared epoch keys. That compatibility profile uses classical key agreement. The Android transport keeps those sessions and keys separate from native PrivCord. PrivCord's native live private chat and attachments use the ML-KEM-768 and P-256 hybrid session. Public BitChat broadcasts are labeled as public. [Native encryption coverage](CRYPTO_BASELINE.md#coverage-by-delivery-path)
+
+Messages stop at the selected protocol's endpoints. PrivCord does not automatically forward messages between networks. Matrix homeservers can observe account and room metadata. An interoperability bridge relaying between separately encrypted networks would need endpoint access to plaintext on both sides and would become a trusted participant.
 
 ### BitChat group-text payload
 

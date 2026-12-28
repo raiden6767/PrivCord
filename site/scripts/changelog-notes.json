@@ -1,4 +1,18 @@
 {
+  "hybrid-recovery-matrix-room-state": [
+    {
+      "title": "Keep hybrid encryption through connection repair",
+      "areas": ["Android", "Desktop"],
+      "changed": "PrivCord remembers a contact's hybrid support when repairing a connection and waits for fresh keys before delivering queued content. Live sessions discard ephemeral private keys after setup.",
+      "why": "A repaired connection keeps the encryption level already established with that contact."
+    },
+    {
+      "title": "Check Matrix room encryption",
+      "areas": ["Android"],
+      "changed": "The Matrix tab can show the homeserver's reported encryption setting for a joined room.",
+      "why": "You can identify rooms configured for encryption before Matrix messaging becomes available in PrivCord."
+    }
+  ],
   "matrix-android-reader": [
     {
       "title": "Connect a Matrix account on Android",

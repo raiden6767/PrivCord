@@ -43,6 +43,32 @@ class MatrixClientTest {
     }
 
     @Test
+    fun checksOnlyTheSelectedRoomsEncryptionState() = runBlocking<Unit> {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("GET", request.method)
+            assertEquals("Bearer test-token", request.header("Authorization"))
+            assertEquals(listOf("state", "m.room.encryption"), request.url.pathSegments.takeLast(2))
+            val (code, body) = when (request.url.pathSegments[4]) {
+                "!room/with%:example.test" -> 200 to """{"algorithm":"m.megolm.v1.aes-sha2"}"""
+                "!future:example.test" -> 200 to """{"algorithm":"m.future"}"""
+                "!plain:example.test" -> 404 to """{"errcode":"M_NOT_FOUND"}"""
+                "!denied:example.test" -> 403 to """{"errcode":"M_FORBIDDEN"}"""
+                else -> error("Unexpected room")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("Matrix")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = MatrixClient.open("https://matrix.example.test", "test-token", http)
+
+        assertEquals(MatrixRoomEncryption.MEGOLM, client.roomEncryption("!room/with%:example.test"))
+        assertEquals(MatrixRoomEncryption.UNKNOWN, client.roomEncryption("!future:example.test"))
+        assertEquals(MatrixRoomEncryption.STATE_MISSING, client.roomEncryption("!plain:example.test"))
+        assertTrue(runCatching { client.roomEncryption("!denied:example.test") }.isFailure)
+        assertTrue(runCatching { client.roomEncryption("invalid") }.isFailure)
+    }
+
+    @Test
     fun rejectsUnsafeConfigurationBeforeMakingRequests() {
         val http = OkHttpClient.Builder().addInterceptor { error("Unexpected network request") }.build()
         for (url in listOf(

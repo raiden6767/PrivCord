@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.duochat.app.data.MatrixClient
+import com.duochat.app.data.MatrixRoomEncryption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -53,10 +54,12 @@ private fun MatrixRooms() {
     var client by remember { mutableStateOf<MatrixClient?>(null) }
     var account by remember { mutableStateOf("") }
     var rooms by remember { mutableStateOf(emptyList<String>()) }
+    var roomEncryption by remember { mutableStateOf(emptyMap<String, MatrixRoomEncryption>()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun load(action: suspend () -> Unit) {
+        if (busy) return
         busy = true
         error = null
         scope.launch {
@@ -125,13 +128,19 @@ private fun MatrixRooms() {
         } else {
             item {
                 Row {
-                    TextButton(enabled = !busy, onClick = { load { rooms = connected.joinedRooms() } }) {
+                    TextButton(enabled = !busy, onClick = {
+                        load {
+                            rooms = connected.joinedRooms()
+                            roomEncryption = emptyMap()
+                        }
+                    }) {
                         Text("Refresh rooms")
                     }
                     TextButton(enabled = !busy, onClick = {
                         client = null
                         account = ""
                         rooms = emptyList()
+                        roomEncryption = emptyMap()
                         error = null
                     }) { Text("Disconnect") }
                 }
@@ -141,6 +150,25 @@ private fun MatrixRooms() {
             items(rooms, key = { it }) { id ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                     Text(id, style = MaterialTheme.typography.bodyLarge)
+                    val encryption = roomEncryption[id]
+                    if (encryption != null) {
+                        Text(
+                            when (encryption) {
+                                MatrixRoomEncryption.MEGOLM -> "Homeserver reports Megolm encryption"
+                                MatrixRoomEncryption.STATE_MISSING -> "No encryption setting returned"
+                                MatrixRoomEncryption.UNKNOWN -> "Room encryption is unknown"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    TextButton(enabled = !busy, onClick = {
+                        load {
+                            roomEncryption = roomEncryption - id
+                            roomEncryption = roomEncryption + (id to connected.roomEncryption(id))
+                        }
+                    }) {
+                        Text(if (encryption == null) "Check encryption" else "Check again")
+                    }
                     HorizontalDivider(Modifier.padding(top = 10.dp))
                 }
             }

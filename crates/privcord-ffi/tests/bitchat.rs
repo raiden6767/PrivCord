@@ -285,6 +285,10 @@ fn exercise_private_ble_link(att_limit: Option<u16>) {
     assert_eq!(received[0].text, "Hello Alice");
     assert!(pump(&a, &b, 101, 201).is_empty());
 
+    a.send_private_text(bob.clone(), "Sent before reconnect".into())
+        .unwrap();
+    let old_packets = a.drain_directed_packets();
+    assert!(!old_packets.is_empty());
     a.send_private_text(bob.clone(), "Dropped with the link".into())
         .unwrap();
     a.close_ble_link(101);
@@ -308,4 +312,11 @@ fn exercise_private_ble_link(att_limit: Option<u16>) {
     assert_eq!(received.len(), 1);
     assert!(received[0].is_private);
     assert_eq!(received[0].text, "Hello again");
+
+    assert!(pump(&b, &a, 202, 103).is_empty());
+    for packet in old_packets {
+        deliver(&b, 202, &packet.bytes);
+    }
+    assert!(b.poll_nearby_messages().unwrap().is_empty());
+    assert!(b.drain_directed_packets().is_empty());
 }
