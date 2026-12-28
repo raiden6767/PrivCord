@@ -1,8 +1,13 @@
 name: Test builds
 
-# Builds UNSIGNED installers you can try (Actions run > Artifacts). Run manually when packaging is intended; a manual
-# run publishes only if "publish" is ticked. Not a signed release: see docs/DEPLOYMENT.md.
+# Builds UNSIGNED installers you can try (Actions run > Artifacts). Runs automatically and publishes after CI passes
+# on main, or manually when packaging is intended; a manual run publishes only if "publish" is ticked. Not a signed
+# release: see docs/DEPLOYMENT.md.
 on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -36,6 +41,7 @@ concurrency:
 jobs:
   validate:
     name: Validate build options
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     env:
       ANDROID_ONLY: ${{ inputs.android_only }}
@@ -71,6 +77,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -122,6 +130,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -195,7 +205,7 @@ jobs:
   publish:
     name: Replace the release files
     if: >-
-      !cancelled() && needs.validate.result == 'success' && inputs.publish && !(inputs.android_only && inputs.windows_only) &&
+      !cancelled() && needs.validate.result == 'success' && (inputs.publish || github.event_name == 'workflow_run') && !(inputs.android_only && inputs.windows_only) &&
       ((inputs.windows_only && (needs.windows.result == 'success' || inputs.windows_artifact_run != '')) ||
       (inputs.android_only && (needs.android.result == 'success' || inputs.android_artifact_run != '')) ||
       (!inputs.windows_only && !inputs.android_only &&
@@ -214,13 +224,14 @@ jobs:
           WINDOWS_ARTIFACT_RUN: ${{ inputs.windows_artifact_run }}
           WINDOWS_ONLY: ${{ inputs.windows_only }}
           ANDROID_ONLY: ${{ inputs.android_only }}
+          DEFAULT_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           ARTIFACT_RUN=$ANDROID_ARTIFACT_RUN
           if [ "$WINDOWS_ONLY" = true ]; then ARTIFACT_RUN=$WINDOWS_ARTIFACT_RUN; fi
           run=${ARTIFACT_RUN:-$GITHUB_RUN_ID}
           version=$GITHUB_RUN_NUMBER
-          sha=$GITHUB_SHA
+          sha=$DEFAULT_SHA
           if [ -n "$ARTIFACT_RUN" ]; then
             [[ "$run" =~ ^[0-9]+$ ]]
             data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
