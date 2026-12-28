@@ -42,6 +42,7 @@ The donor history contains 203 commits including its import. Compare its changes
 - TypeScript type checking, desktop production build, 173 protocol tests, 444 desktop tests, and the production npm advisory scan passed. Three test files were skipped. The real-engine desktop suite runs separately.
 - The website and all ten generated Pages routes built with the original first-parent changelog.
 - Android build tooling confirmed the published production package is `com.duochat.app` with version code 143 and certificate SHA-256 `f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8`. The publication workflow checks the candidate's signer, package, and version before replacing public assets.
+- All 25 storage tests passed, including the encrypted production-schema upgrade and the delivery-state migration's foreign-key and cascading-delete checks.
 - The Rust FFI library built and its Kotlin bindings were regenerated from that build. Android APK, production-signed upgrade and cross-platform native verification are separate gates.
 
 ## Original-side commits since the baseline
