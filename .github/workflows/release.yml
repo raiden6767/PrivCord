@@ -9,8 +9,8 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing tag to build and publish, such as v1.2.3 or Android (blank uses the selected ref)
+      run_number:
+        description: Android build number (versionName 0.1.N); leave blank to use this run's number
         required: false
         type: string
 
@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', inputs.run_number) || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -28,8 +28,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -46,7 +44,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ref="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          ref="${{ github.ref_name }}"
           case "$ref" in v[0-9]*) ver="${ref#v}" ;; *) ver="0.1.$GITHUB_RUN_NUMBER" ;; esac
           echo "Windows installer version: $ver"
           printf 'version=%s\n' "$ver" >> "$GITHUB_OUTPUT"
@@ -88,8 +86,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -126,8 +122,8 @@ jobs:
         # not match, so the update feed can never point at a stale or wrong build.
         run: |
           set -euo pipefail
-          ref="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          if [ "$ref" = "v" ] || [ -z "$ref" ]; then ref=""; fi
+          ref="${{ github.ref_name }}"
+          manual="${{ inputs.run_number }}"
           n=""
           case "$ref" in
             v[0-9]*)
@@ -140,22 +136,27 @@ jobs:
               if [ "$n" -le 0 ]; then echo "Tag $ref gives versionCode $n."; exit 1; fi
               ;;
           esac
+          if [ -z "$n" ] && [ -n "$manual" ]; then
+            case "$manual" in *[!0-9]*) echo "Build number $manual is not numeric."; exit 1;; esac
+            n="$manual"
+          fi
           if [ -z "$n" ]; then
             # Without a version tag the run number is the only monotonic choice, but it can be lower than
             # what is already published on the Android release; refuse rather than ship a downgrade.
             n="$GITHUB_RUN_NUMBER"
-            published=$(gh release view Android --repo "$GITHUB_REPOSITORY" --json name --jq '.name // ""' \
-              | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p' || true)
-            if [ -n "$published" ] && [ "$n" -lt "$published" ]; then
-              echo "The Android release already has build $published; push a v* tag to publish a newer build."
-              exit 1
-            fi
+          fi
+          published=$(gh release view Android --repo "$GITHUB_REPOSITORY" --json name --jq '.name // ""' \
+            | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p' || true)
+          if [ -n "$published" ] && [ "$n" -le "$published" ]; then
+            echo "The Android release already has build $published; pass a higher build number or push a v* tag."
+            exit 1
           fi
           echo "Android build number: $n (versionName 0.1.$n)"
           printf 'code=%s\nname=0.1.%s\n' "$n" "$n" >> "$GITHUB_OUTPUT"
           ./gradlew :app:bundleRelease :app:assembleRelease --console=plain \
             "-Pduochat.versionCode=$n" "-Pduochat.versionName=0.1.$n"
         env:
+          GH_TOKEN: ${{ github.token }}
           DUOCHAT_KEYSTORE_B64: ${{ secrets.DUOCHAT_KEYSTORE_B64 }}
           DUOCHAT_KEYSTORE_PASSWORD: ${{ secrets.DUOCHAT_KEYSTORE_PASSWORD }}
           DUOCHAT_KEY_ALIAS: ${{ secrets.DUOCHAT_KEY_ALIAS }}
@@ -181,8 +182,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -201,13 +200,19 @@ jobs:
         env:
           ANDROID_CODE: ${{ needs.android.outputs.code }}
           ANDROID_NAME: ${{ needs.android.outputs.name }}
+          WINDOWS_VERSION: ${{ needs.windows.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p stage
           cp out/android/app-arm64-v8a-release.apk stage/PrivCord-Android-arm64-v8a.apk
           cp out/android/app-armeabi-v7a-release.apk stage/PrivCord-Android-armeabi-v7a.apk
           cp out/android/*.aab stage/ 2>/dev/null || true
-          cp out/windows/*-setup.exe stage/ 2>/dev/null || true
+          for exe in out/windows/*-setup.exe; do
+            [ -e "$exe" ] || continue
+            digest=$(sha256sum "$exe" | cut -d' ' -f1)
+            cp "$exe" "stage/PrivCord-$WINDOWS_VERSION-${digest:0:16}-setup.exe"
+            cp "$exe" stage/PrivCord-setup.exe
+          done
           cp out/windows/*.exe.sig stage/ 2>/dev/null || true
           ( cd stage && sha256sum * ) > stage/SHA256SUMS
           # The rolling update feed only carries production-signed APKs; refuse anything else.
@@ -229,13 +234,22 @@ jobs:
           fi
           touch stage/.production-apk
           printf 'Production Android APK verified: %s (%s)\n' "$ANDROID_NAME" "$ANDROID_CODE"
+          # The desktop updater reads latest.json; only build it when Tauri signed the installer.
+          if ls stage/*.exe.sig > /dev/null 2>&1; then
+            exe=$(ls stage/PrivCord-*-setup.exe | head -n1)
+            jq -n --arg v "$WINDOWS_VERSION" --rawfile sig "$(ls stage/*.exe.sig | head -n1)" \
+              --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/${{ github.ref_name }}/$(basename "$exe")" \
+              --arg d "$(date -u +%FT%TZ)" \
+              '{version:$v,notes:"",pub_date:$d,platforms:{"windows-x86_64":{signature:$sig,url:$u}}}' > stage/latest.json
+          fi
       - name: Create or refresh the release for this tag
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          tag="${{ github.ref_name }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then tag="Release-$GITHUB_RUN_NUMBER"; fi
           title="${COMMIT_MESSAGE%%$'\n'*}"
           if [ -z "$title" ] || [ "$title" = "null" ]; then
             title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')
@@ -248,25 +262,28 @@ jobs:
           fi
           gh release upload "$tag" stage/* --clobber --repo "$GITHUB_REPOSITORY"
       - name: Update the rolling Android download and manifest
-        # Only the rolling 'Android' tag refreshes the update feed; a versioned tag gets its own release page.
+        # Any production-signed APK from this workflow may refresh the rolling feed; the step before
+        # wrote stage/.production-apk only after the signer, package, and version checks passed.
         if: >-
           needs.android.outputs.code != '' &&
-          (github.event_name == 'workflow_dispatch' && inputs.tag == 'Android' || github.ref_name == 'Android')
+          github.ref_name != 'Windows' && github.ref_name != 'Linux' && github.ref_name != 'Server'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_CODE: ${{ needs.android.outputs.code }}
           ANDROID_NAME: ${{ needs.android.outputs.name }}
         run: |
           set -euo pipefail
+          test -f stage/.production-apk || { echo "No production-signed APK; the Android feed was left alone."; exit 0; }
           n="$ANDROID_CODE"; v="$ANDROID_NAME"
           published=$(gh release view Android --repo "$GITHUB_REPOSITORY" --json name --jq '.name // ""' \
             | sed -n 's/.*(build \([0-9][0-9]*\)).*/\1/p' || true)
-          if [ -n "$published" ] && [ "$n" -lt "$published" ]; then
+          if [ -n "$published" ] && [ "$n" -le "$published" ]; then
             echo "The Android release already has build $published; leaving it alone."
             exit 0
           fi
           base="https://github.com/$GITHUB_REPOSITORY/releases/download"
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          tag="Android"
           sha=$(sha256sum stage/PrivCord-Android-arm64-v8a.apk | cut -d' ' -f1)
           versioned="PrivCord-${v}-${sha:0:16}.apk"
           cp stage/PrivCord-Android-arm64-v8a.apk "stage/$versioned"
@@ -280,6 +297,28 @@ jobs:
           when=$(date -u '+%Y-%m-%d %H:%M UTC')
           gh release edit Android --repo "$GITHUB_REPOSITORY" --title "Android APK (build $n)" \
             --notes "Build $n ($v), from commit ${GITHUB_SHA:0:7}, published $when. Tag: $tag" --draft=false
+      - name: Update the rolling Windows download and manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          exes=(stage/PrivCord-*-setup.exe)
+          [ ${#exes[@]} -gt 0 ] || { echo "No Windows installer built; the Windows feed was left alone."; exit 0; }
+          if [ ! -f stage/latest.json ]; then
+            # Never replace a signed update manifest with an unsigned installer.
+            assets=$(gh release view Windows --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            if grep -Fxq latest.json <<< "$assets"; then
+              echo "Refusing to replace the installer while a signed latest.json is public; set TAURI_SIGNING_PRIVATE_KEY."
+              exit 1
+            fi
+          fi
+          gh release view Windows --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create Windows --repo "$GITHUB_REPOSITORY" --title "Windows exe" \
+                 --notes "Current Windows installer." --latest=false
+          for f in "${exes[@]}" stage/PrivCord-setup.exe stage/latest.json; do
+            [ -f "$f" ] && gh release upload Windows "$f" --clobber --repo "$GITHUB_REPOSITORY"
+          done
 
   server-image:
     runs-on: ubuntu-latest
