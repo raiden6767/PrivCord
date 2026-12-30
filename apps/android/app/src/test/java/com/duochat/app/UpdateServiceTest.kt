@@ -37,7 +37,7 @@ class UpdateServiceTest {
     @Test fun itGoesForegroundEvenWhenTheScreenAlreadyMarkedTheDownloadBusy() {
         // What the Install button does just before it starts the service: this is the exact case that crashed.
         UpdateSignal.download.value = UpdateDownload(busy = true)
-        val service = start(intent("https://github.com/raiden6767/PrivCord2/releases/download/Android/PrivCord.apk"))
+        val service = start(intent("https://github.com/raiden6767/PrivCord/releases/download/Android/PrivCord.apk"))
         assertNotNull("startForeground() was not called", shadowOf(service).lastForegroundNotification)
         service.onDestroy()
     }
@@ -50,7 +50,7 @@ class UpdateServiceTest {
     }
 
     @Test fun interruptedDownloadCanRestart() {
-        val request = intent("https://github.com/raiden6767/PrivCord2/releases/download/Android/PrivCord.apk")
+        val request = intent("https://github.com/raiden6767/PrivCord/releases/download/Android/PrivCord.apk")
         val first = start(request)
         first.onDestroy()
         assertFalse(UpdateSignal.download.value.busy)
@@ -62,7 +62,7 @@ class UpdateServiceTest {
     }
 
     @Test fun aSecondStartWhileDownloadingDoesNotStopTheService() {
-        val request = intent("https://github.com/raiden6767/PrivCord2/releases/download/Android/PrivCord.apk")
+        val request = intent("https://github.com/raiden6767/PrivCord/releases/download/Android/PrivCord.apk")
         val second = start(request)
         second.onStartCommand(request, 0, 2)
         assertNotNull(shadowOf(second).lastForegroundNotification)
