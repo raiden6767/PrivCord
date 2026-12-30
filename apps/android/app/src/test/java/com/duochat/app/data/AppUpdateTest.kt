@@ -22,7 +22,7 @@ class AppUpdateTest {
     @Test
     fun `refuses a file that points anywhere but our own release, or has a bad checksum`() {
         assertNull(AppUpdate.parse(json(url = "https://example.com/PrivCord.apk")))
-        assertNull(AppUpdate.parse(json(url = "https://github.com/raiden6767/PrivCord2/releases/download/Android/PrivCord.apk")))
+        assertNull(AppUpdate.parse(json(url = "https://github.com/raiden6767/PrivCord/releases/download/Android/PrivCord.apk")))
         assertNull(AppUpdate.parse(json(url = "http://github.com/raiden6767/PrivCord/releases/download/Android/PrivCord.apk")))
         assertNull(AppUpdate.parse(json(sha = "not-a-checksum")))
         assertNull(AppUpdate.parse("{}"))
