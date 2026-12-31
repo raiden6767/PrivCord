@@ -285,8 +285,8 @@ jobs:
             echo "Configure DUOCHAT_KEYSTORE_B64, DUOCHAT_KEYSTORE_PASSWORD, DUOCHAT_KEY_ALIAS, and DUOCHAT_KEY_PASSWORD in repository secrets."
             exit 1
           fi
-          signer=$(awk -F': ' '/certificate SHA-256 digest:/ {print $2}' <<< "$certs")
-          if [[ "$signer" != f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8 ]]; then
+          signer=$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF}' <<< "$certs" | tr '[:upper:]' '[:lower:]' | tr -d '\r')
+          if [[ ! "$signer" =~ ^[[:xdigit:]]{64}$ || "$signer" != f9e4bf4e4e46a81984f85ed37e4c43397b71df7cc04008081d27de650c2ba3b8 ]]; then
             echo "The APK signer does not match the production Android certificate."
             echo "Found certificate SHA-256 digest: ${signer:-none}"
             echo "Configure the production release keystore in DUOCHAT_KEYSTORE_* repository secrets."
